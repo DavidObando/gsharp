@@ -6766,7 +6766,8 @@ internal class ConversionClassifier {
             method MethodInfo? = nil,
             receiverType TypeSymbol? = nil,
             symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil
+            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) ImmutableArray[BoundExpression] {
             if suppliedArguments.Length >= parameters.Length {
                 return suppliedArguments
@@ -6782,7 +6783,8 @@ internal class ConversionClassifier {
                         method,
                         receiverType,
                         symbolicMethodTypeArgs,
-                        parameterType
+                        parameterType,
+                        callerInfo
                     )
                 )
             }
@@ -6800,13 +6802,15 @@ internal class ConversionClassifier {
         /// @param receiverType The symbolic receiver type.
         /// @param symbolicMethodTypeArgs The real method type arguments.
         /// @param parameterType The recovered parameter value type, when available.
+        /// @param callerInfo Call-site context for `[Caller*]` attribute substitution.
         /// @returns The bound default-value argument.
         func CreateOptionalDefaultArgument(
             parameter ParameterInfo,
             method MethodInfo? = nil,
             receiverType TypeSymbol? = nil,
             symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-            parameterType TypeSymbol? = nil
+            parameterType TypeSymbol? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) BoundExpression {
             let typeSymbol = parameterType ??
                 (
@@ -6822,7 +6826,7 @@ internal class ConversionClassifier {
                     ClrNullability.GetParameterTypeSymbol(parameter)
                 }
             )
-            let value = CreateOptionalDefaultValueArgument(parameter, typeSymbol)
+            let value = CreateOptionalDefaultValueArgument(parameter, typeSymbol, callerInfo)
             return if IsImplicitInClrParameter(parameter) {
                 CreateImplicitInTemporary(value, typeSymbol, "${ImplicitInTempPrefix}Default${parameter.Position}>")
             } else {
@@ -6832,7 +6836,8 @@ internal class ConversionClassifier {
 
         private func CreateOptionalDefaultValueArgument(
             parameter ParameterInfo,
-            typeSymbol TypeSymbol
+            typeSymbol TypeSymbol,
+            callerInfo CallerInfoContext
         ) BoundExpression {
             if !parameter.IsOptional && ClrOverloadResolution.IsParamsArrayParameter(parameter) {
                 let elem = VariadicCarriers.GetElementType(typeSymbol)
@@ -6843,6 +6848,16 @@ internal class ConversionClassifier {
                         ImmutableArray[BoundExpression].Empty
                     )
                 }
+            }
+            if (parameter.IsOptional || parameter.HasDefaultValue) &&
+                callerInfo.HasCallSite &&
+                CallerInfo.TryCreateArgument(
+                CallerInfo.FromClrParameter(parameter),
+                parameter.Name,
+                typeSymbol,
+                callerInfo
+            ) is {} callerInfoArgument {
+                return callerInfoArgument
             }
             let valueTypeSymbol = GetOptionalDefaultValueType(typeSymbol)
             let parameterValueType = if parameter.ParameterType.IsByRef {

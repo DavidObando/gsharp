@@ -25,6 +25,7 @@ internal enum ParameterValueScope {
 class ParameterSymbol : LocalVariableSymbol {
     private var hasUnscopedRef bool
     private var usesUpdatedEscapeRules bool = true
+    private var callerInfo CallerInfoAttributes
 
     /// Initializes a new instance of the (cref:ParameterSymbol) class.
     /// @param name The parameter name.
@@ -70,6 +71,7 @@ class ParameterSymbol : LocalVariableSymbol {
         init(name ?? source.Name, type, source.IsVariadic, declaringSyntax, source.IsScoped, source.RefKind)
         hasUnscopedRef = source.HasUnscopedRef
         usesUpdatedEscapeRules = source.UsesUpdatedEscapeRules
+        callerInfo = source.callerInfo
         IsReceiverParameter = source.IsReceiverParameter
         IsUnscopedRefReceiver = source.IsUnscopedRefReceiver
     }
@@ -169,6 +171,22 @@ class ParameterSymbol : LocalVariableSymbol {
     prop MarshalAsMetadata MarshalAsMetadata? {
         get;
         private set;
+    }
+
+    /// Gets the caller-info attributes attached to this parameter, preserved
+    /// across cloned parameter symbols (issue #6478).
+    internal prop CallerInfo CallerInfoAttributes -> callerInfo
+
+    internal override func SetAttributes(attributes ImmutableArray[BoundAttribute]) {
+        base.SetAttributes(attributes)
+        let parsed = GSharp.Core.CodeAnalysis.Binding.CallerInfo.FromBoundAttributes(attributes)
+        if parsed.HasAny {
+            callerInfo = parsed
+        }
+    }
+
+    internal func SetCallerInfo(info CallerInfoAttributes) {
+        callerInfo = info
     }
 
     /// Gets a value indicating whether this parameter carries the

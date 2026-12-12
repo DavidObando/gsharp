@@ -2078,7 +2078,7 @@ internal shared class RefCapabilities {
         }
     }
 
-    private func SafeGetCustomAttributesData(parameter ParameterInfo?) IList[CustomAttributeData] {
+    internal func SafeGetCustomAttributesData(parameter ParameterInfo?) IList[CustomAttributeData] {
         if parameter == nil {
             return Array.Empty[CustomAttributeData]()
         }

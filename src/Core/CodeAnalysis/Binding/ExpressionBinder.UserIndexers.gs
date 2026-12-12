@@ -419,7 +419,8 @@ internal partial class ExpressionBinder {
         writtenArgumentCount int32? = nil,
         receiverTypeOverride TypeSymbol? = nil,
         constrainedReceiverTypeParameter TypeParameterSymbol? = nil,
-        constrainedInterfaceType TypeSymbol? = nil
+        constrainedInterfaceType TypeSymbol? = nil,
+        indexSyntaxAt((int32) -> ExpressionSyntax?)? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -447,6 +448,20 @@ internal partial class ExpressionBinder {
                     receiverType: receiverTypeOverride ?? target.Type
                 )
             )
+            let readCallerInfo = CallerInfo.ForPositionalUserCall(
+                targetLocation,
+                getCurrentFunction(),
+                indexer.Parameters,
+                (k int32) -> indexSyntaxAt?(k) ??
+                    (
+                    if k < arguments.Count {
+                        arguments[k].Syntax as ExpressionSyntax
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                ),
+                argumentCount
+            )
             for var i = 0; i < indexer.Parameters.Length; i++ {
                 let parameter = indexer.Parameters[i]
                 let parameterType = SubstituteIndexerType(parameter.Type, substitution)
@@ -454,7 +469,7 @@ internal partial class ExpressionBinder {
                     if i < argumentCount {
                         convert(i, parameterType)
                     } else {
-                        BindUserIndexerDefaultArgument(parameter, parameterType)
+                        BindUserIndexerDefaultArgument(parameter, parameterType, readCallerInfo)
                     }
                 )
             }
@@ -658,7 +673,11 @@ internal partial class ExpressionBinder {
         default: false
     }
 
-    private func BindUserIndexerDefaultArgument(parameter ParameterSymbol, parameterType TypeSymbol) BoundExpression {
+    private func BindUserIndexerDefaultArgument(
+        parameter ParameterSymbol,
+        parameterType TypeSymbol,
+        callerInfo CallerInfoContext = default(CallerInfoContext)
+    ) BoundExpression {
         if parameter.IsVariadic {
             let elem = VariadicCarriers.GetElementType(parameterType)
             if elem != TypeSymbol.Error {
@@ -669,7 +688,7 @@ internal partial class ExpressionBinder {
                 )
             }
         }
-        let defaultArgument = IndexerDefaultArgument(parameter, parameterType)
+        let defaultArgument = OverloadResolver.CreateOptionalUserDefaultArgument(parameter, parameterType, callerInfo)
         if parameter.RefKind == RefKind.In {
             return conversions.CreateImplicitInReference(defaultArgument, parameterType)
         }
@@ -818,11 +837,22 @@ internal partial class ExpressionBinder {
                     receiverType: originalTarget.Type
                 )
             )
+            let writeCallerInfo = CallerInfo.ForPositionalUserCall(
+                location,
+                getCurrentFunction(),
+                indexer.Parameters,
+                (k int32) -> if k < indexSyntaxes.Count {
+                    indexSyntaxes[k]
+                } else {
+                    default(ExpressionSyntax?)
+                },
+                indexSyntaxes.Count
+            )
             for var i = 0; i < indexer.Parameters.Length; i++ {
                 let parameter = indexer.Parameters[i]
                 let parameterType = SubstituteIndexerType(parameter.Type, substitution)
                 let converted = if i >= indexSyntaxes.Count {
-                    BindUserIndexerDefaultArgument(parameter, parameterType)
+                    BindUserIndexerDefaultArgument(parameter, parameterType, writeCallerInfo)
                 } else {
                     BindUserIndexerArgument(indexSyntaxes[i], preBound, nil, parameter, parameterType, i)
                 }
@@ -904,12 +934,23 @@ internal partial class ExpressionBinder {
                                     receiverType: originalTarget.Type
                                 )
                             )
+                            let reselectedCallerInfo = CallerInfo.ForPositionalUserCall(
+                                location,
+                                getCurrentFunction(),
+                                reselected.Parameters,
+                                (k int32) -> if k < indexSyntaxes.Count {
+                                    indexSyntaxes[k]
+                                } else {
+                                    default(ExpressionSyntax?)
+                                },
+                                indexSyntaxes.Count
+                            )
                             for var k = 0; k < reselected.Parameters.Length; k++ {
                                 let param = reselected.Parameters[k]
                                 let paramType = SubstituteIndexerType(param.Type, resubstitution)
                                 rebuiltArgs.Add(
                                     if k >= indexSyntaxes.Count {
-                                        BindUserIndexerDefaultArgument(param, paramType)
+                                        BindUserIndexerDefaultArgument(param, paramType, reselectedCallerInfo)
                                     } else {
                                         BindUserIndexerArgument(indexSyntaxes[k], repreBound, nil, param, paramType, k)
                                     }
@@ -1020,7 +1061,12 @@ internal partial class ExpressionBinder {
                 indexer,
                 substitution,
                 (i int32, _ TypeSymbol) -> capturedArguments[i],
-                location
+                location,
+                indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                    indexSyntaxes[k]
+                } else {
+                    default(ExpressionSyntax?)
+                }
             )
             if indexSyntaxes.Count > 0 {
                 ApplySubExpressionNarrowingEffects(indexSyntaxes[0], read)
@@ -1504,14 +1550,24 @@ internal partial class ExpressionBinder {
     private func TrailingIndexerDefaults(
         indexer PropertySymbol,
         writtenCount int32,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]?
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        location TextLocation = default(TextLocation),
+        indexSyntaxAt((int32) -> ExpressionSyntax?)? = nil
     ) ImmutableArray[BoundExpression] {
+        let callerInfo = CallerInfo.ForPositionalUserCall(
+            location,
+            getCurrentFunction(),
+            indexer.Parameters,
+            indexSyntaxAt,
+            writtenCount
+        )
         let defaults = ImmutableArray.CreateBuilder[BoundExpression]()
         for var i = writtenCount; i < indexer.Parameters.Length; i++ {
             defaults.Add(
                 BindUserIndexerDefaultArgument(
                     indexer.Parameters[i],
-                    SubstituteIndexerType(indexer.Parameters[i].Type, substitution)
+                    SubstituteIndexerType(indexer.Parameters[i].Type, substitution),
+                    callerInfo
                 )
             )
         }
@@ -1586,13 +1642,5 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-
-        private func IndexerDefaultArgument(
-            parameter ParameterSymbol,
-            parameterType TypeSymbol
-        ) BoundExpression -> ConversionClassifier.CreateConstantDefaultArgument(
-            parameter.ExplicitDefaultValue,
-            parameterType
-        )
     }
 }

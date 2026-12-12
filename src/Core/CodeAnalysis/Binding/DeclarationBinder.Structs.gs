@@ -2978,7 +2978,8 @@ internal partial class DeclarationBinder {
                     IsUnsafe = binderCtx.InUnsafeContext,
                     IsSpecialName = true,
                     OverriddenMethod = overriddenEvent?.AddMethodSymbol,
-                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenAddMethod
+                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenAddMethod,
+                    CallerMemberName = eventName
                 }
                 eventSymbol.RemoveMethodSymbol = FunctionSymbol(
                     "remove_$eventName",
@@ -2994,7 +2995,8 @@ internal partial class DeclarationBinder {
                     IsUnsafe = binderCtx.InUnsafeContext,
                     IsSpecialName = true,
                     OverriddenMethod = overriddenEvent?.RemoveMethodSymbol,
-                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenRemoveMethod
+                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenRemoveMethod,
+                    CallerMemberName = eventName
                 }
                 // Issue #257: create raise method symbol if raise accessor is present.
                 if eventSyntax.Accessors.Any((a EventAccessorSyntax) -> a.IsRaise) {
@@ -3922,7 +3924,7 @@ internal partial class DeclarationBinder {
                     $package,
                     eventAccessibility,
                     receiverType: default(TypeSymbol?)
-                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext, CallerMemberName = eventName}
                 eventSymbol.AddMethodSymbol!!.IsStatic = true
                 eventSymbol.AddMethodSymbol!!.StaticOwnerType = structSymbol
                 eventSymbol.RemoveMethodSymbol = FunctionSymbol(
@@ -3933,7 +3935,7 @@ internal partial class DeclarationBinder {
                     $package,
                     eventAccessibility,
                     receiverType: default(TypeSymbol?)
-                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext, CallerMemberName = eventName}
                 eventSymbol.RemoveMethodSymbol!!.IsStatic = true
                 eventSymbol.RemoveMethodSymbol!!.StaticOwnerType = structSymbol
                 // Issue #257: create raise method symbol if raise accessor is present.
@@ -5101,6 +5103,9 @@ internal partial class DeclarationBinder {
             $scope.TryDeclareVariable(primaryCtorParameter)
         }
         try {
+            if getCurrentFunction() is {} currentInit {
+                currentInit.CallerMemberName = CallerInfo.GetFieldInitializerMemberName(fieldSym.Name)
+            }
             let targetTypedInit = initSyntax is BlockExpressionSyntax || conversions.ContainsNestedLambdaSyntax(
                 initSyntax
             )
@@ -5159,6 +5164,7 @@ internal partial class DeclarationBinder {
         try {
             let staticInitBuilder = ImmutableDictionary.CreateBuilder[FieldSymbol, BoundExpression]()
             for (fieldSym, initSyntax, fieldType) in staticFieldInitializers {
+                staticInitializerContext.CallerMemberName = CallerInfo.GetFieldInitializerMemberName(fieldSym.Name)
                 let targetTypedInit = initSyntax is BlockExpressionSyntax || conversions.ContainsNestedLambdaSyntax(
                     initSyntax
                 )

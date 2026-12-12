@@ -10474,6 +10474,11 @@ internal partial class StatementBinder {
                                     selfNames.Add(parameter.Name)
                                 }
                                 declaredSelf.CallableParameterNames = selfNames.MoveToImmutable()
+                                if isReadOnly &&
+                                    syntax.TypeClause == nil &&
+                                    syntax.Initializer is FunctionLiteralExpressionSyntax {
+                                    declaredSelf.LocalFunctionCallerInfo = ExtractLocalFunctionCallerInfo(fn.Parameters)
+                                }
                             }
                             preDeclaredSelf = declaredSelf
                         }
@@ -10634,6 +10639,9 @@ internal partial class StatementBinder {
                 !variableType.IsStatedNullable &&
                 IsDefinitelyNonNullValue(convertedInitializer)
             variable!!.CallableParameterNameTree = BuildCallableParameterNameTree(convertedInitializer)
+            if isReadOnly && syntax.TypeClause == nil && syntax.Initializer is FunctionLiteralExpressionSyntax {
+                variable!!.LocalFunctionCallerInfo = ExtractLocalFunctionCallerInfoFromExpression(convertedInitializer)
+            }
         }
         // ADR-0058 / issue #376: propagate `scoped` modifier from syntax to the local symbol,
         // or infer function-local escape scope from the initializer (STE data-flow propagation).
@@ -14103,6 +14111,34 @@ internal partial class StatementBinder {
         internal func GetCallableParameterNames(initializer BoundExpression) ImmutableArray[string] ->
         BuildCallableParameterNameTree(initializer)?.Names ?? default(ImmutableArray[string])
 
+        internal func CopyCallableMetadata(source BoundExpression, target VariableSymbol) {
+            target.CallableParameterNameTree = BuildCallableParameterNameTree(source)
+            target.LocalFunctionCallerInfo = GetLocalFunctionCallerInfo(source)
+        }
+
+        internal func GetLocalFunctionCallerInfo(expression BoundExpression) ImmutableArray[CallerInfoAttributes] {
+            var current = expression
+            while true {
+                if current is BoundConversionExpression conversion {
+                    current = conversion.Expression
+                    continue
+                }
+                if current is BoundUnaryExpression{Op: {Kind: BoundUnaryOperatorKind.NullAssertion}} assertion {
+                    current = assertion.Operand
+                    continue
+                }
+                if current is BoundBlockExpression{Expression: {} blockExpression} {
+                    current = blockExpression
+                    continue
+                }
+                break
+            }
+            if current is BoundVariableExpression variableExpression {
+                return variableExpression.Variable.LocalFunctionCallerInfo
+            }
+            return default(ImmutableArray[CallerInfoAttributes])
+        }
+
         internal func GetTupleElementCallableParameterNames(expression BoundExpression, index int32) ImmutableArray[
             string
         ] {
@@ -14111,6 +14147,43 @@ internal partial class StatementBinder {
                 return default(ImmutableArray[string])
             }
             return tree.Elements[index]?.Names ?? default(ImmutableArray[string])
+        }
+
+        internal func ExtractLocalFunctionCallerInfo(parameters ImmutableArray[ParameterSymbol]) ImmutableArray[
+            CallerInfoAttributes
+        ] {
+            if parameters.IsDefaultOrEmpty {
+                return default(ImmutableArray[CallerInfoAttributes])
+            }
+            var hasAny = false
+            for parameter in parameters {
+                if parameter.CallerInfo.HasAny {
+                    hasAny = true
+                    break
+                }
+            }
+            if !hasAny {
+                return default(ImmutableArray[CallerInfoAttributes])
+            }
+            let builder = ImmutableArray.CreateBuilder[CallerInfoAttributes](parameters.Length)
+            for parameter in parameters {
+                builder.Add(parameter.CallerInfo)
+            }
+            return builder.MoveToImmutable()
+        }
+
+        internal func ExtractLocalFunctionCallerInfoFromExpression(expression BoundExpression) ImmutableArray[
+            CallerInfoAttributes
+        ] {
+            var current = expression
+            while current is BoundConversionExpression conversion {
+                current = conversion.Expression
+            }
+            return if current is BoundFunctionLiteralExpression literal {
+                ExtractLocalFunctionCallerInfo(literal.Function.Parameters)
+            } else {
+                default(ImmutableArray[CallerInfoAttributes])
+            }
         }
 
         internal func BuildCallableParameterNameTree(expression BoundExpression) CallableParameterNameNode? {

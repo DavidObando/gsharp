@@ -1253,7 +1253,8 @@ internal partial class OverloadResolver {
                 classType.Name,
                 syntax.Identifier.Location,
                 out parameterSyntax,
-                out var permutedBound
+                out var permutedBound,
+                effectiveParamTypes
             ) {
                 return BoundErrorExpression(syntax)
             }
@@ -2581,7 +2582,8 @@ internal partial class OverloadResolver {
         callableName string,
         diagnosticLocation TextLocation,
         out parameterSyntax[]ExpressionSyntax?,
-        out permutedBound ImmutableArray[BoundExpression]
+        out permutedBound ImmutableArray[BoundExpression],
+        effectiveParameterTypes ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) bool {
         parameterSyntax = [parameters.Length]ExpressionSyntax?
         let slotted = [parameters.Length]BoundExpression
@@ -2620,6 +2622,12 @@ internal partial class OverloadResolver {
                 return false
             }
         }
+        let ctorCallerInfo = CallerInfo.ForUserCall(
+            diagnosticLocation,
+            getCurrentFunction(),
+            parameters,
+            parameterSyntax
+        )
         for var i = 0; i < parameters.Length; i++ {
             if (filled[i]) {
                 continue
@@ -2634,7 +2642,12 @@ internal partial class OverloadResolver {
                 permutedBound = ImmutableArray[BoundExpression].Empty
                 return false
             }
-            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i])
+            let targetType TypeSymbol? = if !effectiveParameterTypes.IsDefault && i < effectiveParameterTypes.Length {
+                effectiveParameterTypes[i]
+            } else {
+                default(TypeSymbol?)
+            }
+            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i], targetType, ctorCallerInfo)
         }
         permutedBound = ImmutableArray.Create(slotted)
         return true

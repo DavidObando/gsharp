@@ -91,6 +91,11 @@ abstract class VariableSymbol : Symbol {
     /// function literal, function-pointer, or (possibly nested) tuple initializer.
     internal prop CallableParameterNameTree CallableParameterNameNode?
 
+    /// Gets or sets caller-info contracts captured from an immutable local
+    /// function (`let f = func(...) { ... }`) lowered as a variable, keeping
+    /// caller-info substitution independent of capture/direct-call lowering (#6478).
+    internal prop LocalFunctionCallerInfo ImmutableArray[GSharp.Core.CodeAnalysis.Binding.CallerInfoAttributes]
+
     /// Gets or sets callable parameter names captured from a function literal
     /// or function-pointer initializer. Empty when the variable's callable
     /// shape carries types only.

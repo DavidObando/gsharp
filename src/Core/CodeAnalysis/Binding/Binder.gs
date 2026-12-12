@@ -1190,12 +1190,20 @@ partial class Binder {
         }
         var baseInitializer BaseConstructorInitializer? = nil
         if syntax.HasBaseType {
+            let hasExplicitBaseArgs = syntax.BaseConstructorOpenParenthesisToken != nil
+            let baseArgSyntax((int32) -> ExpressionSyntax)? = if hasExplicitBaseArgs {
+                (i int32) -> syntax.BaseConstructorArguments[i]
+            } else {
+                default(((int32) -> ExpressionSyntax)?)
+            }
             baseInitializer = declarations.ResolveRichAnonymousBaseConstructor(
                 classSymbol,
                 baseArguments.ToImmutable(),
                 syntax.BaseConstructorOpenParenthesisToken?.Location ??
                     syntax.BaseTypeClause?.Location ??
-                    syntax.Location
+                    syntax.Location,
+                baseArgSyntax,
+                substituteCallerInfo: hasExplicitBaseArgs
             )
         }
         let baseFields = ImmutableArray.CreateBuilder[FieldSymbol]()
@@ -1474,12 +1482,20 @@ partial class Binder {
         }
         var baseInitializer BaseConstructorInitializer? = nil
         if syntax.HasBaseType {
+            let hasExplicitBaseArgs = syntax.BaseConstructorOpenParenthesisToken != nil
+            let baseArgSyntax((int32) -> ExpressionSyntax)? = if hasExplicitBaseArgs {
+                (i int32) -> syntax.BaseConstructorArguments[i]
+            } else {
+                default(((int32) -> ExpressionSyntax)?)
+            }
             baseInitializer = declarations.ResolveRichAnonymousBaseConstructor(
                 classSymbol,
                 baseArguments.ToImmutable(),
                 syntax.BaseConstructorOpenParenthesisToken?.Location ??
                     syntax.BaseTypeClause?.Location ??
-                    syntax.Location
+                    syntax.Location,
+                baseArgSyntax,
+                substituteCallerInfo: hasExplicitBaseArgs
             )
         }
         let captureArguments = ImmutableArray.CreateBuilder[BoundExpression](plan.CaptureDescriptors.Length)
