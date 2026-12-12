@@ -2241,6 +2241,11 @@ internal class ConversionClassifier {
                         )
                     }
                     deferredTarget ??= ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                    if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        ClrNullability.HasAllowNull(parameters[paramIndex]) {
+                        deferredTarget = NullabilityImportRule.ApplyAllowNullInput(deferredTarget)
+                    }
                     rebound = BindConversion(deferredLocation, argument, deferredTarget)
                 } else if IsImplicitInClrArgument(argument, parameters[paramIndex]) {
                     // Issue #4400: a plain argument at an imported `in`
@@ -2713,6 +2718,13 @@ internal class ConversionClassifier {
                             }
                         )
                     }
+                    let unifiedBranchyTarget = if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        ClrNullability.HasAllowNull(parameters[paramIndex]) {
+                        NullabilityImportRule.ApplyAllowNullInput(rejectionTargetType)
+                    } else {
+                        rejectionTargetType
+                    }
                     if substituted != nil && TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                         argument is BoundTupleLiteralExpression &&
                         targetType is TupleTypeSymbol {
@@ -2729,7 +2741,7 @@ internal class ConversionClassifier {
                         argument,
                         out var unifiedBranchySyntax
                     ) &&
-                        ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, rejectionTargetType, this) {
+                        ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, unifiedBranchyTarget, this) {
                         // Issue #6480: a branchy argument whose natural unified
                         // type (e.g. a shared base class) does not implicitly
                         // convert to the resolved parameter target (e.g. a
@@ -2737,7 +2749,7 @@ internal class ConversionClassifier {
                         let syntaxToRebind = unifiedBranchySyntax
                         let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(
                             syntaxToRebind,
-                            rejectionTargetType
+                            unifiedBranchyTarget
                         )
                         rebound = if rebindDeferredArgumentWithSnapshot != nil {
                             rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)

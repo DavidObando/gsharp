@@ -1100,6 +1100,7 @@ func Run(a bool, b bool) string {
         if a { ImpA{TextA: "a"} } else { nil },
         a ? default : (b ? ImpA{TextA: "ba"} : ImpB{TextB: "bb"}),
         a ? default : default,
+        a ? nil : (b ? ImpA{TextA: "na"} : ImpB{TextB: "nb"}),
     }
     return bag.Summary()
 }
@@ -1109,7 +1110,7 @@ Console.WriteLine(Run(false, true))
 Console.WriteLine(Run(false, false))`
         let expected = string.Join(
             Environment.NewLine,
-            []string{"A(a),null,null", "null,A(ba),null", "null,B(bb),null"}
+            []string{"A(a),null,null,null", "null,A(ba),null,A(na)", "null,B(bb),null,B(nb)"}
         ) +
             Environment.NewLine
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
