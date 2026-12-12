@@ -29,6 +29,7 @@ internal class MetadataSymbolEmitter {
     private let legacyModifierParity bool
     private let onAssemblyRefAdded((AssemblyIdentity, AssemblyReferenceHandle) -> void)?
     private let onTypeRefAdded((EntityHandle, string, string, TypeReferenceHandle) -> void)?
+    private let onTypeSpecAdded(([]uint8, TypeSpecificationHandle) -> void)?
 
     /// Initializes a handle-backed symbol emitter over an existing metadata builder and token cache.
     /// @param metadata The target ECMA-335 metadata builder.
@@ -40,6 +41,7 @@ internal class MetadataSymbolEmitter {
     /// @param legacyModifierParity When `true`, reproduces today's reflection encoder modifier ordering and calling-convention shape for compare-mode parity (ADR-0209 §20 Q6).
     /// @param onAssemblyRefAdded Optional observer called whenever a new `AssemblyRef` row is written.
     /// @param onTypeRefAdded Optional observer called whenever a new `TypeRef` row is written.
+    /// @param onTypeSpecAdded Optional observer called whenever a `TypeSpec` row is created, receiving its signature blob bytes.
     internal init(
         metadata MetadataBuilder,
         metadataRows MetadataRowInterner,
@@ -49,7 +51,8 @@ internal class MetadataSymbolEmitter {
         userTokens UserTokenResolver? = nil,
         legacyModifierParity bool = false,
         onAssemblyRefAdded((AssemblyIdentity, AssemblyReferenceHandle) -> void)? = nil,
-        onTypeRefAdded((EntityHandle, string, string, TypeReferenceHandle) -> void)? = nil
+        onTypeRefAdded((EntityHandle, string, string, TypeReferenceHandle) -> void)? = nil,
+        onTypeSpecAdded(([]uint8, TypeSpecificationHandle) -> void)? = nil
     ) {
         this.metadata = metadata ?? throw ArgumentNullException(nameof(metadata))
         this.metadataRows = metadataRows ?? throw ArgumentNullException(nameof(metadataRows))
@@ -60,6 +63,7 @@ internal class MetadataSymbolEmitter {
         this.legacyModifierParity = legacyModifierParity
         this.onAssemblyRefAdded = onAssemblyRefAdded
         this.onTypeRefAdded = onTypeRefAdded
+        this.onTypeSpecAdded = onTypeSpecAdded
     }
 
     internal prop ImageSet ReferenceImageSet -> this.imageSet
@@ -184,6 +188,9 @@ internal class MetadataSymbolEmitter {
         this.EncodeType(BlobEncoder(sigBlob).TypeSpecificationSignature(), type, applyRemaps: true)
         let handle = this.metadataRows.AddTypeSpecification(this.metadata.GetOrAddBlob(sigBlob))
         this.cache.SymbolTypeSpecs[key] = handle
+        if this.onTypeSpecAdded is {} typeSpecObserver {
+            typeSpecObserver(sigBlob.ToArray(), handle)
+        }
         return handle
     }
 

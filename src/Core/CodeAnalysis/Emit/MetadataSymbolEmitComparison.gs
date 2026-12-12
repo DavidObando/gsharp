@@ -257,6 +257,27 @@ internal shared class MetadataSymbolEmitComparison {
             clrType,
             result
         )
+
+        // 5. Q16: CustomAttribute serialized type names, enum underlying/tag/fixed encoding,
+        // and attribute constructor signatures + named-member blobs.
+        CompareCustomAttributeEncoding(
+            set,
+            probes,
+            targetSystemRuntimeVersion,
+            typeActual,
+            subject,
+            symbol,
+            clrType,
+            result
+        )
+
+        // 6. Q25: UserTokenResolver handle-backed token resolution parity.
+        CompareUserTokenResolver(set, probes, targetSystemRuntimeVersion, subject, symbol, clrType, result)
+
+        // 7. Q5/Q25: ClrInterfaceClosure & ExplicitInterfaceMetadataNaming parity for interfaces.
+        if symbol.IsInterface {
+            CompareInterfaceClosureAndNaming(set, probes, typeActual, subject, symbol, clrType, result)
+        }
     }
 
     private func CompareNullableFlags(
@@ -655,6 +676,678 @@ internal shared class MetadataSymbolEmitComparison {
         }
     }
 
+    private func CompareCustomAttributeEncoding(
+        set ReferenceImageSet,
+        probes EmitProbes?,
+        targetSystemRuntimeVersion Version?,
+        actualArena SymbolEmitArena,
+        subject string,
+        symbol MetadataTypeSymbol,
+        clrType Type,
+        result List[ModelDisagreement]
+    ) {
+        let attrEncoder = actualArena.AttrEncoder
+
+        // 5a. Serialized System.Type string (AssemblyQualifiedName) parity on def, [], [*], [,], *, and generic inst.
+        CompareSerializedTypeName("Q16.attr.ser-type.def", subject, attrEncoder, symbol, clrType, result)
+        CompareSerializedTypeName(
+            "Q16.attr.ser-type.szarray",
+            subject + "[]",
+            attrEncoder,
+            set.GetArray(symbol),
+            TryMakeArrayType(clrType, 0),
+            result
+        )
+        CompareSerializedTypeName(
+            "Q16.attr.ser-type.nonvector1",
+            subject + "[*]",
+            attrEncoder,
+            set.GetNonVectorArray(symbol),
+            TryMakeArrayType(clrType, 1),
+            result
+        )
+        CompareSerializedTypeName(
+            "Q16.attr.ser-type.array2",
+            subject + "[,]",
+            attrEncoder,
+            RectangularArrayTypeSymbol.Get(symbol, 2),
+            TryMakeArrayType(clrType, 2),
+            result
+        )
+        CompareSerializedTypeName(
+            "Q16.attr.ser-type.pointer",
+            subject + "*",
+            attrEncoder,
+            PointerTypeSymbol.Get(symbol),
+            TryMakePointerType(clrType),
+            result
+        )
+
+        let typeArity = symbol.TypeParameters.Length
+        if probes != nil && typeArity > 0 && typeArity <= 2 && clrType.IsGenericTypeDefinition {
+            let probeMetadataSymbols = probes.GetMetadataSymbolArgs(typeArity)
+            let probeClr = probes.GetClrArgs(typeArity)
+            if MetadataTypeSubstitution.TryConstruct(set, symbol, probeMetadataSymbols, out var constructedSymbol) &&
+                constructedSymbol != nil &&
+                TryMakeGenericType(clrType, probeClr) is {} constructedClr {
+                CompareSerializedTypeName(
+                    "Q16.attr.ser-type.generic",
+                    subject + "<>",
+                    attrEncoder,
+                    constructedSymbol,
+                    constructedClr,
+                    result
+                )
+            }
+        }
+
+        // 5b. Enum underlying primitive, 0x55 tag, and fixed-arg blob parity.
+        if symbol.Kinds.IsEnum && clrType.IsEnumSafe() {
+            var expectedUnderlying Type
+            try {
+                let valueField = clrType.GetField(
+                    "value__",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+                )
+                expectedUnderlying = valueField?.FieldType ?? typeof(int32)
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                return
+            }
+            if !attrEncoder.TryGetEnumUnderlyingType(symbol, out var actualUnderlying) || actualUnderlying == nil {
+                result.Add(
+                    ModelDisagreement(
+                        "Q16.attr.enum-underlying",
+                        subject,
+                        MetadataTypeKeys.Of(expectedUnderlying),
+                        "nil"
+                    )
+                )
+                return
+            }
+            let expKey = MetadataTypeKeys.Of(expectedUnderlying)
+            let actKey = MetadataTypeKeys.Of(actualUnderlying)
+            if expKey != actKey {
+                result.Add(ModelDisagreement("Q16.attr.enum-underlying", subject, expKey, actKey))
+                return
+            }
+            if clrType.AssemblyQualifiedName is {} enumAqn {
+                let expTagBlob = BlobBuilder()
+                expTagBlob.WriteByte(0x55)
+                expTagBlob.WriteSerializedString(enumAqn)
+                let actTagBlob = BlobBuilder()
+                attrEncoder.WriteFieldOrPropertyType(actTagBlob, symbol)
+                if !expTagBlob.ToArray().AsSpan().SequenceEqual(actTagBlob.ToArray().AsSpan()) {
+                    result.Add(
+                        ModelDisagreement(
+                            "Q16.attr.enum-tag",
+                            subject,
+                            Convert.ToHexString(expTagBlob.ToArray()),
+                            Convert.ToHexString(actTagBlob.ToArray())
+                        )
+                    )
+                    return
+                }
+            }
+            let expFixedBlob = BlobBuilder()
+            WriteReflectionEnumValue(expFixedBlob, expectedUnderlying, 1)
+            let actFixedBlob = BlobBuilder()
+            attrEncoder.WriteFixedArg(actFixedBlob, symbol, 1)
+            if !expFixedBlob.ToArray().AsSpan().SequenceEqual(actFixedBlob.ToArray().AsSpan()) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q16.attr.enum-fixed",
+                        subject,
+                        Convert.ToHexString(expFixedBlob.ToArray()),
+                        Convert.ToHexString(actFixedBlob.ToArray())
+                    )
+                )
+                return
+            }
+        }
+
+        // 5c. Attribute-derived types: constructor signature + named-arg (FIELD/PROPERTY) blob parity.
+        if !IsAttributeDerivedSymbol(symbol) {
+            return
+        }
+        var clrCtorsByToken Dictionary[int32, ConstructorInfo]
+        try {
+            clrCtorsByToken = Dictionary[int32, ConstructorInfo]()
+            for c in clrType.GetConstructors(BindingFlags.Public | BindingFlags.Instance) {
+                clrCtorsByToken[c.MetadataToken] = c
+            }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return
+        }
+        for ctor in symbol.Constructors {
+            if (ctor.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            let token = MetadataTokens.GetToken(ctor.Handle)
+            if !clrCtorsByToken.TryGetValue(token, out var clrCtor) {
+                continue
+            }
+            if ctor.Signature.ContainsMissing {
+                continue
+            }
+            let ctorExpected = ReflectionEmitArena()
+            let ctorActual = SymbolEmitArena(set)
+            var expBlob[]uint8
+            var expParent EntityHandle
+            try {
+                expParent = ctorExpected.GetTypeHandleForMember(clrType)
+                expBlob = ctorExpected.EncodeAttributeCtorSignatureBlob(clrCtor)
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                continue
+            }
+            let actParent = ctorActual.Emitter.GetTypeHandleForMember(symbol)
+            let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](ctor.Signature.Parameters.Length)
+            for p in ctor.Signature.Parameters {
+                paramTypes.Add(p.Type)
+            }
+            let actBlobBuilder = BlobBuilder()
+            ctorActual.AttrEncoder.EncodeAttributeConstructorSignature(actBlobBuilder, paramTypes.MoveToImmutable())
+            let actBlob = actBlobBuilder.ToArray()
+            if expParent != actParent || !expBlob.AsSpan().SequenceEqual(actBlob.AsSpan()) ||
+                !AssemblyRefRowsEqual(
+                ctorExpected.AssemblyRefs,
+                ctorActual.AssemblyRefs,
+                0,
+                targetSystemRuntimeVersion
+            ) ||
+                !RowsEqualFrom(ctorExpected.TypeRefs, ctorActual.TypeRefs, 0) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q16.attr.ctor-sig",
+                        subject + "::.ctor",
+                        FormatMemberAndRows(
+                            expParent,
+                            ".ctor",
+                            expBlob,
+                            ctorExpected.AssemblyRefs,
+                            ctorExpected.TypeRefs
+                        ),
+                        FormatMemberAndRows(actParent, ".ctor", actBlob, ctorActual.AssemblyRefs, ctorActual.TypeRefs)
+                    )
+                )
+                return
+            }
+        }
+
+        // Compare named-arg FIELD/PROPERTY type tags for declared public writable fields and properties.
+        CompareAttributeNamedMembers(set, attrEncoder, subject, symbol, clrType, result)
+    }
+
+    private func CompareAttributeNamedMembers(
+        set ReferenceImageSet,
+        attrEncoder MetadataCustomAttributeEncoder,
+        subject string,
+        symbol MetadataTypeSymbol,
+        clrType Type,
+        result List[ModelDisagreement]
+    ) {
+        var clrPropsByToken Dictionary[int32, PropertyInfo]
+        var clrFieldsByToken Dictionary[int32, FieldInfo]
+        try {
+            clrPropsByToken = Dictionary[int32, PropertyInfo]()
+            for p in clrType.GetProperties(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance) {
+                if p.SetMethod?.IsPublic == true && p.GetIndexParameters().Length == 0 {
+                    clrPropsByToken[p.MetadataToken] = p
+                }
+            }
+            clrFieldsByToken = Dictionary[int32, FieldInfo]()
+            for f in clrType.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance) {
+                if !f.IsInitOnly && !f.IsLiteral {
+                    clrFieldsByToken[f.MetadataToken] = f
+                }
+            }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return
+        }
+        for prop in symbol.Properties {
+            if !clrPropsByToken.TryGetValue(MetadataTokens.GetToken(prop.Handle), out var clrProp) {
+                continue
+            }
+            if MetadataTypeKeys.ContainsMissing(prop.Signature.ReturnType) {
+                continue
+            }
+            var clrPropType Type
+            try {
+                clrPropType = clrProp.PropertyType
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                continue
+            }
+            if !IsClosedSerializableForCompare(clrPropType) {
+                continue
+            }
+            let expBlob = BlobBuilder()
+            WriteReflectionFieldOrPropertyType(expBlob, clrPropType)
+            let actBlob = BlobBuilder()
+            attrEncoder.WriteFieldOrPropertyType(actBlob, prop.Signature.ReturnType)
+            if !expBlob.ToArray().AsSpan().SequenceEqual(actBlob.ToArray().AsSpan()) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q16.attr.named-prop-tag",
+                        subject + "::" + prop.Name,
+                        Convert.ToHexString(expBlob.ToArray()),
+                        Convert.ToHexString(actBlob.ToArray())
+                    )
+                )
+                return
+            }
+        }
+        for field in symbol.Fields {
+            if !clrFieldsByToken.TryGetValue(MetadataTokens.GetToken(field.Handle), out var clrField) {
+                continue
+            }
+            if MetadataTypeKeys.ContainsMissing(field.FieldType) {
+                continue
+            }
+            var clrFieldType Type
+            try {
+                clrFieldType = clrField.FieldType
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                continue
+            }
+            if !IsClosedSerializableForCompare(clrFieldType) {
+                continue
+            }
+            let expBlob = BlobBuilder()
+            WriteReflectionFieldOrPropertyType(expBlob, clrFieldType)
+            let actBlob = BlobBuilder()
+            attrEncoder.WriteFieldOrPropertyType(actBlob, field.FieldType)
+            if !expBlob.ToArray().AsSpan().SequenceEqual(actBlob.ToArray().AsSpan()) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q16.attr.named-field-tag",
+                        subject + "::" + field.Name,
+                        Convert.ToHexString(expBlob.ToArray()),
+                        Convert.ToHexString(actBlob.ToArray())
+                    )
+                )
+                return
+            }
+        }
+    }
+
+    private func CompareUserTokenResolver(
+        set ReferenceImageSet,
+        probes EmitProbes?,
+        targetSystemRuntimeVersion Version?,
+        subject string,
+        symbol MetadataTypeSymbol,
+        clrType Type,
+        result List[ModelDisagreement]
+    ) {
+        let expArena = ReflectionEmitArena()
+        let actArena = SymbolEmitArena(set)
+        let expDef = expArena.GetTypeHandleForMember(clrType)
+        let actDef = actArena.TokenResolver.ResolveTypeToken(symbol)
+        if expDef != actDef ||
+            !AssemblyRefRowsEqual(expArena.AssemblyRefs, actArena.AssemblyRefs, 0, targetSystemRuntimeVersion) ||
+            !RowsEqualFrom(expArena.TypeRefs, actArena.TypeRefs, 0) {
+            result.Add(
+                ModelDisagreement(
+                    "Q25.user-token.def",
+                    subject,
+                    FormatHandleAndRows(expDef, expArena.AssemblyRefs, expArena.TypeRefs),
+                    FormatHandleAndRows(actDef, actArena.AssemblyRefs, actArena.TypeRefs)
+                )
+            )
+            return
+        }
+
+        // Compare composite shapes (SZ-array, rank-1 non-vector, rank-2, pointer) via ResolveTypeToken.
+        let shapes = [](Suffix string, Sym TypeSymbol, Clr Type?){
+            ("[]", set.GetArray(symbol), TryMakeArrayType(clrType, 0)),
+            ("[*]", set.GetNonVectorArray(symbol), TryMakeArrayType(clrType, 1)),
+            ("[,]", RectangularArrayTypeSymbol.Get(symbol, 2), TryMakeArrayType(clrType, 2)),
+            ("*", PointerTypeSymbol.Get(symbol), TryMakePointerType(clrType))
+        }
+        for shape in shapes {
+            if shape.Clr is not{} shapeClr {
+                continue
+            }
+            let asmBefore = expArena.AssemblyRefs.Count
+            let trBefore = expArena.TypeRefs.Count
+            var expComposite EntityHandle
+            try {
+                expComposite = expArena.GetTypeHandleForMember(shapeClr)
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+                continue
+            }
+            let actComposite = actArena.TokenResolver.ResolveTypeToken(shape.Sym)
+            let expBlob = expArena.TryGetTypeSpecBlob(expComposite)
+            let actBlob = actArena.TryGetTypeSpecBlob(actComposite)
+            if !TokenHandlesAndBlobsEqual(expComposite, expBlob, actComposite, actBlob) ||
+                !AssemblyRefRowsEqual(
+                expArena.AssemblyRefs,
+                actArena.AssemblyRefs,
+                asmBefore,
+                targetSystemRuntimeVersion
+            ) ||
+                !RowsEqualFrom(expArena.TypeRefs, actArena.TypeRefs, trBefore) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q25.user-token.composite",
+                        subject + shape.Suffix,
+                        FormatTokenBlobAndRows(expComposite, expBlob, expArena.AssemblyRefs, expArena.TypeRefs),
+                        FormatTokenBlobAndRows(actComposite, actBlob, actArena.AssemblyRefs, actArena.TypeRefs)
+                    )
+                )
+                return
+            }
+        }
+
+        let typeArity = symbol.TypeParameters.Length
+        if probes != nil && typeArity > 0 && typeArity <= 2 && clrType.IsGenericTypeDefinition {
+            let probeSymbols = probes.GetSymbolArgs(typeArity)
+            let probeClr = probes.GetClrArgs(typeArity)
+            if MetadataTypeSubstitution.TryConstruct(set, symbol, probeSymbols, out var constructedSymbol) &&
+                constructedSymbol != nil &&
+                TryMakeGenericType(clrType, probeClr) is {} constructedClr {
+                let asmBefore = expArena.AssemblyRefs.Count
+                let trBefore = expArena.TypeRefs.Count
+                let expGen = expArena.GetTypeHandleForMember(constructedClr)
+                let actGen = actArena.TokenResolver.ResolveTypeToken(constructedSymbol)
+                let expGenBlob = expArena.TryGetTypeSpecBlob(expGen)
+                let actGenBlob = actArena.TryGetTypeSpecBlob(actGen)
+                if !TokenHandlesAndBlobsEqual(expGen, expGenBlob, actGen, actGenBlob) ||
+                    !AssemblyRefRowsEqual(
+                    expArena.AssemblyRefs,
+                    actArena.AssemblyRefs,
+                    asmBefore,
+                    targetSystemRuntimeVersion
+                ) ||
+                    !RowsEqualFrom(expArena.TypeRefs, actArena.TypeRefs, trBefore) {
+                    result.Add(
+                        ModelDisagreement(
+                            "Q25.user-token.generic",
+                            subject + "<>",
+                            FormatTokenBlobAndRows(expGen, expGenBlob, expArena.AssemblyRefs, expArena.TypeRefs),
+                            FormatTokenBlobAndRows(actGen, actGenBlob, actArena.AssemblyRefs, actArena.TypeRefs)
+                        )
+                    )
+                    return
+                }
+            }
+        }
+    }
+
+    /// Verifies that two resolved token handles match in kind/row AND, for `TypeSpecification`
+    /// handles, carry byte-identical signature blobs.
+    internal func TokenHandlesAndBlobsEqual(
+        expectedHandle EntityHandle,
+        expectedBlob[]?uint8,
+        actualHandle EntityHandle,
+        actualBlob[]?uint8
+    ) bool {
+        if expectedHandle != actualHandle {
+            return false
+        }
+        if expectedHandle.Kind == HandleKind.TypeSpecification {
+            if expectedBlob == nil || actualBlob == nil {
+                return false
+            }
+            return expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan())
+        }
+        return true
+    }
+
+    private func FormatTokenBlobAndRows(
+        handle EntityHandle,
+        blob[]?uint8,
+        assemblyRefs List[AssemblyRefEntry],
+        typeRefs List[string]
+    ) string {
+        let blobPart = if blob != nil {
+            ":" + Convert.ToHexString(blob)
+        } else {
+            string.Empty
+        }
+        return FormatHandle(handle) + blobPart + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
+            ";",
+            typeRefs
+        ) +
+            "]"
+    }
+
+    private func CompareInterfaceClosureAndNaming(
+        set ReferenceImageSet,
+        probes EmitProbes?,
+        arena SymbolEmitArena,
+        subject string,
+        symbol MetadataTypeSymbol,
+        clrType Type,
+        result List[ModelDisagreement]
+    ) {
+        // 7a. ExplicitInterfaceMetadataNaming on definition.
+        let refDefSymbol = TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
+        let expName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", refDefSymbol)
+        let actName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", symbol)
+        if expName != actName {
+            result.Add(ModelDisagreement("Q25.explicit-iface-name.def", subject, expName, actName))
+        }
+
+        // 7b. ClrInterfaceClosure BFS parity on definition (when all transitive links resolve).
+        CompareInterfaceClosurePair(set, arena, "Q5.interface-closure.def", subject, symbol, clrType, result)
+
+        // 7c. Constructed generic interfaces of arity 1 and 2.
+        let typeArity = symbol.TypeParameters.Length
+        if probes != nil && typeArity > 0 && typeArity <= 2 && clrType.IsGenericTypeDefinition {
+            let probeSymbols = probes.GetSymbolArgs(typeArity)
+            let probeClr = probes.GetClrArgs(typeArity)
+            if MetadataTypeSubstitution.TryConstruct(set, symbol, probeSymbols, out var constructedSymbol) &&
+                constructedSymbol != nil &&
+                TryMakeGenericType(clrType, probeClr) is {} constructedClr {
+                let refConstructed = ImportedTypeSymbol.GetConstructed(constructedClr, clrType, probeSymbols)
+                let expGenName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", refConstructed)
+                let actGenName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", constructedSymbol)
+                if expGenName != actGenName {
+                    result.Add(
+                        ModelDisagreement("Q25.explicit-iface-name.generic", subject + "<>", expGenName, actGenName)
+                    )
+                }
+                CompareInterfaceClosurePair(
+                    set,
+                    arena,
+                    "Q5.interface-closure.generic",
+                    subject + "<>",
+                    constructedSymbol,
+                    constructedClr,
+                    result
+                )
+            }
+        }
+    }
+
+    private func CompareInterfaceClosurePair(
+        set ReferenceImageSet,
+        arena SymbolEmitArena,
+        question string,
+        subject string,
+        ifaceSymbol TypeSymbol,
+        clrIface Type,
+        result List[ModelDisagreement]
+    ) {
+        var expectedSet HashSet[string]
+        try {
+            let _ = clrIface.GetInterfaces()
+            expectedSet = HashSet[string](StringComparer.Ordinal)
+            expectedSet.Add(MetadataTypeKeys.Of(clrIface))
+            for transitive in ClrTypeUtilities.SafeGetInterfaces(clrIface) {
+                expectedSet.Add(MetadataTypeKeys.Of(transitive))
+            }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return
+        }
+        let closure = ClrInterfaceClosure.BuildFromSymbols(
+            set,
+            ImmutableArray.Create[TypeSymbol](ifaceSymbol),
+            arena.Emitter
+        )
+        let actualSet = HashSet[string](StringComparer.Ordinal)
+        for entry in closure.SymbolEntries {
+            if MetadataTypeKeys.ContainsMissing(entry) {
+                return
+            }
+            actualSet.Add(MetadataTypeKeys.Of(entry))
+        }
+        if !expectedSet.SetEquals(actualSet) {
+            let expSorted = string.Join(", ", expectedSet.OrderBy((s string) -> s, StringComparer.Ordinal))
+            let actSorted = string.Join(", ", actualSet.OrderBy((s string) -> s, StringComparer.Ordinal))
+            result.Add(ModelDisagreement(question, subject, expSorted, actSorted))
+        }
+    }
+
+    private func CompareSerializedTypeName(
+        question string,
+        subject string,
+        attrEncoder MetadataCustomAttributeEncoder,
+        symbol TypeSymbol,
+        clrType Type?,
+        result List[ModelDisagreement]
+    ) {
+        if clrType == nil {
+            return
+        }
+        var expected string?
+        try {
+            expected = clrType.AssemblyQualifiedName
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return
+        }
+        if expected == nil {
+            return
+        }
+        let actual = attrEncoder.GetSerializedTypeName(symbol)
+        if expected != actual {
+            result.Add(ModelDisagreement(question, subject, expected, actual))
+        }
+    }
+
+    private func IsAttributeDerivedSymbol(symbol MetadataTypeSymbol) bool {
+        var current MetadataTypeSymbol? = symbol
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        while current != nil && visited.Add(current) {
+            if current.Module.IsCoreLibrary && current.FullName == "System.Attribute" {
+                return true
+            }
+            let next = current.BaseDefinition
+            current = if next == nil || !next.IsResolved {
+                nil
+            } else {
+                current.Module.Set.GetTypeSymbol(next)
+            }
+        }
+        return false
+    }
+
+    private func IsClosedSerializableForCompare(type Type) bool {
+        var current = type
+        while current.IsArray {
+            if !current.IsSZArray {
+                return true
+            }
+            current = current.GetElementType()!!
+        }
+        return !current.IsEnumSafe() || current.AssemblyQualifiedName != nil
+    }
+
+    private func WriteReflectionEnumValue(bb BlobBuilder, underlying Type, rawValue int32) {
+        switch underlying.FullName {
+            case "System.SByte" {
+                bb.WriteSByte(int8(rawValue))
+            }
+            case "System.Byte" {
+                bb.WriteByte(uint8(rawValue))
+            }
+            case "System.Int16" {
+                bb.WriteInt16(int16(rawValue))
+            }
+            case "System.UInt16" {
+                bb.WriteUInt16(uint16(rawValue))
+            }
+            case "System.Int32" {
+                bb.WriteInt32(rawValue)
+            }
+            case "System.UInt32" {
+                bb.WriteUInt32(uint32(rawValue))
+            }
+            case "System.Int64" {
+                bb.WriteInt64(int64(rawValue))
+            }
+            case "System.UInt64" {
+                bb.WriteUInt64(uint64(rawValue))
+            }
+            default {
+                bb.WriteInt32(rawValue)
+            }
+        }
+    }
+
+    private func WriteReflectionFieldOrPropertyType(bb BlobBuilder, t Type) {
+        if t.IsArray && t.GetArrayRank() == 1 {
+            bb.WriteByte(0x1D)
+            WriteReflectionFieldOrPropertyType(bb, t.GetElementType()!!)
+            return
+        }
+        if t.IsEnumSafe() {
+            bb.WriteByte(0x55)
+            bb.WriteSerializedString(t.AssemblyQualifiedName ?? t.FullName ?? t.Name)
+            return
+        }
+        switch t.FullName {
+            case "System.Boolean" {
+                bb.WriteByte(0x02)
+            }
+            case "System.Char" {
+                bb.WriteByte(0x03)
+            }
+            case "System.SByte" {
+                bb.WriteByte(0x04)
+            }
+            case "System.Byte" {
+                bb.WriteByte(0x05)
+            }
+            case "System.Int16" {
+                bb.WriteByte(0x06)
+            }
+            case "System.UInt16" {
+                bb.WriteByte(0x07)
+            }
+            case "System.Int32" {
+                bb.WriteByte(0x08)
+            }
+            case "System.UInt32" {
+                bb.WriteByte(0x09)
+            }
+            case "System.Int64" {
+                bb.WriteByte(0x0A)
+            }
+            case "System.UInt64" {
+                bb.WriteByte(0x0B)
+            }
+            case "System.Single" {
+                bb.WriteByte(0x0C)
+            }
+            case "System.Double" {
+                bb.WriteByte(0x0D)
+            }
+            case "System.String" {
+                bb.WriteByte(0x0E)
+            }
+            case "System.Type" {
+                bb.WriteByte(0x50)
+            }
+            case "System.Object" {
+                bb.WriteByte(0x51)
+            }
+            default {
+                bb.WriteByte(0x0E)
+            }
+        }
+    }
+
     private func MethodContainsUnmanagedCallConvFunctionPointer(method MetadataMethodSymbol) bool {
         if ContainsUnmanagedCallConvFunctionPointer(method.Signature.ReturnType) {
             return true
@@ -751,10 +1444,12 @@ internal shared class MetadataSymbolEmitComparison {
         }
         let clrInt = resolver.FindTypeForComparison(intResolved.Module!!.Identity.Name, "System.Int32")
         let clrStr = resolver.FindTypeForComparison(strResolved.Module!!.Identity.Name, "System.String")
-        if clrInt == nil || clrStr == nil {
+        let mdInt = set.GetTypeSymbol(intResolved)
+        let mdStr = set.GetTypeSymbol(strResolved)
+        if clrInt == nil || clrStr == nil || mdInt == nil || mdStr == nil {
             return nil
         }
-        return EmitProbes(TypeSymbol.Int32, TypeSymbol.String, clrInt, clrStr)
+        return EmitProbes(TypeSymbol.Int32, TypeSymbol.String, mdInt, mdStr, clrInt, clrStr)
     }
 
     private func FormatBytes(bytes ImmutableArray[uint8]) string -> if bytes.IsDefaultOrEmpty {
@@ -830,12 +1525,23 @@ internal shared class MetadataSymbolEmitComparison {
     private class EmitProbes {
         private let sym1 ImmutableArray[TypeSymbol]
         private let sym2 ImmutableArray[TypeSymbol]
+        private let mdSym1 ImmutableArray[TypeSymbol]
+        private let mdSym2 ImmutableArray[TypeSymbol]
         private let clr1[]Type
         private let clr2[]Type
 
-        internal init(symInt TypeSymbol, symStr TypeSymbol, clrInt Type, clrStr Type) {
+        internal init(
+            symInt TypeSymbol,
+            symStr TypeSymbol,
+            mdInt MetadataTypeSymbol,
+            mdStr MetadataTypeSymbol,
+            clrInt Type,
+            clrStr Type
+        ) {
             sym1 = ImmutableArray.Create(symInt)
             sym2 = ImmutableArray.Create(symInt, symStr)
+            mdSym1 = ImmutableArray.Create[TypeSymbol](mdInt)
+            mdSym2 = ImmutableArray.Create[TypeSymbol](mdInt, mdStr)
             clr1 = []Type{clrInt}
             clr2 = []Type{clrInt, clrStr}
         }
@@ -844,6 +1550,12 @@ internal shared class MetadataSymbolEmitComparison {
             sym1
         } else {
             sym2
+        }
+
+        internal func GetMetadataSymbolArgs(arity int32) ImmutableArray[TypeSymbol] -> if arity == 1 {
+            mdSym1
+        } else {
+            mdSym2
         }
 
         internal func GetClrArgs(arity int32)[]Type -> if arity == 1 {
@@ -856,7 +1568,13 @@ internal shared class MetadataSymbolEmitComparison {
     private class SymbolEmitArena {
         internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
         internal let TypeRefs List[string] = List[string]()
+        private let typeSpecBlobs Dictionary[TypeSpecificationHandle, []uint8] = Dictionary[
+            TypeSpecificationHandle,
+            []uint8
+        ]()
         internal let Emitter MetadataSymbolEmitter
+        internal let AttrEncoder MetadataCustomAttributeEncoder
+        internal let TokenResolver MetadataUserTokenResolver
 
         internal init(set ReferenceImageSet) {
             let metadata = MetadataBuilder()
@@ -883,8 +1601,23 @@ internal shared class MetadataSymbolEmitComparison {
                         MetadataTypeNameReader.Escape(name),
                         handle
                     )
-                )
+                ),
+                onTypeSpecAdded: (blob[]uint8, handle TypeSpecificationHandle) -> {
+                    typeSpecBlobs[handle] = blob
+                }
             )
+            AttrEncoder = MetadataCustomAttributeEncoder(metadata, rows, Emitter, "Default", legacyParity: true)
+            TokenResolver = MetadataUserTokenResolver(metadata, rows, cache, Emitter)
+        }
+
+        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
+                cast[TypeSpecificationHandle](handle),
+                out var blob
+            ) {
+                return blob
+            }
+            return nil
         }
 
         internal func EncodeTypeSpecBlob(type TypeSymbol)[]uint8 {
@@ -930,6 +1663,10 @@ internal shared class MetadataSymbolEmitComparison {
         private let typeSpecCache Dictionary[Type, TypeSpecificationHandle] = Dictionary[Type, TypeSpecificationHandle](
             TypeIdentityComparer.Instance
         )
+        private let typeSpecBlobs Dictionary[TypeSpecificationHandle, []uint8] = Dictionary[
+            TypeSpecificationHandle,
+            []uint8
+        ]()
         private var systemRuntimeRef AssemblyReferenceHandle
 
         internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
@@ -938,6 +1675,16 @@ internal shared class MetadataSymbolEmitComparison {
 
         internal init() {
             rows = MetadataRowInterner(metadata)
+        }
+
+        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
+                cast[TypeSpecificationHandle](handle),
+                out var blob
+            ) {
+                return blob
+            }
+            return nil
         }
 
         internal func GetAssemblyReference(assembly Assembly) AssemblyReferenceHandle {
@@ -1015,9 +1762,11 @@ internal shared class MetadataSymbolEmitComparison {
                 }
                 let sigBlob = BlobBuilder()
                 EncodeClrType(BlobEncoder(sigBlob).TypeSpecificationSignature(), type)
-                LastTypeSpecBlob = sigBlob.ToArray()
+                let blobBytes = sigBlob.ToArray()
+                LastTypeSpecBlob = blobBytes
                 let spec = rows.AddTypeSpecification(metadata.GetOrAddBlob(sigBlob))
                 typeSpecCache[type] = spec
+                typeSpecBlobs[spec] = blobBytes
                 return spec
             }
             return GetTypeReference(type)
@@ -1079,6 +1828,82 @@ internal shared class MetadataSymbolEmitComparison {
                 EncodeClrType(enc, fieldType)
             }
             return blob.ToArray()
+        }
+
+        internal func EncodeAttributeCtorSignatureBlob(ctor ConstructorInfo)[]uint8 {
+            let parameters = ctor.GetParameters()
+            let blob = BlobBuilder()
+            BlobEncoder(blob).MethodSignature(isInstanceMethod: true).Parameters(
+                parameters.Length,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> {
+                    for p in parameters {
+                        EncodeAttributeCtorParamClr(ps.AddParameter().Type(), p.ParameterType)
+                    }
+                }
+            )
+            return blob.ToArray()
+        }
+
+        private func EncodeAttributeCtorParamClr(enc SignatureTypeEncoder, t Type) {
+            if t.IsArray && t.GetArrayRank() == 1 {
+                EncodeAttributeCtorParamClr(enc.SZArray(), t.GetElementType()!!)
+                return
+            }
+            if t.IsEnumSafe() {
+                enc.Type(GetTypeReference(t), isValueType: true)
+                return
+            }
+            switch t.FullName {
+                case "System.Boolean" {
+                    enc.Boolean()
+                }
+                case "System.Char" {
+                    enc.Char()
+                }
+                case "System.SByte" {
+                    enc.SByte()
+                }
+                case "System.Byte" {
+                    enc.Byte()
+                }
+                case "System.Int16" {
+                    enc.Int16()
+                }
+                case "System.UInt16" {
+                    enc.UInt16()
+                }
+                case "System.Int32" {
+                    enc.Int32()
+                }
+                case "System.UInt32" {
+                    enc.UInt32()
+                }
+                case "System.Int64" {
+                    enc.Int64()
+                }
+                case "System.UInt64" {
+                    enc.UInt64()
+                }
+                case "System.Single" {
+                    enc.Single()
+                }
+                case "System.Double" {
+                    enc.Double()
+                }
+                case "System.String" {
+                    enc.String()
+                }
+                case "System.Object" {
+                    enc.Object()
+                }
+                case "System.Type" {
+                    enc.Type(GetTypeReference(t), isValueType: false)
+                }
+                default {
+                    enc.Object()
+                }
+            }
         }
 
         private func EncodeParameterClr(encoder ParameterTypeEncoder, parameter ParameterInfo) {
