@@ -2475,7 +2475,14 @@ internal partial class ExpressionBinder {
                 ctorConvertedArgs,
                 ctorDownstreamMapping,
                 ctorParameters,
-                parameterTypeOverrides: ctorParameterTypeOverrides
+                parameterTypeOverrides: ctorParameterTypeOverrides,
+                callerInfo: CallerInfo.ForClrCall(
+                    syntax.Location,
+                    getCurrentFunction(),
+                    ctorParameters,
+                    syntax.Arguments,
+                    ctorDownstreamMapping
+                )
             )
         }
         if !ctorRefKinds.IsDefault {

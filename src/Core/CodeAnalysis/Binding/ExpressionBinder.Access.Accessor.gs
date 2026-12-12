@@ -1588,6 +1588,7 @@ internal partial class ExpressionBinder {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: underlying)
+        StatementBinder.CopyCallableMetadata(receiver, capture)
         // Bind the access using the capture as the receiver. We push a temp
         // scope so the capture is in scope for any nested name lookup that
         // happens during access binding (defensive — current accessor paths
@@ -5659,8 +5660,17 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(nil)
                 }
                 let filledArguments = arguments.ToBuilder()
+                let reorderedStaticCallerInfo = CallerInfo.ForUserCall(
+                    ce.Location,
+                    getCurrentFunction(),
+                    method.Parameters,
+                    parameterSyntax
+                )
                 for var i = 0; i < filledArguments.Count; i++ {
-                    filledArguments[i] ??= OverloadResolver.CreateOptionalUserDefaultArgument(method.Parameters[i])
+                    filledArguments[i] ??= OverloadResolver.CreateOptionalUserDefaultArgument(
+                        method.Parameters[i],
+                        callerInfo: reorderedStaticCallerInfo
+                    )
                 }
                 arguments = filledArguments.MoveToImmutable()
             } else {
@@ -5669,11 +5679,22 @@ internal partial class ExpressionBinder {
                     parameterSyntax[i] = ce.Arguments[i]
                 }
             }
+            let staticMethodCallerInfo = CallerInfo.ForUserCall(
+                ce.Location,
+                getCurrentFunction(),
+                method.Parameters,
+                parameterSyntax
+            )
             if isVariadic && arguments.Length < fixedParamCount {
                 let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedParamCount)
                 padded.AddRange(arguments)
                 for var i = arguments.Length; i < fixedParamCount; i++ {
-                    padded.Add(OverloadResolver.CreateOptionalUserDefaultArgument(method.Parameters[i]))
+                    padded.Add(
+                        OverloadResolver.CreateOptionalUserDefaultArgument(
+                            method.Parameters[i],
+                            callerInfo: staticMethodCallerInfo
+                        )
+                    )
                 }
                 arguments = padded.MoveToImmutable()
                 Array.Resize(&parameterSyntax, fixedParamCount)
@@ -5860,7 +5881,12 @@ internal partial class ExpressionBinder {
                     let padded = ImmutableArray.CreateBuilder[BoundExpression](method.Parameters.Length)
                     padded.AddRange(arguments)
                     for var i = arguments.Length; i < method.Parameters.Length; i++ {
-                        padded.Add(OverloadResolver.CreateOptionalUserDefaultArgument(method.Parameters[i]))
+                        padded.Add(
+                            OverloadResolver.CreateOptionalUserDefaultArgument(
+                                method.Parameters[i],
+                                callerInfo: staticMethodCallerInfo
+                            )
+                        )
                     }
                     permutedArgs = padded.MoveToImmutable()
                 } else {
@@ -5948,7 +5974,11 @@ internal partial class ExpressionBinder {
                     expectedType != paramType {
                     permutedArgs = permutedArgs.SetItem(
                         i,
-                        OverloadResolver.CreateOptionalUserDefaultArgument(method.Parameters[i], expectedType)
+                        OverloadResolver.CreateOptionalUserDefaultArgument(
+                            method.Parameters[i],
+                            expectedType,
+                            staticMethodCallerInfo
+                        )
                     )
                 }
                 let argLoc = if i < parameterSyntax.Length {

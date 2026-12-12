@@ -793,7 +793,12 @@ internal partial class DeclarationBinder {
                     $package,
                     Accessibility.Public,
                     receiverType: interfaceSymbol
-                ){IsSpecialName = true, IsAbstract = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){
+                    IsSpecialName = true,
+                    IsAbstract = true,
+                    IsUnsafe = binderCtx.InUnsafeContext,
+                    CallerMemberName = eventName
+                }
                 let removeMethodSymbol = FunctionSymbol(
                     "remove_$eventName",
                     ImmutableArray.Create(ParameterSymbol("value", handlerType)),
@@ -802,7 +807,12 @@ internal partial class DeclarationBinder {
                     $package,
                     Accessibility.Public,
                     receiverType: interfaceSymbol
-                ){IsSpecialName = true, IsAbstract = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){
+                    IsSpecialName = true,
+                    IsAbstract = true,
+                    IsUnsafe = binderCtx.InUnsafeContext,
+                    CallerMemberName = eventName
+                }
                 eventSymbol.AddMethodSymbol = addMethodSymbol
                 eventSymbol.RemoveMethodSymbol = removeMethodSymbol
                 Binder.AttachDocumentation(eventSymbol, eventSyntax)
@@ -1046,6 +1056,11 @@ internal partial class DeclarationBinder {
                         () -> {
                             let initializersBuilder = ImmutableDictionary.CreateBuilder[FieldSymbol, BoundExpression]()
                             for (fieldSymbol, initSyntax, fieldType) in pendingStaticInitializers {
+                                if getCurrentFunction() is {} currentInit {
+                                    currentInit.CallerMemberName = CallerInfo.GetFieldInitializerMemberName(
+                                        fieldSymbol.Name
+                                    )
+                                }
                                 let targetTypedInit = initSyntax is BlockExpressionSyntax ||
                                     conversions.ContainsNestedLambdaSyntax(initSyntax)
                                 let boundInit = if targetTypedInit {

@@ -170,7 +170,7 @@ abstract class Symbol {
     /// Sets the bound-attribute list for this symbol. Called by the binder
     /// once attribute resolution for the owning declaration completes.
     /// @param attributes The bound attributes to attach.
-    internal func SetAttributes(attributes ImmutableArray[BoundAttribute]) {
+    internal open func SetAttributes(attributes ImmutableArray[BoundAttribute]) {
         Attributes = attributes
     }
 

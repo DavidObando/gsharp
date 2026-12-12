@@ -1388,7 +1388,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 out var namedArguments,
                 out var namedRefKinds,
-                StatementBinder.GetCallableParameterNames(memberLoad)
+                StatementBinder.GetCallableParameterNames(memberLoad),
+                StatementBinder.GetLocalFunctionCallerInfo(memberLoad)
             ) {
                 result = BoundErrorExpression(nil)
                 return true
@@ -1409,7 +1410,8 @@ internal partial class ExpressionBinder {
             ce,
             arguments,
             StatementBinder.GetCallableParameterNames(memberLoad),
-            out var convertedArgs
+            out var convertedArgs,
+            StatementBinder.GetLocalFunctionCallerInfo(memberLoad)
         ) {
             result = BoundErrorExpression(nil)
             return true
@@ -1507,6 +1509,7 @@ internal partial class ExpressionBinder {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: delegateType)
+        StatementBinder.CopyCallableMetadata(delegateLoad, capture)
         let invoke = BindInvocation(BoundVariableExpression(nil, capture))
         return BuildNullConditionalDelegateInvocation(syntax, delegateLoad, capture, invoke)
     }
@@ -2576,7 +2579,14 @@ internal partial class ExpressionBinder {
                         inheritedParameters,
                         method: best,
                         receiverType: symbolicReceiverType,
-                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall
+                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall,
+                        callerInfo: CallerInfo.ForClrCall(
+                            ce.Location,
+                            getCurrentFunction(),
+                            inheritedParameters,
+                            ce.Arguments,
+                            inheritedDownstreamMapping
+                        )
                     )
                 }
                 let refKinds = ComputeArgumentRefKinds(inheritedParameters)
@@ -2727,7 +2737,8 @@ internal partial class ExpressionBinder {
             arguments,
             out var convertedArgs,
             out var argumentRefKinds,
-            StatementBinder.GetCallableParameterNames(receiver)
+            StatementBinder.GetCallableParameterNames(receiver),
+            StatementBinder.GetLocalFunctionCallerInfo(receiver)
         ) {
             return BoundErrorExpression(nil)
         }
@@ -3364,7 +3375,16 @@ internal partial class ExpressionBinder {
                 parameters,
                 method: best,
                 receiverType: receiver.Type,
-                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall
+                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall,
+                callerInfo: CallerInfo.ForClrCall(
+                    ce.Location,
+                    getCurrentFunction(),
+                    parameters,
+                    ce.Arguments,
+                    downstreamMapping,
+                    receiverArgCount: 1,
+                    receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+                )
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
@@ -3549,7 +3569,16 @@ internal partial class ExpressionBinder {
                 } else {
                     receiverType
                 },
-                parameterTypeOverrides: parameterTypeOverrides
+                parameterTypeOverrides: parameterTypeOverrides,
+                callerInfo: CallerInfo.ForClrCall(
+                    call.Location,
+                    getCurrentFunction(),
+                    parameters,
+                    call.Arguments,
+                    parameterMapping,
+                    receiverArgCount,
+                    CallerInfo.ResolveExtensionReceiverText(call, receiver)
+                )
             )
             parameterMapping = default(ImmutableArray[int32])
         }
@@ -5718,7 +5747,14 @@ internal partial class ExpressionBinder {
             parameters,
             method: method,
             receiverType: constraintType,
-            symbolicMethodTypeArgs: symbolicMethodTypeArgs
+            symbolicMethodTypeArgs: symbolicMethodTypeArgs,
+            callerInfo: CallerInfo.ForClrCall(
+                ce.Location,
+                getCurrentFunction(),
+                parameters,
+                ce.Arguments,
+                downstreamMapping
+            )
         )
         if resolution.IsExpanded {
             orderedArgs = OverloadResolver.PreserveExpandedArgumentEvaluationOrder(

@@ -2514,7 +2514,12 @@ internal partial class ExpressionBinder {
                     ),
                     targetLocation,
                     indexSyntaxes.Count,
-                    receiverTypeOverride: target.Type
+                    receiverTypeOverride: target.Type,
+                    indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                        indexSyntaxes[k]
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
                 )
                 if verifyCallArgumentsAfterConversions != nil {
                     read = verifyCallArgumentsAfterConversions(
@@ -3125,7 +3130,8 @@ internal partial class ExpressionBinder {
                     ),
                     targetLocation,
                     writtenArgumentCount: 1,
-                    receiverTypeOverride: target.Type
+                    receiverTypeOverride: target.Type,
+                    indexSyntaxAt: (_ int32) -> indexSyntax
                 )
             }
             if readReported {
@@ -4713,7 +4719,13 @@ internal partial class ExpressionBinder {
                             nil,
                             target,
                             refIndexerGetter,
-                            TrailingIndexerDefaults(selectedIndexer, 1, writeSubstitution).Insert(0, refIndexArg),
+                            TrailingIndexerDefaults(
+                                selectedIndexer,
+                                1,
+                                writeSubstitution,
+                                diagnosticLocation,
+                                (_ int32) -> indexSyntax
+                            ).Insert(0, refIndexArg),
                             refElementType
                         )
                         return BoundIndirectAssignmentExpression(
@@ -4744,7 +4756,13 @@ internal partial class ExpressionBinder {
                     indexArg,
                     value,
                     elementType,
-                    TrailingIndexerDefaults(selectedIndexer, 1, writeSubstitution)
+                    TrailingIndexerDefaults(
+                        selectedIndexer,
+                        1,
+                        writeSubstitution,
+                        diagnosticLocation,
+                        (_ int32) -> indexSyntax
+                    )
                 )
             }
             if writeReported {
@@ -5101,6 +5119,26 @@ internal partial class ExpressionBinder {
                 )
             }
         }
+        let suppliedIndexCount = if indexSyntaxes != nil {
+            indexSyntaxes.Count
+        } else if singleIndexSyntax != nil {
+            1
+        } else {
+            arguments.Length
+        }
+        let indexerCallerInfo = CallerInfo.ForPositionalClrCall(
+            diagnosticLocation,
+            getCurrentFunction(),
+            indexParameters,
+            (k int32) -> if indexSyntaxes != nil && k < indexSyntaxes.Count {
+                indexSyntaxes[k]
+            } else if k == 0 {
+                singleIndexSyntax
+            } else {
+                default(ExpressionSyntax?)
+            },
+            suppliedIndexCount
+        )
         var orderedArguments = arguments
         if arguments.Length < indexParameters.Length {
             let paramTypeOverrides = Dictionary[int32, TypeSymbol](indexParameters.Length - arguments.Length)
@@ -5117,8 +5155,33 @@ internal partial class ExpressionBinder {
                 indexParameters,
                 method: indexer.GetMethod ?? indexer.SetMethod,
                 receiverType: targetType,
-                parameterTypeOverrides: paramTypeOverrides
+                parameterTypeOverrides: paramTypeOverrides,
+                callerInfo: indexerCallerInfo
             )
+        } else if suppliedIndexCount < indexParameters.Length {
+            var rebuilt ImmutableArray[BoundExpression].Builder? = nil
+            for var i = suppliedIndexCount; i < indexParameters.Length && i < orderedArguments.Length; i++ {
+                if (indexParameters[i].IsOptional || indexParameters[i].HasDefaultValue) && CallerInfo.FromClrParameter(
+                    indexParameters[i]
+                )
+                    .HasAny {
+                    var omittedParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+                    if omittedParamType is ByRefTypeSymbol omittedByRef && indexParameters[i].ParameterType.IsByRef {
+                        omittedParamType = omittedByRef.PointeeType
+                    }
+                    rebuilt ??= orderedArguments.ToBuilder()
+                    rebuilt[i] = ConversionClassifier.CreateOptionalDefaultArgument(
+                        indexParameters[i],
+                        indexer.GetMethod ?? indexer.SetMethod,
+                        targetType,
+                        parameterType: omittedParamType,
+                        callerInfo: indexerCallerInfo
+                    )
+                }
+            }
+            if rebuilt != nil {
+                orderedArguments = rebuilt.MoveToImmutable()
+            }
         }
         let converted = ImmutableArray.CreateBuilder[BoundExpression](orderedArguments.Length)
         for var i = 0; i < orderedArguments.Length; i++ {
@@ -5395,7 +5458,8 @@ internal partial class ExpressionBinder {
                         ),
                         targetLocation,
                         writtenArgumentCount: 1,
-                        receiverTypeOverride: target.Type
+                        receiverTypeOverride: target.Type,
+                        indexSyntaxAt: (_ int32) -> indexValue.Syntax as ExpressionSyntax
                     )
                 }
                 let ec = exactClr!!
@@ -5607,7 +5671,8 @@ internal partial class ExpressionBinder {
                             ),
                             targetLocation,
                             writtenArgumentCount: 1,
-                            receiverTypeOverride: srcRef.Type
+                            receiverTypeOverride: srcRef.Type,
+                            indexSyntaxAt: (_ int32) -> indexValue.Syntax as ExpressionSyntax
                         )
                         if statements.Count == 0 {
                             return userRead
@@ -5797,7 +5862,14 @@ internal partial class ExpressionBinder {
                             nil,
                             capturedUserWriteTarget,
                             userIndexer.SetterSymbol!!,
-                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, indexRead).Add(valRead)
+                            TrailingIndexerDefaults(
+                                userIndexer,
+                                1,
+                                substitution,
+                                diagnosticLocation,
+                                (_ int32) -> indexSyntax
+                            )
+                                .Insert(0, indexRead).Add(valRead)
                         )
                         statements.Add(BoundVariableDeclaration(nil, valLocal, value))
                         statements.Add(BoundExpressionStatement(nil, call))
@@ -5830,7 +5902,13 @@ internal partial class ExpressionBinder {
                             nil,
                             userWriteTarget,
                             refGetter,
-                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex),
+                            TrailingIndexerDefaults(
+                                userIndexer,
+                                1,
+                                substitution,
+                                diagnosticLocation,
+                                (_ int32) -> indexSyntax
+                            ).Insert(0, convertedIndex),
                             refElementType
                         )
                         ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
@@ -6279,9 +6357,14 @@ internal partial class ExpressionBinder {
                                 nil,
                                 userTarget,
                                 srcWriteIdx.SetterSymbol!!,
-                                TrailingIndexerDefaults(srcWriteIdx, 1, swiu.Sub).Insert(0, convertedOffset).Add(
-                                    resultRead
+                                TrailingIndexerDefaults(
+                                    srcWriteIdx,
+                                    1,
+                                    swiu.Sub,
+                                    diagnosticLocation,
+                                    (_ int32) -> indexSyntax
                                 )
+                                    .Insert(0, convertedOffset).Add(resultRead)
                             )
                             statements.Add(BoundVariableDeclaration(nil, result, value))
                             statements.Add(BoundExpressionStatement(nil, call))
@@ -6306,7 +6389,13 @@ internal partial class ExpressionBinder {
                                 nil,
                                 userTarget,
                                 refIntGetter,
-                                TrailingIndexerDefaults(srcWriteIdx, 1, swiu.Sub).Insert(0, convertedOffset),
+                                TrailingIndexerDefaults(
+                                    srcWriteIdx,
+                                    1,
+                                    swiu.Sub,
+                                    diagnosticLocation,
+                                    (_ int32) -> indexSyntax
+                                ).Insert(0, convertedOffset),
                                 refElementType
                             )
                             ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
@@ -6670,7 +6759,9 @@ internal partial class ExpressionBinder {
                     ),
                     targetLocation,
                     writtenArgumentCount: 1,
-                    receiverTypeOverride: effectiveTarget.Type
+                    receiverTypeOverride: effectiveTarget.Type,
+                    indexSyntaxAt: (_ int32) -> (indexSyntax as ExpressionSyntax) ??
+                        (indexValue.Syntax as ExpressionSyntax)
                 )
                 return true
             }
@@ -6993,7 +7084,14 @@ internal partial class ExpressionBinder {
                         nil,
                         capturedTarget,
                         userIndexer.SetterSymbol!!,
-                        TrailingIndexerDefaults(userIndexer, 1, writeSubstitution).Insert(0, indexRead).Add(valRead)
+                        TrailingIndexerDefaults(
+                            userIndexer,
+                            1,
+                            writeSubstitution,
+                            diagnosticLocation,
+                            (_ int32) -> indexSyntax
+                        )
+                            .Insert(0, indexRead).Add(valRead)
                     )
                     statements.Add(BoundVariableDeclaration(nil, valLocal, value))
                     statements.Add(BoundExpressionStatement(nil, call))
@@ -7029,7 +7127,13 @@ internal partial class ExpressionBinder {
                         nil,
                         effectiveTarget,
                         refIndexerGetter,
-                        TrailingIndexerDefaults(userIndexer, 1, writeSubstitution).Insert(0, convertedIndex),
+                        TrailingIndexerDefaults(
+                            userIndexer,
+                            1,
+                            writeSubstitution,
+                            diagnosticLocation,
+                            (_ int32) -> indexSyntax
+                        ).Insert(0, convertedIndex),
                         refElementType
                     )
                     ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
@@ -8505,7 +8609,9 @@ internal partial class ExpressionBinder {
                     writtenArgumentCount: 1,
                     receiverTypeOverride: eu.Constraint,
                     constrainedReceiverTypeParameter: tp,
-                    constrainedInterfaceType: eu.View ?? eu.Constraint
+                    constrainedInterfaceType: eu.View ?? eu.Constraint,
+                    indexSyntaxAt: (_ int32) -> (indexSyntax as ExpressionSyntax) ??
+                        (indexValue.Syntax as ExpressionSyntax)
                 )
             } else {
                 BindSelectedConstrainedClrIndexerRead(
@@ -8589,7 +8695,9 @@ internal partial class ExpressionBinder {
                         writtenArgumentCount: 1,
                         receiverTypeOverride: iu.Constraint,
                         constrainedReceiverTypeParameter: tp,
-                        constrainedInterfaceType: iu.View ?? iu.Constraint
+                        constrainedInterfaceType: iu.View ?? iu.Constraint,
+                        indexSyntaxAt: (_ int32) -> (indexSyntax as ExpressionSyntax) ??
+                            (indexValue.Syntax as ExpressionSyntax)
                     )
                     result = BoundBlockExpression(nil, statements.ToImmutable(), read)
                     return true
@@ -8728,7 +8836,8 @@ internal partial class ExpressionBinder {
                         nil,
                         capturedTarget,
                         boundExactIdx.SetterSymbol!!,
-                        TrailingIndexerDefaults(boundExactIdx, 1, eu.Sub).Insert(0, indexRead).Add(valRead),
+                        TrailingIndexerDefaults(boundExactIdx, 1, eu.Sub, diagnosticLocation, (_ int32) -> indexSyntax)
+                            .Insert(0, indexRead).Add(valRead),
                         TypeSymbol.Void,
                         tp,
                         constrainedOwner
@@ -8766,7 +8875,13 @@ internal partial class ExpressionBinder {
                         nil,
                         capturedTarget,
                         refExactGetter,
-                        TrailingIndexerDefaults(boundExactIdx, 1, eu.Sub).Insert(0, convertedIdx),
+                        TrailingIndexerDefaults(
+                            boundExactIdx,
+                            1,
+                            eu.Sub,
+                            diagnosticLocation,
+                            (_ int32) -> indexSyntax
+                        ).Insert(0, convertedIdx),
                         refElementType,
                         tp,
                         constrainedOwner
@@ -8993,9 +9108,14 @@ internal partial class ExpressionBinder {
                             nil,
                             capturedTarget,
                             boundUserIntIndexer.SetterSymbol!!,
-                            TrailingIndexerDefaults(boundUserIntIndexer, 1, iu.Sub).Insert(0, convertedOffset).Add(
-                                valRead
-                            ),
+                            TrailingIndexerDefaults(
+                                boundUserIntIndexer,
+                                1,
+                                iu.Sub,
+                                diagnosticLocation,
+                                (_ int32) -> indexSyntax
+                            )
+                                .Insert(0, convertedOffset).Add(valRead),
                             TypeSymbol.Void,
                             tp,
                             constrainedOwner
@@ -9026,7 +9146,13 @@ internal partial class ExpressionBinder {
                             nil,
                             capturedTarget,
                             refIndexerGetter,
-                            TrailingIndexerDefaults(boundUserIntIndexer, 1, iu.Sub).Insert(0, convertedOffset),
+                            TrailingIndexerDefaults(
+                                boundUserIntIndexer,
+                                1,
+                                iu.Sub,
+                                diagnosticLocation,
+                                (_ int32) -> indexSyntax
+                            ).Insert(0, convertedOffset),
                             refElementType,
                             tp,
                             constrainedOwner
@@ -9238,7 +9364,8 @@ internal partial class ExpressionBinder {
                     writtenArgumentCount: 1,
                     receiverTypeOverride: eu.Constraint,
                     constrainedReceiverTypeParameter: tp,
-                    constrainedInterfaceType: eu.View ?? eu.Constraint
+                    constrainedInterfaceType: eu.View ?? eu.Constraint,
+                    indexSyntaxAt: (_ int32) -> $range
                 )
             } else {
                 BindSelectedConstrainedClrIndexerRead(
@@ -9424,7 +9551,9 @@ internal partial class ExpressionBinder {
                     writtenArgumentCount: 1,
                     receiverTypeOverride: eu.Constraint,
                     constrainedReceiverTypeParameter: tp,
-                    constrainedInterfaceType: eu.View ?? eu.Constraint
+                    constrainedInterfaceType: eu.View ?? eu.Constraint,
+                    indexSyntaxAt: (_ int32) -> (indexSyntax as ExpressionSyntax) ??
+                        (rangeValue.Syntax as ExpressionSyntax)
                 )
             } else {
                 BindSelectedConstrainedClrIndexerRead(
@@ -10108,7 +10237,8 @@ internal partial class ExpressionBinder {
                         u.View ?? u.Constraint
                     } else {
                         default(TypeSymbol?)
-                    }
+                    },
+                    indexSyntaxAt: (_ int32) -> singleIndexSyntax
                 )
                 result = if statements.Count > 0 {
                     BoundBlockExpression(indexSyntax, statements.ToImmutable(), read){IsSyntheticCapture = true}
@@ -10224,7 +10354,8 @@ internal partial class ExpressionBinder {
                     writtenArgumentCount: 1,
                     receiverTypeOverride: fallbackUser.Constraint,
                     constrainedReceiverTypeParameter: tpIndexTarget,
-                    constrainedInterfaceType: fallbackUser.View ?? fallbackUser.Constraint
+                    constrainedInterfaceType: fallbackUser.View ?? fallbackUser.Constraint,
+                    indexSyntaxAt: (_ int32) -> singleIndexSyntax
                 )
                 return true
             }
@@ -10402,7 +10533,14 @@ internal partial class ExpressionBinder {
                     nil,
                     userWriteTarget,
                     userIndexer.SetterSymbol!!,
-                    TrailingIndexerDefaults(userIndexer, 1, writeSubstitution).Insert(0, indexRead).Add(valRead),
+                    TrailingIndexerDefaults(
+                        userIndexer,
+                        1,
+                        writeSubstitution,
+                        diagnosticLocation,
+                        (_ int32) -> indexSyntax
+                    )
+                        .Insert(0, indexRead).Add(valRead),
                     TypeSymbol.Void,
                     tpIndexTarget,
                     constrainedOwner
@@ -10447,7 +10585,13 @@ internal partial class ExpressionBinder {
                     nil,
                     userRefTarget,
                     refIndexerGetter,
-                    TrailingIndexerDefaults(userIndexer, 1, writeSubstitution).Insert(0, convertedIndex),
+                    TrailingIndexerDefaults(
+                        userIndexer,
+                        1,
+                        writeSubstitution,
+                        diagnosticLocation,
+                        (_ int32) -> indexSyntax
+                    ).Insert(0, convertedIndex),
                     refElementType,
                     tpIndexTarget,
                     constrainedOwner
@@ -11048,7 +11192,8 @@ internal partial class ExpressionBinder {
                         ),
                         targetLocation,
                         writtenArgumentCount: 1,
-                        receiverTypeOverride: target.Type
+                        receiverTypeOverride: target.Type,
+                        indexSyntaxAt: (_ int32) -> $range
                     )
                 }
                 let erc = exactRangeClr!!
@@ -11642,7 +11787,9 @@ internal partial class ExpressionBinder {
                         ),
                         targetLocation,
                         writtenArgumentCount: 1,
-                        receiverTypeOverride: target.Type
+                        receiverTypeOverride: target.Type,
+                        indexSyntaxAt: (_ int32) -> (indexSyntax as ExpressionSyntax) ??
+                            (rangeValue.Syntax as ExpressionSyntax)
                     )
                 }
                 let ervc = exactRangeValClr!!
@@ -12744,7 +12891,14 @@ internal partial class ExpressionBinder {
             parameters,
             method: method,
             receiverType: constraintType,
-            symbolicMethodTypeArgs: symbolicMethodTypeArgs
+            symbolicMethodTypeArgs: symbolicMethodTypeArgs,
+            callerInfo: CallerInfo.ForClrCall(
+                callSyntax.Location,
+                getCurrentFunction(),
+                parameters,
+                callSyntax.Arguments,
+                downstreamMapping
+            )
         )
         if resolution.IsExpanded {
             orderedArgs = OverloadResolver.PreserveExpandedArgumentEvaluationOrder(

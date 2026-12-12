@@ -208,6 +208,7 @@ internal class SynthesizedRefDelegateCache {
                         parameter.DeclaringSyntax,
                         name: "arg${i}"
                     )
+                    openParam.SetCallerInfo(default(CallerInfoAttributes))
                     if parameter.HasExplicitDefaultValue {
                         openParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
                     }
@@ -236,6 +237,7 @@ internal class SynthesizedRefDelegateCache {
         for var i = 0; i < parameters.Length; i++ {
             let parameter = parameters[i]
             let canonicalParam = ParameterSymbol(parameter, parameter.Type, parameter.DeclaringSyntax, name: "arg${i}")
+            canonicalParam.SetCallerInfo(default(CallerInfoAttributes))
             if parameter.HasExplicitDefaultValue {
                 canonicalParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
             }

@@ -56,8 +56,21 @@ internal partial class OverloadResolver {
         paramsElementTypeOverride TypeSymbol? = nil,
         method MethodInfo? = nil,
         receiverType TypeSymbol? = nil,
-        parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil
+        parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
+        callerInfo CallerInfoContext = default(CallerInfoContext)
     ) ImmutableArray[BoundExpression] {
+        let effectiveCallerInfo = if callerInfo.HasCallSite {
+            callerInfo
+        } else {
+            CallerInfo.ForClrCall(
+                callSyntax.Location,
+                getCurrentFunction(),
+                parameters,
+                callSyntax.Arguments,
+                parameterMapping,
+                receiverArgCount
+            )
+        }
         let paramsIndex = parameters.Length - 1
         let paramArrayType = parameters[paramsIndex].ParameterType
         let elementClrType Type? = paramArrayType.GetElementType()
@@ -184,7 +197,8 @@ internal partial class OverloadResolver {
                         method,
                         receiverType,
                         symbolicMethodTypeArgs,
-                        parameterType
+                        parameterType,
+                        effectiveCallerInfo
                     )
                 }
             }
@@ -221,7 +235,8 @@ internal partial class OverloadResolver {
                     method,
                     receiverType,
                     symbolicMethodTypeArgs,
-                    parameterType
+                    parameterType,
+                    effectiveCallerInfo
                 )
             )
         }
@@ -1486,11 +1501,20 @@ internal partial class OverloadResolver {
         /// @returns The bound default-value argument for the omitted slot.
         internal func CreateOptionalUserDefaultArgument(
             parameter ParameterSymbol,
-            parameterType TypeSymbol? = nil
+            parameterType TypeSymbol? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) BoundExpression {
             let effectiveType = parameterType ?? parameter.Type
             if !parameter.HasExplicitDefaultValue {
                 return BoundDefaultExpression(nil, effectiveType)
+            }
+            if callerInfo.HasCallSite && CallerInfo.TryCreateArgument(
+                parameter.CallerInfo,
+                parameter.Name,
+                effectiveType,
+                callerInfo
+            ) is {} callerInfoArgument {
+                return callerInfoArgument
             }
             return ConversionClassifier.CreateConstantDefaultArgument(parameter.ExplicitDefaultValue, effectiveType)
         }
@@ -1562,7 +1586,8 @@ internal partial class OverloadResolver {
             method MethodInfo? = nil,
             receiverType TypeSymbol? = nil,
             symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil
+            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) ImmutableArray[BoundExpression] {
             if parameterMapping.IsDefault {
                 // No named-argument reordering required — preserve the existing
@@ -1573,7 +1598,8 @@ internal partial class OverloadResolver {
                     method,
                     receiverType,
                     symbolicMethodTypeArgs,
-                    parameterTypeOverrides
+                    parameterTypeOverrides,
+                    callerInfo
                 )
                 if !HasHandlerSourceForwarding(orderedArguments) {
                     return orderedArguments
@@ -1598,7 +1624,8 @@ internal partial class OverloadResolver {
                         method,
                         receiverType,
                         symbolicMethodTypeArgs,
-                        parameterType
+                        parameterType,
+                        callerInfo
                     )
                 }
             }

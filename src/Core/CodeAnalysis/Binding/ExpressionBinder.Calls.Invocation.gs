@@ -4345,7 +4345,14 @@ internal partial class ExpressionBinder {
                         staticParameters,
                         method: staticFn.Method,
                         receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
-                        symbolicMethodTypeArgs: staticTypeArgSymbolsForCall
+                        symbolicMethodTypeArgs: staticTypeArgSymbolsForCall,
+                        callerInfo: CallerInfo.ForClrCall(
+                            ce.Location,
+                            getCurrentFunction(),
+                            staticParameters,
+                            ce.Arguments,
+                            staticDownstreamMapping
+                        )
                     )
                 }
                 let refKinds = ComputeArgumentRefKinds(staticParameters)
@@ -5863,7 +5870,14 @@ internal partial class ExpressionBinder {
                                 instParameters,
                                 method: method,
                                 receiverType: effectiveReceiverType,
-                                symbolicMethodTypeArgs: instTypeArgSymbolsForCall
+                                symbolicMethodTypeArgs: instTypeArgSymbolsForCall,
+                                callerInfo: CallerInfo.ForClrCall(
+                                    ce.Location,
+                                    getCurrentFunction(),
+                                    instParameters,
+                                    ce.Arguments,
+                                    instDownstreamMapping
+                                )
                             )
                         }
                         let instRefKinds = ComputeArgumentRefKinds(instParameters)
