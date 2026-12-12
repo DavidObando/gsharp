@@ -283,9 +283,13 @@ shared class ImportedSymbolQueries {
                 leftImp.Method.Module == rightImp.Method.Module &&
                 leftImp.Method.DeclaringType == rightImp.Method.DeclaringType
         }
-        if TryGetMemberMetadata(left, out var leftInfo) && TryGetMemberMetadata(right, out var rightInfo) {
+        if TryGetMemberMetadata(left, out var leftInfo) &&
+            TryGetMemberMetadata(right, out var rightInfo) &&
+            TryGetDeclaringModuleVersionId(left, out var leftMvid) &&
+            TryGetDeclaringModuleVersionId(right, out var rightMvid) {
             return leftInfo.Kind == ImportedMemberKind.Method &&
                 rightInfo.Kind == ImportedMemberKind.Method &&
+                leftMvid == rightMvid &&
                 leftInfo.MetadataToken == rightInfo.MetadataToken &&
                 string.Equals(
                 leftInfo.DeclaringType?.MetadataFullName,
@@ -294,6 +298,46 @@ shared class ImportedSymbolQueries {
             )
         }
         return false
+    }
+
+    private func TryGetDeclaringModuleVersionId(symbol Symbol?, out mvid Guid) bool {
+        mvid = Guid.Empty
+        switch symbol {
+            case constructed is ConstructedMetadataMethodSymbol {
+                return TryGetDeclaringModuleVersionId(constructed.Definition, out mvid)
+            }
+            case method is MetadataMethodSymbol {
+                let reader = method.Owner.Module.Reader
+                mvid = reader.GetGuid(reader.GetModuleDefinition().Mvid)
+                return mvid != Guid.Empty
+            }
+            case function is ImportedFunctionSymbol {
+                return TryGetClrModuleVersionId(function.Method, out mvid)
+            }
+            case function is FunctionSymbol {
+                if function.MetadataMember is {} metaMethod {
+                    return TryGetDeclaringModuleVersionId(metaMethod, out mvid)
+                }
+                return TryGetClrModuleVersionId(function.ImportedMember, out mvid)
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func TryGetClrModuleVersionId(member MemberInfo?, out mvid Guid) bool {
+        mvid = Guid.Empty
+        if member == nil {
+            return false
+        }
+        try {
+            mvid = member.Module.ModuleVersionId
+            return mvid != Guid.Empty
+        } catch (Exception) {
+            mvid = Guid.Empty
+            return false
+        }
     }
 
     /// Tells whether [`type`](paramref) is an enum type (source or imported, handle-backed or legacy).

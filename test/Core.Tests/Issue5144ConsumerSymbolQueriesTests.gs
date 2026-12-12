@@ -620,4 +620,54 @@ func Main() {}
         // HasAccessibleCopyConstructor on GenericCopyableBase[SourceItem] must also use a compilation context.
         Assert.True(ImportedSymbolQueries.HasAccessibleCopyConstructor(copyableOfSource))
     }
+
+    @Fact
+    func SameImportedMethod_DistinguishesIdenticalTypeAndTokenAcrossDistinctModules() {
+        const apiSource = `namespace Demo
+{
+    public class Api
+    {
+        public static int M() => 1;
+    }
+}
+`
+        using let fixtureA = CSharpFixture(apiSource, assemblyName: "ModuleA")
+        using let fixtureB = CSharpFixture(apiSource, assemblyName: "ModuleB")
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        Assert.True(resolverA.TryResolveTypeSymbol("Demo.Api", out var handleTypeA))
+        let handleMethodA = Assert.IsType[MetadataTypeSymbol](handleTypeA).GetMethods("M").Single()
+
+        Assert.True(resolverA.TryResolveType("Demo.Api", out var clrTypeA))
+        let clrMethodA = clrTypeA.GetMethod("M")!!
+        let legacyMethodA = ImportedFunctionSymbol(
+            "M",
+            ImportedClassSymbol(clrTypeA, declaration: nil),
+            clrMethodA,
+            declaration: nil
+        )
+
+        Assert.True(resolverB.TryResolveType("Demo.Api", out var clrTypeB))
+        let clrMethodB = clrTypeB.GetMethod("M")!!
+        let legacyMethodB = ImportedFunctionSymbol(
+            "M",
+            ImportedClassSymbol(clrTypeB, declaration: nil),
+            clrMethodB,
+            declaration: nil
+        )
+
+        // Confirm both assemblies assigned the exact same MethodDef token for Demo.Api.M.
+        Assert.Equal(clrMethodA.MetadataToken, clrMethodB.MetadataToken)
+        Assert.NotEqual(clrMethodA.Module.ModuleVersionId, clrMethodB.Module.ModuleVersionId)
+
+        // Same module (A.dll handle-backed vs A.dll legacy): true.
+        Assert.True(ImportedSymbolQueries.SameImportedMethod(handleMethodA, legacyMethodA))
+        Assert.True(ImportedSymbolQueries.SameImportedMethod(legacyMethodA, handleMethodA))
+
+        // Different modules (A.dll handle-backed vs B.dll legacy with identical token): false.
+        Assert.False(ImportedSymbolQueries.SameImportedMethod(handleMethodA, legacyMethodB))
+        Assert.False(ImportedSymbolQueries.SameImportedMethod(legacyMethodB, handleMethodA))
+    }
 }
