@@ -728,19 +728,83 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumCoreInt)
         )
 
-        // Array arguments: []int32, [*]int32, [,]int32.
+        // Imported 1D array arguments match legacy ClrType.FullName spelling (System.Int32[], System.Int32[*]).
+        Assert.True(resolver.TryResolveType("System.Int32", out var clrInt))
+        Assert.True(resolver.TryResolveType("System.String", out var clrStr))
+        Assert.True(resolver.TryResolveType("System.Guid", out var clrGuid))
+        Assert.True(resolver.TryResolveType("System.Collections.Generic.IEnumerable`1", out var clrEnumDef))
+
+        let clrIntSzArr = clrInt.MakeArrayType()
+        let clrIntNonVec = clrInt.MakeArrayType(1)
+        let clrStrJagged = clrStr.MakeArrayType().MakeArrayType()
+        let clrGuidSzArr = clrGuid.MakeArrayType()
+
+        let refEnumSzArr = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrIntSzArr),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrIntSzArr, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let refEnumNonVec = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrIntNonVec),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrIntNonVec, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let refEnumJagged = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrStrJagged),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrStrJagged, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let refEnumGuidArr = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrGuidSzArr),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrGuidSzArr, NullabilityFreeReason.TypeStructure)
+            )
+        )
+
         let enumSzArr = set.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](set.GetArray(TypeSymbol.Int32)))
         Assert.Equal(
-            "System.Collections.Generic.IEnumerable`1[[]int32].GetEnumerator",
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumSzArr),
             ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumSzArr)
         )
+        Assert.Equal(
+            "System.Collections.Generic.IEnumerable`1[System.Int32[]].GetEnumerator",
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumSzArr)
+        )
+
         let enumNonVec = set.GetConstructed(
             enumDef,
             ImmutableArray.Create[TypeSymbol](set.GetNonVectorArray(TypeSymbol.Int32))
         )
         Assert.Equal(
-            "System.Collections.Generic.IEnumerable`1[[*]int32].GetEnumerator",
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumNonVec),
             ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumNonVec)
+        )
+        Assert.Equal(
+            "System.Collections.Generic.IEnumerable`1[System.Int32[*]].GetEnumerator",
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumNonVec)
+        )
+
+        let enumJagged = set.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](set.GetArray(set.GetArray(TypeSymbol.String)))
+        )
+        Assert.Equal(
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumJagged),
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumJagged)
+        )
+
+        let guidSym = set.GetTypeSymbol(set.TryResolveName("System.Guid")!!)!!
+        let enumGuidArr = set.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](set.GetArray(guidSym)))
+        Assert.Equal(
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumGuidArr),
+            ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", enumGuidArr)
         )
 
         // ValueTuple<int, string> formats as `(int32, string)` matching TupleTypeSymbol.
@@ -1080,6 +1144,151 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         // Non-TypeSpec handle (TypeRef#1) compares handle equality without requiring a TypeSpec blob.
         let typeRefHandle = EntityHandle(MetadataTokens.TypeReferenceHandle(1))
         Assert.True(MetadataSymbolEmitComparison.TokenHandlesAndBlobsEqual(typeRefHandle, nil, typeRefHandle, nil))
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. PR #6481 Round-2 legacy-parity regressions (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func CustomAttr_ConstructedNestedEnumCtorParam_LegacyEmitsBareTypeRefAndFaithfulEmitsGenericInst() {
+        let pe = BuildSyntheticEnumAndAttrPe()
+        using let resolver = DefaultHandleResolver()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, pe)
+
+        let nestedDef = set.GetTypeSymbol(
+            set.TryResolveNameInAssembly("EnumAttrLib5144", "E5144.Outer`1+NestedUShortEnum")!!
+        )!!
+        let constructedNested = set.GetConstructed(nestedDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        // Legacy parity: VALUETYPE (0x11) + bare nested enum TypeRef (TypeRef#2 -> coded 0x09).
+        let (legacyEncoder, _, _) = CreateAttrEncoder(set, legacyParity: true)
+        let legacySig = BlobBuilder()
+        legacyEncoder.EncodeAttributeConstructorSignature(
+            legacySig,
+            ImmutableArray.Create[TypeSymbol](constructedNested)
+        )
+        // 20 (HASTHIS) 01 (1 param) 01 (VOID) 11 (VALUETYPE) 09 (TypeRef#2 = Outer`1+NestedUShortEnum)
+        Assert.Equal("2001011109", Convert.ToHexString(legacySig.ToArray()))
+
+        // Faithful mode: GENERICINST (0x15) VALUETYPE (0x11) TypeRef#2 (0x09) arity=1 (0x01) I4 (0x08).
+        let (faithfulEncoder, _, _) = CreateAttrEncoder(set, legacyParity: false)
+        let faithfulSig = BlobBuilder()
+        faithfulEncoder.EncodeAttributeConstructorSignature(
+            faithfulSig,
+            ImmutableArray.Create[TypeSymbol](constructedNested)
+        )
+        Assert.Equal("2001011511090108", Convert.ToHexString(faithfulSig.ToArray()))
+    }
+
+    @Fact
+    func CustomAttr_BoxedRuntimeConstructedNestedEnumScalarAndArray_ResolveAndEncodeExactBlobs() {
+        let pe = BuildSyntheticEnumAndAttrPe()
+        using let resolver = DefaultHandleResolver()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, pe)
+        let (encoder, _, _) = CreateAttrEncoder(set)
+
+        let nestedDef = set.GetTypeSymbol(
+            set.TryResolveNameInAssembly("EnumAttrLib5144", "E5144.Outer`1+NestedUShortEnum")!!
+        )!!
+        let expectedSymbol = set.GetConstructed(nestedDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let expectedAqn = encoder.GetSerializedTypeName(expectedSymbol)
+
+        let alc = AssemblyLoadContext("Issue5144NestedEnumAlc", isCollectible: true)
+        try {
+            using let stream = MemoryStream(pe)
+            let loadedAsm = alc.LoadFromStream(stream)
+            let openNested = loadedAsm.GetType("E5144.Outer`1+NestedUShortEnum")!!
+            let closedNested = openNested.MakeGenericType(typeof(int32))
+            let enumVal = Enum.ToObject(closedNested, uint16(0x1234))
+
+            let expectedScalar = BlobBuilder()
+            expectedScalar.WriteByte(0x55)
+            expectedScalar.WriteSerializedString(expectedAqn)
+            expectedScalar.WriteUInt16(uint16(0x1234))
+            Assert.Equal(
+                Convert.ToHexString(expectedScalar.ToArray()),
+                FixedArgHex(encoder, TypeSymbol.Object, enumVal)
+            )
+
+            let enumArr = Array.CreateInstance(closedNested, 1)
+            enumArr.SetValue(enumVal, 0)
+            let expectedArr = BlobBuilder()
+            expectedArr.WriteByte(0x1D)
+            expectedArr.WriteByte(0x55)
+            expectedArr.WriteSerializedString(expectedAqn)
+            expectedArr.WriteInt32(1)
+            expectedArr.WriteUInt16(uint16(0x1234))
+            Assert.Equal(Convert.ToHexString(expectedArr.ToArray()), FixedArgHex(encoder, TypeSymbol.Object, enumArr))
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    @Fact
+    func CustomAttr_DerivedGetOnlyPropertyHidesBaseWritableProperty_IsNotResolvedAsWritable() {
+        let pe = BuildDerivedHidingAttributePe()
+        using let resolver = DefaultHandleResolver()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, pe)
+        let (encoder, _, _) = CreateAttrEncoder(set)
+
+        let baseAttr = set.GetTypeSymbol(set.TryResolveNameInAssembly("HideAttrLib5144", "H5144.BaseAttribute")!!)!!
+        let derivedAttr = set.GetTypeSymbol(
+            set.TryResolveNameInAssembly("HideAttrLib5144", "H5144.DerivedAttribute")!!
+        )!!
+
+        // On BaseAttribute, both X and Y are public writable properties.
+        Assert.True(encoder.TryResolveImportedNamedMember(baseAttr, "X", out var baseXType, out var baseXProp, out _))
+        Assert.True(baseXProp)
+        Assert.Same(TypeSymbol.Int32, baseXType)
+
+        // On DerivedAttribute, get-only `public int X { get; }` hides BaseAttribute's writable X.
+        Assert.False(encoder.TryResolveImportedNamedMember(derivedAttr, "X", out _, out _, out _))
+        // Unhidden inherited writable property Y remains resolvable.
+        Assert.True(
+            encoder.TryResolveImportedNamedMember(derivedAttr, "Y", out var derivedYType, out var derivedYProp, out _)
+        )
+        Assert.True(derivedYProp)
+        Assert.Same(TypeSymbol.String, derivedYType)
+    }
+
+    @Fact
+    func CustomAttr_RankOneNonVectorArray_AcceptedAsSzArrayInLegacyParityAndRejectedInFaithfulMode() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let (legacyEncoder, _, _) = CreateAttrEncoder(set, legacyParity: true)
+        let (faithfulEncoder, _, _) = CreateAttrEncoder(set, legacyParity: false)
+
+        let nonVecInt = set.GetNonVectorArray(TypeSymbol.Int32)
+
+        // Legacy parity matches reflection `t.IsArray && t.GetArrayRank() == 1` -> encodes as SZARRAY.
+        Assert.True(legacyEncoder.IsValidAttributeMemberType(nonVecInt))
+        let legacyCtorSig = BlobBuilder()
+        legacyEncoder.EncodeAttributeConstructorSignature(legacyCtorSig, ImmutableArray.Create[TypeSymbol](nonVecInt))
+        Assert.Equal("2001011D08", Convert.ToHexString(legacyCtorSig.ToArray()))
+        Assert.Equal("1D08", TagHex(legacyEncoder, nonVecInt))
+        Assert.Equal("020000000300000004000000", FixedArgHex(legacyEncoder, nonVecInt, []int32{3, 4}))
+
+        // Faithful mode rejects non-vector rank-1 arrays (only genuine SZARRAY vectors are valid in ECMA-335 II.23.3).
+        Assert.False(faithfulEncoder.IsValidAttributeMemberType(nonVecInt))
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.EncodeAttributeConstructorSignature(b, ImmutableArray.Create[TypeSymbol](nonVecInt))
+            }
+        )
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.WriteFieldOrPropertyType(b, nonVecInt)
+            }
+        )
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.WriteFixedArg(b, nonVecInt, []int32{3, 4})
+            }
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -1463,6 +1672,112 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             )
             mb.AddPropertyMap(attrDef, itemsProp)
             mb.AddMethodSemantics(itemsProp, MethodSemanticsAttributes.Setter, setter)
+        }
+    )
+
+    private func BuildDerivedHidingAttributePe()[]uint8 -> BuildPeImageWithIdentity(
+        "HideAttrLib5144",
+        Version(1, 0, 0, 0),
+        string.Empty,
+        ImmutableArray[uint8].Empty,
+        (mb MetadataBuilder, coreLibRef EntityHandle, _ EntityHandle) -> {
+            let attrRef = mb.AddTypeReference(coreLibRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+
+            let intGetSig = BlobBuilder()
+            BlobEncoder(intGetSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let intSetSig = BlobBuilder()
+            BlobEncoder(intSetSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
+            )
+            let strSetSig = BlobBuilder()
+            BlobEncoder(strSetSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+            )
+            let intPropSig = BlobBuilder()
+            BlobEncoder(intPropSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let strPropSig = BlobBuilder()
+            BlobEncoder(strPropSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (_ ParametersEncoder) -> { }
+            )
+
+            // BaseAttribute: public int X { get; set; } and public string Y { set; }
+            let baseGetX = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_X"),
+                mb.GetOrAddBlob(intGetSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let baseSetX = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("set_X"),
+                mb.GetOrAddBlob(intSetSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let baseSetY = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("set_Y"),
+                mb.GetOrAddBlob(strSetSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let baseAttr = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("H5144"),
+                mb.GetOrAddString("BaseAttribute"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                baseGetX
+            )
+            let basePropX = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("X"), mb.GetOrAddBlob(intPropSig))
+            let basePropY = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("Y"), mb.GetOrAddBlob(strPropSig))
+            mb.AddPropertyMap(baseAttr, basePropX)
+            mb.AddMethodSemantics(basePropX, MethodSemanticsAttributes.Getter, baseGetX)
+            mb.AddMethodSemantics(basePropX, MethodSemanticsAttributes.Setter, baseSetX)
+            mb.AddMethodSemantics(basePropY, MethodSemanticsAttributes.Setter, baseSetY)
+
+            // DerivedAttribute : BaseAttribute { public new int X { get; } } (get-only hides BaseAttribute.X)
+            let derivedGetX = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_X"),
+                mb.GetOrAddBlob(intGetSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let derivedAttr = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("H5144"),
+                mb.GetOrAddString("DerivedAttribute"),
+                baseAttr,
+                MetadataTokens.FieldDefinitionHandle(1),
+                derivedGetX
+            )
+            let derivedPropX = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("X"),
+                mb.GetOrAddBlob(intPropSig)
+            )
+            mb.AddPropertyMap(derivedAttr, derivedPropX)
+            mb.AddMethodSemantics(derivedPropX, MethodSemanticsAttributes.Getter, derivedGetX)
         }
     )
 

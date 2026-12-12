@@ -115,7 +115,7 @@ internal class MetadataCustomAttributeEncoder {
     internal func EncodeTypeForCtorSig(enc SignatureTypeEncoder, type TypeSymbol) {
         var currentEncoder = enc
         var current = UnwrapAttributeType(type)
-        while TryGetVectorArrayElementType(current, out var elementType) {
+        while this.TryGetAttributeArrayElementType(current, out var elementType) {
             currentEncoder = currentEncoder.SZArray()
             current = UnwrapAttributeType(elementType!!)
         }
@@ -192,6 +192,12 @@ internal class MetadataCustomAttributeEncoder {
         }
         if current is ConstructedMetadataTypeSymbol constructedEnum && constructedEnum.Definition.Kinds.IsEnum {
             let defRef = this.symbolEmitter.GetTypeReference(constructedEnum.Definition)
+            if this.legacyParity {
+                // Legacy CustomAttributeEncoder.EncodeClrTypeForCtorSig emits VALUETYPE + bare
+                // enum TypeRef even for a nested enum inside a constructed generic type.
+                currentEncoder.Type(defRef, isValueType: true)
+                return
+            }
             let gi = currentEncoder.GenericInstantiation(
                 defRef,
                 constructedEnum.TypeArguments.Length,
@@ -275,7 +281,7 @@ internal class MetadataCustomAttributeEncoder {
             return false
         }
         let current = UnwrapAttributeType(type)
-        if TryGetVectorArrayElementType(current, out var elementType) {
+        if this.TryGetAttributeArrayElementType(current, out var elementType) {
             return this.IsValidAttributeMemberScalarType(elementType!!)
         }
         return this.IsValidAttributeMemberScalarType(current)
@@ -641,7 +647,7 @@ internal class MetadataCustomAttributeEncoder {
     /// directly from [`type`](paramref).
     internal func WriteFieldOrPropertyType(bb BlobBuilder, type TypeSymbol) {
         var current = UnwrapAttributeType(type)
-        while TryGetVectorArrayElementType(current, out var elementType) {
+        while this.TryGetAttributeArrayElementType(current, out var elementType) {
             bb.WriteByte(0x1D)
             current = UnwrapAttributeType(elementType!!)
         }
@@ -739,8 +745,7 @@ internal class MetadataCustomAttributeEncoder {
                 this.WriteFixedArg(bb, boxedEnumUnderlying!!, argument.Value)
                 return
             }
-            if paramIsObject &&
-                TryGetVectorArrayElementType(unwrappedArgType, out var argArrayElement) &&
+            if paramIsObject && this.TryGetAttributeArrayElementType(unwrappedArgType, out var argArrayElement) &&
                 this.TryGetEnumUnderlyingType(argArrayElement, out var boxedArrayEnumUnderlying) {
                 bb.WriteByte(0x1D)
                 bb.WriteByte(0x55)
@@ -748,7 +753,7 @@ internal class MetadataCustomAttributeEncoder {
                 this.WriteArrayArg(bb, boxedArrayEnumUnderlying!!, argument.Value)
                 return
             }
-            if paramIsObject && TryGetVectorArrayElementType(unwrappedArgType, out var widenedElement) {
+            if paramIsObject && this.TryGetAttributeArrayElementType(unwrappedArgType, out var widenedElement) {
                 this.WriteFieldOrPropertyType(bb, unwrappedArgType)
                 this.WriteArrayArg(bb, widenedElement!!, argument.Value)
                 return
@@ -858,7 +863,7 @@ internal class MetadataCustomAttributeEncoder {
             return
         }
 
-        if TryGetVectorArrayElementType(unwrappedParam, out var elementType) {
+        if this.TryGetAttributeArrayElementType(unwrappedParam, out var elementType) {
             this.WriteArrayArg(bb, elementType!!, effectiveValue)
             return
         }
@@ -980,7 +985,7 @@ internal class MetadataCustomAttributeEncoder {
                 }
                 if elemType.IsEnum {
                     if this.TryResolveRuntimeEnumSymbol(elemType, out var elemEnum) {
-                        boxedType = this.imageSet.GetArray(elemEnum!!)
+                        boxedType = this.importContext.GetArray(elemEnum!!)
                         return true
                     }
                     boxedType = nil
@@ -1068,33 +1073,104 @@ internal class MetadataCustomAttributeEncoder {
         return false
     }
 
-    private func TryResolveRuntimeEnumSymbol(enumRuntimeType Type, out enumSymbol MetadataTypeSymbol?) bool {
+    private func TryResolveRuntimeEnumSymbol(enumRuntimeType Type, out enumSymbol TypeSymbol?) bool {
+        if enumRuntimeType.IsGenericType && !enumRuntimeType.IsGenericTypeDefinition {
+            return this.TryResolveRuntimeTypeSymbol(enumRuntimeType, out enumSymbol)
+        }
+        if this.TryResolveRuntimeTypeDefinition(enumRuntimeType, out var defSym) {
+            enumSymbol = defSym
+            return true
+        }
         enumSymbol = nil
-        if enumRuntimeType.FullName is not{} enumFullName {
+        return false
+    }
+
+    private func TryResolveRuntimeTypeSymbol(runtimeType Type, out symbol TypeSymbol?) bool {
+        symbol = nil
+        if runtimeType.IsPointer {
+            if runtimeType.GetElementType() is {} ptrElem && this.TryResolveRuntimeTypeSymbol(
+                ptrElem,
+                out var ptrElemSym
+            ) {
+                symbol = PointerTypeSymbol.Get(ptrElemSym!!)
+                return true
+            }
             return false
         }
-        let runtimeAsm = enumRuntimeType.Assembly
+        if runtimeType.IsArray {
+            if runtimeType.GetElementType() is not{} arrElem || !this.TryResolveRuntimeTypeSymbol(
+                arrElem,
+                out var arrElemSym
+            ) {
+                return false
+            }
+            if runtimeType.IsSZArray {
+                symbol = this.importContext.GetArray(arrElemSym!!)
+                return true
+            }
+            let rank = runtimeType.GetArrayRank()
+            symbol = if rank == 1 {
+                this.importContext.GetNonVectorArray(arrElemSym!!)
+            } else {
+                RectangularArrayTypeSymbol.Get(arrElemSym!!, rank)
+            }
+            return true
+        }
+        if runtimeType.IsGenericType && !runtimeType.IsGenericTypeDefinition {
+            let openDef = runtimeType.GetGenericTypeDefinition()
+            if !this.TryResolveRuntimeTypeDefinition(openDef, out var defSym) {
+                return false
+            }
+            let clrArgs = runtimeType.GetGenericArguments()
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for arg in clrArgs {
+                if !this.TryResolveRuntimeTypeSymbol(arg, out var argSym) {
+                    return false
+                }
+                argBuilder.Add(argSym!!)
+            }
+            return MetadataTypeSubstitution.TryConstruct(
+                this.imageSet,
+                defSym!!,
+                argBuilder.MoveToImmutable(),
+                out symbol,
+                this.importContext
+            )
+        }
+        if this.TryResolveRuntimeTypeDefinition(runtimeType, out var plainDef) {
+            symbol = plainDef
+            return true
+        }
+        return false
+    }
+
+    private func TryResolveRuntimeTypeDefinition(runtimeType Type, out defSymbol MetadataTypeSymbol?) bool {
+        defSymbol = nil
+        if runtimeType.FullName is not{} fullName {
+            return false
+        }
+        let runtimeAsm = runtimeType.Assembly
         let runtimeAsmName = runtimeAsm.GetName().Name
         if !string.IsNullOrEmpty(runtimeAsmName) && this.imageSet.TryResolveNameInAssembly(
             runtimeAsmName,
-            enumFullName
+            fullName
         ) is {} byAssembly &&
             this.imageSet.GetTypeSymbol(byAssembly) is {} matchedByAssembly {
-            enumSymbol = matchedByAssembly
+            defSymbol = matchedByAssembly
             return true
         }
-        // Map host runtime core-library enums (System.Private.CoreLib / mscorlib) to the target
+        // Map host runtime core-library types (System.Private.CoreLib / mscorlib) to the target
         // reference set's core library (for example System.Runtime in targeting packs).
         if MetadataTypeKeys.IsCoreLibrary(runtimeAsm) {
             if this.imageSet.WellKnown.Get(SpecialType.Object).Module is {} targetCore &&
-                this.imageSet.TryResolveNameInAssembly(targetCore.Identity.Name, enumFullName) is {} byCore &&
+                this.imageSet.TryResolveNameInAssembly(targetCore.Identity.Name, fullName) is {} byCore &&
                 this.imageSet.GetTypeSymbol(byCore) is {} matchedCore {
-                enumSymbol = matchedCore
+                defSymbol = matchedCore
                 return true
             }
-            if this.imageSet.TryResolveNameInAssembly("System.Runtime", enumFullName) is {} byRuntime &&
+            if this.imageSet.TryResolveNameInAssembly("System.Runtime", fullName) is {} byRuntime &&
                 this.imageSet.GetTypeSymbol(byRuntime) is {} matchedRuntime {
-                enumSymbol = matchedRuntime
+                defSymbol = matchedRuntime
                 return true
             }
         }
@@ -1198,15 +1274,31 @@ internal class MetadataCustomAttributeEncoder {
                 MetadataTypeMap.ForType(def, typeArgs)
             }
             for prop in def.Properties {
-                if !prop.Signature.Parameters.IsEmpty || prop.Setter.IsNil {
+                if !prop.Signature.Parameters.IsEmpty {
                     continue
                 }
-                let setter = def.Module.GetMethodSymbol(prop.Setter)
-                if (setter.Flags & MethodAttributes.Static) != 0 ||
-                    (setter.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                let getter = if prop.Getter.IsNil {
+                    default(MetadataMethodSymbol?)
+                } else {
+                    def.Module.GetMethodSymbol(prop.Getter)
+                }
+                let setter = if prop.Setter.IsNil {
+                    default(MetadataMethodSymbol?)
+                } else {
+                    def.Module.GetMethodSymbol(prop.Setter)
+                }
+                let getterIsPublicInstance = getter != nil &&
+                    (getter.Flags & MethodAttributes.Static) == 0 &&
+                    (getter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                let setterIsPublicInstance = setter != nil &&
+                    (setter.Flags & MethodAttributes.Static) == 0 &&
+                    (setter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                if !getterIsPublicInstance && !setterIsPublicInstance {
                     continue
                 }
-                if seenNames.Add(prop.Name) {
+                // Record public instance property hiding BEFORE checking setter writability so a
+                // derived get-only (or non-public-setter) property hides a base writable property.
+                if seenNames.Add(prop.Name) && setterIsPublicInstance {
                     let resolvedPropType = if typeMap.IsEmpty {
                         prop.Signature.ReturnType
                     } else {
@@ -1222,12 +1314,13 @@ internal class MetadataCustomAttributeEncoder {
             }
             for field in def.Fields {
                 if (field.Flags & FieldAttributes.Static) != 0 ||
-                    (field.Flags & FieldAttributes.InitOnly) != 0 ||
-                    (field.Flags & FieldAttributes.Literal) != 0 ||
                     (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
                     continue
                 }
-                if seenNames.Add(field.Name) {
+                // Record public instance field hiding BEFORE filtering initonly/literal fields.
+                if seenNames.Add(field.Name) &&
+                    (field.Flags & FieldAttributes.InitOnly) == 0 &&
+                    (field.Flags & FieldAttributes.Literal) == 0 {
                     let resolvedFieldType = if typeMap.IsEmpty {
                         field.FieldType
                     } else {
@@ -1532,6 +1625,26 @@ internal class MetadataCustomAttributeEncoder {
         return false
     }
 
+    private func TryGetAttributeArrayElementType(type TypeSymbol, out elementType TypeSymbol?) bool {
+        let current = UnwrapAttributeType(type)
+        // Legacy CustomAttributeEncoder checks `t.IsArray && t.GetArrayRank() == 1`, which admits
+        // both vector (`[]`) and rank-1 non-vector (`[*]`) arrays. Faithful mode restricts to vectors.
+        if current is MetadataArrayTypeSymbol mdArray && (mdArray.IsVector || this.legacyParity) {
+            elementType = mdArray.ElementType
+            return true
+        }
+        if current is SliceTypeSymbol slice {
+            elementType = slice.ElementType
+            return true
+        }
+        if current is ArrayTypeSymbol array {
+            elementType = array.ElementType
+            return true
+        }
+        elementType = nil
+        return false
+    }
+
     shared {
         private func UnwrapAttributeType(type TypeSymbol) TypeSymbol {
             var current = type
@@ -1554,24 +1667,6 @@ internal class MetadataCustomAttributeEncoder {
                 }
                 return current
             }
-        }
-
-        private func TryGetVectorArrayElementType(type TypeSymbol, out elementType TypeSymbol?) bool {
-            let current = UnwrapAttributeType(type)
-            if current is MetadataArrayTypeSymbol mdArray && mdArray.IsVector {
-                elementType = mdArray.ElementType
-                return true
-            }
-            if current is SliceTypeSymbol slice {
-                elementType = slice.ElementType
-                return true
-            }
-            if current is ArrayTypeSymbol array {
-                elementType = array.ElementType
-                return true
-            }
-            elementType = nil
-            return false
         }
 
         private func ApplySuffixes(parts(Name string, Assembly string), suffixes List[string]?)(

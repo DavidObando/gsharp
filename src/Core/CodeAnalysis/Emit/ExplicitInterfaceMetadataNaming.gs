@@ -313,11 +313,13 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 return FormatTypeArgument(modified.Unmodified)
             }
             case mdArray is MetadataArrayTypeSymbol {
-                return if mdArray.IsVector {
-                    "[]${FormatTypeArgument(mdArray.ElementType)}"
-                } else {
-                    "[*]${FormatTypeArgument(mdArray.ElementType)}"
+                // Legacy TypeSymbol.FromClrType wraps imported 1D arrays (`int[]`, `int[*]`) as
+                // ImportedTypeSymbol unless they contain a function pointer (where it produces
+                // SliceTypeSymbol -> `[]...`). Preserve that exact ClrType.FullName spelling.
+                if mdArray.IsVector && ContainsMetadataFunctionPointer(mdArray.ElementType) {
+                    return "[]${FormatTypeArgument(mdArray.ElementType)}"
                 }
+                return FormatClrArrayFullName(mdArray)
             }
             case mdFnPtr is MetadataFunctionPointerTypeSymbol {
                 return FormatMetadataFunctionPointer(mdFnPtr)
@@ -347,6 +349,179 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 return type.Name
             }
         }
+    }
+
+    private func ContainsMetadataFunctionPointer(type TypeSymbol) bool {
+        if type is FunctionPointerTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
+            return true
+        }
+        for part in MetadataTypeKeys.Parts(type) {
+            if ContainsMetadataFunctionPointer(part) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func FormatClrArrayFullName(array MetadataArrayTypeSymbol) string {
+        let suffixes = System.Collections.Generic.List[string]()
+        var current TypeSymbol = array
+        while true {
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetReferenceNullableUnderlying(out var refUnderlying) {
+                current = refUnderlying
+                continue
+            }
+            if current is MetadataArrayTypeSymbol mdArr {
+                suffixes.Add(
+                    if mdArr.IsVector {
+                        "[]"
+                    } else {
+                        "[*]"
+                    }
+                )
+                current = mdArr.ElementType
+                continue
+            }
+            if current is SliceTypeSymbol slice {
+                suffixes.Add("[]")
+                current = slice.ElementType
+                continue
+            }
+            if current is ArrayTypeSymbol fixedArr {
+                suffixes.Add("[]")
+                current = fixedArr.ElementType
+                continue
+            }
+            if current is RectangularArrayTypeSymbol rect {
+                suffixes.Add("[" + System.String(',', System.Math.Max(rect.Rank - 1, 0)) + "]")
+                current = rect.ElementType
+                continue
+            }
+            if current is PointerTypeSymbol ptr {
+                suffixes.Add("*")
+                current = ptr.PointeeType
+                continue
+            }
+            if current is ByRefTypeSymbol byRef {
+                suffixes.Add("&")
+                current = byRef.PointeeType
+                continue
+            }
+            break
+        }
+        var result = FormatClrElementFullName(current)
+        for var i = suffixes.Count - 1; i >= 0; i-- {
+            result += suffixes[i]
+        }
+        return result
+    }
+
+    private func FormatClrElementFullName(type TypeSymbol) string {
+        if type.TryGetValueNullableUnderlying(out var valUnderlying) {
+            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying)
+            return if string.IsNullOrEmpty(innerAsm) {
+                "System.Nullable`1[[" + innerName + "]]"
+            } else {
+                "System.Nullable`1[[" + innerName + ", " + innerAsm + "]]"
+            }
+        }
+        if TryGetBuiltInClrFullName(type, out var builtInFullName) {
+            return builtInFullName
+        }
+        if type is MetadataTypeSymbol md {
+            return md.FullName
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            let argParts = [constructed.TypeArguments.Length]string
+            for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                let (argName, argAsm) = FormatClrElementParts(constructed.TypeArguments[i])
+                argParts[i] = if string.IsNullOrEmpty(argAsm) {
+                    "[" + argName + "]"
+                } else {
+                    "[" + argName + ", " + argAsm + "]"
+                }
+            }
+            return constructed.Definition.FullName + "[" + string.Join(",", argParts) + "]"
+        }
+        if type is ImportedTypeSymbol imported && imported.ClrType?.FullName is {} clrFull {
+            return clrFull
+        }
+        return CustomAttributeEncoder.GetMetadataTypeName(type)
+    }
+
+    private func FormatClrElementParts(type TypeSymbol)(Name string, Assembly string) {
+        if type is MetadataTypeSymbol md {
+            return (md.FullName, md.Module.Identity.ToString())
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return (FormatClrElementFullName(constructed), constructed.Definition.Module.Identity.ToString())
+        }
+        if type is MetadataArrayTypeSymbol mdArr {
+            let (_, elemAsm) = FormatClrElementParts(mdArr.ElementType)
+            return (FormatClrArrayFullName(mdArr), elemAsm)
+        }
+        if type.ClrType is {} clrType {
+            return (
+                clrType.FullName ?? clrType.Name,
+                clrType.Assembly.FullName ?? clrType.Assembly.GetName().Name ?? string.Empty
+            )
+        }
+        return (FormatClrElementFullName(type), string.Empty)
+    }
+
+    private func TryGetBuiltInClrFullName(type TypeSymbol, out fullName string) bool {
+        fullName = if object.ReferenceEquals(type, TypeSymbol.Bool) {
+            "System.Boolean"
+        } else if object.ReferenceEquals(type, TypeSymbol.UInt8) {
+            "System.Byte"
+        } else if object.ReferenceEquals(type, TypeSymbol.Int8) {
+            "System.SByte"
+        } else if object.ReferenceEquals(type, TypeSymbol.Int16) {
+            "System.Int16"
+        } else if object.ReferenceEquals(type, TypeSymbol.UInt16) {
+            "System.UInt16"
+        } else if object.ReferenceEquals(type, TypeSymbol.Int32) {
+            "System.Int32"
+        } else if object.ReferenceEquals(type, TypeSymbol.UInt32) {
+            "System.UInt32"
+        } else if object.ReferenceEquals(type, TypeSymbol.Int64) {
+            "System.Int64"
+        } else if object.ReferenceEquals(type, TypeSymbol.UInt64) {
+            "System.UInt64"
+        } else if object.ReferenceEquals(type, TypeSymbol.NInt) {
+            "System.IntPtr"
+        } else if object.ReferenceEquals(type, TypeSymbol.NUInt) {
+            "System.UIntPtr"
+        } else if object.ReferenceEquals(type, TypeSymbol.Float32) {
+            "System.Single"
+        } else if object.ReferenceEquals(type, TypeSymbol.Float64) {
+            "System.Double"
+        } else if object.ReferenceEquals(type, TypeSymbol.Decimal) {
+            "System.Decimal"
+        } else if object.ReferenceEquals(type, TypeSymbol.Char) {
+            "System.Char"
+        } else if object.ReferenceEquals(type, TypeSymbol.String) {
+            "System.String"
+        } else if object.ReferenceEquals(type, TypeSymbol.Object) {
+            "System.Object"
+        } else if object.ReferenceEquals(type, TypeSymbol.Void) {
+            "System.Void"
+        } else {
+            string.Empty
+        }
+        return fullName.Length > 0
     }
 
     private func TryGetBuiltInPrimitiveName(fullName string, out builtInName string) bool {
