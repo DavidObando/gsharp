@@ -907,7 +907,7 @@ partial class SemanticModel {
         symbolicMethodTypeArgs ImmutableArray[TypeSymbol?]
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let normalizedReceiver = UnwrapNullability(receiver)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
         let declaration MethodInfo = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method.GetGenericMethodDefinition()
         } else {

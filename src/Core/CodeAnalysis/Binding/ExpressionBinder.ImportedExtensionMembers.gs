@@ -1823,7 +1823,8 @@ internal partial class ExpressionBinder {
             argumentNames,
             out var resolution,
             out var savedBlockArgs,
-            out var ambiguousStaticMethods
+            out var ambiguousStaticMethods,
+            interpolatedStringArgs: ComputeInterpolatedStringArgFlags(ce.Arguments, arguments.Length)
         )
         if staticOutcome == ExtensionMemberResolutionKind.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -1970,13 +1971,33 @@ internal partial class ExpressionBinder {
     }
 
     /// Collects applicable imported static extension method candidates for delegate-target
-    /// and deferred arrow-lambda probing, substituting generic extension-block type arguments (#6335).
+    /// and deferred arrow-lambda probing, substituting extension-block and explicit method type arguments (#6335, #6388).
     private func CollectApplicableStaticExtensionProbeMethods(
         classSymbol ImportedClassSymbol,
         methodName string,
-        explicitTypeArgs[]?Type = nil
+        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) List[MethodInfo] {
-        let result = List[MethodInfo]()
+        let entries = CollectApplicableStaticExtensionProbeEntries(
+            classSymbol,
+            methodName,
+            explicitTypeArgs,
+            explicitTypeArgSymbols
+        )
+        let result = List[MethodInfo](entries.Count)
+        for entry in entries {
+            result.Add(entry.Method)
+        }
+        return result
+    }
+
+    private func CollectApplicableStaticExtensionProbeEntries(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        explicitTypeArgs[]?Type = nil,
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+    ) List[(Method MethodInfo, SymbolicTypeArgs ImmutableArray[TypeSymbol?])] {
+        let result = List[(Method MethodInfo, SymbolicTypeArgs ImmutableArray[TypeSymbol?])]()
         let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
         if rawCandidates.Count == 0 {
             return result
@@ -2004,17 +2025,10 @@ internal partial class ExpressionBinder {
                 0
             }
             let ownMethodArity = implArity - groupingArity
-            if groupingArity == 0 {
-                result.Add(impl)
-                continue
-            }
-            if ownMethodArity == 0 {
-                if TryCloseGenericMethodChecked(impl, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
-                    result.Add(closedImpl)
+            if hasExplicitTypeArgs {
+                if ownMethodArity != explicitTypeArgs!!.Length {
+                    continue
                 }
-                continue
-            }
-            if hasExplicitTypeArgs && ownMethodArity == explicitTypeArgs!!.Length {
                 let combinedClr = [implArity]Type
                 let combinedSym = ImmutableArray.CreateBuilder[TypeSymbol?](implArity)
                 for var i = 0; i < groupingArity; i++ {
@@ -2025,26 +2039,109 @@ internal partial class ExpressionBinder {
                     let mappedClr = $scope.References!!.MapClrTypeToReferences(explicitTypeArgs!![i]) ??
                         explicitTypeArgs!![i]
                     combinedClr[groupingArity + i] = mappedClr
-                    combinedSym.Add(
-                        TypeSymbol.FromClrTypeWithoutNullability(mappedClr, NullabilityFreeReason.TypeStructure)
-                    )
+                    if !explicitTypeArgSymbols.IsDefault && i < explicitTypeArgSymbols.Length {
+                        combinedSym.Add(explicitTypeArgSymbols[i])
+                    } else {
+                        combinedSym.Add(
+                            TypeSymbol.FromClrTypeWithoutNullability(mappedClr, NullabilityFreeReason.TypeStructure)
+                        )
+                    }
                 }
-                if TryCloseGenericMethodChecked(
-                    impl,
-                    combinedClr,
-                    combinedSym.MoveToImmutable(),
-                    out var closedExplicit
-                ) {
-                    result.Add(closedExplicit)
+                let combinedSymArray = combinedSym.MoveToImmutable()
+                if TryCloseGenericMethodChecked(impl, combinedClr, combinedSymArray, out var closedExplicit) {
+                    result.Add((closedExplicit, combinedSymArray))
+                }
+                continue
+            }
+            if groupingArity == 0 {
+                result.Add((impl, default(ImmutableArray[TypeSymbol?])))
+                continue
+            }
+            if ownMethodArity == 0 {
+                if TryCloseGenericMethodChecked(impl, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                    result.Add((closedImpl, blockSymbolicArgs))
                 }
             }
         }
         return result
     }
 
-    /// Resolves deferred untyped arrow-lambda arguments against generic-block static extension methods
-    /// whose block type arguments contain same-compilation user types or whose own method type parameters
-    /// are inferred from the lambda body (#6335).
+    /// Resolves a target-dependent block argument against static extension probe entries,
+    /// reading substituted parameter symbols through `MemberLookup.GetClrMethodParameterTypeSymbol`
+    /// so explicit nullable and same-compilation type arguments stay intact (#6388).
+    private func TryResolveStaticExtensionTargetDependentBlockTarget(
+        targetType TypeSymbol,
+        probeEntries IReadOnlyList[(Method MethodInfo, SymbolicTypeArgs ImmutableArray[TypeSymbol?])],
+        sourceArgumentCount int32,
+        sourceArgumentIndex int32,
+        argumentName string?,
+        syntax ExpressionSyntax,
+        @NotNullWhen(true) out target TypeSymbol?,
+        out hadConflict bool
+    ) bool {
+        target = nil
+        hadConflict = false
+        for entry in probeEntries {
+            let parameters = entry.Method.GetParameters()
+            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
+            var requiredCount = 0
+            let visibleEnd = if hasParams {
+                parameters.Length - 1
+            } else {
+                parameters.Length
+            }
+            for var i = 0; i < visibleEnd; i++ {
+                if !parameters[i].IsOptional {
+                    requiredCount++
+                }
+            }
+            if sourceArgumentCount < requiredCount || (!hasParams && sourceArgumentCount > parameters.Length) {
+                continue
+            }
+            var parameterIndex = sourceArgumentIndex
+            if !string.IsNullOrEmpty(argumentName) {
+                parameterIndex = -1
+                for var i = 0; i < parameters.Length; i++ {
+                    if string.Equals(parameters[i].Name, argumentName, StringComparison.Ordinal) {
+                        parameterIndex = i
+                        break
+                    }
+                }
+            }
+            if parameterIndex < 0 || parameterIndex >= parameters.Length {
+                continue
+            }
+            if parameters[parameterIndex].ParameterType.ContainsGenericParameters {
+                continue
+            }
+            let candidateTarget = if !entry.SymbolicTypeArgs.IsDefaultOrEmpty {
+                MemberLookup.GetClrMethodParameterTypeSymbol(
+                    targetType,
+                    entry.Method,
+                    parameterIndex,
+                    entry.SymbolicTypeArgs
+                )
+            } else {
+                ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
+            }
+            if candidateTarget == TypeSymbol.Error || !CanTargetDependentBlockArgument(syntax, candidateTarget) {
+                continue
+            }
+            if target == nil {
+                target = candidateTarget
+            } else if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target, candidateTarget) {
+                target = nil
+                hadConflict = true
+                return false
+            }
+        }
+        return target != nil
+    }
+
+    /// Resolves deferred untyped arrow-lambda arguments against applicable imported static extension
+    /// methods (generic or non-generic, generic or non-generic extension blocks), inferring remaining
+    /// own method type parameters from already-bound non-lambda arguments across both normal and
+    /// expanded `params` forms (#6335, #6388).
     private func TryResolveDeferredArrowLambdaArgumentsFromStaticExtensions(
         classSymbol ImportedClassSymbol,
         methodName string,
@@ -2053,7 +2150,1526 @@ internal partial class ExpressionBinder {
         explicitTypeArgSymbols ImmutableArray[TypeSymbol],
         deferredIndices List[int32],
         boundArgs[]BoundExpression,
+        out conflictedSlots HashSet[int32]?,
         collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]? = nil
+    ) {
+        conflictedSlots = nil
+        if collectedTargets != nil {
+            CollectDeferredArrowLambdaTargetsFromStaticExtensions(
+                classSymbol,
+                methodName,
+                ce,
+                explicitTypeArgs,
+                explicitTypeArgSymbols,
+                deferredIndices,
+                boundArgs,
+                collectedTargets
+            )
+            return
+        }
+        let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
+        if rawCandidates.Count == 0 {
+            return
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let hasExplicitTypeArgs = explicitTypeArgs != nil && explicitTypeArgs.Length > 0
+        let deferredSet = HashSet[int32](deferredIndices)
+        var speculativeNaturalTypes Dictionary[int32, TypeSymbol?]? = nil
+        var rawCallArgNames[]?string = nil
+        var anyNamedArgs = false
+        for var i = 0; i < ce.Arguments.Count; i++ {
+            if ce.Arguments[i] is NamedArgumentExpressionSyntax namedArg {
+                rawCallArgNames ??= [ce.Arguments.Count]string
+                rawCallArgNames[i] = namedArg.NameToken.ValueText
+                anyNamedArgs = true
+            }
+        }
+        let callArgumentNames = if rawCallArgNames != nil {
+            ImmutableArray.Create(rawCallArgNames)
+        } else {
+            default(ImmutableArray[string])
+        }
+        let allConflicted = HashSet[int32]()
+        while deferredIndices.Any((idx int32) -> boundArgs[idx] is BoundErrorExpression) {
+            let candidateTargets = Dictionary[
+                int32,
+                List[
+                    (
+                        FnType FunctionTypeSymbol,
+                        InferReturn bool,
+                        Sources List[
+                            (
+                                Candidate ImportedStaticExtensionMethod,
+                                BlockClrArgs[]Type,
+                                BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                OpenReceiverPattern Type,
+                                ClosedReceiverClr Type,
+                                IsExpanded bool
+                            )
+                        ]
+                    )
+                ]
+            ]()
+            let boundArgsImmutable = ImmutableArray.CreateRange(boundArgs)
+            let constNarrowCheck = MakeConstantNarrowingArgumentCheck(boundArgsImmutable, argumentOffset: 0)
+            for candidate in rawCandidates {
+                if !TryMatchStaticExtensionReceiver(
+                    candidate.GroupingType,
+                    candidate.MarkerMethod,
+                    classSymbol.ClassType,
+                    targetType,
+                    out var blockClrArgs,
+                    out var blockSymbolicArgs,
+                    out var openReceiverPattern,
+                    out var closedReceiverClr
+                ) {
+                    continue
+                }
+                let groupingArity = blockClrArgs.Length
+                let impl = candidate.Implementation
+                let implArity = if impl.IsGenericMethodDefinition {
+                    impl.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let ownMethodArity = implArity - groupingArity
+                if hasExplicitTypeArgs && ownMethodArity != explicitTypeArgs!!.Length {
+                    continue
+                }
+                let parameters = impl.GetParameters()
+                let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
+                // Probe both normal and expanded `params` forms (matching InferStaticExtensionMethodTypeArgCandidates) (#6388).
+                for var formIdx = 0; formIdx < 2; formIdx++ {
+                    let isExpanded = formIdx == 1
+                    if isExpanded && !hasParams {
+                        continue
+                    }
+                    if !ClrOverloadResolution.CandidateArityAcceptsCall(
+                        parameters,
+                        0,
+                        boundArgs.Length,
+                        expanded: isExpanded
+                    ) {
+                        continue
+                    }
+                    let symTypeArgsArray = [implArity]TypeSymbol?
+                    for var i = 0; i < groupingArity; i++ {
+                        symTypeArgsArray[i] = blockSymbolicArgs[i]
+                    }
+                    for var i = 0; i < ownMethodArity; i++ {
+                        if !explicitTypeArgSymbols.IsDefault && i < explicitTypeArgSymbols.Length {
+                            symTypeArgsArray[groupingArity + i] = explicitTypeArgSymbols[i]
+                        } else if hasExplicitTypeArgs && i < explicitTypeArgs!!.Length {
+                            let mappedClr = $scope.References!!.MapClrTypeToReferences(explicitTypeArgs!![i]) ??
+                                explicitTypeArgs!![i]
+                            symTypeArgsArray[groupingArity + i] = TypeSymbol.FromClrTypeWithoutNullability(
+                                mappedClr,
+                                NullabilityFreeReason.TypeStructure
+                            )
+                        }
+                    }
+                    let mappedSourceSlots = [boundArgs.Length]int32
+                    var mappingValid = true
+                    let usedSlots = HashSet[int32]()
+                    let probeLen = if isExpanded {
+                        Math.Max(boundArgs.Length, parameters.Length - 1)
+                    } else {
+                        parameters.Length
+                    }
+                    let probeArgs = ImmutableArray.CreateBuilder[TypeSymbol?](probeLen)
+                    for var i = 0; i < probeLen; i++ {
+                        probeArgs.Add(nil)
+                    }
+                    for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
+                        let isNamedSourceArg = ce.Arguments[sourceIndex] is NamedArgumentExpressionSyntax
+                        let paramIndex = if isExpanded && !isNamedSourceArg && sourceIndex >= parameters.Length - 1 {
+                            parameters.Length - 1
+                        } else {
+                            MapSourceArgumentToParameter(parameters, ce, sourceIndex, offset: 0)
+                        }
+                        if paramIndex < 0 || paramIndex >= parameters.Length {
+                            mappingValid = false
+                            break
+                        }
+                        if isExpanded && isNamedSourceArg && paramIndex == parameters.Length - 1 {
+                            mappingValid = false
+                            break
+                        }
+                        if !(isExpanded && paramIndex == parameters.Length - 1) && !usedSlots.Add(paramIndex) {
+                            mappingValid = false
+                            break
+                        }
+                        mappedSourceSlots[sourceIndex] = paramIndex
+                        let probeSlot = if isExpanded {
+                            if paramIndex == parameters.Length - 1 {
+                                Math.Max(sourceIndex, parameters.Length - 1)
+                            } else {
+                                paramIndex
+                            }
+                        } else {
+                            paramIndex
+                        }
+                        let arg = boundArgs[sourceIndex]
+                        let isInlineOut = arg.Syntax is RefArgumentExpressionSyntax{IsInlineDeclaration: true}
+                        if !isInlineOut &&
+                            !(arg is BoundErrorExpression) &&
+                            arg.Type != TypeSymbol.Error &&
+                            probeSlot < probeArgs.Count {
+                            probeArgs[probeSlot] = arg.Type
+                        }
+                    }
+                    if !mappingValid {
+                        continue
+                    }
+                    if !hasExplicitTypeArgs && ownMethodArity > 0 {
+                        let inferred = MemberLookup.InferSymbolicMethodTypeArguments(
+                            impl,
+                            probeArgs.MoveToImmutable(),
+                            isExpanded
+                        )
+                        var hadConflict = false
+                        for var i = groupingArity; i < implArity && i < inferred.Length; i++ {
+                            let inferredSym = inferred[i]
+                            if inferredSym == nil {
+                                continue
+                            }
+                            if MemberLookup.IsSymbolicInferenceConflict(inferredSym) {
+                                hadConflict = true
+                                break
+                            }
+                            if inferredSym != TypeSymbol.Error {
+                                symTypeArgsArray[i] = inferredSym
+                            }
+                        }
+                        if hadConflict {
+                            continue
+                        }
+                    }
+                    let symTypeArgs = if implArity > 0 {
+                        ImmutableArray.CreateRange(symTypeArgsArray)
+                    } else {
+                        default(ImmutableArray[TypeSymbol?])
+                    }
+                    // Issue #6405: reject normal `params` form when a single non-deferred non-nil argument
+                    // cannot bind directly to the `params` array carrier (e.g. `[]string?` -> `params string[]`),
+                    // letting the expanded `params` pass handle it without falsely accepting normal form.
+                    if hasParams && !isExpanded {
+                        let paramsIndex = parameters.Length - 1
+                        var invalidNormalParams = false
+                        for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
+                            if mappedSourceSlots[sourceIndex] == paramsIndex && !deferredSet.Contains(sourceIndex) &&
+                                !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
+                                !(boundArgs[sourceIndex] is BoundErrorExpression) &&
+                                !CanBindStaticExtSingleParamsNormalForm(
+                                targetType,
+                                impl,
+                                parameters[paramsIndex],
+                                boundArgs[sourceIndex],
+                                symTypeArgsArray,
+                                symTypeArgs
+                            ) {
+                                invalidNormalParams = true
+                                break
+                            }
+                        }
+                        if invalidNormalParams {
+                            continue
+                        }
+                    }
+                    // C# §12.6.3: without explicit method type arguments, an own method type parameter
+                    // not mentioned in any supplied parameter cannot be inferred by any phase.
+                    if !hasExplicitTypeArgs && impl.IsGenericMethodDefinition {
+                        let ownCheckParams = impl.GetGenericArguments()
+                        var hasUninferableOwnTypeParam = false
+                        for var i = groupingArity; i < implArity; i++ {
+                            if symTypeArgsArray[i] != nil {
+                                continue
+                            }
+                            let tp = ownCheckParams[i]
+                            var mentionedInSupplied = false
+                            for var si = 0; si < mappedSourceSlots.Length; si++ {
+                                if ClrOverloadResolution.MentionsGenericParameter(
+                                    parameters[mappedSourceSlots[si]].ParameterType,
+                                    tp
+                                ) {
+                                    mentionedInSupplied = true
+                                    break
+                                }
+                            }
+                            if !mentionedInSupplied {
+                                hasUninferableOwnTypeParam = true
+                                break
+                            }
+                        }
+                        if hasUninferableOwnTypeParam {
+                            continue
+                        }
+                    }
+                    // Validate constraints on all resolved type parameters while leaving unresolved slots open.
+                    if impl.IsGenericMethodDefinition {
+                        let implTypeParams = impl.GetGenericArguments()
+                        let partialClrArgs = [implArity]Type
+                        let objClr = $scope.References!!.GetCoreType("System.Object")
+                        for var i = 0; i < implArity; i++ {
+                            if i < groupingArity {
+                                partialClrArgs[i] = blockClrArgs[i]
+                            } else if symTypeArgsArray[i] is {} resolvedSym {
+                                let rawClr = NullableLifting.GetEffectiveClrType(resolvedSym) ??
+                                    resolvedSym.ClrType ??
+                                    objClr
+                                partialClrArgs[i] = $scope.References!!.MapClrTypeToReferences(rawClr) ?? rawClr
+                            } else {
+                                partialClrArgs[i] = implTypeParams[i]
+                            }
+                        }
+                        if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                            impl,
+                            partialClrArgs,
+                            symTypeArgs,
+                            allowPartialUnresolvedTypeArgs: true
+                        ) {
+                            continue
+                        }
+                    }
+                    // Validate already-bound non-lambda arguments using shared ref/storage and [AllowNull] rules (#6388).
+                    var nonLambdaArgsCompatible = true
+                    for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
+                        let arg = boundArgs[sourceIndex]
+                        if arg is BoundErrorExpression ||
+                            arg.Type == TypeSymbol.Error ||
+                            arg is BoundFunctionLiteralExpression {
+                            continue
+                        }
+                        let paramIndex = mappedSourceSlots[sourceIndex]
+                        let parameterInfo = parameters[paramIndex]
+                        let parameterRefKind = RefCapabilities.GetParameterRefKind(parameterInfo)
+                        if arg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
+                            if refArgSyntax.IsInlineDeclaration {
+                                if parameterRefKind != RefKind.Out {
+                                    nonLambdaArgsCompatible = false
+                                    break
+                                }
+                                continue
+                            }
+                            let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
+                            if explicitRefKind != RefKind.None &&
+                                explicitRefKind != parameterRefKind &&
+                                !(explicitRefKind == RefKind.Ref && parameterRefKind == RefKind.In) {
+                                nonLambdaArgsCompatible = false
+                                break
+                            }
+                        }
+                        let isExpandedParamsSlot = isExpanded && paramIndex == parameters.Length - 1
+                        var openParamClr = parameterInfo.ParameterType
+                        if isExpandedParamsSlot && openParamClr.GetElementType() is {} elemClr {
+                            openParamClr = elemClr
+                        }
+                        if !AllMethodTypeParametersResolved(openParamClr, impl, symTypeArgsArray) {
+                            if !(arg.Type is ByRefTypeSymbol) &&
+                                parameterRefKind != RefKind.None &&
+                                parameterRefKind != RefKind.In {
+                                nonLambdaArgsCompatible = false
+                                break
+                            }
+                            if arg.Type is ByRefTypeSymbol && parameterRefKind == RefKind.None {
+                                nonLambdaArgsCompatible = false
+                                break
+                            }
+                            if openParamClr.IsArray && !ArgMatchesOpenArrayParameterShape(arg.Type, openParamClr) {
+                                nonLambdaArgsCompatible = false
+                                break
+                            }
+                            continue
+                        }
+                        var expectedParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            targetType,
+                            impl,
+                            paramIndex,
+                            symTypeArgs
+                        )
+                        if isExpandedParamsSlot && expectedParamType.GetElementPositions() is {
+                            Length: 1
+                        } elemPositions {
+                            expectedParamType = elemPositions[0]
+                        }
+                        if expectedParamType is ByRefTypeSymbol byRef && parameterInfo.ParameterType.IsByRef {
+                            expectedParamType = byRef.PointeeType
+                        }
+                        if !isExpandedParamsSlot && !parameterInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                            parameterInfo
+                        ) {
+                            expectedParamType = NullabilityImportRule.ApplyAllowNullInput(expectedParamType)
+                        }
+                        if arg.Type is ByRefTypeSymbol && ByRefStorageMatching.TryGetStorageType(
+                            arg
+                        ) is {} storageType {
+                            if parameterRefKind == RefKind.None ||
+                                (
+                                expectedParamType != TypeSymbol.Error && ByRefStorageMatching.IsExactStorageMatch(
+                                    storageType,
+                                    expectedParamType
+                                ) == nil
+                            ) {
+                                nonLambdaArgsCompatible = false
+                                break
+                            }
+                            continue
+                        }
+                        if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                            nonLambdaArgsCompatible = false
+                            break
+                        }
+                        if expectedParamType != TypeSymbol.Error && !Conversion.Classify(arg.Type, expectedParamType)
+                            .IsImplicit &&
+                            !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                            arg.Type,
+                            expectedParamType
+                        ) &&
+                            !(
+                            expectedParamType.ClrType is {} expectedClr &&
+                                constNarrowCheck?(sourceIndex, expectedClr) == true
+                        ) &&
+                            !(
+                            (
+                                arg.Syntax is InterpolatedStringExpressionSyntax ||
+                                    OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[sourceIndex]) is
+                                InterpolatedStringExpressionSyntax
+                            ) &&
+                                IsFormattableStringTargetType(expectedParamType)
+                        ) {
+                            nonLambdaArgsCompatible = false
+                            break
+                        }
+                    }
+                    if !nonLambdaArgsCompatible {
+                        continue
+                    }
+                    // Issue #6388 & #6405: reject overloads where any deferred lambda argument maps to a non-delegate,
+                    // wrong-arity, or constraint-incompatible generic parameter before contributing targets to sibling
+                    // lambda slots (handling `in TDelegate`, `Expression<TDelegate>`, `object`/`Delegate`/`MulticastDelegate`,
+                    // and constrained generic delegate type parameters).
+                    var allDeferredSlotsDelegateCompatible = true
+                    for idx in deferredIndices {
+                        let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                        if OverloadResolver.GetLambdaArgumentSyntax(inner) is not{} lambdaSyntax {
+                            allDeferredSlotsDelegateCompatible = false
+                            break
+                        }
+                        let paramIndex = mappedSourceSlots[idx]
+                        if paramIndex < 0 || paramIndex >= parameters.Length {
+                            allDeferredSlotsDelegateCompatible = false
+                            break
+                        }
+                        let isExpandedLambdaSlot = isExpanded && paramIndex == parameters.Length - 1
+                        if !TryInspectStaticExtensionLambdaSlot(
+                            targetType,
+                            impl,
+                            parameters[paramIndex],
+                            paramIndex,
+                            isExpandedLambdaSlot,
+                            symTypeArgsArray,
+                            symTypeArgs,
+                            lambdaSyntax.Parameters.Count,
+                            out _,
+                            out _,
+                            out _
+                        ) {
+                            allDeferredSlotsDelegateCompatible = false
+                            break
+                        }
+                        var slotClr = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                        if isExpandedLambdaSlot && slotClr.GetElementType() is {} elemClr {
+                            slotClr = elemClr
+                        }
+                        if !slotClr.IsByRef && MemberLookup.TryGetExpressionTreeDelegateType(
+                            slotClr,
+                            out var exprDelegateClr
+                        ) {
+                            slotClr = exprDelegateClr
+                        }
+                        if slotClr.IsGenericParameter &&
+                            !AllMethodTypeParametersResolved(slotClr, impl, symTypeArgsArray) {
+                            let argType = boundArgs[idx].Type
+                            let knownSiblingDelegate TypeSymbol? = if argType is FunctionTypeSymbol ||
+                                argType is DelegateTypeSymbol ||
+                                ClrTypeUtilities.IsDelegateType(argType.StripToBareShape().ClrType) {
+                                argType
+                            } else {
+                                nil
+                            }
+                            var explicitParamTypes = default(ImmutableArray[TypeSymbol?])
+                            var allParamsExplicit = true
+                            if knownSiblingDelegate == nil && lambdaSyntax.Parameters.Count > 0 {
+                                let diagMark = Diagnostics.Count
+                                let builder = ImmutableArray.CreateBuilder[TypeSymbol?](lambdaSyntax.Parameters.Count)
+                                for var k = 0; k < lambdaSyntax.Parameters.Count; k++ {
+                                    let paramSyntax = lambdaSyntax.Parameters[k]
+                                    if paramSyntax.Type is {} paramTypeClause {
+                                        let paramType = bindTypeClause(paramTypeClause)
+                                        builder.Add(paramType)
+                                        if paramType == TypeSymbol.Error {
+                                            allParamsExplicit = false
+                                        }
+                                    } else if paramSyntax.DeconstructionPattern is {} pattern &&
+                                        pattern.Elements.Count >= 2 &&
+                                        pattern.Elements.All((element ParameterSyntax) -> element.Type != nil) {
+                                        let elemTypes = ImmutableArray.CreateBuilder[TypeSymbol](pattern.Elements.Count)
+                                        var validElements = true
+                                        for element in pattern.Elements {
+                                            let elemType = bindTypeClause(element.Type!!) ?? TypeSymbol.Error
+                                            if elemType == TypeSymbol.Error {
+                                                validElements = false
+                                            }
+                                            elemTypes.Add(elemType)
+                                        }
+                                        if validElements {
+                                            builder.Add(TupleTypeSymbol.Get(elemTypes.MoveToImmutable()))
+                                        } else {
+                                            builder.Add(nil)
+                                            allParamsExplicit = false
+                                        }
+                                    } else {
+                                        builder.Add(nil)
+                                        allParamsExplicit = false
+                                    }
+                                }
+                                Diagnostics.TruncateTo(diagMark)
+                                explicitParamTypes = builder.MoveToImmutable()
+                            }
+                            let resolveNatural(() -> TypeSymbol?)? = if knownSiblingDelegate == nil &&
+                                allParamsExplicit {
+                                () -> {
+                                    let cache = speculativeNaturalTypes ?? Dictionary[int32, TypeSymbol?]()
+                                    speculativeNaturalTypes = cache
+                                    if cache.TryGetValue(idx, out var cachedNatural) {
+                                        return cachedNatural
+                                    }
+                                    let diagMark = Diagnostics.Count
+                                    let specBound = lambdas.BindLambdaExpression(lambdaSyntax)
+                                    let natural TypeSymbol? = if !Diagnostics.HasErrorSince(diagMark) &&
+                                        specBound is not BoundErrorExpression &&
+                                        specBound.Type != TypeSymbol.Error {
+                                        specBound.Type
+                                    } else {
+                                        nil
+                                    }
+                                    Diagnostics.TruncateTo(diagMark)
+                                    cache[idx] = natural
+                                    return natural
+                                }
+                            } else {
+                                nil
+                            }
+                            let hasNonNoneLambdaRefKinds = lambdaSyntax.Parameters.Any(
+                                (p ParameterSyntax) -> p.RefKindModifier != nil
+                            ) ||
+                                DelegateRefKindUtilities.HasNonNoneSourceParameterRefKinds(boundArgs[idx])
+                            if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
+                                slotClr,
+                                symTypeArgs,
+                                knownDelegateType: knownSiblingDelegate,
+                                deferredLambdaParameterCount: lambdaSyntax.Parameters.Count,
+                                deferredLambdaExplicitParameterTypes: explicitParamTypes,
+                                resolveDeferredNaturalDelegateType: resolveNatural,
+                                hasNonNoneLambdaParameterRefKinds: hasNonNoneLambdaRefKinds
+                            ) {
+                                allDeferredSlotsDelegateCompatible = false
+                                break
+                            }
+                        }
+                    }
+                    if allDeferredSlotsDelegateCompatible {
+                        for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
+                            let siblingType = boundArgs[srcIdx].Type
+                            let isDelegateSibling = siblingType is FunctionTypeSymbol ||
+                                siblingType is DelegateTypeSymbol ||
+                                ClrTypeUtilities.IsDelegateType(siblingType.StripToBareShape().ClrType)
+                            if deferredSet.Contains(srcIdx) || !isDelegateSibling {
+                                continue
+                            }
+                            let paramIndex = mappedSourceSlots[srcIdx]
+                            if paramIndex < 0 || paramIndex >= parameters.Length {
+                                continue
+                            }
+                            var slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                            if isExpanded &&
+                                paramIndex == parameters.Length - 1 &&
+                                slotType.GetElementType() is {} elem {
+                                slotType = elem
+                            }
+                            if slotType.IsGenericParameter &&
+                                !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
+                                slotType,
+                                symTypeArgs,
+                                knownDelegateType: siblingType,
+                                hasNonNoneLambdaParameterRefKinds: DelegateRefKindUtilities.HasNonNoneSourceParameterRefKinds(
+                                    boundArgs[srcIdx]
+                                )
+                            ) {
+                                allDeferredSlotsDelegateCompatible = false
+                                break
+                            }
+                        }
+                    }
+                    if !allDeferredSlotsDelegateCompatible {
+                        continue
+                    }
+                    for idx in deferredIndices {
+                        if !(boundArgs[idx] is BoundErrorExpression) {
+                            continue
+                        }
+                        let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                        if OverloadResolver.GetLambdaArgumentSyntax(inner) is not{} lambdaSyntax {
+                            continue
+                        }
+                        let paramIndex = mappedSourceSlots[idx]
+                        if paramIndex < 0 || paramIndex >= parameters.Length {
+                            continue
+                        }
+                        let isExpandedLambdaSlot = isExpanded && paramIndex == parameters.Length - 1
+                        if !TryInspectStaticExtensionLambdaSlot(
+                            targetType,
+                            impl,
+                            parameters[paramIndex],
+                            paramIndex,
+                            isExpandedLambdaSlot,
+                            symTypeArgsArray,
+                            symTypeArgs,
+                            lambdaSyntax.Parameters.Count,
+                            out var allInputsKnown,
+                            out var fnType,
+                            out var inferReturn
+                        ) ||
+                            !allInputsKnown ||
+                            fnType == nil {
+                            continue
+                        }
+                        let effectiveFnType = if inferReturn {
+                            FunctionTypeSymbol.Get(fnType.ParameterTypes, TypeSymbol.Object)
+                        } else {
+                            fnType
+                        }
+                        if !candidateTargets.TryGetValue(idx, out var targetList) {
+                            targetList = List[
+                                (
+                                    FnType FunctionTypeSymbol,
+                                    InferReturn bool,
+                                    Sources List[
+                                        (
+                                            Candidate ImportedStaticExtensionMethod,
+                                            BlockClrArgs[]Type,
+                                            BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                            OpenReceiverPattern Type,
+                                            ClosedReceiverClr Type,
+                                            IsExpanded bool
+                                        )
+                                    ]
+                                )
+                            ]()
+                            candidateTargets[idx] = targetList
+                        }
+                        let sourceInfo = (
+                            candidate,
+                            blockClrArgs,
+                            blockSymbolicArgs,
+                            openReceiverPattern,
+                            closedReceiverClr,
+                            isExpanded
+                        )
+                        // Deduplicate by full `(ParameterTypes, ReturnType, InferReturn)` contract so
+                        // target-typed lambda bodies (e.g. `(x) -> default`) can probe every concrete
+                        // return contract while same-input body-inferable lambdas stay order-independent (#6388).
+                        var existingIdx = -1
+                        for var ti = 0; ti < targetList.Count; ti++ {
+                            let existing = targetList[ti]
+                            if existing.InferReturn == inferReturn &&
+                                existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length &&
+                                (inferReturn || existing.FnType.ReturnType.Equals(effectiveFnType.ReturnType)) {
+                                var same = true
+                                for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
+                                    if !existing.FnType.ParameterTypes[pi].Equals(effectiveFnType.ParameterTypes[pi]) {
+                                        same = false
+                                        break
+                                    }
+                                }
+                                if same {
+                                    existingIdx = ti
+                                    break
+                                }
+                            }
+                        }
+                        if existingIdx >= 0 {
+                            let existing = targetList[existingIdx]
+                            if !existing.Sources.Any(
+                                (
+                                    s(
+                                        Candidate ImportedStaticExtensionMethod,
+                                        BlockClrArgs[]Type,
+                                        BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                        OpenReceiverPattern Type,
+                                        ClosedReceiverClr Type,
+                                        IsExpanded bool
+                                    )
+                                ) -> object.ReferenceEquals(s.Candidate.Implementation, candidate.Implementation) &&
+                                    s.IsExpanded == isExpanded
+                            ) {
+                                existing.Sources.Add(sourceInfo)
+                            }
+                        } else {
+                            let srcList = List[
+                                (
+                                    Candidate ImportedStaticExtensionMethod,
+                                    BlockClrArgs[]Type,
+                                    BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                    OpenReceiverPattern Type,
+                                    ClosedReceiverClr Type,
+                                    IsExpanded bool
+                                )
+                            ]()
+                            srcList.Add(sourceInfo)
+                            targetList.Add((effectiveFnType, inferReturn, srcList))
+                        }
+                    }
+                }
+            }
+            if candidateTargets.Count == 0 {
+                break
+            }
+            // Issue #6388: when multiple deferred lambdas remain unbound, run a speculative fixpoint
+            // check per overload across all remaining deferred slots (including sibling lambdas whose
+            // input types depend on an earlier lambda's inferred return) before committing any slot.
+            var remainingDeferredCount = 0
+            for idx in deferredIndices {
+                if boundArgs[idx] is BoundErrorExpression {
+                    remainingDeferredCount++
+                }
+            }
+            if remainingDeferredCount > 1 {
+                let uniqueSources = List[
+                    (
+                        Candidate ImportedStaticExtensionMethod,
+                        BlockClrArgs[]Type,
+                        BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                        OpenReceiverPattern Type,
+                        ClosedReceiverClr Type,
+                        IsExpanded bool
+                    )
+                ]()
+                for pair in candidateTargets {
+                    for targetEntry in pair.Value {
+                        for src in targetEntry.Sources {
+                            var alreadySeen = false
+                            for existingSrc in uniqueSources {
+                                if object.ReferenceEquals(
+                                    existingSrc.Candidate.Implementation,
+                                    src.Candidate.Implementation
+                                ) &&
+                                    existingSrc.IsExpanded == src.IsExpanded {
+                                    alreadySeen = true
+                                    break
+                                }
+                            }
+                            if !alreadySeen {
+                                uniqueSources.Add(src)
+                            }
+                        }
+                    }
+                }
+                if uniqueSources.Count > 1 {
+                    let jointlyViable = List[(Method MethodInfo, IsExpanded bool)]()
+                    for src in uniqueSources {
+                        let srcImpl = src.Candidate.Implementation
+                        let srcParams = srcImpl.GetParameters()
+                        let srcGroupingArity = src.BlockClrArgs.Length
+                        let srcImplArity = if srcImpl.IsGenericMethodDefinition {
+                            srcImpl.GetGenericArguments().Length
+                        } else {
+                            0
+                        }
+                        let srcOwnArity = srcImplArity - srcGroupingArity
+                        let srcAllowExpanded = srcParams.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+                            srcParams[^1]
+                        )
+                        let simExpanded = src.IsExpanded
+                        {
+                            if simExpanded && !srcAllowExpanded {
+                                continue
+                            }
+                            if !ClrOverloadResolution.CandidateArityAcceptsCall(
+                                srcParams,
+                                0,
+                                boundArgs.Length,
+                                expanded: simExpanded
+                            ) {
+                                continue
+                            }
+                            let simMapped = [boundArgs.Length]int32
+                            let simUsed = HashSet[int32]()
+                            var simMappingValid = true
+                            for var si = 0; si < boundArgs.Length; si++ {
+                                let isNamedArg = ce.Arguments[si] is NamedArgumentExpressionSyntax
+                                let pIdx = if simExpanded && !isNamedArg && si >= srcParams.Length - 1 {
+                                    srcParams.Length - 1
+                                } else {
+                                    MapSourceArgumentToParameter(srcParams, ce, si, offset: 0)
+                                }
+                                if pIdx < 0 || pIdx >= srcParams.Length {
+                                    simMappingValid = false
+                                    break
+                                }
+                                if simExpanded && isNamedArg && pIdx == srcParams.Length - 1 {
+                                    simMappingValid = false
+                                    break
+                                }
+                                if !(simExpanded && pIdx == srcParams.Length - 1) && !simUsed.Add(pIdx) {
+                                    simMappingValid = false
+                                    break
+                                }
+                                simMapped[si] = pIdx
+                            }
+                            if !simMappingValid {
+                                continue
+                            }
+                            let simArgs = [boundArgs.Length]BoundExpression
+                            Array.Copy(boundArgs, simArgs, boundArgs.Length)
+                            var formFailed = false
+                            for var simPass = 0; simPass < remainingDeferredCount + 1 && !formFailed; simPass++ {
+                                let simSymArray = [srcImplArity]TypeSymbol?
+                                for var k = 0; k < srcGroupingArity; k++ {
+                                    simSymArray[k] = src.BlockSymbolicArgs[k]
+                                }
+                                if hasExplicitTypeArgs {
+                                    for var k = 0; k < explicitTypeArgs!!.Length; k++ {
+                                        simSymArray[srcGroupingArity + k] = if !explicitTypeArgSymbols.IsDefault &&
+                                            k < explicitTypeArgSymbols.Length {
+                                            explicitTypeArgSymbols[k]
+                                        } else {
+                                            TypeSymbol.FromClrTypeWithoutNullability(
+                                                explicitTypeArgs!![k],
+                                                NullabilityFreeReason.TypeStructure
+                                            )
+                                        }
+                                    }
+                                } else if srcOwnArity > 0 {
+                                    let simProbeLen = if simExpanded {
+                                        Math.Max(simArgs.Length, srcParams.Length - 1)
+                                    } else {
+                                        srcParams.Length
+                                    }
+                                    let simProbe = ImmutableArray.CreateBuilder[TypeSymbol?](simProbeLen)
+                                    for var k = 0; k < simProbeLen; k++ {
+                                        simProbe.Add(nil)
+                                    }
+                                    for var si = 0; si < simArgs.Length; si++ {
+                                        let pIdx = simMapped[si]
+                                        let probeSlot = if simExpanded {
+                                            if pIdx == srcParams.Length - 1 {
+                                                Math.Max(si, srcParams.Length - 1)
+                                            } else {
+                                                pIdx
+                                            }
+                                        } else {
+                                            pIdx
+                                        }
+                                        let a = simArgs[si]
+                                        let isInlineOut = a.Syntax is RefArgumentExpressionSyntax{
+                                            IsInlineDeclaration: true
+                                        }
+                                        if !isInlineOut &&
+                                            !(a is BoundErrorExpression) &&
+                                            a.Type != TypeSymbol.Error &&
+                                            probeSlot < simProbe.Count {
+                                            simProbe[probeSlot] = a.Type
+                                        }
+                                    }
+                                    let simInferred = MemberLookup.InferSymbolicMethodTypeArguments(
+                                        srcImpl,
+                                        simProbe.MoveToImmutable(),
+                                        simExpanded
+                                    )
+                                    for var k = srcGroupingArity; k < srcImplArity && k < simInferred.Length; k++ {
+                                        let infSym = simInferred[k]
+                                        if infSym == nil {
+                                            continue
+                                        }
+                                        if MemberLookup.IsSymbolicInferenceConflict(infSym) {
+                                            formFailed = true
+                                            break
+                                        }
+                                        if infSym != TypeSymbol.Error {
+                                            simSymArray[k] = infSym
+                                        }
+                                    }
+                                    if formFailed {
+                                        break
+                                    }
+                                }
+                                let simSymImm = if srcImplArity > 0 {
+                                    ImmutableArray.CreateRange(simSymArray)
+                                } else {
+                                    default(ImmutableArray[TypeSymbol?])
+                                }
+                                if srcImpl.IsGenericMethodDefinition {
+                                    let srcTypeParams = srcImpl.GetGenericArguments()
+                                    let simPartialClr = [srcImplArity]Type
+                                    let simObjClr = $scope.References!!.GetCoreType("System.Object")
+                                    for var k = 0; k < srcImplArity; k++ {
+                                        if k < srcGroupingArity {
+                                            simPartialClr[k] = src.BlockClrArgs[k]
+                                        } else if simSymArray[k] is {} resolvedSym {
+                                            let rawSimClr = NullableLifting.GetEffectiveClrType(resolvedSym) ??
+                                                resolvedSym.ClrType ??
+                                                simObjClr
+                                            simPartialClr[k] = $scope.References!!.MapClrTypeToReferences(rawSimClr) ??
+                                                rawSimClr
+                                        } else {
+                                            simPartialClr[k] = srcTypeParams[k]
+                                        }
+                                    }
+                                    if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                                        srcImpl,
+                                        simPartialClr,
+                                        simSymImm,
+                                        allowPartialUnresolvedTypeArgs: true
+                                    ) {
+                                        formFailed = true
+                                        break
+                                    }
+                                }
+                                // Validate non-lambda arguments against this form's parameter types so an
+                                // invalid normal `params` form cannot mask or short-circuit the expanded form (#6388).
+                                for var si = 0; si < simArgs.Length; si++ {
+                                    let a = simArgs[si]
+                                    if a is BoundErrorExpression ||
+                                        a.Type == TypeSymbol.Error ||
+                                        a is BoundFunctionLiteralExpression {
+                                        continue
+                                    }
+                                    let pIdx = simMapped[si]
+                                    let pInfo = srcParams[pIdx]
+                                    let pRefKind = RefCapabilities.GetParameterRefKind(pInfo)
+                                    if a.Syntax is RefArgumentExpressionSyntax refArgSyntax {
+                                        if refArgSyntax.IsInlineDeclaration {
+                                            if pRefKind != RefKind.Out {
+                                                formFailed = true
+                                                break
+                                            }
+                                            continue
+                                        }
+                                        let explicitRefKind = Binder.GetRefKindFromModifier(
+                                            refArgSyntax.RefKindModifier
+                                        )
+                                        if explicitRefKind != RefKind.None &&
+                                            explicitRefKind != pRefKind &&
+                                            !(explicitRefKind == RefKind.Ref && pRefKind == RefKind.In) {
+                                            formFailed = true
+                                            break
+                                        }
+                                    }
+                                    let isExpParamSlot = simExpanded && pIdx == srcParams.Length - 1
+                                    var openPClr = pInfo.ParameterType
+                                    if isExpParamSlot && openPClr.GetElementType() is {} elemPClr {
+                                        openPClr = elemPClr
+                                    }
+                                    if !AllMethodTypeParametersResolved(openPClr, srcImpl, simSymArray) {
+                                        if !(a.Type is ByRefTypeSymbol) &&
+                                            pRefKind != RefKind.None &&
+                                            pRefKind != RefKind.In {
+                                            formFailed = true
+                                            break
+                                        }
+                                        if a.Type is ByRefTypeSymbol && pRefKind == RefKind.None {
+                                            formFailed = true
+                                            break
+                                        }
+                                        if openPClr.IsArray && !ArgMatchesOpenArrayParameterShape(a.Type, openPClr) {
+                                            formFailed = true
+                                            break
+                                        }
+                                        continue
+                                    }
+                                    var expectedPType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                                        targetType,
+                                        srcImpl,
+                                        pIdx,
+                                        simSymImm
+                                    )
+                                    if isExpParamSlot && expectedPType.GetElementPositions() is {Length: 1} pElemPos {
+                                        expectedPType = pElemPos[0]
+                                    }
+                                    if expectedPType is ByRefTypeSymbol byRefP {
+                                        expectedPType = byRefP.PointeeType
+                                    } else if pRefKind == RefKind.None && ClrNullability.HasAllowNull(pInfo) {
+                                        expectedPType = NullabilityImportRule.ApplyAllowNullInput(expectedPType)
+                                    }
+                                    if a.Type is ByRefTypeSymbol && ByRefStorageMatching.TryGetStorageType(
+                                        a
+                                    ) is {} storageType {
+                                        if pRefKind == RefKind.None ||
+                                            (
+                                            expectedPType != TypeSymbol.Error &&
+                                                ByRefStorageMatching.IsExactStorageMatch(storageType, expectedPType) ==
+                                            nil
+                                        ) {
+                                            formFailed = true
+                                            break
+                                        }
+                                        continue
+                                    }
+                                    if pRefKind != RefKind.None && pRefKind != RefKind.In {
+                                        formFailed = true
+                                        break
+                                    }
+                                    if expectedPType != TypeSymbol.Error && !Conversion.Classify(a.Type, expectedPType)
+                                        .IsImplicit &&
+                                        !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                                        a.Type,
+                                        expectedPType
+                                    ) &&
+                                        !(
+                                        expectedPType.ClrType is {} expectedClr &&
+                                            constNarrowCheck?(si, expectedClr) == true
+                                    ) &&
+                                        !(
+                                        (
+                                            a.Syntax is InterpolatedStringExpressionSyntax ||
+                                                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[si]) is
+                                            InterpolatedStringExpressionSyntax
+                                        ) &&
+                                            IsFormattableStringTargetType(expectedPType)
+                                    ) {
+                                        formFailed = true
+                                        break
+                                    }
+                                }
+                                if formFailed {
+                                    break
+                                }
+                                var simProgressed = false
+                                for sIdx in deferredIndices {
+                                    if !(simArgs[sIdx] is BoundErrorExpression) {
+                                        continue
+                                    }
+                                    let sInner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[sIdx])
+                                    if OverloadResolver.GetLambdaArgumentSyntax(sInner) is not{} sLambda {
+                                        continue
+                                    }
+                                    let pIdx = simMapped[sIdx]
+                                    let isExpSlot = simExpanded && pIdx == srcParams.Length - 1
+                                    if !TryInspectStaticExtensionLambdaSlot(
+                                        targetType,
+                                        srcImpl,
+                                        srcParams[pIdx],
+                                        pIdx,
+                                        isExpSlot,
+                                        simSymArray,
+                                        simSymImm,
+                                        sLambda.Parameters.Count,
+                                        out var sAllInputs,
+                                        out var sFnType,
+                                        out var sInferRet
+                                    ) {
+                                        formFailed = true
+                                        break
+                                    }
+                                    if !sAllInputs || sFnType == nil {
+                                        continue
+                                    }
+                                    let sEffFn = if sInferRet {
+                                        FunctionTypeSymbol.Get(sFnType.ParameterTypes, TypeSymbol.Object)
+                                    } else {
+                                        sFnType
+                                    }
+                                    let diagMark = Diagnostics.Count
+                                    let preProbe = CaptureNarrowingBindSnapshot()
+                                    let probeBound = lambdas.BindLambdaExpression(
+                                        sLambda,
+                                        sEffFn,
+                                        inferReturnTypeFromBody: sInferRet
+                                    )
+                                    let clean = !Diagnostics.HasErrorSince(diagMark) &&
+                                        !(probeBound is BoundErrorExpression)
+                                    Diagnostics.TruncateTo(diagMark)
+                                    RestoreNarrowingBindSnapshot(preProbe)
+                                    if !clean {
+                                        formFailed = true
+                                        break
+                                    }
+                                    simArgs[sIdx] = probeBound
+                                    simProgressed = true
+                                }
+                                if !simProgressed {
+                                    break
+                                }
+                            }
+                            if !formFailed {
+                                for sIdx in deferredIndices {
+                                    if simArgs[sIdx] is BoundErrorExpression {
+                                        formFailed = true
+                                        break
+                                    }
+                                }
+                            }
+                            if !formFailed {
+                                jointlyViable.Add((srcImpl, simExpanded))
+                            }
+                        }
+                    }
+                    if jointlyViable.Count > 0 {
+                        for pair in candidateTargets {
+                            let filtered = List[
+                                (
+                                    FnType FunctionTypeSymbol,
+                                    InferReturn bool,
+                                    Sources List[
+                                        (
+                                            Candidate ImportedStaticExtensionMethod,
+                                            BlockClrArgs[]Type,
+                                            BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                            OpenReceiverPattern Type,
+                                            ClosedReceiverClr Type,
+                                            IsExpanded bool
+                                        )
+                                    ]
+                                )
+                            ]()
+                            for targetEntry in pair.Value {
+                                let keptSources = List[
+                                    (
+                                        Candidate ImportedStaticExtensionMethod,
+                                        BlockClrArgs[]Type,
+                                        BlockSymbolicArgs ImmutableArray[TypeSymbol?],
+                                        OpenReceiverPattern Type,
+                                        ClosedReceiverClr Type,
+                                        IsExpanded bool
+                                    )
+                                ]()
+                                for src in targetEntry.Sources {
+                                    var isViableSrc = false
+                                    for viableEntry in jointlyViable {
+                                        if object.ReferenceEquals(viableEntry.Method, src.Candidate.Implementation) &&
+                                            viableEntry.IsExpanded == src.IsExpanded {
+                                            isViableSrc = true
+                                            break
+                                        }
+                                    }
+                                    if isViableSrc {
+                                        keptSources.Add(src)
+                                    }
+                                }
+                                if keptSources.Count > 0 {
+                                    filtered.Add((targetEntry.FnType, targetEntry.InferReturn, keptSources))
+                                }
+                            }
+                            pair.Value.Clear()
+                            if filtered.Count > 0 {
+                                pair.Value.AddRange(filtered)
+                            }
+                        }
+                    }
+                }
+            }
+            var boundAnyInPass = false
+            for idx in deferredIndices {
+                if !(boundArgs[idx] is BoundErrorExpression) || !candidateTargets.TryGetValue(idx, out var targets) {
+                    continue
+                }
+                let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                if OverloadResolver.GetLambdaArgumentSyntax(inner) is not{} lambdaSyntax {
+                    continue
+                }
+                if targets.Count == 1 {
+                    boundArgs[idx] = lambdas.BindLambdaExpression(
+                        lambdaSyntax,
+                        targets[0].FnType,
+                        inferReturnTypeFromBody: targets[0].InferReturn
+                    )
+                    if !(boundArgs[idx] is BoundErrorExpression) {
+                        boundAnyInPass = true
+                    }
+                } else if targets.Count > 1 {
+                    // When all candidates share identical lambda parameter types (differing only in return
+                    // contract), try body-inferred return first so final overload resolution picks the best
+                    // return match regardless of declaration order. If the body is target-typed (e.g. `default`),
+                    // fall through to concrete contract probing + canonical overload ranking (#6388).
+                    var allSameInputs = true
+                    let firstParams = targets[0].FnType.ParameterTypes
+                    for var ti = 1; ti < targets.Count; ti++ {
+                        let candParams = targets[ti].FnType.ParameterTypes
+                        if candParams.Length != firstParams.Length {
+                            allSameInputs = false
+                            break
+                        }
+                        for var pi = 0; pi < firstParams.Length; pi++ {
+                            if !firstParams[pi].Equals(candParams[pi]) {
+                                allSameInputs = false
+                                break
+                            }
+                        }
+                        if !allSameInputs {
+                            break
+                        }
+                    }
+                    if allSameInputs {
+                        let inferredTarget = FunctionTypeSymbol.Get(firstParams, TypeSymbol.Object)
+                        let bodyDiagMark = Diagnostics.Count
+                        let preBodyProbe = CaptureNarrowingBindSnapshot()
+                        let bodyProbe = lambdas.BindLambdaExpression(
+                            lambdaSyntax,
+                            inferredTarget,
+                            inferReturnTypeFromBody: true
+                        )
+                        let hasTargetDependentReturn = HasTargetDependentReturnInLambdaBody(lambdaSyntax.Body)
+                        let bodyClean = !hasTargetDependentReturn && !Diagnostics.HasErrorSince(bodyDiagMark) &&
+                            !(bodyProbe is BoundErrorExpression) &&
+                            bodyProbe.Type is FunctionTypeSymbol{ReturnType: var bodyRet} &&
+                            bodyRet != TypeSymbol.Error
+                        if bodyClean {
+                            boundArgs[idx] = bodyProbe
+                            boundAnyInPass = true
+                            continue
+                        }
+                        Diagnostics.TruncateTo(bodyDiagMark)
+                        RestoreNarrowingBindSnapshot(preBodyProbe)
+                    }
+                    // Probe each distinct lambda contract; if one binds cleanly, commit it.
+                    // If multiple bind cleanly, rank their originating overloads via canonical
+                    // `ResolveStaticExtensionMethodCandidates` (mapping generic winners back through
+                    // `OpenExtensionMethodDefinition` and filling still-unbound sibling-lambda type
+                    // parameters with `object` for ranking only) (#6388).
+                    let viable = List[(TargetIndex int32, ProbeBound BoundExpression)]()
+                    for var ti = 0; ti < targets.Count; ti++ {
+                        let diagMark = Diagnostics.Count
+                        let preProbe = CaptureNarrowingBindSnapshot()
+                        let probeBound = lambdas.BindLambdaExpression(
+                            lambdaSyntax,
+                            targets[ti].FnType,
+                            inferReturnTypeFromBody: targets[ti].InferReturn
+                        )
+                        let clean = !Diagnostics.HasErrorSince(diagMark) && !(probeBound is BoundErrorExpression)
+                        Diagnostics.TruncateTo(diagMark)
+                        RestoreNarrowingBindSnapshot(preProbe)
+                        if clean {
+                            viable.Add((ti, probeBound))
+                        }
+                    }
+                    var chosenTargetIdx = -1
+                    if viable.Count == 1 {
+                        chosenTargetIdx = viable[0].TargetIndex
+                    } else if viable.Count > 1 {
+                        let rankingPool = List[
+                            (
+                                Method MethodInfo,
+                                GroupingType Type,
+                                OpenReceiverPattern Type,
+                                ClosedReceiverType Type,
+                                SymbolicArgs ImmutableArray[TypeSymbol?]
+                            )
+                        ]()
+                        let methodToTarget = Dictionary[MethodInfo, int32](ReferenceEqualityComparer.Instance)
+                        let objClr = $scope.References!!.GetCoreType("System.Object")
+                        for (ti, probeBound) in viable {
+                            let probeArgsArr = [boundArgs.Length]BoundExpression
+                            for var ai = 0; ai < boundArgs.Length; ai++ {
+                                probeArgsArr[ai] = if ai == idx {
+                                    probeBound
+                                } else if boundArgs[ai] is BoundErrorExpression {
+                                    BoundLiteralExpression(nil, nil)
+                                } else {
+                                    boundArgs[ai]
+                                }
+                            }
+                            let probeArgsImm = ImmutableArray.CreateRange(probeArgsArr)
+                            for src in targets[ti].Sources {
+                                let srcImpl = src.Candidate.Implementation
+                                let gArity = src.BlockClrArgs.Length
+                                let iArity = if srcImpl.IsGenericMethodDefinition {
+                                    srcImpl.GetGenericArguments().Length
+                                } else {
+                                    0
+                                }
+                                let oArity = iArity - gArity
+                                if hasExplicitTypeArgs {
+                                    if oArity != explicitTypeArgs!!.Length {
+                                        continue
+                                    }
+                                    let combinedClr = [iArity]Type
+                                    let combinedSym = ImmutableArray.CreateBuilder[TypeSymbol?](iArity)
+                                    for var k = 0; k < gArity; k++ {
+                                        combinedClr[k] = src.BlockClrArgs[k]
+                                        combinedSym.Add(src.BlockSymbolicArgs[k])
+                                    }
+                                    for var k = 0; k < explicitTypeArgs!!.Length; k++ {
+                                        let mappedClr = $scope.References!!.MapClrTypeToReferences(
+                                            explicitTypeArgs!![k]
+                                        ) ??
+                                            explicitTypeArgs!![k]
+                                        combinedClr[gArity + k] = mappedClr
+                                        if !explicitTypeArgSymbols.IsDefault && k < explicitTypeArgSymbols.Length {
+                                            combinedSym.Add(explicitTypeArgSymbols[k])
+                                        } else {
+                                            combinedSym.Add(
+                                                TypeSymbol.FromClrTypeWithoutNullability(
+                                                    mappedClr,
+                                                    NullabilityFreeReason.TypeStructure
+                                                )
+                                            )
+                                        }
+                                    }
+                                    let combinedSymImm = combinedSym.MoveToImmutable()
+                                    if TryCloseGenericMethodChecked(
+                                        srcImpl,
+                                        combinedClr,
+                                        combinedSymImm,
+                                        out var closedExplicit
+                                    ) &&
+                                        !methodToTarget.ContainsKey(closedExplicit) {
+                                        methodToTarget[closedExplicit] = ti
+                                        rankingPool.Add(
+                                            (
+                                                closedExplicit,
+                                                src.Candidate.GroupingType,
+                                                src.OpenReceiverPattern,
+                                                src.ClosedReceiverClr,
+                                                combinedSymImm
+                                            )
+                                        )
+                                    }
+                                } else if gArity == 0 && oArity == 0 {
+                                    if !methodToTarget.ContainsKey(srcImpl) {
+                                        methodToTarget[srcImpl] = ti
+                                        rankingPool.Add(
+                                            (
+                                                srcImpl,
+                                                src.Candidate.GroupingType,
+                                                src.OpenReceiverPattern,
+                                                src.ClosedReceiverClr,
+                                                default(ImmutableArray[TypeSymbol?])
+                                            )
+                                        )
+                                    }
+                                } else if oArity == 0 {
+                                    if TryCloseGenericMethodChecked(
+                                        srcImpl,
+                                        src.BlockClrArgs,
+                                        src.BlockSymbolicArgs,
+                                        out var closedBlock
+                                    ) &&
+                                        !methodToTarget.ContainsKey(closedBlock) {
+                                        methodToTarget[closedBlock] = ti
+                                        rankingPool.Add(
+                                            (
+                                                closedBlock,
+                                                src.Candidate.GroupingType,
+                                                src.OpenReceiverPattern,
+                                                src.ClosedReceiverClr,
+                                                src.BlockSymbolicArgs
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    var addedAny = false
+                                    var sawFullInferenceCandidate = false
+                                    for (inferredClr, inferredSym) in InferStaticExtensionMethodTypeArgCandidates(
+                                        srcImpl,
+                                        src.BlockClrArgs,
+                                        src.BlockSymbolicArgs,
+                                        probeArgsImm,
+                                        callArgumentNames
+                                    ) {
+                                        sawFullInferenceCandidate = true
+                                        if TryCloseGenericMethodChecked(
+                                            srcImpl,
+                                            inferredClr,
+                                            inferredSym,
+                                            out var closedInferred
+                                        ) &&
+                                            !methodToTarget.ContainsKey(closedInferred) {
+                                            methodToTarget[closedInferred] = ti
+                                            rankingPool.Add(
+                                                (
+                                                    closedInferred,
+                                                    src.Candidate.GroupingType,
+                                                    src.OpenReceiverPattern,
+                                                    src.ClosedReceiverClr,
+                                                    inferredSym
+                                                )
+                                            )
+                                            addedAny = true
+                                        }
+                                    }
+                                    // If another deferred lambda is still unbound (preventing full inference of its
+                                    // return type parameter), close any remaining unresolved own type parameters with
+                                    // `object` for non-lambda overload ranking only, after verifying all already-resolved
+                                    // generic constraints (#6388).
+                                    if !addedAny && !sawFullInferenceCandidate {
+                                        let srcParams = srcImpl.GetParameters()
+                                        let srcImplTypeParams = srcImpl.GetGenericArguments()
+                                        let partialProbe = BuildStaticExtensionInferenceProbe(
+                                            srcImpl,
+                                            srcParams,
+                                            probeArgsImm,
+                                            callArgumentNames,
+                                            anyNamedArgs,
+                                            isExpanded: src.IsExpanded
+                                        )
+                                        let partialInferred = if !partialProbe.IsDefault {
+                                            MemberLookup.InferSymbolicMethodTypeArguments(
+                                                srcImpl,
+                                                partialProbe,
+                                                isExpanded: src.IsExpanded
+                                            )
+                                        } else {
+                                            Array.Empty[TypeSymbol?]()
+                                        }
+                                        let partialClr = [iArity]Type
+                                        let constraintCheckClr = [iArity]Type
+                                        let partialSym = ImmutableArray.CreateBuilder[TypeSymbol?](iArity)
+                                        let constraintCheckSym = ImmutableArray.CreateBuilder[TypeSymbol?](iArity)
+                                        for var k = 0; k < gArity; k++ {
+                                            partialClr[k] = src.BlockClrArgs[k]
+                                            constraintCheckClr[k] = src.BlockClrArgs[k]
+                                            partialSym.Add(src.BlockSymbolicArgs[k])
+                                            constraintCheckSym.Add(src.BlockSymbolicArgs[k])
+                                        }
+                                        for var k = gArity; k < iArity; k++ {
+                                            let sym TypeSymbol? = if k < partialInferred.Length &&
+                                                partialInferred[k] != nil &&
+                                                partialInferred[k] != TypeSymbol.Error &&
+                                                !MemberLookup.IsSymbolicInferenceConflict(partialInferred[k]) {
+                                                partialInferred[k]
+                                            } else {
+                                                default(TypeSymbol?)
+                                            }
+                                            if sym != nil {
+                                                var clr Type? = NullableLifting.GetEffectiveClrType(sym)
+                                                if clr == nil && !MemberLookup.TryProjectErasedClrType(sym, out clr) {
+                                                    clr = objClr
+                                                }
+                                                let mapped = $scope.References!!.MapClrTypeToReferences(
+                                                    clr ?? objClr
+                                                ) ??
+                                                    (clr ?? objClr)
+                                                partialClr[k] = mapped
+                                                constraintCheckClr[k] = mapped
+                                                partialSym.Add(sym)
+                                                constraintCheckSym.Add(sym)
+                                            } else {
+                                                partialClr[k] = objClr
+                                                constraintCheckClr[k] = srcImplTypeParams[k]
+                                                partialSym.Add(TypeSymbol.Object)
+                                                constraintCheckSym.Add(default(TypeSymbol?))
+                                            }
+                                        }
+                                        let partialSymImm = partialSym.MoveToImmutable()
+                                        let constraintCheckSymImm = constraintCheckSym.MoveToImmutable()
+                                        if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                                            srcImpl,
+                                            constraintCheckClr,
+                                            constraintCheckSymImm,
+                                            allowPartialUnresolvedTypeArgs: true
+                                        ) {
+                                            continue
+                                        }
+                                        try {
+                                            let closedPartial = srcImpl.MakeGenericMethod(partialClr)
+                                            if !methodToTarget.ContainsKey(closedPartial) {
+                                                methodToTarget[closedPartial] = ti
+                                                rankingPool.Add(
+                                                    (
+                                                        closedPartial,
+                                                        src.Candidate.GroupingType,
+                                                        src.OpenReceiverPattern,
+                                                        src.ClosedReceiverClr,
+                                                        partialSymImm
+                                                    )
+                                                )
+                                            }
+                                        } catch (ex Exception) when ex is ArgumentException ||
+                                            ex is NotSupportedException ||
+                                            ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                                            continue
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if rankingPool.Count > 0 {
+                            let rankArgTypes = [boundArgs.Length]Type?
+                            let rankBoundBuilder = ImmutableArray.CreateBuilder[BoundExpression](boundArgs.Length)
+                            for var ai = 0; ai < boundArgs.Length; ai++ {
+                                if boundArgs[ai] is BoundErrorExpression {
+                                    rankArgTypes[ai] = nil
+                                    rankBoundBuilder.Add(BoundLiteralExpression(nil, nil))
+                                } else {
+                                    var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundArgs[ai].Type)
+                                    if t == nil && boundArgs[ai].Type != TypeSymbol.Null {
+                                        if !MemberLookup.TryProjectErasedClrType(boundArgs[ai].Type, out t) {
+                                            t = $scope.References!!.GetCoreType("System.Object")
+                                        }
+                                    }
+                                    rankArgTypes[ai] = t
+                                    rankBoundBuilder.Add(boundArgs[ai])
+                                }
+                            }
+                            if ResolveStaticExtensionMethodCandidates(
+                                rankingPool,
+                                classSymbol.ClassType,
+                                rankArgTypes,
+                                rankBoundBuilder.MoveToImmutable(),
+                                callArgumentNames,
+                                out var rankRes,
+                                out _,
+                                out _,
+                                interpolatedStringArgs: ComputeInterpolatedStringArgFlags(
+                                    ce.Arguments,
+                                    boundArgs.Length
+                                )
+                            ) == ExtensionMemberResolutionKind.Resolved &&
+                                rankRes.Best is {} rankWinner &&
+                                (
+                                methodToTarget.TryGetValue(rankWinner, out var winTargetIdx) ||
+                                    methodToTarget.TryGetValue(
+                                    OpenExtensionMethodDefinition(rankWinner),
+                                    out winTargetIdx
+                                )
+                            ) {
+                                chosenTargetIdx = winTargetIdx
+                            }
+                        }
+                    }
+                    if chosenTargetIdx >= 0 {
+                        boundArgs[idx] = lambdas.BindLambdaExpression(
+                            lambdaSyntax,
+                            targets[chosenTargetIdx].FnType,
+                            inferReturnTypeFromBody: targets[chosenTargetIdx].InferReturn
+                        )
+                        if !(boundArgs[idx] is BoundErrorExpression) {
+                            boundAnyInPass = true
+                        }
+                    } else {
+                        allConflicted.Add(idx)
+                    }
+                }
+            }
+            if !boundAnyInPass {
+                break
+            }
+        }
+        if allConflicted.Count > 0 {
+            conflictedSlots = allConflicted
+        }
+    }
+
+    private func CollectDeferredArrowLambdaTargetsFromStaticExtensions(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        ce CallExpressionSyntax,
+        explicitTypeArgs[]?Type,
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol],
+        deferredIndices List[int32],
+        boundArgs[]BoundExpression,
+        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]
     ) {
         let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
         if rawCandidates.Count == 0 {
@@ -2121,50 +3737,21 @@ internal partial class ExpressionBinder {
             }
             var symTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
             var isExpandedParams = false
-            if hasParams {
-                for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
-                    let mappedParam = MapSourceArgumentToParameter(parameters, ce, srcIdx, offset: 0)
-                    if mappedParam >= parameters.Length {
-                        isExpandedParams = true
-                        break
-                    }
-                    if mappedParam == paramsIndex {
-                        if deferredSet.Contains(srcIdx) {
-                            isExpandedParams = true
-                            break
-                        }
-                        if !(boundArgs[srcIdx] is BoundLiteralExpression{Value: nil}) &&
-                            !CanBindStaticExtSingleParamsNormalForm(
-                            targetType,
-                            impl,
-                            parameters[paramsIndex],
-                            boundArgs[srcIdx],
-                            symTypeArgsArray,
-                            symTypeArgs
-                        ) {
-                            isExpandedParams = true
-                            break
-                        }
-                    }
-                }
-            }
-            if collectedTargets != nil || isExpandedParams {
-                if !AreStaticExtensionNonDeferredArgumentsApplicable(
-                    targetType,
-                    impl,
-                    parameters,
-                    ce,
-                    boundArgs,
-                    deferredIndices,
-                    deferredSet,
-                    groupingArity,
-                    symTypeArgsArray,
-                    requireRecoveryReachability: collectedTargets != nil,
-                    out symTypeArgs,
-                    out isExpandedParams
-                ) {
-                    continue
-                }
+            if !AreStaticExtensionNonDeferredArgumentsApplicable(
+                targetType,
+                impl,
+                parameters,
+                ce,
+                boundArgs,
+                deferredIndices,
+                deferredSet,
+                groupingArity,
+                symTypeArgsArray,
+                requireRecoveryReachability: true,
+                out symTypeArgs,
+                out isExpandedParams
+            ) {
+                continue
             }
             let MapStaticExtParamIndex = func (srcIdx int32) int32 {
                 var p = MapSourceArgumentToParameter(parameters, ce, srcIdx, offset: 0)
@@ -2335,34 +3922,6 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
-            if allDeferredShapesValid && collectedTargets == nil {
-                for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
-                    let siblingType = boundArgs[srcIdx].Type
-                    let isDelegateSibling = siblingType is FunctionTypeSymbol ||
-                        siblingType is DelegateTypeSymbol ||
-                        ClrTypeUtilities.IsDelegateType(siblingType.StripToBareShape().ClrType)
-                    if deferredSet.Contains(srcIdx) || !isDelegateSibling {
-                        continue
-                    }
-                    let paramIndex = MapStaticExtParamIndex(srcIdx)
-                    if paramIndex < 0 || paramIndex >= parameters.Length {
-                        continue
-                    }
-                    let slotType = GetEffectiveSlotClrType(paramIndex)
-                    if slotType.IsGenericParameter &&
-                        !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
-                        slotType,
-                        symTypeArgs,
-                        knownDelegateType: siblingType,
-                        hasNonNoneLambdaParameterRefKinds: DelegateRefKindUtilities.HasNonNoneSourceParameterRefKinds(
-                            boundArgs[srcIdx]
-                        )
-                    ) {
-                        allDeferredShapesValid = false
-                        break
-                    }
-                }
-            }
             if !allDeferredShapesValid {
                 continue
             }
@@ -2433,7 +3992,7 @@ internal partial class ExpressionBinder {
                 matchedAny = true
                 if agreedTargets.TryGetValue(idx, out var existing) {
                     var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length &&
-                        (collectedTargets == nil || existing.RefKinds.SequenceEqual(candRefKinds))
+                        existing.RefKinds.SequenceEqual(candRefKinds)
                     if same {
                         for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
                             if !DeclarationBinder.TypeSignaturesEquivalent(
@@ -2457,25 +4016,9 @@ internal partial class ExpressionBinder {
         if !matchedAny || agreedTargets.Count == 0 {
             return
         }
-        if collectedTargets != nil {
-            for idx in deferredIndices {
-                if !collectedTargets.ContainsKey(idx) && agreedTargets.TryGetValue(idx, out var target) {
-                    collectedTargets[idx] = (target.FnType, target.RefKinds)
-                }
-            }
-            return
-        }
         for idx in deferredIndices {
-            if !(boundArgs[idx] is BoundErrorExpression) || !agreedTargets.TryGetValue(idx, out var target) {
-                continue
-            }
-            let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
-            if OverloadResolver.GetLambdaArgumentSyntax(inner) is {} lambdaSyntax {
-                boundArgs[idx] = lambdas.BindLambdaExpression(
-                    lambdaSyntax,
-                    target.FnType,
-                    inferReturnTypeFromBody: target.InferReturn
-                )
+            if !collectedTargets.ContainsKey(idx) && agreedTargets.TryGetValue(idx, out var target) {
+                collectedTargets[idx] = (target.FnType, target.RefKinds)
             }
         }
     }
@@ -2489,12 +4032,15 @@ internal partial class ExpressionBinder {
         symTypeArgs ImmutableArray[TypeSymbol?]
     ) bool {
         if AllMethodTypeParametersResolved(paramsParameter.ParameterType, impl, symTypeArgsArray) {
-            let expectedCarrier = MemberLookup.GetClrMethodParameterTypeSymbol(
+            var expectedCarrier = MemberLookup.GetClrMethodParameterTypeSymbol(
                 targetType,
                 impl,
                 paramsParameter.Position,
                 symTypeArgs
             )
+            if !paramsParameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(paramsParameter) {
+                expectedCarrier = NullabilityImportRule.ApplyAllowNullInput(expectedCarrier)
+            }
             return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
         }
@@ -2760,6 +4306,225 @@ internal partial class ExpressionBinder {
     }
 
     // Core resolution and lowering helpers.
+
+    /// Inspects a static-extension method parameter as a deferred arrow-lambda target across the
+    /// arity filter, target collection, and joint-viability simulation, consistently handling
+    /// `in` delegate parameters (`GetPlainValueClrParameterType`), `Expression<TDelegate>` wrappers,
+    /// expanded `params` delegate arrays, and substituted generic delegate type parameters (#6388).
+    private func TryInspectStaticExtensionLambdaSlot(
+        targetType TypeSymbol,
+        impl MethodInfo,
+        parameter ParameterInfo,
+        paramIndex int32,
+        isExpandedLambdaSlot bool,
+        symTypeArgsArray[]TypeSymbol?,
+        symTypeArgs ImmutableArray[TypeSymbol?],
+        lambdaParamCount int32,
+        out allInputsKnown bool,
+        out fnType FunctionTypeSymbol?,
+        out inferReturn bool
+    ) bool {
+        allInputsKnown = false
+        fnType = nil
+        inferReturn = false
+        let isImplicitIn = ConversionClassifier.IsImplicitInClrParameter(parameter)
+        var paramType = ConversionClassifier.GetPlainValueClrParameterType(parameter)
+        if isExpandedLambdaSlot && paramType.GetElementType() is {} elemDelegateClr {
+            paramType = elemDelegateClr
+        }
+        if !paramType.IsByRef && MemberLookup.TryGetExpressionTreeDelegateType(paramType, out var exprDelegateClr) {
+            paramType = exprDelegateClr
+        }
+        if paramType.IsByRef {
+            return false
+        }
+        if paramType.IsGenericParameter {
+            if !AllMethodTypeParametersResolved(paramType, impl, symTypeArgsArray) {
+                return true
+            }
+            var subParam = MemberLookup.GetClrMethodParameterTypeSymbol(targetType, impl, paramIndex, symTypeArgs)
+            if isImplicitIn && subParam is ByRefTypeSymbol byRefSub {
+                subParam = byRefSub.PointeeType
+            }
+            if isExpandedLambdaSlot && subParam.GetElementPositions() is {Length: 1} elemPositions {
+                subParam = elemPositions[0]
+            }
+            if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(subParam, out var subFn) || subFn == nil {
+                let strippedSub = StripTopLevelNullability(subParam)
+                let acceptsDelegateValue = strippedSub == TypeSymbol.Object ||
+                    (
+                    strippedSub.ClrType is {} subClr &&
+                        (
+                        subClr.IsSameAs(typeof(object)) || subClr.IsSameAs(typeof(Delegate)) || subClr.IsSameAs(
+                            typeof(MulticastDelegate)
+                        )
+                    )
+                )
+                return acceptsDelegateValue
+            }
+            if subFn.ParameterTypes.Length != lambdaParamCount {
+                return false
+            }
+            var inputsReady = true
+            for pType in subFn.ParameterTypes {
+                if pType == TypeSymbol.Error {
+                    inputsReady = false
+                    break
+                }
+            }
+            allInputsKnown = inputsReady
+            fnType = subFn
+            inferReturn = subFn.ReturnType == TypeSymbol.Error
+            return true
+        }
+        if paramType.GetMethod("Invoke") is not{} invoke {
+            if !AllMethodTypeParametersResolved(paramType, impl, symTypeArgsArray) {
+                return false
+            }
+            var subParam = MemberLookup.GetClrMethodParameterTypeSymbol(targetType, impl, paramIndex, symTypeArgs)
+            if isImplicitIn && subParam is ByRefTypeSymbol byRefSub {
+                subParam = byRefSub.PointeeType
+            }
+            if isExpandedLambdaSlot && subParam.GetElementPositions() is {Length: 1} elemPositions {
+                subParam = elemPositions[0]
+            }
+            let strippedSub = StripTopLevelNullability(subParam)
+            return strippedSub == TypeSymbol.Object ||
+                (
+                strippedSub.ClrType is {} subClr &&
+                    (
+                    subClr.IsSameAs(typeof(object)) || subClr.IsSameAs(typeof(Delegate)) || subClr.IsSameAs(
+                        typeof(MulticastDelegate)
+                    )
+                )
+            )
+        }
+        let invokeParams = invoke.GetParameters()
+        if invokeParams.Length != lambdaParamCount {
+            return false
+        }
+        var inputsResolved = true
+        for p in invokeParams {
+            if !AllMethodTypeParametersResolved(p.ParameterType, impl, symTypeArgsArray) {
+                inputsResolved = false
+                break
+            }
+        }
+        if !inputsResolved {
+            return true
+        }
+        var substitutedParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+            targetType,
+            impl,
+            paramIndex,
+            symTypeArgs
+        )
+        if isImplicitIn && substitutedParamType is ByRefTypeSymbol byRefSubParam {
+            substitutedParamType = byRefSubParam.PointeeType
+        }
+        if isExpandedLambdaSlot && substitutedParamType.GetElementPositions() is {Length: 1} elemPositions {
+            substitutedParamType = elemPositions[0]
+        }
+        if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(substitutedParamType, out var resolvedFn) ||
+            resolvedFn == nil ||
+            resolvedFn.ParameterTypes.Length != lambdaParamCount {
+            return false
+        }
+        for pType in resolvedFn.ParameterTypes {
+            if pType == TypeSymbol.Error {
+                return true
+            }
+        }
+        allInputsKnown = true
+        fnType = resolvedFn
+        inferReturn = !AllMethodTypeParametersResolved(invoke.ReturnType, impl, symTypeArgsArray) ||
+            resolvedFn.ReturnType == TypeSymbol.Error
+        return true
+    }
+
+    /// Detects target-dependent return expressions (`default`, block/branch tail `default`, or
+    /// explicit `return default` statements) anywhere in a lambda body (excluding nested lambdas/local
+    /// functions) so speculative `object`-return binding never locks in a bogus return type (#6388).
+    private func HasTargetDependentReturnInLambdaBody(body ExpressionSyntax) bool {
+        if IsTargetDependentExpressionSyntax(body) {
+            return true
+        }
+        let stack = Stack[SyntaxNode]()
+        stack.Push(body)
+        while stack.Count > 0 {
+            let current = stack.Pop()
+            if !object.ReferenceEquals(current, body) &&
+                (current is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax) {
+                continue
+            }
+            if current is ReturnStatementSyntax retStmt &&
+                retStmt.Expression is {} retExpr &&
+                IsTargetDependentExpressionSyntax(retExpr) {
+                return true
+            }
+            for child in current.GetChildren() {
+                if !(child is SyntaxToken) {
+                    stack.Push(child)
+                }
+            }
+        }
+        return false
+    }
+
+    /// Rejects obvious non-array arguments (such as scalar `int` `7`) against an open array parameter
+    /// (`U[]` / `U[,]`) in normal form so an invalid normal `params U[]` form cannot mask a competing
+    /// overload or short-circuit expanded `params` probing (#6388).
+    private func ArgMatchesOpenArrayParameterShape(argType TypeSymbol, openParamClr Type) bool {
+        var stripped = argType.StripTopLevelReferenceNullability()
+        if stripped is ByRefTypeSymbol byRefArg {
+            stripped = byRefArg.PointeeType.StripTopLevelReferenceNullability()
+        }
+        if stripped == TypeSymbol.Null || stripped == TypeSymbol.Error || stripped is TypeParameterSymbol {
+            return true
+        }
+        let MatchesTargetArray = func (candidate TypeSymbol) bool {
+            let bare = candidate.StripTopLevelReferenceNullability()
+            if openParamClr.IsSZArray {
+                return bare is SliceTypeSymbol or ArrayTypeSymbol || bare.ClrType is {IsSZArray: true}
+            }
+            let expectedRank = openParamClr.GetArrayRank()
+            return (bare is RectangularArrayTypeSymbol rect && rect.Rank == expectedRank) ||
+                (bare.ClrType is {IsArray: true, IsSZArray: false} multi && multi.GetArrayRank() == expectedRank)
+        }
+        if MatchesTargetArray(stripped) {
+            return true
+        }
+        // Preserve user-defined implicit conversions to a matching array/slice type (e.g. `implicit operator int[](Box)`) (#6388).
+        if stripped is StructSymbol srcStruct {
+            for owner in srcStruct.GetHierarchy() {
+                if owner.StaticMethods.IsDefaultOrEmpty {
+                    continue
+                }
+                for m in owner.StaticMethods {
+                    if m.Parameters.Length == 1 && string.Equals(m.Name, "op_Implicit", StringComparison.Ordinal) &&
+                        owner.SubstituteMemberType(m.Type) is {} substitutedReturn &&
+                        MatchesTargetArray(substitutedReturn) {
+                        return true
+                    }
+                }
+            }
+        }
+        if stripped.ClrType is {} srcClr {
+            let ops = List[MethodInfo]()
+            ClrOperatorResolution.CollectOperators(srcClr, "op_Implicit", ops)
+            for op in ops {
+                let ret = op.ReturnType
+                if openParamClr.IsSZArray {
+                    if ret.IsSZArray {
+                        return true
+                    }
+                } else if ret.IsArray && !ret.IsSZArray && ret.GetArrayRank() == openParamClr.GetArrayRank() {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     private func TryResolveImportedExtensionProperty(
         receiver BoundExpression,
@@ -3406,8 +5171,38 @@ internal partial class ExpressionBinder {
     ) bool {
         closedOrOpenMethod = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
-        let unwrapped = receiverType.UnwrapAnyNullability()
-        if !TryProjectExtensionReceiverClrType(unwrapped, out var targetClrType) {
+        // Issue #6388: unwrap platform and reference-type nullability while keeping value-type `Nullable<T>` intact.
+        let unwrapped = receiverType.StripTopLevelReferenceNullability()
+        var targetClrType Type? = nil
+        if NullableLifting.IsAnyValueTypeNullable(unwrapped) {
+            let valueUnderlying = unwrapped.UnwrapAnyNullability()
+            if $scope.References != nil && NullableLifting.TryConstructNullable(
+                $scope.References!!,
+                valueUnderlying.ClrType,
+                out var constructedNullable
+            ) {
+                targetClrType = constructedNullable
+            } else {
+                targetClrType = NullableLifting.GetEffectiveClrType(unwrapped)
+            }
+            // Source-defined structs, source-defined enums, and `T : struct` type parameters have no
+            // CLR `Type` yet; use a structural `Nullable<int32>` carrier for pattern unification while
+            // `UnifyStaticExtensionSymbolicPattern` binds the real symbolic underlying type (#6388).
+            if targetClrType == nil {
+                if $scope.References != nil && NullableLifting.TryConstructNullable(
+                    $scope.References!!,
+                    typeof(int32),
+                    out var placeholderNullable
+                ) {
+                    targetClrType = placeholderNullable
+                } else {
+                    targetClrType = typeof(Nullable[int32])
+                }
+            }
+            if targetClrType == nil {
+                return false
+            }
+        } else if !TryProjectExtensionReceiverClrType(unwrapped, out targetClrType) || targetClrType == nil {
             return false
         }
         if !TryMatchStaticExtensionReceiver(
@@ -3433,12 +5228,20 @@ internal partial class ExpressionBinder {
             return true
         }
         if implArity == groupingArity {
-            if !TryCloseGenericMethodChecked(implementation, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
-                return false
+            if TryCloseGenericMethodChecked(implementation, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                closedOrOpenMethod = closedImpl
+                symbolicTypeArgs = blockSymbolicArgs
+                return true
             }
-            closedOrOpenMethod = closedImpl
-            symbolicTypeArgs = blockSymbolicArgs
-            return true
+            // If symbolic constraints pass (e.g. source struct implementing `IDisposable` with a
+            // placeholder CLR `int32` arg) and only CLR `MakeGenericMethod` rejected the placeholder,
+            // surface the open method with exact symbolic type arguments (#6388).
+            if ClrOverloadResolution.SatisfiesGenericConstraints(implementation, blockClrArgs, blockSymbolicArgs) {
+                closedOrOpenMethod = implementation
+                symbolicTypeArgs = blockSymbolicArgs
+                return true
+            }
+            return false
         }
         if implArity > groupingArity {
             if !ClrOverloadResolution.SatisfiesGenericTypeConstraints(groupingType, blockClrArgs, blockSymbolicArgs) {
@@ -3484,12 +5287,23 @@ internal partial class ExpressionBinder {
             0
         }
         if arity == 0 {
+            // Erased nullable value types (source struct/enum/`T : struct`) use a placeholder
+            // `Nullable<int32>` carrier and must never match concrete `Nullable<ConcreteClr>` blocks (#6388).
+            if targetType.TryGetValueNullableUnderlying(out var targetNullUnderlying) &&
+                targetNullUnderlying.ClrType == nil &&
+                NullableLifting.IsValueTypeNullableClr(pattern) {
+                return false
+            }
             // Static extension blocks match via identity or implicit reference/interface/boxing inheritance,
             // validated symbolically so object-erased source type arguments cannot match concrete `object` slots (#6335).
+            // Never allow `T` to match `Nullable<T>` via `Type.IsAssignableFrom` (#6388).
             if (
-                ClrTypeUtilities.AreSame(pattern, targetClrType) || ClrTypeUtilities.IsAssignableByName(
-                    pattern,
-                    targetClrType
+                ClrTypeUtilities.AreSame(pattern, targetClrType) ||
+                    (
+                    !NullableLifting.IsValueTypeNullableClr(pattern) && ClrTypeUtilities.IsAssignableByName(
+                        pattern,
+                        targetClrType
+                    )
                 )
             ) &&
                 !IsErasedArgumentApplicabilityMismatch(targetType, pattern) {
@@ -3719,6 +5533,10 @@ internal partial class ExpressionBinder {
                 return UnifyStaticExtensionSymbolicPattern(pe, elemPositions[0], bindings)
             }
             return true
+        }
+        if actual.TryGetValueNullableUnderlying(out var actualUnderlying) &&
+            NullableLifting.GetValueTypeNullableUnderlyingClr(pattern) is {} patternUnderlying {
+            return UnifyStaticExtensionSymbolicPattern(patternUnderlying, actualUnderlying, bindings)
         }
         if pattern.IsGenericType && actual is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
             let pDef = if pattern.IsGenericTypeDefinition {
@@ -5239,7 +7057,8 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string],
         out winningResolution ClrOverloadResolution.Result[MethodInfo],
         out winningSymbolicArgs ImmutableArray[TypeSymbol?],
-        out ambiguousMethods ImmutableArray[MethodInfo]
+        out ambiguousMethods ImmutableArray[MethodInfo],
+        interpolatedStringArgs IReadOnlyList[bool]? = nil
     ) ExtensionMemberResolutionKind {
         winningResolution = ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
         winningSymbolicArgs = default(ImmutableArray[TypeSymbol?])
@@ -5296,6 +7115,17 @@ internal partial class ExpressionBinder {
                 }
                 if !targetClr.IsByRef && TypeSymbol.ContainsSameCompilationUserType(projectedTarget) {
                     let sourceArgType = arguments[index].Type
+                    if sourceArgType is FunctionTypeSymbol && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                        projectedTarget,
+                        out var projectedFn
+                    ) &&
+                        projectedFn != nil {
+                        let fnConv = Conversion.Classify(sourceArgType, projectedFn)
+                        if fnConv.IsImplicit {
+                            return ClrOverloadResolution.ImplicitConversionKind.Reference
+                        }
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
                     let symConv = Conversion.ClassifyNonStructural(sourceArgType, projectedTarget)
                     if symConv.IsIdentity ||
                         (
@@ -5315,6 +7145,12 @@ internal partial class ExpressionBinder {
                     }
                     if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceArgType, projectedTarget) {
                         return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    if interpolatedStringArgs != nil &&
+                        index < interpolatedStringArgs.Count &&
+                        interpolatedStringArgs[index] &&
+                        IsFormattableStringTargetType(projectedTarget) {
+                        return default(ClrOverloadResolution.ImplicitConversionKind?)
                     }
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
@@ -5375,6 +7211,7 @@ internal partial class ExpressionBinder {
                 ),
                 methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
+                interpolatedStringArgs: interpolatedStringArgs,
                 symbolicArgTypes: argSymbols,
                 symbolicArgumentConversionClassifier: effectiveClassifier
             )

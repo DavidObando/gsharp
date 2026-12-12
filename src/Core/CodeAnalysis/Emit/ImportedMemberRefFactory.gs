@@ -64,6 +64,7 @@ internal class ImportedMemberRefFactory {
     private let cache MetadataTokenCache
     private let remaps GenericRemapState
     private let signatures SignatureEncoder
+    private var symbolEmitter MetadataSymbolEmitter?
 
     init(outer ReflectionMetadataEmitter) {
         this.outer = outer ?? throw ArgumentNullException("outer")
@@ -72,6 +73,68 @@ internal class ImportedMemberRefFactory {
         this.remaps = outer.remaps
         this.signatures = outer.signatures ?? throw ArgumentNullException("outer")
     }
+
+    /// Returns the lazily initialized handle-backed symbol emitter when the compilation's
+    /// reference resolver carries a (cref:ReferenceImageSet), or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetSymbolEmitter() MetadataSymbolEmitter? {
+        if this.symbolEmitter != nil {
+            return this.symbolEmitter
+        }
+        if this.emitCtx.References.ImageSet is not{} imageSet {
+            return nil
+        }
+        let created = MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            imageSet,
+            this.remaps,
+            this.outer.userTokens,
+            legacyModifierParity: true
+        )
+        this.symbolEmitter = created
+        return created
+    }
+
+    /// Returns the handle-backed symbol emitter, throwing when no (cref:ReferenceImageSet) is loaded.
+    internal func GetSymbolEmitter() MetadataSymbolEmitter -> this.TryGetSymbolEmitter() ??
+        throw InvalidOperationException(
+        "Handle-backed symbol emission requires a ReferenceImageSet on EmitContext.References."
+    )
+
+    /// Symbol-keyed `AssemblyRef` resolution from an (cref:AssemblyIdentity) (ADR-0209 PR 5).
+    internal func GetAssemblyReference(identity AssemblyIdentity) AssemblyReferenceHandle -> this.GetSymbolEmitter()
+        .GetAssemblyReference(identity)
+
+    /// Symbol-keyed `TypeRef` resolution from a (cref:MetadataTypeSymbol) (ADR-0209 PR 5).
+    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this.GetSymbolEmitter()
+        .GetTypeReference(definition)
+
+    /// Symbol-keyed parent token (`TypeRef` / `TypeDef` / `TypeSpec`) for a member reference (ADR-0209 PR 5).
+    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this.GetSymbolEmitter()
+        .GetTypeHandleForMember(type)
+
+    /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataMethodSymbol) (including `.ctor`) (ADR-0209 PR 5).
+    internal func GetMethodReference(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetSymbolEmitter().GetMethodReference(method, containingType)
+
+    /// Symbol-keyed callable handle (`MemberRef` or `MethodSpec`) for a (cref:MetadataMethodSymbol) (ADR-0209 PR 5).
+    internal func GetMethodEntityHandle(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil,
+        methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+    ) EntityHandle -> this
+        .GetSymbolEmitter().GetMethodEntityHandle(method, containingType, methodTypeArguments)
+
+    /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataFieldSymbol) (ADR-0209 PR 5).
+    internal func GetFieldReference(
+        field MetadataFieldSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetSymbolEmitter().GetFieldReference(field, containingType)
 
     /// Issue #4938: the token for an opcode that names a type's exact
     /// identity rather than a value's runtime type: the array-element opcodes
@@ -1897,20 +1960,68 @@ internal class ImportedMemberRefFactory {
             return definition != nil
         }
 
+        /// Writes one `AssemblyRef` row from a handle-backed (cref:AssemblyIdentity) through
+        /// the single TypeRef/AssemblyRef funnel (issue #3718, ADR-0209 PR 5).
+        internal func AddAssemblyReferenceRow(
+            metadata MetadataBuilder,
+            identity AssemblyIdentity
+        ) AssemblyReferenceHandle {
+            let publicKeyOrTokenBlob = if !identity.PublicKeyToken.IsEmpty {
+                metadata.GetOrAddBlob(identity.PublicKeyToken)
+            } else {
+                default(BlobHandle)
+            }
+            let cultureHandle = if identity.CultureName.Length > 0 {
+                metadata.GetOrAddString(identity.CultureName)
+            } else {
+                default(StringHandle)
+            }
+            return metadata.AddAssemblyReference(
+                name: metadata.GetOrAddString(identity.Name),
+                version: identity.Version,
+                culture: cultureHandle,
+                publicKeyOrToken: publicKeyOrTokenBlob,
+                flags: default(AssemblyFlags),
+                hashValue: default(BlobHandle)
+            )
+        }
+
+        /// Writes one `TypeRef` row from handle-backed metadata names through the single
+        /// TypeRef/AssemblyRef funnel (issue #3718, ADR-0209 PR 5).
+        internal func AddTypeReferenceRow(
+            metadata MetadataBuilder,
+            resolutionScope EntityHandle,
+            namespaceName string,
+            typeName string
+        ) TypeReferenceHandle {
+            let namespaceHandle = if namespaceName.Length > 0 {
+                metadata.GetOrAddString(namespaceName)
+            } else {
+                default(StringHandle)
+            }
+            return metadata.AddTypeReference(
+                resolutionScope: resolutionScope,
+                namespace: namespaceHandle,
+                name: metadata.GetOrAddString(typeName)
+            )
+        }
+
         /// Returns `true` if [`type`](paramref) is a core base type from
         /// `System.Private.CoreLib` that is publicly exposed through
         /// `System.Runtime`. These types are used as base types in TypeDef
         /// rows and must reference the public facade so external consumers can
         /// resolve them.
-        private func IsCoreLibBaseType(type Type) bool {
-            if !string.Equals(
-                type.Assembly.GetName().Name,
-                "System.Private.CoreLib",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+        private func IsCoreLibBaseType(type Type) bool -> IsCoreLibBaseType(
+            type.Assembly.GetName().Name ?? string.Empty,
+            type.FullName
+        )
+
+        /// Shared predicate deciding whether `(assemblyName, fullName)` is a core base type
+        /// from `System.Private.CoreLib` remapped to the `System.Runtime` facade (ADR-0209 Q25).
+        internal func IsCoreLibBaseType(assemblyName string, fullName string?) bool {
+            if !string.Equals(assemblyName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
                 return false
             }
-            let fullName = type.FullName
             return fullName == "System.Object" ||
                 fullName == "System.ValueType" ||
                 fullName == "System.Enum" ||

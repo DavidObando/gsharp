@@ -76,6 +76,7 @@ internal class MetadataParameterDefault {
 /// ever constructed or loaded through reflection.
 internal shared class MetadataAttributes {
     internal const SystemNamespace string = "System"
+    internal const ReflectionNamespace string = "System.Reflection"
     internal const CompilerServicesNamespace string = "System.Runtime.CompilerServices"
     internal const CodeAnalysisNamespace string = "System.Diagnostics.CodeAnalysis"
     internal const ComponentModelNamespace string = "System.ComponentModel"
@@ -91,6 +92,8 @@ internal shared class MetadataAttributes {
     internal const DecimalConstantName string = "DecimalConstantAttribute"
     internal const DateTimeConstantName string = "DateTimeConstantAttribute"
     internal const DefaultParameterValueName string = "DefaultParameterValueAttribute"
+    internal const InternalsVisibleToName string = "InternalsVisibleToAttribute"
+    internal const AssemblyMetadataName string = "AssemblyMetadataAttribute"
 
     /// Tells whether a custom attribute names a top-level attribute type by namespace and name.
     internal func IsAttribute(
@@ -103,13 +106,46 @@ internal shared class MetadataAttributes {
         var typeNamespace = default(StringHandle)
         var typeName = default(StringHandle)
         if constructor.Kind == HandleKind.MemberReference {
-            let parent = reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
+            var parent = reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
+            if parent.Kind == HandleKind.TypeSpecification {
+                try {
+                    let spec = reader.GetTypeSpecification(cast[TypeSpecificationHandle](parent))
+                    var blob = reader.GetBlobReader(spec.Signature)
+                    if blob.RemainingBytes < 2 {
+                        return false
+                    }
+                    var code = blob.ReadByte()
+                    while code == 0x1F || code == 0x20 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes < 2 {
+                            return false
+                        }
+                        code = blob.ReadByte()
+                    }
+                    if code != 0x12 && code != 0x11 {
+                        return false
+                    }
+                    let inner = blob.ReadTypeHandle()
+                    if blob.RemainingBytes != 0 {
+                        return false
+                    }
+                    parent = inner
+                } catch (BadImageFormatException) {
+                    return false
+                }
+            }
             if parent.Kind == HandleKind.TypeReference {
                 let reference = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
+                if reference.ResolutionScope.Kind == HandleKind.TypeReference {
+                    return false
+                }
                 typeNamespace = reference.Namespace
                 typeName = reference.Name
             } else if parent.Kind == HandleKind.TypeDefinition {
                 let definition = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
+                if definition.IsNested {
+                    return false
+                }
                 typeNamespace = definition.Namespace
                 typeName = definition.Name
             } else {

@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
@@ -298,23 +299,31 @@ internal class MetadataExtensionBlockMembers {
         instanceProperties ImmutableArray[MetadataExtensionProperty],
         staticProperties ImmutableArray[MetadataExtensionProperty],
         instanceIndexers ImmutableArray[MetadataExtensionIndexer],
-        staticMethods ImmutableArray[MetadataStaticExtensionMethod]
+        staticMethods ImmutableArray[MetadataStaticExtensionMethod],
+        extraInstanceMethods ImmutableArray[MetadataMethodSymbol] = default(ImmutableArray[MetadataMethodSymbol])
     ) {
         InstanceProperties = instanceProperties
         StaticProperties = staticProperties
         InstanceIndexers = instanceIndexers
         StaticMethods = staticMethods
+        ExtraInstanceMethods = if extraInstanceMethods.IsDefault {
+            ImmutableArray[MetadataMethodSymbol].Empty
+        } else {
+            extraInstanceMethods
+        }
     }
 
     internal prop InstanceProperties ImmutableArray[MetadataExtensionProperty]
     internal prop StaticProperties ImmutableArray[MetadataExtensionProperty]
     internal prop InstanceIndexers ImmutableArray[MetadataExtensionIndexer]
     internal prop StaticMethods ImmutableArray[MetadataStaticExtensionMethod]
+    internal prop ExtraInstanceMethods ImmutableArray[MetadataMethodSymbol]
 
     internal prop IsEmpty bool -> InstanceProperties.IsEmpty &&
         StaticProperties.IsEmpty &&
         InstanceIndexers.IsEmpty &&
-        StaticMethods.IsEmpty
+        StaticMethods.IsEmpty &&
+        ExtraInstanceMethods.IsEmpty
 
     shared {
         internal let Empty MetadataExtensionBlockMembers = MetadataExtensionBlockMembers(
@@ -640,6 +649,8 @@ internal shared class ImportedExtensionBlockMetadata {
         let staticProps = ImmutableArray.CreateBuilder[MetadataExtensionProperty]()
         let instanceIndexers = ImmutableArray.CreateBuilder[MetadataExtensionIndexer]()
         let staticExtensionMethods = ImmutableArray.CreateBuilder[MetadataStaticExtensionMethod]()
+        let extraInstanceMethods = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
+        let seenExtraHandles = HashSet[MethodDefinitionHandle]()
         for grouping in groupingTypes {
             let markerMethods = ReadMetadataMarkerMethods(grouping)
             if markerMethods.Count == 0 {
@@ -708,6 +719,9 @@ internal shared class ImportedExtensionBlockMetadata {
                 if implGetter == nil && implSetter == nil {
                     continue
                 }
+                if !MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                    continue
+                }
                 let indexParamCount = prop.Signature.Parameters.Length
                 if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
                     prop.Name,
@@ -758,20 +772,24 @@ internal shared class ImportedExtensionBlockMetadata {
                     continue
                 }
                 let isStatic = (method.Flags & MethodAttributes.Static) != 0
-                if !isStatic {
-                    continue
-                }
                 let impl = FindMetadataLoweredImplementation(
                     staticMethods,
                     groupingArity,
                     markerMethod,
                     method,
-                    isStatic: true
+                    isStatic: isStatic
                 )
-                if impl != nil {
+                if impl == nil {
+                    continue
+                }
+                if isStatic {
                     staticExtensionMethods.Add(
                         MetadataStaticExtensionMethod(method.Name, holder, grouping, method, markerMethod, impl)
                     )
+                } else if !MetadataMemberLookup.HasResolvedExtensionAttribute(holder.Module, impl.Handle) &&
+                    MetadataMemberLookup.HasCompleteReadableSignature(impl) &&
+                    MetadataMemberLookup.HasCompleteReadableSignature(method) && seenExtraHandles.Add(impl.Handle) {
+                    extraInstanceMethods.Add(impl)
                 }
             }
         }
@@ -779,7 +797,8 @@ internal shared class ImportedExtensionBlockMetadata {
             instanceProps.ToImmutable(),
             staticProps.ToImmutable(),
             instanceIndexers.ToImmutable(),
-            staticExtensionMethods.ToImmutable()
+            staticExtensionMethods.ToImmutable(),
+            extraInstanceMethods.ToImmutable()
         )
     }
 
@@ -1465,7 +1484,7 @@ internal shared class ImportedExtensionBlockMetadata {
         (symbol.Attributes & TypeAttributes.SpecialName) != 0 &&
         (symbol.Attributes & TypeAttributes.Sealed) != 0 &&
         (symbol.Attributes & TypeAttributes.Abstract) == 0 &&
-        HasMetadataCustomAttribute(symbol.Module, symbol.Handle, ExtensionAttributeNamespace, ExtensionAttributeName)
+        MetadataMemberLookup.HasResolvedExtensionAttribute(symbol.Module, symbol.Handle)
 
     private func IsMetadataExtensionMarkerType(symbol MetadataTypeSymbol) bool {
         if symbol.EnclosingType == nil ||
@@ -1482,7 +1501,7 @@ internal shared class ImportedExtensionBlockMetadata {
             if (method.Flags & MethodAttributes.Static) != 0 &&
                 (method.Flags & MethodAttributes.SpecialName) != 0 &&
                 string.Equals(method.Name, ExtensionMarkerMethodName, StringComparison.Ordinal) &&
-                method.Signature.Parameters.Length == 1 {
+                MetadataMemberLookup.HasCompleteReadableSignature(method) && method.Signature.Parameters.Length == 1 {
                 return method
             }
         }
@@ -1515,6 +1534,10 @@ internal shared class ImportedExtensionBlockMetadata {
         skeletonMethod MetadataMethodSymbol,
         isStatic bool
     ) MetadataMethodSymbol? {
+        if !MetadataMemberLookup.HasCompleteReadableSignature(skeletonMethod) ||
+            !MetadataMemberLookup.HasCompleteReadableSignature(markerMethod) {
+            return nil
+        }
         let expectedGenericArity = groupingArity + skeletonMethod.GenericParameters.Parameters.Length
         let skeletonSig = skeletonMethod.Signature
         let markerSig = markerMethod.Signature
@@ -1532,6 +1555,9 @@ internal shared class ImportedExtensionBlockMetadata {
                 continue
             }
             if candidate.GenericParameters.Parameters.Length != expectedGenericArity {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(candidate) {
                 continue
             }
             let candidateSig = candidate.Signature
@@ -1704,73 +1730,42 @@ internal shared class ImportedExtensionBlockMetadata {
         return true
     }
 
-    private func HasMetadataCustomAttribute(
-        module MetadataModule,
-        target EntityHandle,
-        attributeNamespace string,
-        attributeName string
-    ) bool {
-        let reader = module.Reader
-        for handle in reader.GetCustomAttributes(target) {
-            if IsMetadataCustomAttribute(reader, handle, attributeNamespace, attributeName) {
-                return true
-            }
-        }
-        return false
-    }
-
+    // Resolves each preceding attribute type in metadata order and decodes matching values via
+    // CustomAttribute.DecodeValue so unresolved or malformed attributes fail closed like GetCustomAttributesData().
     private func TryReadMetadataStringAttribute(
         module MetadataModule,
         target EntityHandle,
         attributeNamespace string,
         attributeName string
     ) string? {
+        if target.IsNil {
+            return nil
+        }
         let reader = module.Reader
-        for handle in reader.GetCustomAttributes(target) {
-            if !IsMetadataCustomAttribute(reader, handle, attributeNamespace, attributeName) {
-                continue
+        var provider MetadataCustomAttributeTypeProvider? = nil
+        try {
+            for handle in reader.GetCustomAttributes(target) {
+                let attr = reader.GetCustomAttribute(handle)
+                if !MetadataAccessibility.TryResolveAttributeType(module, attr.Constructor, out var attributeType) {
+                    return nil
+                }
+                if !MetadataAccessibility.IsResolvedAttribute(attributeType, attributeNamespace, attributeName) {
+                    continue
+                }
+                provider ??= MetadataCustomAttributeTypeProvider(module)
+                let decoded = attr.DecodeValue(provider)
+                if decoded.FixedArguments.Length == 1 && decoded.FixedArguments[0].Value is string text {
+                    return text
+                }
             }
-            let attr = reader.GetCustomAttribute(handle)
-            var blob = reader.GetBlobReader(attr.Value)
-            if blob.RemainingBytes < 3 {
-                continue
-            }
-            if blob.ReadUInt16() != 0x0001 {
-                continue
-            }
-            let text = blob.ReadSerializedString()
-            if text != nil {
-                return text
-            }
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is TypeLoadException ||
+            ex is FileNotFoundException ||
+            ex is FileLoadException ||
+            ex is InvalidOperationException ||
+            ex is ArgumentException {
+            return nil
         }
         return nil
-    }
-
-    private func IsMetadataCustomAttribute(
-        reader MetadataReader,
-        handle CustomAttributeHandle,
-        expectedNamespace string,
-        expectedName string
-    ) bool {
-        let ctor = reader.GetCustomAttribute(handle).Constructor
-        var parent EntityHandle
-        if ctor.Kind == HandleKind.MemberReference {
-            parent = reader.GetMemberReference(cast[MemberReferenceHandle](ctor)).Parent
-        } else if ctor.Kind == HandleKind.MethodDefinition {
-            parent = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor)).GetDeclaringType()
-        } else {
-            return false
-        }
-        if parent.Kind == HandleKind.TypeReference {
-            let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-            return string.Equals(reader.GetString(typeRef.Namespace), expectedNamespace, StringComparison.Ordinal) &&
-                string.Equals(reader.GetString(typeRef.Name), expectedName, StringComparison.Ordinal)
-        }
-        if parent.Kind == HandleKind.TypeDefinition {
-            let typeDef = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
-            return string.Equals(reader.GetString(typeDef.Namespace), expectedNamespace, StringComparison.Ordinal) &&
-                string.Equals(reader.GetString(typeDef.Name), expectedName, StringComparison.Ordinal)
-        }
-        return false
     }
 }

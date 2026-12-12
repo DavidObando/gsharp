@@ -32,11 +32,17 @@ internal partial class ExpressionBinder {
     /// @returns The visible indexers, most-derived first.
     private func GetVisibleUserIndexers(receiverType TypeSymbol) ImmutableArray[VisibleUserIndexer] {
         let builder = ImmutableArray.CreateBuilder[VisibleUserIndexer]()
+        let owners = List[TypeSymbol]()
         let receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = LevelSubstitution(
             receiverType,
             outer: nil
         )
-        let AddLevel = func (level TypeSymbol, properties ImmutableArray[PropertySymbol], isReceiverLevel bool) {
+        let AddLevel = func (
+            level TypeSymbol,
+            properties ImmutableArray[PropertySymbol],
+            isReceiverLevel bool,
+            isInterfaceHierarchy bool
+        ) {
             let substitution = if isReceiverLevel {
                 receiverSubstitution
             } else {
@@ -53,6 +59,7 @@ internal partial class ExpressionBinder {
                     level
                 }
             }
+            let effectiveOwner TypeSymbol = view ?? level
             for property in properties {
                 // Review finding (#4350): an explicit-interface indexer
                 // (`prop (IRepo) this[...]`) is reachable only through its
@@ -61,14 +68,35 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 var hidden = false
-                for existing in builder {
-                    if SameSubstitutedIndexerSignature(existing, property, substitution) {
+                for var i = 0; i < builder.Count; i++ {
+                    let existing = builder[i]
+                    if object.ReferenceEquals(existing.Indexer, property) && Binder.SameConstraintType(
+                        owners[i],
+                        effectiveOwner
+                    ) {
+                        hidden = true
+                        break
+                    }
+                    // For interfaces (`IC : IA, IB`), hide ONLY when `existing` comes from a strictly
+                    // more-derived interface; unrelated interface siblings stay visible so callers report GS0266 (#6388).
+                    if (!isInterfaceHierarchy || UserTypeIsMoreDerived(owners[i], effectiveOwner)) &&
+                        SameSubstitutedIndexerSignature(existing, property, substitution) {
                         hidden = true
                         break
                     }
                 }
                 if !hidden {
+                    if isInterfaceHierarchy {
+                        for var i = builder.Count - 1; i >= 0; i-- {
+                            if UserTypeIsMoreDerived(effectiveOwner, owners[i]) &&
+                                SameSubstitutedIndexerSignature(builder[i], property, substitution) {
+                                builder.RemoveAt(i)
+                                owners.RemoveAt(i)
+                            }
+                        }
+                    }
                     builder.Add(VisibleUserIndexer(property, substitution, view))
+                    owners.Add(effectiveOwner)
                 }
             }
         }
@@ -79,7 +107,8 @@ internal partial class ExpressionBinder {
                     AddLevel(
                         level,
                         (level.Definition ?? level).Properties,
-                        object.ReferenceEquals(level, structDefinition)
+                        object.ReferenceEquals(level, structDefinition),
+                        isInterfaceHierarchy: false
                     )
                 }
             }
@@ -88,7 +117,8 @@ internal partial class ExpressionBinder {
                     AddLevel(
                         level,
                         (level.Definition ?? level).Properties,
-                        object.ReferenceEquals(level, interfaceType)
+                        object.ReferenceEquals(level, interfaceType),
+                        isInterfaceHierarchy: true
                     )
                 }
             }
@@ -175,12 +205,39 @@ internal partial class ExpressionBinder {
         out boundArguments ImmutableArray[BoundExpression],
         out reported bool,
         out view TypeSymbol?
+    ) bool -> TryResolveUserIndexer(
+        receiverType,
+        argumentCount,
+        bindArguments,
+        location,
+        out indexer,
+        out substitution,
+        out boundArguments,
+        out reported,
+        out view,
+        deferNoApplicableDiagnostic: false,
+        out _
+    )
+
+    private func TryResolveUserIndexer(
+        receiverType TypeSymbol,
+        argumentCount int32,
+        bindArguments() -> ImmutableArray[BoundExpression],
+        location TextLocation,
+        @NotNullWhen(true) out indexer PropertySymbol?,
+        out substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        out boundArguments ImmutableArray[BoundExpression],
+        out reported bool,
+        out view TypeSymbol?,
+        deferNoApplicableDiagnostic bool,
+        out noApplicable bool
     ) bool {
         indexer = nil
         substitution = nil
         view = nil
         boundArguments = default(ImmutableArray[BoundExpression])
         reported = false
+        noApplicable = false
         let visible = GetVisibleUserIndexers(receiverType)
         if visible.IsEmpty {
             return false
@@ -196,6 +253,10 @@ internal partial class ExpressionBinder {
         }
         if arityMatches.Count == 0 {
             if visible.Length > 1 && !hasInheritedClrIndexer {
+                if deferNoApplicableDiagnostic {
+                    noApplicable = true
+                    return false
+                }
                 let _ = bindArguments()
                 Diagnostics.ReportNoApplicableOverload(location, "this[]")
                 reported = true
@@ -249,14 +310,24 @@ internal partial class ExpressionBinder {
                 parameters.MoveToImmutable(),
                 SubstituteIndexerType(candidate.Type, candidateSubstitution)
             )
-            if hasInheritedClrIndexer && !overloads.IsUserCallableApplicable(function, argumentCount, boundArguments) {
+            if (hasInheritedClrIndexer || deferNoApplicableDiagnostic) && !overloads.IsUserCallableApplicable(
+                function,
+                argumentCount,
+                boundArguments
+            ) {
                 continue
             }
             synthetic.Add(function)
             byFunction[function] = visibleCandidate
         }
-        if synthetic.Count == 0 && hasInheritedClrIndexer {
-            return false
+        if synthetic.Count == 0 {
+            if hasInheritedClrIndexer {
+                return false
+            }
+            if deferNoApplicableDiagnostic {
+                noApplicable = true
+                return false
+            }
         }
         let selected FunctionSymbol? = overloads.SelectBestInstanceOverload(
             synthetic.ToImmutable(),
@@ -268,6 +339,10 @@ internal partial class ExpressionBinder {
         )
         if selected == nil {
             if !ambiguous && hasInheritedClrIndexer {
+                return false
+            }
+            if !ambiguous && deferNoApplicableDiagnostic {
+                noApplicable = true
                 return false
             }
             if ambiguous {
@@ -299,46 +374,31 @@ internal partial class ExpressionBinder {
         return true
     }
 
-    /// Selects a user indexer that takes exactly one index parameter of the
-    /// given CLR type (for the `System.Index` / `System.Range` value
-    /// paths, which C# binds to such an indexer when one is declared).
-    /// @param receiverType The indexed receiver's static type.
-    /// @param parameterClrType The required index-parameter CLR type.
-    /// @param indexer The matching OPEN indexer.
-    /// @param substitution The receiver's type-parameter substitution, if any.
-    /// @param view The constructed base type to view the receiver as, when the indexer is inherited from
-    /// one.
-    /// @returns `true` when such an indexer is declared.
-    private func TryGetUserIndexerTaking(
+    /// Jointly selects an exact `System.Index` / `System.Range` indexer across a concrete source type
+    /// and its inherited CLR base/interfaces (#6388).
+    private func TryResolveConcreteExactIndexer(
         receiverType TypeSymbol,
+        clrType Type?,
+        target BoundExpression,
         parameterClrType Type,
-        @NotNullWhen(true) out indexer PropertySymbol?,
-        out substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
-        out view TypeSymbol?
-    ) bool {
-        indexer = nil
-        substitution = nil
-        view = nil
-        for candidate in GetVisibleUserIndexers(receiverType) {
-            if candidate.Indexer.Parameters.Length == 1 && ClrTypeUtilities.AreSame(
-                SubstituteIndexerType(candidate.Indexer.Parameters[0].Type, candidate.Substitution).ClrType,
-                parameterClrType
-            ) {
-                if candidate.Indexer.Parameters[0].RefKind == RefKind.None {
-                    indexer = candidate.Indexer
-                    substitution = candidate.Substitution
-                    view = candidate.View
-                    return true
-                }
-                if indexer == nil && candidate.Indexer.Parameters[0].RefKind == RefKind.In {
-                    indexer = candidate.Indexer
-                    substitution = candidate.Substitution
-                    view = candidate.View
-                }
-            }
-        }
-        return indexer != nil
-    }
+        out userWinner(
+            Constraint TypeSymbol,
+            Owner TypeSymbol,
+            Indexer PropertySymbol,
+            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+            View TypeSymbol?
+        )?,
+        out clrWinner(Symbol TypeSymbol, Property PropertyInfo)?,
+        out ambiguous bool
+    ) bool -> TryResolveConstrainedIndexerByParamType(
+        List[TypeSymbol]{receiverType},
+        CollectConcreteSourceClrAncestors(receiverType, clrType),
+        target,
+        parameterClrType,
+        out userWinner,
+        out clrWinner,
+        out ambiguous
+    )
 
     /// Binds a read of a selected user indexer: converts each index argument
     /// to its (substituted) parameter type and calls the getter.
@@ -357,7 +417,9 @@ internal partial class ExpressionBinder {
         convert(int32, TypeSymbol) -> BoundExpression,
         targetLocation TextLocation,
         writtenArgumentCount int32? = nil,
-        receiverTypeOverride TypeSymbol? = nil
+        receiverTypeOverride TypeSymbol? = nil,
+        constrainedReceiverTypeParameter TypeParameterSymbol? = nil,
+        constrainedInterfaceType TypeSymbol? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -405,7 +467,9 @@ internal partial class ExpressionBinder {
             target,
             indexer.GetterSymbol!!,
             arguments.MoveToImmutable(),
-            SubstituteIndexerType(indexer.Type, substitution)
+            SubstituteIndexerType(indexer.Type, substitution),
+            constrainedReceiverTypeParameter,
+            constrainedInterfaceType
         )
     }
 
@@ -595,6 +659,16 @@ internal partial class ExpressionBinder {
     }
 
     private func BindUserIndexerDefaultArgument(parameter ParameterSymbol, parameterType TypeSymbol) BoundExpression {
+        if parameter.IsVariadic {
+            let elem = VariadicCarriers.GetElementType(parameterType)
+            if elem != TypeSymbol.Error {
+                return BoundArrayCreationExpression(
+                    nil,
+                    parameterType as SliceTypeSymbol ?? SliceTypeSymbol.Get(elem),
+                    ImmutableArray[BoundExpression].Empty
+                )
+            }
+        }
         let defaultArgument = IndexerDefaultArgument(parameter, parameterType)
         if parameter.RefKind == RefKind.In {
             return conversions.CreateImplicitInReference(defaultArgument, parameterType)
@@ -1505,7 +1579,8 @@ internal partial class ExpressionBinder {
                 return false
             }
             for var i = argumentCount; i < candidate.Parameters.Length; i++ {
-                if !candidate.Parameters[i].HasExplicitDefaultValue {
+                if !candidate.Parameters[i].HasExplicitDefaultValue &&
+                    !(i == candidate.Parameters.Length - 1 && candidate.Parameters[i].IsVariadic) {
                     return false
                 }
             }

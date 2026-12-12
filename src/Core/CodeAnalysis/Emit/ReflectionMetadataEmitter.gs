@@ -790,12 +790,12 @@ internal class ReflectionMetadataEmitter {
         }
     }
 
-    private init(
+    internal init(
         program BoundProgram?,
         references ReferenceResolver?,
         assemblyName string?,
         metadataOnly bool,
-        embeddedResources IReadOnlyList[(Name string, Data[]uint8, IsPublic bool)]?
+        embeddedResources IReadOnlyList[(Name string, Data[]uint8, IsPublic bool)]? = nil
     ) {
         this.emitCtx = EmitContext(program!!, references, assemblyName, metadataOnly)
         this.utf8Data = Utf8LiteralData(program!!, metadataOnly)
@@ -946,6 +946,9 @@ internal class ReflectionMetadataEmitter {
         let mvidFixup = this.EmitModuleAndAssemblyRows()
         let debugArtifacts = this.BuildPortablePdbAndDebugDirectory(packageMethods.EntryPointHandle)
         this.SerializePeAndWriteOutputs(peStream, packageMethods.EntryPointHandle, mvidFixup, debugArtifacts)
+        if MetadataModel.Current == MetadataModelMode.Compare && !this.emitCtx.MetadataOnly {
+            MetadataSymbolEmitComparison.CompareAndReport(this.emitCtx.References, this.emitCtx.References.ImageSet)
+        }
     }
 
     private func InitializePortablePdb() {
@@ -1016,7 +1019,8 @@ internal class ReflectionMetadataEmitter {
             this.emitCtx,
             this.memberRefs.GetTypeReference,
             this.memberRefs.GetMethodReference,
-            this.cache
+            this.cache,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-12: CustomAttributeEncoder depends on GetTypeReference (the
         // dedup-cached root resolver) and wellKnown's GetIsReadOnlyAttributeCtorRef.
