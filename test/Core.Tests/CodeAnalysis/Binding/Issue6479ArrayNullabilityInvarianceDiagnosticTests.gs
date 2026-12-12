@@ -735,6 +735,174 @@ func Main() {
         Assert.Contains(fromEndDelta.Removed, (d Diagnostic) -> d.Id == "GS0154")
     }
 
+    @Fact
+    func CodeFix_ShadowedReadOnlyListName_QualifiesSystemCollectionsGeneric() {
+        const source = `package Shadowed
+
+import System.Collections.Generic
+
+interface IReadOnlyList[T] { }
+
+func Count(items []string?) int32 {
+    return items.Length
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = Count(arr)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "shadowed6479.gs"))
+        let comp = Compilation(tree)
+        let diag = Assert.Single(comp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let fix = Assert.Single(
+            service.GetFixes(comp, diag),
+            (f CodeFix) -> f.Title == "Change parameter 'items' to 'IReadOnlyList[string?]'"
+        )
+        let delta = service.ComputeDelta(comp, fix)
+        Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(delta))
+        Assert.Contains(delta.Removed, (d Diagnostic) -> d.Id == "GS0154")
+        let updatedText = Assert.Single(service.Apply(fix)).Text.ToString()
+        Assert.Contains(
+            "func Count(items System.Collections.Generic.IReadOnlyList[string?]) int32",
+            updatedText,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("return items.Count", updatedText, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CodeFix_DerivedClassImplementsInterfaceViaBaseMethod_DoesNotOfferUnsoundFix() {
+        const source = `package DerivedIface
+
+interface ICounter {
+    func Count(items []string?) int32
+}
+
+open class Base {
+    func Count(items []string?) int32 {
+        return items.Length
+    }
+}
+
+class Derived : Base, ICounter { }
+
+func Main() {
+    let arr = []string{"a"}
+    let b = Base()
+    let _ = b.Count(arr)
+}
+`
+        let comp = Compilation(SyntaxTree.Parse(SourceText.From(source, "derived_iface6479.gs")))
+        let diag = Assert.Single(comp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        Assert.Empty(service.GetFixes(comp, diag))
+    }
+
+    @Fact
+    func CodeFix_EscapedIdentifiers_HandlesReadsWritesAndLengthRewrite() {
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+
+        // Read-only escaped parameter `$items` and escaped `$Length` -> offers fix and rewrites cleanly.
+        const escapedReadSource = `package EscapedRead
+
+func Count($items []string?) int32 {
+    return $items.$Length
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = Count(arr)
+}
+`
+        let readComp = Compilation(SyntaxTree.Parse(SourceText.From(escapedReadSource, "escaped_read6479.gs")))
+        let readDiag = Assert.Single(readComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        let readFix = Assert.Single(
+            service.GetFixes(readComp, readDiag),
+            (f CodeFix) -> f.Title == "Change parameter 'items' to 'IReadOnlyList[string?]'"
+        )
+        let readDelta = service.ComputeDelta(readComp, readFix)
+        Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(readDelta))
+        Assert.Contains(readDelta.Removed, (d Diagnostic) -> d.Id == "GS0154")
+        let updatedText = Assert.Single(service.Apply(readFix)).Text.ToString()
+        Assert.Contains(`return $items.Count`, updatedText, StringComparison.Ordinal)
+
+        // Mutated escaped parameter `$items[0] = nil` -> must NOT offer fix.
+        const escapedIndexWriteSource = `package EscapedIndexWrite
+
+func WriteNil($items []string?) {
+    $items[0] = nil
+}
+
+func Main() {
+    let arr = []string{"a"}
+    WriteNil(arr)
+}
+`
+        let idxWriteComp = Compilation(
+            SyntaxTree.Parse(SourceText.From(escapedIndexWriteSource, "escaped_idxwrite6479.gs"))
+        )
+        let idxWriteDiag = Assert.Single(idxWriteComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(idxWriteComp, idxWriteDiag))
+
+        // Mutated escaped parameter `$items.Add(nil)` -> must NOT offer fix.
+        const escapedAddSource = `package EscapedAdd
+
+import System.Collections.Generic
+
+func AddNil($items List[string?]) {
+    $items.Add(nil)
+}
+
+func Main() {
+    let xs = List[string]{"a"}
+    AddNil(xs)
+}
+`
+        let addComp = Compilation(SyntaxTree.Parse(SourceText.From(escapedAddSource, "escaped_add6479.gs")))
+        let addDiag = Assert.Single(addComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(addComp, addDiag))
+    }
+
+    @Fact
+    func CodeFix_RefLocalAndRefReturnOfElement_DoesNotOfferUnsoundFix() {
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+
+        // Ref-aliasing local `let ref slot = items[0]`.
+        const refLocalSource = `package RefLocal
+
+func Alias(items []string?) string? {
+    let ref slot = items[0]
+    return slot
+}
+
+func Main() {
+    let arr = []string{"a"}
+    let _ = Alias(arr)
+}
+`
+        let refLocalComp = Compilation(SyntaxTree.Parse(SourceText.From(refLocalSource, "ref_local6479.gs")))
+        let refLocalDiag = Assert.Single(refLocalComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(refLocalComp, refLocalDiag))
+
+        // Ref-returning function `return ref items[0]`.
+        const refReturnSource = `package RefReturn
+
+func First(items []string?) ref string? {
+    return ref items[0]
+}
+
+func Main() {
+    let arr = []string{"a"}
+    let _ = First(arr)
+}
+`
+        let refReturnComp = Compilation(SyntaxTree.Parse(SourceText.From(refReturnSource, "ref_return6479.gs")))
+        let refReturnDiag = Assert.Single(refReturnComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(refReturnComp, refReturnDiag))
+    }
+
     private func CompileErrors(source string, fileName string)([]Diagnostic, SourceText) {
         let text = SourceText.From(source, fileName)
         let tree = SyntaxTree.Parse(text)

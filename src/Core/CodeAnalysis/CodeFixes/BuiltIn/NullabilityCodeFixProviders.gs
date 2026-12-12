@@ -384,7 +384,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             declaration.HasExplicitInterfaceClause ||
             declaration.IsConversionOperator ||
             IsInsideInterface(declaration) ||
-            ImplementsAnyInterfaceSlot(function) {
+            ImplementsAnyInterfaceSlot(context.Compilation, function) {
             return
         }
         let declTree = declaration.SyntaxTree
@@ -403,7 +403,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         }
         var paramSyntax ParameterSyntax? = nil
         for candidate in declaration.Parameters {
-            if candidate.Identifier?.Text == parameterName {
+            if candidate.Identifier?.ValueText == parameterName {
                 paramSyntax = candidate
                 break
             }
@@ -433,13 +433,21 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         } else {
             ""
         }
+        let typeToReplace = paramSyntax.Type!!
         let shortView = "$viewName[$elemDisplay]$outerSuffix"
-        let fullView = if HasSystemCollectionsGenericImport(declTree) {
+        let fullView = if HasSystemCollectionsGenericImport(declTree) &&
+            !IsTypeNameShadowed(
+            viewName,
+            declTree,
+            declModel,
+            context.Compilation,
+            typeToReplace.Span.Start,
+            context.CancellationToken
+        ) {
             shortView
         } else {
             "System.Collections.Generic.$shortView"
         }
-        let typeToReplace = paramSyntax.Type!!
         let tokensToRename = lengthTokens.ToImmutableArray()
         let title = "Change parameter '$parameterName' to '$shortView'"
 
@@ -519,7 +527,10 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         return false
     }
 
-    private func ImplementsAnyInterfaceSlot(function FunctionSymbol) bool {
+    private func ImplementsAnyInterfaceSlot(
+        compilation GSharp.Core.CodeAnalysis.Compilation.Compilation,
+        function FunctionSymbol
+    ) bool {
         let owner = (function.ReceiverType as StructSymbol) ?? (function.ContainingType as StructSymbol)
         if owner == nil {
             return false
@@ -538,18 +549,47 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             }
         }
 
-        for current in owner.GetHierarchy() {
-            for iface in current.Interfaces {
+        let enqueueStructInterfaces = (structSym StructSymbol) -> {
+            for iface in structSym.Interfaces {
                 if visitedSourceInterfaces.Add(iface) {
                     sourceInterfaces.Enqueue(iface)
                 }
             }
-            for clrIface in current.ImplementedClrInterfaces {
+            for clrIface in structSym.ImplementedClrInterfaces {
                 enqueueClrInterface(clrIface.ClrType)
             }
-            if current.ImportedBaseType?.ClrType is {} importedBaseClr {
+            if structSym.ImportedBaseType?.ClrType is {} importedBaseClr {
                 for inheritedClr in ClrTypeUtilities.SafeGetInterfaces(importedBaseClr) {
                     enqueueClrInterface(inheritedClr)
+                }
+            }
+        }
+
+        for current in owner.GetHierarchy() {
+            enqueueStructInterfaces(current)
+        }
+
+        // An inherited instance method on an open or sealed-hierarchy base class can also satisfy
+        // an interface introduced by a derived class (`class Derived : Base, ICounter`) (#6479).
+        if !function.IsStatic && owner.IsClass {
+            let ownerDef = owner.Definition ?? owner
+            for derived in compilation.BoundProgram.Structs {
+                if !derived.IsClass {
+                    continue
+                }
+                let derivedDef = derived.Definition ?? derived
+                if object.ReferenceEquals(derivedDef, ownerDef) {
+                    continue
+                }
+                var derivesFromOwner = false
+                for ancestor in derived.GetHierarchy() {
+                    if object.ReferenceEquals(ancestor.Definition ?? ancestor, ownerDef) {
+                        derivesFromOwner = true
+                        break
+                    }
+                }
+                if derivesFromOwner {
+                    enqueueStructInterfaces(derived)
                 }
             }
         }
@@ -644,13 +684,13 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         // Reject any direct identifier-token write target (`items = ...`, `items[i] = ...`, `items.F = ...`).
         for node in body.DescendantNodesAndSelf() {
             switch node {
-                case assign is AssignmentExpressionSyntax when assign.IdentifierToken.Text == parameter.Name {
+                case assign is AssignmentExpressionSyntax when assign.IdentifierToken.ValueText == parameter.Name {
                     let sym = model.GetSymbolInfo(assign, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false
                     }
                 }
-                case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.Text ==
+                case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.ValueText ==
                 parameter.Name {
                     let sym = model.GetSymbolInfo(indexAssign.TargetIdentifier, ct).Symbol ?? model.GetSymbolInfo(
                         indexAssign,
@@ -661,7 +701,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                         return false
                     }
                 }
-                case fieldAssign is FieldAssignmentExpressionSyntax when fieldAssign.Receiver.Text == parameter.Name {
+                case fieldAssign is FieldAssignmentExpressionSyntax when fieldAssign.Receiver.ValueText ==
+                parameter.Name {
                     // `GetSymbolInfo(fieldAssign)` returns the written property/field, not the receiver (#6479).
                     let sym = model.GetSymbolInfo(fieldAssign.Receiver, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
@@ -674,7 +715,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         let allowCount = info.ReadOnlyViewTypeName == "IReadOnlyList" ||
             info.ReadOnlyViewTypeName == "IReadOnlyCollection"
         for nameNode in body.DescendantNodesAndSelf().OfType[NameExpressionSyntax]() {
-            if nameNode.IdentifierToken.Text != parameter.Name {
+            if nameNode.IdentifierToken.ValueText != parameter.Name {
                 continue
             }
             // Skip right-hand member identifiers (`other.items`).
@@ -711,7 +752,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         let parent = current.Parent
         if parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(accessor.LeftPart, current) {
             if accessor.RightPart is NameExpressionSyntax memberName {
-                let memberText = memberName.IdentifierToken.Text
+                let memberText = memberName.IdentifierToken.ValueText
                 if allowCount && memberText == "Count" && !IsWriteTarget(accessor) {
                     return true
                 }
@@ -808,13 +849,51 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
 
     private func IsAddressOrByRefUse(node SyntaxNode) bool {
         var current = node
-        while current.Parent is ParenthesizedExpressionSyntax paren {
-            current = paren
+        while true {
+            if current.Parent is ParenthesizedExpressionSyntax paren {
+                current = paren
+                continue
+            }
+            if current.Parent is ConditionalExpressionSyntax cond &&
+                (object.ReferenceEquals(cond.WhenTrue, current) || object.ReferenceEquals(cond.WhenFalse, current)) {
+                current = cond
+                continue
+            }
+            break
         }
-        if current.Parent is UnaryExpressionSyntax unary && unary.OperatorToken.Kind == SyntaxKind.AmpersandToken {
-            return true
+        return switch current.Parent {
+            case unary is UnaryExpressionSyntax: unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
+            case RefArgumentExpressionSyntax: true
+            case ConditionalRefArgumentExpressionSyntax: true
+            case varDecl is VariableDeclarationSyntax: varDecl.HasRefKindModifier && object.ReferenceEquals(
+                varDecl.Initializer,
+                current
+            )
+            case ret is ReturnStatementSyntax: (ret.IsRefReturn || IsEnclosingCallableRefReturn(ret)) &&
+                object.ReferenceEquals(ret.Expression, current)
+            case fixedStmt is FixedStatementSyntax: object.ReferenceEquals(fixedStmt.PinnedSource, current)
+            case fnLit is FunctionLiteralExpressionSyntax: fnLit.IsRefReturn
+            default: false
         }
-        return current.Parent is RefArgumentExpressionSyntax
+    }
+
+    private func IsEnclosingCallableRefReturn(node SyntaxNode) bool {
+        var current SyntaxNode? = node.Parent
+        while current != nil {
+            switch current {
+                case fn is FunctionDeclarationSyntax {
+                    return fn.IsRefReturn
+                }
+                case fnLit is FunctionLiteralExpressionSyntax {
+                    return fnLit.IsRefReturn
+                }
+                case propDecl is PropertyDeclarationSyntax {
+                    return propDecl.IsRefReturn
+                }
+            }
+            current = current.Parent
+        }
+        return false
     }
 
     private func HasSystemCollectionsGenericImport(tree SyntaxTree) bool {
@@ -823,8 +902,59 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 continue
             }
             let ids = importNode.Identifiers
-            if ids.Length == 3 && ids[0].Text == "System" && ids[1].Text == "Collections" && ids[2].Text == "Generic" {
+            if ids.Length == 3 &&
+                ids[0].ValueText == "System" &&
+                ids[1].ValueText == "Collections" &&
+                ids[2].ValueText == "Generic" {
                 return true
+            }
+        }
+        return false
+    }
+
+    private func IsTypeNameShadowed(
+        typeName string,
+        tree SyntaxTree,
+        model SemanticModel,
+        compilation GSharp.Core.CodeAnalysis.Compilation.Compilation,
+        position int32,
+        ct System.Threading.CancellationToken
+    ) bool {
+        if !model.LookupSymbols(position, typeName, ct).IsEmpty {
+            return true
+        }
+        let program = compilation.BoundProgram
+        for s in program.Structs {
+            if s.Name == typeName {
+                return true
+            }
+        }
+        for i in program.Interfaces {
+            if i.Name == typeName {
+                return true
+            }
+        }
+        for e in program.Enums {
+            if e.Name == typeName {
+                return true
+            }
+        }
+        for d in program.Delegates {
+            if d.Name == typeName {
+                return true
+            }
+        }
+        for node in tree.Root.DescendantNodesAndSelf() {
+            switch node {
+                case importNode is ImportSyntax when importNode.AliasIdentifier?.ValueText == typeName {
+                    return true
+                }
+                case aliasDecl is TypeAliasDeclarationSyntax when aliasDecl.Identifier.ValueText == typeName {
+                    return true
+                }
+                case typeParam is TypeParameterSyntax when typeParam.Identifier.ValueText == typeName {
+                    return true
+                }
             }
         }
         return false
