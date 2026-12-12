@@ -10838,16 +10838,6 @@ partial class Binder {
                                 out var symArgs
                             ) {
                                 staticProps.Add((candidate, symArgs))
-                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
-                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
-                                candidate.GroupingType,
-                                candidate.MarkerMethod,
-                                primaryAccessor,
-                                unwrappedReceiver,
-                                out _,
-                                out var unwrappedSymArgs
-                            ) {
-                                staticProps.Add((candidate, unwrappedSymArgs))
                             }
                         } catch (ex Exception) when !(ex is OutOfMemoryException) {
                             continue
@@ -10873,17 +10863,6 @@ partial class Binder {
                             ) &&
                                 resolvedMethod != nil {
                                 staticMethods.Add((resolvedMethod, candidate.HolderType, symArgs))
-                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
-                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
-                                candidate.GroupingType,
-                                candidate.MarkerMethod,
-                                candidate.Implementation,
-                                unwrappedReceiver,
-                                out var unwrappedResolved,
-                                out var unwrappedSymArgs
-                            ) &&
-                                unwrappedResolved != nil {
-                                staticMethods.Add((unwrappedResolved, candidate.HolderType, unwrappedSymArgs))
                             }
                         } catch (ex Exception) when !(ex is OutOfMemoryException) {
                             continue
@@ -10933,6 +10912,8 @@ partial class Binder {
             } else {
                 default(TypeSymbol?)
             }
+            let hasErasedReceiverPart = TypeSymbol.ContainsSameCompilationUserType(receiverType) ||
+                TypeSymbol.ContainsTypeParameter(receiverType)
             let imported = ImmutableArray.CreateBuilder[ImportedExtensionIndexer]()
             for candidate in candidates {
                 let primaryAccessor = candidate.Getter ?? candidate.Setter
@@ -10940,17 +10921,36 @@ partial class Binder {
                     continue
                 }
                 try {
-                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
-                        primaryAccessor,
-                        probe,
-                        nil,
-                        nil
+                    let matchedDirect = (
+                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            probe,
+                            nil,
+                            nil
+                        )
                     ) &&
-                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: false)
+                        AcceptsSymbolicExtensionReceiver(
+                        primaryAccessor,
+                        receiverType,
+                        matchedLifted: false,
+                        allowUnresolvedArgumentTypeParameters: true
+                    )
                     let matchedLifted = !matchedDirect &&
                         liftedProbe != nil &&
-                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
-                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: true)
+                        (
+                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            liftedProbe,
+                            nil,
+                            nil
+                        )
+                    ) &&
+                        AcceptsSymbolicExtensionReceiver(
+                        primaryAccessor,
+                        receiverType,
+                        matchedLifted: true,
+                        allowUnresolvedArgumentTypeParameters: true
+                    )
                     if matchedDirect || matchedLifted {
                         imported.Add(candidate)
                     }
@@ -11012,7 +11012,8 @@ partial class Binder {
         private func AcceptsSymbolicExtensionReceiver(
             primaryAccessor MethodInfo,
             receiverType TypeSymbol,
-            matchedLifted bool
+            matchedLifted bool,
+            allowUnresolvedArgumentTypeParameters bool = false
         ) bool {
             let parameters = primaryAccessor.GetParameters()
             if parameters.Length == 0 {
@@ -11025,6 +11026,7 @@ partial class Binder {
             }
             var symTypeArgs = default(ImmutableArray[TypeSymbol?])
             if primaryAccessor.IsGenericMethodDefinition {
+                let methodTypeParams = primaryAccessor.GetGenericArguments()
                 let probeArgs = ImmutableArray.CreateBuilder[TypeSymbol?](parameters.Length)
                 probeArgs.Add(effectiveReceiver)
                 for var i = 1; i < parameters.Length; i++ {
@@ -11034,17 +11036,36 @@ partial class Binder {
                     primaryAccessor,
                     probeArgs.MoveToImmutable()
                 )
-                if inferred.Length == 0 || inferred.Any(
-                    (t TypeSymbol?) -> t == nil || t == TypeSymbol.Error || MemberLookup.IsSymbolicInferenceConflict(t)
-                ) {
+                if inferred.Length != methodTypeParams.Length {
                     return false
                 }
-                symTypeArgs = ImmutableArray.CreateRange(inferred)
-                let clrTypeArgs = [symTypeArgs.Length]Type
-                for var i = 0; i < symTypeArgs.Length; i++ {
-                    clrTypeArgs[i] = symTypeArgs[i]?.ClrType ?? typeof(object)
+                let clrTypeArgs = [methodTypeParams.Length]Type
+                for var i = 0; i < methodTypeParams.Length; i++ {
+                    let bound = inferred[i]
+                    if bound == TypeSymbol.Error || MemberLookup.IsSymbolicInferenceConflict(bound) {
+                        return false
+                    }
+                    if bound == nil {
+                        // Issue #6388: preserve argument-inferred block type parameters as open symbols
+                        // during indexer enumeration while requiring all receiver-mentioned parameters to bind.
+                        if !allowUnresolvedArgumentTypeParameters || ClrOverloadResolution.MentionsGenericParameter(
+                            parameters[0].ParameterType,
+                            methodTypeParams[i]
+                        ) {
+                            return false
+                        }
+                        clrTypeArgs[i] = methodTypeParams[i]
+                    } else {
+                        clrTypeArgs[i] = NullableLifting.GetEffectiveClrType(bound) ?? bound.ClrType ?? typeof(object)
+                    }
                 }
-                if !ClrOverloadResolution.SatisfiesGenericConstraints(primaryAccessor, clrTypeArgs, symTypeArgs) {
+                symTypeArgs = ImmutableArray.CreateRange(inferred)
+                if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                    primaryAccessor,
+                    clrTypeArgs,
+                    symTypeArgs,
+                    allowPartialUnresolvedTypeArgs: true
+                ) {
                     return false
                 }
             }
@@ -16399,6 +16420,38 @@ partial class Binder {
                 return false
             }
             let expected = GetClrSlotAlignedArguments(boundArgument)
+            // Issue #6388: same-compilation 1D SZ arrays (`[]T` / `[N]T` with null ClrType) implement
+            // the standard array element interfaces (`IEnumerable<T>`, `IList<T>`, etc.) and non-generic
+            // array interfaces (`IEnumerable`, `IList`, `ICollection`, `ICloneable`, ...).
+            if typeArgument is SliceTypeSymbol or ArrayTypeSymbol {
+                if boundInterfaceClr.IsGenericType && Conversion.IsArrayElementInterface(openDefinition) &&
+                    expected.Length == 1 &&
+                    typeArgument.GetElementPositions() is {Length: 1} elemPositions {
+                    let openParams = openDefinition.GetGenericArguments()
+                    let variance = if openParams.Length == 1 {
+                        openParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    if SameConstraintType(elemPositions[0], expected[0]) {
+                        return true
+                    }
+                    if variance == GenericParameterAttributes.Covariant {
+                        return Conversion.IsVarianceArgumentCompatible(
+                            elemPositions[0],
+                            expected[0],
+                            allowPlatformNilCheck: false
+                        )
+                    }
+                    return false
+                }
+                if !boundInterfaceClr.IsGenericType && ClrTypeUtilities.IsAssignableByName(
+                    boundInterfaceClr,
+                    typeof([]object)
+                ) {
+                    return true
+                }
+            }
             for implemented in EnumerateDeclaredClrInterfaces(typeArgument) {
                 // A NON-generic bound has no arguments to disagree about, so
                 // reaching the interface at all is the whole answer — and reaching
@@ -17039,19 +17092,16 @@ partial class Binder {
             if SameConstraintType(actualArg, expectedArg) {
                 return true
             }
-            let l = PlatformTypeSymbol.StripTopLevel(actualArg)
-            let r = PlatformTypeSymbol.StripTopLevel(expectedArg)
-            if (l is SliceTypeSymbol || l is ArrayTypeSymbol) && (r is SliceTypeSymbol || r is ArrayTypeSymbol) {
-                return false
-            }
             return switch variance & GenericParameterAttributes.VarianceMask {
-                case GenericParameterAttributes.Covariant: Conversion.IsImplicitReferenceVariantSlot(
+                case GenericParameterAttributes.Covariant: Conversion.IsVarianceArgumentCompatible(
                     actualArg,
-                    expectedArg
-                )
-                case GenericParameterAttributes.Contravariant: Conversion.IsImplicitReferenceVariantSlot(
                     expectedArg,
-                    actualArg
+                    allowPlatformNilCheck: false
+                )
+                case GenericParameterAttributes.Contravariant: Conversion.IsVarianceArgumentCompatible(
+                    expectedArg,
+                    actualArg,
+                    allowPlatformNilCheck: false
                 )
                 default: false
             }

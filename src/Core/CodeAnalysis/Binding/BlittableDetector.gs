@@ -77,9 +77,10 @@ internal class BlittableDetector {
     }
 
     private func ClassifyImpl(type TypeSymbol, visiting HashSet[TypeSymbol], unmanaged bool) bool {
-        if type.IsStatedNullable {
+        if type.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(type) {
             return false
         }
+        let type = type.StripTopLevelPlatform()
         if IsBlittablePrimitive(type) {
             return true
         }
@@ -111,6 +112,24 @@ internal class BlittableDetector {
         if type is EnumSymbol {
             return true
         }
+        if unmanaged && type is TypeParameterSymbol tp {
+            return Binder.IsUnmanagedTypeForConstraint(tp)
+        }
+        if unmanaged && type is TupleTypeSymbol tupleSym {
+            if !visiting.Add(tupleSym) {
+                return false
+            }
+            try {
+                for elem in tupleSym.ElementTypes {
+                    if !IsBlittableImpl(elem, visiting, unmanaged: true) {
+                        return false
+                    }
+                }
+                return true
+            } finally {
+                visiting.Remove(tupleSym)
+            }
+        }
         if type is StructSymbol structSym {
             if structSym.IsGenericDefinition {
                 return false
@@ -119,6 +138,24 @@ internal class BlittableDetector {
                 return IsImportedValueType(type, importedClr, visiting, unmanaged)
             }
             return IsBlittableStruct(structSym, visiting, unmanaged)
+        }
+        if unmanaged &&
+            type is ImportedTypeSymbol openImported &&
+            (openImported.OpenDefinition ?? openImported.ClrType) is {IsValueType: true} openValClr {
+            if openValClr.IsEnum {
+                return true
+            }
+            if openValClr.FullName == "System.Nullable`1" {
+                return false
+            }
+            if openValClr.IsGenericTypeDefinition &&
+                (
+                openImported.TypeArguments.IsDefaultOrEmpty ||
+                    openImported.TypeArguments.Length != openValClr.GetGenericArguments().Length
+            ) {
+                return false
+            }
+            return IsImportedValueType(openImported, openValClr, visiting, unmanaged: true)
         }
         let clr Type? = type.ClrType
         if clr?.IsPointer == true || clr?.IsFunctionPointer == true || clr?.IsEnum == true {
@@ -163,6 +200,25 @@ internal class BlittableDetector {
                     return false
                 }
             }
+            if !structSym.Properties.IsDefaultOrEmpty {
+                for property in structSym.Properties {
+                    if !property.IsStatic &&
+                        !property.IsIndexer &&
+                        (property.IsAutoProperty || property.BackingField != nil) {
+                        if property.Type is StructSymbol{IsClass: true} ||
+                            !IsBlittableImpl(property.Type, visiting, unmanaged) {
+                            return false
+                        }
+                    }
+                }
+            }
+            if !structSym.Events.IsDefaultOrEmpty {
+                for ev in structSym.Events {
+                    if !ev.IsStatic && (ev.IsFieldLike || ev.BackingField != nil) {
+                        return false
+                    }
+                }
+            }
             return true
         } finally {
             visiting.Remove(structSym)
@@ -175,8 +231,13 @@ internal class BlittableDetector {
             if !type.IsValueType ||
                 type.IsByRef ||
                 type.IsGenericParameter ||
-                type.ContainsGenericParameters ||
-                (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument) {
+                (
+                !unmanaged &&
+                    (
+                    type.ContainsGenericParameters ||
+                        (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument)
+                )
+            ) {
                 return false
             }
             if !unmanaged && !type.IsLayoutSequential && !type.IsExplicitLayout {

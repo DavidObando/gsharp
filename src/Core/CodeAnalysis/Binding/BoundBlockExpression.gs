@@ -36,6 +36,13 @@ class BoundBlockExpression : BoundExpression {
         set;
     }
 
+    /// Gets or sets whether this block is a compiler-synthesized receiver-capture
+    /// wrapper rather than a user-written block expression (#6388).
+    internal prop IsSyntheticCapture bool {
+        get;
+        set;
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```

@@ -2210,7 +2210,14 @@ internal shared class ClrOverloadResolution {
         if !ClosedExtensionReceiverConversionMayApply(method, receiver, typeArguments) {
             return false
         }
-        let constraintsSatisfied = SatisfiesDeclaredConstraints(typeParameters, typeArguments, default, out _, out _)
+        let constraintsSatisfied = SatisfiesDeclaredConstraints(
+            typeParameters,
+            typeArguments,
+            default,
+            out _,
+            out _,
+            deferAnnotatedNullabilityChecks: true
+        )
         if typeArguments.Any((argument Type) -> argument.ContainsGenericParameters) || !constraintsSatisfied {
             return ArgumentDependentBoundsMaySatisfyConstraints(
                 typeParameters,
@@ -2306,7 +2313,9 @@ internal shared class ClrOverloadResolution {
             let source = SubstituteExtensionReceiverTerm(term.Item1, parameters, possibleArguments)
             let constraint = SubstituteExtensionReceiverTerm(term.Item2, parameters, possibleArguments)
             let key = (source, constraint)
-            let numericDomain = constraint.IsGenericParameter && parameters.Contains(constraint) &&
+            let numericDomain = !strictTerms.Contains(key) && constraint.IsGenericParameter && parameters.Contains(
+                constraint
+            ) &&
                 source.IsValueType &&
                 NumericWideningLattice.WideningTargets(source.FullName).Any()
             if source.ContainsGenericParameters ||
@@ -2316,22 +2325,18 @@ internal shared class ClrOverloadResolution {
                 continue
             }
             let candidates = if numericDomain {
-                if strictTerms.Contains(key) {
-                    List[Type](){source}
-                } else {
-                    GetReceiverInferenceCarriers(source).Where(
-                        (candidate Type) -> candidate.IsValueType ||
-                            (
-                            ExtensionReceiverParameterAttributes(
-                                parameters,
-                                possibleArguments,
-                                Array.IndexOf(parameters, constraint)
-                            ) &
-                            GenericParameterAttributes.NotNullableValueTypeConstraint
-                        ) == 0
-                    )
-                        .ToList()
-                }
+                GetReceiverInferenceCarriers(source).Where(
+                    (candidate Type) -> candidate.IsValueType ||
+                        (
+                        ExtensionReceiverParameterAttributes(
+                            parameters,
+                            possibleArguments,
+                            Array.IndexOf(parameters, constraint)
+                        ) &
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    ) == 0
+                )
+                    .ToList()
             } else {
                 GetExtensionReceiverGenericShapes(source, constraint.GetGenericTypeDefinition())
             }
@@ -2573,7 +2578,8 @@ internal shared class ClrOverloadResolution {
             NormalizeExtensionReceiverArguments(parameters, possibleArguments),
             default,
             out _,
-            out _
+            out _,
+            deferAnnotatedNullabilityChecks: true
         )
     }
 
@@ -3697,7 +3703,14 @@ internal shared class ClrOverloadResolution {
     ) bool {
         let arguments = NormalizeExtensionReceiverArguments(parameters, arguments)
         let refine = CreateExtensionReceiverRefinementQuery(parameters, arguments, receiverTerms, choices, refinements)
-        if !SatisfiesDeclaredConstraints(parameters, arguments, default, out _, out _) {
+        if !SatisfiesDeclaredConstraints(
+            parameters,
+            arguments,
+            default,
+            out _,
+            out _,
+            deferAnnotatedNullabilityChecks: true
+        ) {
             return false
         }
         for term in receiverTerms {
@@ -3881,7 +3894,8 @@ internal shared class ClrOverloadResolution {
                         NormalizeExtensionReceiverArguments(parameters, candidateArguments),
                         default,
                         out _,
-                        out _
+                        out _,
+                        deferAnnotatedNullabilityChecks: true
                     ) {
                         supported = true
                         break
@@ -4942,7 +4956,8 @@ internal shared class ClrOverloadResolution {
                 openMethod,
                 clrTypeArgs,
                 constraintSymbolicArgs,
-                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs
+                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs,
+                deferAnnotatedNullabilityChecks: symbolicMethodTypeArguments.IsDefault
             ) {
                 return false
             }
@@ -5291,6 +5306,10 @@ internal shared class ClrOverloadResolution {
         if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 &&
             !argument.HasValueTypeConstraint &&
             !argument.HasUnmanagedConstraint {
+            return false
+        }
+        if HasDeclaredUnmanagedConstraint(declaredParameter) &&
+            !GSharp.Core.CodeAnalysis.Binding.Binder.IsUnmanagedTypeForConstraint(argument) {
             return false
         }
         let parameterNullability = GetDeclaredGenericParameterNullability(declaredParameter)
@@ -8849,7 +8868,8 @@ internal shared class ClrOverloadResolution {
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         missingArgHierarchy MissingArgHierarchyBox? = nil,
-        allowPartialUnresolvedTypeArgs bool = false
+        allowPartialUnresolvedTypeArgs bool = false,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8869,7 +8889,8 @@ internal shared class ClrOverloadResolution {
             out _,
             missingArgHierarchy: missingArgHierarchy,
             constraintOwnerMethod: openMethod,
-            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs
+            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs,
+            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
         )
     }
 
@@ -9032,7 +9053,8 @@ internal shared class ClrOverloadResolution {
         startIndex int32 = 0,
         missingArgHierarchy MissingArgHierarchyBox? = nil,
         constraintOwnerMethod MethodInfo? = nil,
-        allowPartialUnresolvedTypeArgs bool = false
+        allowPartialUnresolvedTypeArgs bool = false,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -9084,6 +9106,10 @@ internal shared class ClrOverloadResolution {
                 argSymbol
             }
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
+            let argIsOpenValueTuple = argSymbol != nil &&
+                argSymbol.ClrType == nil &&
+                !NullableLifting.IsAnyValueTypeNullable(argSymbol) &&
+                argSymbol.StripTopLevelPlatform() is TupleTypeSymbol
             let argIsUserReferenceType = unwrappedArgSymbol is StructSymbol &&
                 unwrappedArgSymbol.IsClass == true &&
                 unwrappedArgSymbol.ClrType == nil
@@ -9097,7 +9123,8 @@ internal shared class ClrOverloadResolution {
                     GenericParameterAttributes.DefaultConstructorConstraint
                 )
             ) != 0 &&
-                !argIsUserValueType {
+                !argIsUserValueType &&
+                !argIsOpenValueTuple {
                 try {
                     argIsValueType = arg.IsValueType
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -9111,7 +9138,7 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType || argIsUserValueType {
+                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -9133,11 +9160,18 @@ internal shared class ClrOverloadResolution {
                 // `where T : struct` — arg must be a non-nullable value type.
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
-                if !argIsUserValueType && argValueTypeLoadFailed {
+                if !argIsUserValueType && !argIsOpenValueTuple && argValueTypeLoadFailed {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if !argIsUserValueType && (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                if !argIsUserValueType &&
+                    !argIsOpenValueTuple &&
+                    (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                    return false
+                }
+                if HasDeclaredUnmanagedConstraint(param) &&
+                    argSymbol != nil &&
+                    !GSharp.Core.CodeAnalysis.Binding.Binder.IsUnmanagedTypeForConstraint(argSymbol) {
                     return false
                 }
             }
@@ -9150,7 +9184,7 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType && !argIsUserValueType {
+                if argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
                     try {
                         let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                         if ctor != nil &&
@@ -9163,7 +9197,7 @@ internal shared class ClrOverloadResolution {
                             return false
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                } else if !argIsValueType && !argIsUserValueType {
+                } else if !argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
                     let unwrappedArgSymbol = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(
                         out var refNullableArg
                     ) {
@@ -9183,8 +9217,15 @@ internal shared class ClrOverloadResolution {
                         ) {
                             return false
                         }
+                    } else if unwrappedArgSymbol is TypeParameterSymbol tpCtor {
+                        if !TypeParameterSatisfiesDefaultConstructorConstraint(tpCtor) {
+                            return false
+                        }
                     } else {
                         try {
+                            if arg.IsAbstract || arg.IsInterface {
+                                return false
+                            }
                             let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                             if ctor == nil ||
                                 !ctor.IsPublic ||
@@ -9288,8 +9329,30 @@ internal shared class ClrOverloadResolution {
                     arg,
                     NullabilityFreeReason.TypeStructure
                 )
+                // Issue #6388: only CLR-only prefilters (`deferAnnotatedNullabilityChecks`) lack
+                // symbolic nullability for erased generic arguments or mentioned parameters; real
+                // resolution drops `typeArgSymbols` only when every argument is genuinely non-null
+                // (#4988), so keep annotated generic constraint checks active there.
+                var deferGenericAnnotatedCheck = false
+                if deferAnnotatedNullabilityChecks {
+                    if argSymbol == nil && arg.IsGenericType {
+                        deferGenericAnnotatedCheck = true
+                    } else if rawConstraint.ContainsGenericParameters {
+                        for var p = 0; p < typeParams.Length; p++ {
+                            if MentionsGenericParameter(rawConstraint, typeParams[p]) &&
+                                (
+                                typeArgSymbols.IsDefaultOrEmpty ||
+                                    p >= typeArgSymbols.Length ||
+                                    typeArgSymbols[p] == nil
+                            ) {
+                                deferGenericAnnotatedCheck = true
+                                break
+                            }
+                        }
+                    }
+                }
                 if (
-                    rawConstraint.IsGenericType ||
+                    (rawConstraint.IsGenericType && !deferGenericAnnotatedCheck) ||
                         annotatedCandidate.IsStatedNullable ||
                         annotatedCandidate is TypeParameterSymbol
                 ) &&
@@ -9423,7 +9486,7 @@ internal shared class ClrOverloadResolution {
                 // struct/enum, but `Enum` (or any other concrete base) is only
                 // satisfied by an actual enum or a type parameter that itself
                 // carries that same base bound.
-                if argIsUserValueType && !constraint!!.IsInterface {
+                if (argIsUserValueType || argIsOpenValueTuple) && !constraint!!.IsInterface {
                     if argSymbol is {} constrainedValueTypeSymbol &&
                         ValueTypeErasedSymbolSatisfiesBaseConstraint(constrainedValueTypeSymbol, constraint) {
                         continue
@@ -9713,6 +9776,23 @@ internal shared class ClrOverloadResolution {
         }
     }
 
+    private func HasDeclaredUnmanagedConstraint(param Type) bool {
+        try {
+            for attr in param.GetCustomAttributesData() {
+                if string.Equals(
+                    attr.AttributeType.FullName,
+                    "System.Runtime.CompilerServices.IsUnmanagedAttribute",
+                    StringComparison.Ordinal
+                ) {
+                    return true
+                }
+            }
+        } catch (Exception) {
+            return false
+        }
+        return false
+    }
+
     /// ADR-0104 / ADR-0186 §3 rule 2 (#5413): `map[K, V]` and `Dictionary[K, V]`
     /// are one type in G#, and widening an oblivious `map[K!, V]` container to
     /// `Dictionary[K?, V]` requires a reference-nullable key view to remain
@@ -9988,6 +10068,8 @@ internal shared class ClrOverloadResolution {
                         p < typeArgSymbols.Length &&
                         typeArgSymbols[p] is {} s {
                         s
+                    } else if typeArgs[p].IsGenericParameter {
+                        TypeSymbol.Object
                     } else {
                         TypeSymbol.FromClrTypeWithoutNullability(typeArgs[p], NullabilityFreeReason.TypeStructure)
                     }
@@ -10265,8 +10347,7 @@ internal shared class ClrOverloadResolution {
     /// @param symbol The recovered type-argument symbol.
     /// @returns `true` when the symbol erases to a value-type placeholder.
     private func IsValueTypeErasedSymbol(symbol TypeSymbol) bool -> IsUserValueTypeSymbol(symbol) ||
-        symbol is TypeParameterSymbol &&
-        symbol.HasValueTypeConstraint == true
+        (symbol is TypeParameterSymbol tp && TypeParameterHasValueTypeConstraint(tp))
 
     /// Issue #1833: determines whether a value-type-erased type-argument symbol
     /// (see (cref:IsValueTypeErasedSymbol)) satisfies an explicit CLR
@@ -10465,7 +10546,7 @@ internal shared class ClrOverloadResolution {
     /// @param type The type to inspect.
     /// @param parameter The generic parameter to look for.
     /// @returns `true` when the parameter occurs.
-    private func MentionsGenericParameter(type Type?, parameter Type?) bool {
+    internal func MentionsGenericParameter(type Type?, parameter Type?) bool {
         if type == nil || parameter == nil {
             return false
         }
@@ -10487,6 +10568,33 @@ internal shared class ClrOverloadResolution {
             return false
         }
         return false
+    }
+
+    private func TypeParameterHasValueTypeConstraint(tp TypeParameterSymbol) bool {
+        var visited HashSet[TypeParameterSymbol]? = nil
+        var current TypeParameterSymbol? = tp
+        while current != nil {
+            if current.HasValueTypeConstraint || current.HasUnmanagedConstraint {
+                return true
+            }
+            let next = current.TypeParameterBound
+            if next == nil {
+                break
+            }
+            visited ??= HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if !visited.Add(current) {
+                break
+            }
+            current = next
+        }
+        return false
+    }
+
+    private func TypeParameterSatisfiesDefaultConstructorConstraint(tp TypeParameterSymbol) bool {
+        // `new()` is NOT inherited through `TDerived : TBase` when `TBase : class, new()` because a
+        // derived class can omit a parameterless constructor; only value-type guarantees (`struct` /
+        // `unmanaged`) forward through `TypeParameterBound` (#6388).
+        return tp.HasDefaultConstructorConstraint || TypeParameterHasValueTypeConstraint(tp)
     }
 
     /// Issue #4041: answers a DEPENDENT bound from the SYMBOLIC vector.
@@ -10571,6 +10679,17 @@ internal shared class ClrOverloadResolution {
             .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
         if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
             return false
+        }
+        // Issue #6388: 1D SZ arrays (including same-compilation slices/arrays with null ClrType)
+        // implement `IEnumerable<T>` / `IList<T>` / `IReadOnlyList<T>` / etc. with their element symbol.
+        let strippedArg = PlatformTypeSymbol.StripTopLevel(argSymbol)
+        if (strippedArg is SliceTypeSymbol or ArrayTypeSymbol || strippedArg.ClrType is {IsSZArray: true}) &&
+            Conversion.IsArrayElementInterface(openTargetDef) &&
+            expectedArgs.Length == 1 &&
+            strippedArg.GetElementPositions() is {Length: 1} elemPositions {
+            let variance = openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+            satisfied = IsProjectedConstraintArgumentCompatible(elemPositions[0], expectedArgs[0], variance)
+            return true
         }
         let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
         let completed = List[TypeSymbol]()
@@ -10778,7 +10897,7 @@ internal shared class ClrOverloadResolution {
                 false
             }
             if substitutedArgs.Length == 1 && matchesInterface {
-                // Defer open element slots to exact final constraint validation.
+                // Defer open element slots to exact call-site constraint validation (#6475).
                 if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
                     return true
                 }
@@ -10843,7 +10962,7 @@ internal shared class ClrOverloadResolution {
                     } else {
                         var allMatch = true
                         for var k = 0; k < substitutedArgs.Length; k++ {
-                            // Defer open argument slots to exact final constraint validation.
+                            // Defer open argument slots to exact call-site constraint validation (#6475).
                             if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
                                 continue
                             }
@@ -11023,7 +11142,8 @@ internal shared class ClrOverloadResolution {
         }
         let l = PlatformTypeSymbol.StripTopLevel(actualArg)
         let r = PlatformTypeSymbol.StripTopLevel(expectedArg)
-        if (l is SliceTypeSymbol || l is ArrayTypeSymbol) && (r is SliceTypeSymbol || r is ArrayTypeSymbol) {
+        if (l is ArrayTypeSymbol && (r is ArrayTypeSymbol || r is SliceTypeSymbol)) ||
+            (r is ArrayTypeSymbol && (l is ArrayTypeSymbol || l is SliceTypeSymbol)) {
             return false
         }
         return switch variance & GenericParameterAttributes.VarianceMask {
@@ -12344,7 +12464,12 @@ internal shared class ClrOverloadResolution {
             // reflection contexts. It is — #3984's base-initializer projection
             // locates it by metadata token on the open definition.
             parameters = TryGetOpenDeclaringTypeMemberParameters(rawCandidate, constructedDeclaringType)
-        } else if rawCandidate is MethodInfo{IsGenericMethodDefinition: true} openMethod {
+        } else if rawCandidate is MethodInfo{IsGenericMethod: true} genericMethod {
+            let openMethod = if genericMethod.IsGenericMethodDefinition {
+                genericMethod
+            } else {
+                genericMethod.GetGenericMethodDefinition()
+            }
             parameters = openMethod.GetParameters()
         } else {
             parameters = rawCandidate.GetParameters()

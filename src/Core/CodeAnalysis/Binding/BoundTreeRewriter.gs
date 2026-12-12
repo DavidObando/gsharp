@@ -1675,7 +1675,8 @@ abstract class BoundTreeRewriter {
             return node
         }
         return BoundBlockExpression(node.Syntax, statementBuilder?.ToImmutable() ?? node.Statements, expression){
-            CapturedIndexExpression = node.CapturedIndexExpression
+            CapturedIndexExpression = node.CapturedIndexExpression,
+            IsSyntheticCapture = node.IsSyntheticCapture
         }
     }
 

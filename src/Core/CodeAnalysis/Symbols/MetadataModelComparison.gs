@@ -91,6 +91,7 @@ internal shared class MetadataModelComparison {
         MetadataMemberComparison.Compare(resolver, set, result, skipHostFallback)
         MetadataMemberLookupComparison.Compare(resolver, set, result, skipHostFallback)
         MetadataTypeOperationsComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataOverrideAndPatternComparison.Compare(resolver, set, result, skipHostFallback)
         return result
     }
 
