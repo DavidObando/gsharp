@@ -3273,6 +3273,229 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-8 Regressions (PR #6474 threads 4896008898..4896008985)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_ContravariantGenericConstraintProjectsInContravariantDirection() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144ContraProj {",
+                    "    public interface IParent<X> { }",
+                    "    public interface IChild<X> : IParent<X> { }",
+                    "    public interface IConsumer<in X> { }",
+                    "    public class Base {",
+                    "        public virtual void Consume<T>(T x) where T : IConsumer<IParent<string>> { }",
+                    "        public virtual void ConsumeNullable<T>(T x) where T : IConsumer<IParent<string?>> { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void ValidChild<T>(T x) where T : IConsumer<IChild<string>> { }",
+                    "        public void MismatchedChild<T>(T x) where T : IConsumer<IChild<string>> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "ContraProjQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ContraProjQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144ContraProj.Base")
+        let candidates = TypeOf(module, "N5144ContraProj.Candidates")
+
+        // IConsumer<in X>: IConsumer<IParent<string>> implies IConsumer<IChild<string>> (since IChild<string> : IParent<string>).
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Consume"),
+                candidates,
+                MethodNamed(candidates, "ValidChild")
+            )
+                .Succeeded
+        )
+
+        // IConsumer<IParent<string?>> does NOT imply IConsumer<IChild<string>> (invariant X: string != string?).
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "ConsumeNullable"),
+                candidates,
+                MethodNamed(candidates, "MismatchedChild")
+            )
+                .FailureKind
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_DependentTypeParameterBound_PreservesNullableFlagsOfReferencedParameter() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144DepBoundNull {",
+                    "    public interface IBox<X> { }",
+                    "    public class Base {",
+                    "        public virtual void Work<T, U>(T a, U b) where T : IBox<string?> where U : T { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedU<T, U>(T a, U b) where T : IBox<string?> where U : IBox<string> { }",
+                    "        public void MatchingU<T, U>(T a, U b) where T : IBox<string?> where U : IBox<string?> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "DepBoundNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DepBoundNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144DepBoundNull.Base")
+        let candidates = TypeOf(module, "N5144DepBoundNull.Candidates")
+
+        // Base `where T : IBox<string?> where U : T` must reject tightening U to `IBox<string>`!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "TightenedU")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "MatchingU")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_BaseClassRelationshipReadsTypeDefNullableFlags() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144BaseRelNull {",
+                    "    public interface IBox<X> { }",
+                    "    public class Parent<X> : IBox<X> { }",
+                    "    public class Child : Parent<string?> { }",
+                    "    public class Base {",
+                    "        public virtual void Use<T>(T x) where T : Child { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void Tightened<T>(T x) where T : IBox<string> { }",
+                    "        public void Matching<T>(T x) where T : IBox<string?> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "BaseRelNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("BaseRelNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144BaseRelNull.Base")
+        let candidates = TypeOf(module, "N5144BaseRelNull.Candidates")
+
+        // Child : Parent<string?> carries `[Nullable]` on Child's TypeDef; projecting Child -> Parent<string?> -> IBox<string?>
+        // must reject tightening to `IBox<string>`!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "Tightened")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "Matching")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_InheritedInterfaceBuilderResolvesAllRequiredMembers() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144InhIfaceBuilder {",
+                    "    public interface IBuilderBase {",
+                    "        void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine;",
+                    "        void SetStateMachine(IAsyncStateMachine sm);",
+                    "        void SetException(Exception ex);",
+                    "        void SetResult(int value);",
+                    "        void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine;",
+                    "        void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine;",
+                    "        InhIfaceTask<int> Task { get; }",
+                    "    }",
+                    "    public interface IBuilderLeaf : IBuilderBase {",
+                    "        static IBuilderLeaf Create() => throw null!;",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(IBuilderLeaf))]",
+                    "    public struct InhIfaceTask<T> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "InhIfaceBuilderQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("InhIfaceBuilderQ23_5144")!!
+
+        let taskInt = set.GetConstructed(
+            TypeOf(module, "N5144InhIfaceBuilder.InhIfaceTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, taskInt, out var shape))
+        Assert.True(shape.IsValid)
+        Assert.NotNull(shape.CreateMethod)
+        Assert.NotNull(shape.TaskProperty)
+        Assert.NotNull(shape.StartMethod)
+        Assert.NotNull(shape.SetStateMachineMethod)
+        Assert.NotNull(shape.SetExceptionMethod)
+        Assert.NotNull(shape.SetResultMethod)
+        Assert.NotNull(shape.AwaitOnCompletedMethod)
+        Assert.NotNull(shape.AwaitUnsafeOnCompletedMethod)
+
+        // Differential agreement with reflection AsyncMethodBuilderInfo.Resolve!
+        let openClr = resolver.FindTypeForComparison("InhIfaceBuilderQ23_5144", "N5144InhIfaceBuilder.InhIfaceTask`1")!!
+        let intClr = resolver.FindTypeForComparison("System.Private.CoreLib", "System.Int32")!!
+        let oracle = AsyncMethodBuilderInfo.Resolve(openClr.MakeGenericType([]Type{intClr}), resolver)
+        Assert.NotNull(oracle)
+        Assert.True(oracle!!.IsValid)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 

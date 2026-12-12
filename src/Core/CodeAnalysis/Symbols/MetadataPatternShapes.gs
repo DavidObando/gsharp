@@ -1943,7 +1943,7 @@ internal shared class MetadataPatternShapes {
         parameterCount int32,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        for level in EnumerateLookupHierarchy(set, builderType, includeInterfacesForInterfaceReceiver: false, context) {
+        for level in EnumerateLookupHierarchy(set, builderType, includeInterfacesForInterfaceReceiver: true, context) {
             for method in level.Definition.Methods {
                 let flags = method.Flags
                 let arity = method.GenericParameters.Parameters.Length
@@ -1971,7 +1971,7 @@ internal shared class MetadataPatternShapes {
         // chain, and interfaces, preferring an exact match, else the unique most-specific parameter type.
         let candidates = List[(Entry MetadataMethodInType, ParamType TypeSymbol, Depth int32)]()
         let seenParamTypes = List[TypeSymbol]()
-        let levels = EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context)
+        let levels = EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: true, context)
         for var depth = 0; depth < levels.Count; depth++ {
             let level = levels[depth]
             let levelAdded = List[TypeSymbol]()
@@ -2180,7 +2180,7 @@ internal shared class MetadataPatternShapes {
         expectedParamFullName string,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: true, context) {
             for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||

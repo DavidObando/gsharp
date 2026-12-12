@@ -2189,6 +2189,8 @@ internal shared class MetadataOverrideSlots {
                         subDerivedBound,
                         derivedBoundEntry.Flags,
                         baseProvesNotNull,
+                        baseMethod,
+                        baseMap,
                         context
                     ) {
                         implied = true
@@ -2439,6 +2441,8 @@ internal shared class MetadataOverrideSlots {
         derivedBound TypeSymbol,
         derivedFlags ImmutableArray[uint8],
         baseProvesNotNull bool,
+        baseMethod MetadataMethodSymbol,
+        baseMap MetadataTypeMap,
         context CompilationImportContext?
     ) bool {
         if !MetadataAssignability.IsAssignableTo(set, baseBound, derivedBound, context, allowNullableLift: false) {
@@ -2461,6 +2465,9 @@ internal shared class MetadataOverrideSlots {
             derivedTree,
             variance: GenericParameterAttributes.Covariant,
             isTopLevel: true,
+            baseMethod: baseMethod,
+            baseMap: baseMap,
+            visitedBaseParams: nil,
             context: context
         )
     }
@@ -2517,8 +2524,25 @@ internal shared class MetadataOverrideSlots {
         derivedNode AnnotatedConstraintNode,
         variance GenericParameterAttributes,
         isTopLevel bool,
+        baseMethod MetadataMethodSymbol,
+        baseMap MetadataTypeMap,
+        visitedBaseParams HashSet[int32]?,
         context CompilationImportContext?
     ) bool {
+        // Normalize contravariant positions by swapping operands into covariant direction before projecting ancestors.
+        if variance == GenericParameterAttributes.Contravariant {
+            return AnnotatedConstraintSatisfies(
+                set,
+                derivedNode,
+                baseNode,
+                variance: GenericParameterAttributes.Covariant,
+                isTopLevel: isTopLevel,
+                baseMethod: baseMethod,
+                baseMap: baseMap,
+                visitedBaseParams: visitedBaseParams,
+                context: context
+            )
+        }
         if !isTopLevel && baseNode.ConsumesSlot && derivedNode.ConsumesSlot && !MetadataAssignability.IsValueType(
             set,
             baseNode.Type
@@ -2535,15 +2559,66 @@ internal shared class MetadataOverrideSlots {
                     derivedNode.State == ClrNullabilityState.NotAnnotated {
                     return false
                 }
-            } else if variance == GenericParameterAttributes.Contravariant {
-                if baseNode.State == ClrNullabilityState.NotAnnotated &&
-                    derivedNode.State == ClrNullabilityState.Annotated {
-                    return false
-                }
             }
         }
         let a = baseNode.Type
         let b = derivedNode.Type
+        // For a dependent type-parameter bound (`where T : IBox<string?> where U : T`), traverse the referenced
+        // parameter's preserved annotated bounds (cycle-guarded) instead of falling through to true.
+        if a is TypeParameterSymbol depTp && depTp.IsMethodTypeParameter && !MetadataAssignability.AreStructurallyEqual(
+            set,
+            a,
+            b,
+            context
+        ) {
+            let depOrdinal = depTp.Ordinal
+            let baseParams = baseMethod.GenericParameters
+            if depOrdinal >= 0 && depOrdinal < baseParams.Parameters.Length {
+                let seen = if visitedBaseParams != nil {
+                    HashSet[int32](visitedBaseParams)
+                } else {
+                    HashSet[int32]()
+                }
+                if !seen.Add(depOrdinal) {
+                    return false
+                }
+                let depEntries = ReadSubstitutedConstraintBoundsWithFlags(
+                    set,
+                    baseMethod,
+                    FindMethodGenericParameterHandle(baseMethod, depOrdinal),
+                    baseParams.Constraints[depOrdinal],
+                    baseMap,
+                    context
+                )
+                for depEntry in depEntries {
+                    if !MetadataAssignability.IsAssignableTo(
+                        set,
+                        depEntry.Bound,
+                        b,
+                        context,
+                        allowNullableLift: false
+                    ) {
+                        continue
+                    }
+                    var depIdx = 0
+                    let depTree = BuildAnnotatedConstraintTree(set, depEntry.Bound, depEntry.Flags, ref depIdx)
+                    if AnnotatedConstraintSatisfies(
+                        set,
+                        depTree,
+                        derivedNode,
+                        variance,
+                        isTopLevel,
+                        baseMethod,
+                        baseMap,
+                        seen,
+                        context
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+        }
         if a is ConstructedMetadataTypeSymbol ca && b is ConstructedMetadataTypeSymbol cb {
             if ca.TypeArguments.Length == cb.TypeArguments.Length && MetadataAssignability.AreStructurallyEqual(
                 set,
@@ -2557,12 +2632,25 @@ internal shared class MetadataOverrideSlots {
                     baseNode.Children,
                     derivedNode.Children,
                     variance,
+                    baseMethod,
+                    baseMap,
+                    visitedBaseParams,
                     context
                 )
             }
             // Project baseNode onto cb.Definition through annotated base-class and interface relationships
             // (matching DeclarationBinder.InterfaceVerification.gs:4730-4777).
-            return ProjectAnnotatedNodeAndCompare(set, baseNode, cb.Definition, derivedNode.Children, variance, context)
+            return ProjectAnnotatedNodeAndCompare(
+                set,
+                baseNode,
+                cb.Definition,
+                derivedNode.Children,
+                variance,
+                baseMethod,
+                baseMap,
+                visitedBaseParams,
+                context
+            )
         }
         if b is ConstructedMetadataTypeSymbol targetCon &&
             (a is MetadataTypeSymbol || TryGetVectorElementType(a, out _)) {
@@ -2572,6 +2660,9 @@ internal shared class MetadataOverrideSlots {
                 targetCon.Definition,
                 derivedNode.Children,
                 variance,
+                baseMethod,
+                baseMap,
+                visitedBaseParams,
                 context
             )
         }
@@ -2591,6 +2682,9 @@ internal shared class MetadataOverrideSlots {
                 derivedNode.Children[0],
                 CombineVariance(variance, GenericParameterAttributes.Covariant),
                 isTopLevel: false,
+                baseMethod: baseMethod,
+                baseMap: baseMap,
+                visitedBaseParams: visitedBaseParams,
                 context: context
             )
         }
@@ -2603,6 +2697,9 @@ internal shared class MetadataOverrideSlots {
         baseArgs ImmutableArray[AnnotatedConstraintNode],
         derivedArgs ImmutableArray[AnnotatedConstraintNode],
         variance GenericParameterAttributes,
+        baseMethod MetadataMethodSymbol,
+        baseMap MetadataTypeMap,
+        visitedBaseParams HashSet[int32]?,
         context CompilationImportContext?
     ) bool {
         if baseArgs.Length != derivedArgs.Length {
@@ -2622,6 +2719,9 @@ internal shared class MetadataOverrideSlots {
                 derivedArgs[k],
                 effectiveVariance,
                 isTopLevel: false,
+                baseMethod: baseMethod,
+                baseMap: baseMap,
+                visitedBaseParams: visitedBaseParams,
                 context: context
             ) {
                 return false
@@ -2636,6 +2736,9 @@ internal shared class MetadataOverrideSlots {
         targetDefinition MetadataTypeSymbol,
         targetArgs ImmutableArray[AnnotatedConstraintNode],
         variance GenericParameterAttributes,
+        baseMethod MetadataMethodSymbol,
+        baseMap MetadataTypeMap,
+        visitedBaseParams HashSet[int32]?,
         context CompilationImportContext?
     ) bool {
         let queue = Queue[AnnotatedConstraintNode]()
@@ -2657,6 +2760,9 @@ internal shared class MetadataOverrideSlots {
                         rel.Children,
                         targetArgs,
                         variance,
+                        baseMethod,
+                        baseMap,
+                        visitedBaseParams,
                         context
                     ) {
                         return true
@@ -2685,11 +2791,11 @@ internal shared class MetadataOverrideSlots {
         let holders = MetadataNullability.ContextHolders(module, default(EntityHandle), defSym.Handle)
         let typeMap = MetadataTypeMap.ForType(defSym, typeArgs)
 
-        // Direct base type (if non-Object).
+        // Direct base type (if non-Object): base-class [Nullable] annotations live on the declaring TypeDef.
         if defSym.BaseType is {} rawBase &&
             !(rawBase is MissingTypeSymbol) &&
             MetadataTypeSubstitution.TryGetSpecialType(set, rawBase) != SpecialType.Object {
-            let baseFlags = MetadataNullability.ReadFlags(module, default(EntityHandle), holders)
+            let baseFlags = MetadataNullability.ReadFlags(module, defSym.Handle, holders)
             var idx = 0
             let rawTree = BuildAnnotatedConstraintTree(set, rawBase, baseFlags, ref idx)
             rels.Add(SubstituteAnnotatedConstraintTree(set, rawTree, defSym, node.Children, typeMap, context))
