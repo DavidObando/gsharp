@@ -1174,6 +1174,46 @@ Console.WriteLine(ContextualRhs(nil, false).Kind())`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func ImportedClr_ExplicitParamsObjectInterfaceAdd_BlocksIncompatibleBranchy_PreservesValidArrayArg() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo", deterministic: true)
+        let badSource = `package Issue6480.ExplicitParamsObjectBad
+import Goo
+
+class Local { }
+
+func Bad(flag bool) ParamsErasedBag[Local] {
+    return ParamsErasedBag[Local]{
+        flag ? ImpA{TextA: "a"} : 42,
+    }
+}
+
+let _ = Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(badSource, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.DoesNotContain("GS0634", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+        Assert.Contains("GS0155", diagnostics)
+
+        let okSource = `package Issue6480.ExplicitParamsObjectArrayOk
+import System
+import Goo
+
+class Local { }
+
+func Good(flag bool) string {
+    let bag = ParamsErasedBag[Local]{
+        flag ? []object{"a", "b"} : []object{"c"},
+    }
+    return bag.Summary()
+}
+
+Console.WriteLine(Good(true))
+Console.WriteLine(Good(false))`
+        let expected = string.Join(Environment.NewLine, []string{"objs:2", "objs:1"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(okSource, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -1354,6 +1394,17 @@ namespace Goo {
         public static string Take(string value) => "val:" + value;
         public static string TakeIn(in string value) => "in:" + value;
         public static string TakeParams(params string[] values) => "params:" + values[0];
+    }
+
+    public interface IErasedParamsBag {
+        void Add(params object[] items);
+    }
+
+    public class ParamsErasedBag<T> : IErasedParamsBag {
+        private readonly List<string> _items = new();
+        public void Add(IBlob child) => _items.Add(child.Kind());
+        void IErasedParamsBag.Add(params object[] items) => _items.Add("objs:" + items.Length);
+        public string Summary() => string.Join(",", _items);
     }
 }
 `

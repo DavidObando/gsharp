@@ -5448,6 +5448,15 @@ internal partial class ExpressionBinder {
                 return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
             }
             let hasNamedForFilter = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+            let ArgumentConvertsToTarget = func (argument BoundExpression, target TypeSymbol) bool {
+                if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                    return CanDeferredBranchyArgumentConvertTo(argument, target, conversions)
+                }
+                return conversions.ClassifyArgumentConversion(argument, target).IsImplicit ||
+                    IsImplicitConstantNarrowingArgument(argument, target) ||
+                    ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, target) ||
+                    CanRebindUnifiedBranchyArgumentTo(argument, target, conversions)
+            }
             let NonWideningSymbolicallyAccepts = func (argIndex int32, argument BoundExpression) bool {
                 if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
                     return false
@@ -5494,6 +5503,20 @@ internal partial class ExpressionBinder {
                         ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, ownTarget) {
                         return true
                     }
+                    if !useOwnParamsElement && ownParamsIndex >= 0 && ownSlot == ownParamsIndex {
+                        let ownElements = ownTarget.GetElementPositions()
+                        if !ownElements.IsDefaultOrEmpty &&
+                            (
+                            conversions.ClassifyArgumentConversion(argument, ownElements[0]).IsImplicit ||
+                                IsImplicitConstantNarrowingArgument(argument, ownElements[0]) ||
+                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                                argument.Type,
+                                ownElements[0]
+                            )
+                        ) {
+                            return true
+                        }
+                    }
                 }
                 return false
             }
@@ -5522,6 +5545,15 @@ internal partial class ExpressionBinder {
                     if paramsIndex >= 0 && isExpanded && slot >= paramsIndex {
                         slot = paramsIndex
                         isParamsElement = true
+                    } else if paramsIndex >= 0 && !isExpanded && slot == paramsIndex {
+                        let normalParamsTarget = if effectiveReceiverType != nil {
+                            MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, candidate, slot)
+                        } else {
+                            ClrNullability.GetParameterTypeSymbol(parameters[slot])
+                        }
+                        if !ArgumentConvertsToTarget(arguments[i], normalParamsTarget) {
+                            isParamsElement = true
+                        }
                     }
                     if slot < 0 || slot >= parameters.Length {
                         continue
