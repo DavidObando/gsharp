@@ -921,6 +921,19 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             FixedArgHex(encoder, TypeSymbol.Object, []TypeSymbol{TypeSymbol.Int32})
         )
 
+        // Concrete TypeSymbol subclass array (`[]MetadataTypeSymbol`) must also encode as Type[] (`1D50`),
+        // not fail exact-element checks or fall back to object[].
+        let mdInt = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Int32))!!
+        let mdTypeArrayExpected = BlobBuilder()
+        mdTypeArrayExpected.WriteByte(0x1D)
+        mdTypeArrayExpected.WriteByte(0x50)
+        mdTypeArrayExpected.WriteInt32(1)
+        mdTypeArrayExpected.WriteSerializedString(encoder.GetSerializedTypeName(mdInt))
+        Assert.Equal(
+            Convert.ToHexString(mdTypeArrayExpected.ToArray()),
+            FixedArgHex(encoder, TypeSymbol.Object, []MetadataTypeSymbol{mdInt})
+        )
+
         // String[] must keep 1D0E and genuine object[] must keep 1D51.
         Assert.Equal("1D0E010000000178", FixedArgHex(encoder, TypeSymbol.Object, []string{"x"}))
         Assert.Equal("1D51010000000807000000", FixedArgHex(encoder, TypeSymbol.Object, []object{7}))
@@ -1504,6 +1517,92 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal(boxWithEmitter.SymbolEntries.Count, boxWithoutEmitter.SymbolEntries.Count)
         Assert.Same(boxIface2, boxWithEmitter.SymbolEntries[0])
         Assert.Same(boxIface2, boxWithoutEmitter.SymbolEntries[0])
+
+        // Function-pointer array arguments differing ONLY by a non-calling-convention custom modifier
+        // (`modopt(IsVolatile)` vs `modopt(IsConst)`) must stay distinct both with and without symbolEmitter
+        // while matching modifiers still deduplicate across [2]int32 vs [3]int32.
+        let isVolatile = set.GetTypeSymbol(set.TryResolveName("System.Runtime.CompilerServices.IsVolatile")!!)!!
+        let isConst = set.GetTypeSymbol(set.TryResolveName("System.Runtime.CompilerServices.IsConst")!!)!!
+        let defaultHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Default,
+            SignatureAttributes.None
+        )
+        let fpVol2 = MetadataFunctionPointerTypeSymbol(
+            defaultHeader,
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed2,
+                    ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            set,
+            isCompilationOwned: true
+        )
+        let fpVol3 = MetadataFunctionPointerTypeSymbol(
+            defaultHeader,
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed3,
+                    ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            set,
+            isCompilationOwned: true
+        )
+        let fpConst2 = MetadataFunctionPointerTypeSymbol(
+            defaultHeader,
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed2,
+                    ImmutableArray.Create(MetadataCustomModifier(isConst, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            set,
+            isCompilationOwned: true
+        )
+        let modIfaceVol2 = importCtx.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](importCtx.GetArray(fpVol2))
+        )
+        let modIfaceVol3 = importCtx.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](importCtx.GetArray(fpVol3))
+        )
+        let modIfaceConst2 = importCtx.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](importCtx.GetArray(fpConst2))
+        )
+        let modDeclared = ImmutableArray.Create[TypeSymbol](modIfaceVol2, modIfaceVol3, modIfaceConst2)
+        let modWithEmitter = ClrInterfaceClosure.BuildFromSymbols(set, modDeclared, emitter, importCtx)
+        let modWithoutEmitter = ClrInterfaceClosure.BuildFromSymbols(set, modDeclared, nil, importCtx)
+        Assert.Equal(3, modWithEmitter.SymbolEntries.Count)
+        Assert.Equal(modWithEmitter.SymbolEntries.Count, modWithoutEmitter.SymbolEntries.Count)
+        Assert.Same(modIfaceVol2, modWithEmitter.SymbolEntries[0])
+        Assert.Same(modIfaceVol2, modWithoutEmitter.SymbolEntries[0])
+        Assert.Same(modIfaceConst2, modWithEmitter.SymbolEntries[1])
+        Assert.Same(modIfaceConst2, modWithoutEmitter.SymbolEntries[1])
+
+        // Context-less BuildFromSymbols (`context == nil`) on `IList<SourceStruct>` must create one
+        // effective CompilationImportContext and traverse `IList -> ICollection -> IEnumerable` without throwing.
+        let iListDef = set.GetTypeSymbol(set.TryResolveName("System.Collections.Generic.IList`1")!!)!!
+        let boxInt = StructSymbol.Construct(boxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iListBox = importCtx.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](boxInt))
+        let contextlessClosure = ClrInterfaceClosure.BuildFromSymbols(set, ImmutableArray.Create[TypeSymbol](iListBox))
+        Assert.Equal(4, contextlessClosure.SymbolEntries.Count)
+        Assert.Same(iListBox, contextlessClosure.SymbolEntries[0])
     }
 
     @Fact
@@ -1588,6 +1687,44 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal(expRectName, actRectName)
         Assert.Contains("System.Nullable`1[[System.Int32, System.Runtime", actRectName)
         Assert.DoesNotContain("System.Private.CoreLib", actRectName)
+
+        // Pure imported nested generic argument (`IEnumerable<List<int>>`) must format the inner
+        // `List<int>` with CLR assembly-qualified `[[...]]` spelling, matching reflection.
+        let clrListInt = clrListDef.MakeGenericType(clrInt)
+        let refEnumNestedList = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrListInt),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrListInt, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let mdNestedList = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let mdEnumNestedList = set.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](mdNestedList))
+        let actNestedListName = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", mdEnumNestedList)
+        let expNestedListName = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumNestedList)
+        Assert.Equal(expNestedListName, actNestedListName)
+        Assert.Contains("System.Collections.Generic.List`1[[System.Int32, System.Runtime", actNestedListName)
+        Assert.DoesNotContain("System.Private.CoreLib", actNestedListName)
+
+        // Source-defined generic interface over a decoded `int?[]` (`ISource[int?[]]`) must recover
+        // the target ReferenceImageSet from MetadataArrayTypeSymbol.OwnerImageSet (System.Runtime).
+        let srcIfaceTree = SyntaxTree.Parse(SourceText.From("package DemoPkg\ninterface ISource[T] { func M() }\n"))
+        using let srcIfaceComp = Compilation(resolver, ownsReferences: false, srcIfaceTree)
+        let srcIfaceDef = srcIfaceComp.GlobalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "ISource")
+        let mdNullableIntArr = set.GetArray(NullableTypeSymbol.Get(TypeSymbol.Int32))
+        let clrNullableIntArr = clrNullableDef.MakeGenericType(clrInt).MakeArrayType()
+        let srcIfaceMd = InterfaceSymbol.Construct(srcIfaceDef, ImmutableArray.Create[TypeSymbol](mdNullableIntArr))
+        let srcIfaceRef = InterfaceSymbol.Construct(
+            srcIfaceDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrNullableIntArr, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let actSrcIfaceName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", srcIfaceMd)
+        let expSrcIfaceName = ExplicitInterfaceMetadataNaming.GetMetadataName("M", srcIfaceRef)
+        Assert.Equal(expSrcIfaceName, actSrcIfaceName)
+        Assert.Contains("System.Nullable`1[[System.Int32, System.Runtime", actSrcIfaceName)
+        Assert.DoesNotContain("System.Private.CoreLib", actSrcIfaceName)
     }
 
     @Fact

@@ -1081,10 +1081,7 @@ internal class MetadataCustomAttributeEncoder {
                     boxedType = this.imageSet.GetArray(TypeSymbol.String)
                     return true
                 }
-                if ClrTypeUtilities.AreSame(elemType, typeof(Type)) || ClrTypeUtilities.AreSame(
-                    elemType,
-                    typeof(TypeSymbol)
-                ) {
+                if typeof(Type).IsAssignableFrom(elemType) || typeof(TypeSymbol).IsAssignableFrom(elemType) {
                     if this.TryGetSystemTypeSymbol() is {} sysTypeDef {
                         boxedType = this.imageSet.GetArray(sysTypeDef)
                         return true

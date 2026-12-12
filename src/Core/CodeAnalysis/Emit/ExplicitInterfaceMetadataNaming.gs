@@ -49,7 +49,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
         }
         let interfaceName string? = if target is ConstructedMetadataTypeSymbol constructedMeta {
-            FormatTypeArgument(constructedMeta, constructedMeta.Definition.Module.Set)
+            FormatConstructedMetadataInterfaceName(constructedMeta)
         } else if target is MetadataTypeSymbol metadataType {
             metadataType.FullName
         } else if target is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
@@ -338,7 +338,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 return FormatMetadataFunctionPointer(mdFnPtr, ownerSet)
             }
             case constructed is ConstructedMetadataTypeSymbol {
-                let effectiveSet = constructed.Definition.Module.Set
+                let effectiveSet = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
                 let tupleElements = ImmutableArray.CreateBuilder[TypeSymbol]()
                 if TryCollectMetadataTupleElements(constructed, tupleElements, allowSingleElementRest: false) {
                     let elemParts = [tupleElements.Count]string
@@ -347,11 +347,15 @@ internal shared class ExplicitInterfaceMetadataNaming {
                     }
                     return "(${string.Join(", ", elemParts)})"
                 }
-                let argParts = [constructed.TypeArguments.Length]string
-                for var i = 0; i < constructed.TypeArguments.Length; i++ {
-                    argParts[i] = FormatTypeArgument(constructed.TypeArguments[i], effectiveSet)
+                // Pure imported nested generic arguments (`!IsCompilationOwned`, no function pointer,
+                // no source type) correspond to legacy plain `ImportedTypeSymbol(clrType)` whose
+                // spelling is `ClrType.FullName` with assembly-qualified `[[...]]` arguments.
+                if !constructed.IsCompilationOwned &&
+                    !ContainsMetadataFunctionPointer(constructed) &&
+                    !ContainsSourceType(constructed) {
+                    return FormatClrElementFullName(constructed, effectiveSet)
                 }
-                return "${constructed.Definition.FullName}[${string.Join(", ", argParts)}]"
+                return FormatConstructedMetadataInterfaceName(constructed)
             }
             case mdType is MetadataTypeSymbol {
                 if mdType.Module.IsCoreLibrary && TryGetBuiltInPrimitiveName(mdType.FullName, out var builtInName) {
@@ -389,12 +393,30 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return false
     }
 
+    private func FormatConstructedMetadataInterfaceName(constructed ConstructedMetadataTypeSymbol) string {
+        let effectiveSet = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+        let argParts = [constructed.TypeArguments.Length]string
+        for var i = 0; i < constructed.TypeArguments.Length; i++ {
+            argParts[i] = FormatTypeArgument(constructed.TypeArguments[i], effectiveSet)
+        }
+        return "${constructed.Definition.FullName}[${string.Join(", ", argParts)}]"
+    }
+
     private func TryFindOwnerImageSet(type TypeSymbol) ReferenceImageSet? {
         if type is MetadataTypeSymbol md {
             return md.Module.Set
         }
         if type is ConstructedMetadataTypeSymbol constructed {
-            return constructed.Definition.Module.Set
+            return constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+        }
+        if type is MetadataArrayTypeSymbol mdArray && mdArray.OwnerImageSet is {} arrSet {
+            return arrSet
+        }
+        if type is MetadataModifiedTypeSymbol mdMod && mdMod.OwnerImageSet is {} modSet {
+            return modSet
+        }
+        if type is MetadataFunctionPointerTypeSymbol mdFnPtr && mdFnPtr.OwnerImageSet is {} fnSet {
+            return fnSet
         }
         for part in MetadataTypeKeys.Parts(type) {
             if TryFindOwnerImageSet(part) is {} found {

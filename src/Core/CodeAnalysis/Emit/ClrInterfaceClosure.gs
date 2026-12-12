@@ -96,14 +96,10 @@ internal class ClrInterfaceClosure {
             }
         } else {
             let effectiveContext = context ?? CompilationImportContext(set)
-            let normalized = NormalizeForEmittedMetadataIdentity(set, structural, effectiveContext)
+            let normalized = NormalizeForEmittedMetadataIdentity(set, iface, effectiveContext)
             for existing in this.symbolEntries {
-                let normalizedExisting = NormalizeForEmittedMetadataIdentity(
-                    set,
-                    MetadataAssignability.UnwrapStructural(set, existing),
-                    effectiveContext
-                )
-                if MetadataAssignability.AreStructurallyEqual(set, normalizedExisting, normalized, effectiveContext) {
+                let normalizedExisting = NormalizeForEmittedMetadataIdentity(set, existing, effectiveContext)
+                if AreEmittedIdentitiesEqual(set, normalizedExisting, normalized, effectiveContext) {
                     return false
                 }
             }
@@ -112,12 +108,187 @@ internal class ClrInterfaceClosure {
         return true
     }
 
+    private func AreEmittedIdentitiesEqual(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        if !MetadataAssignability.AreStructurallyEqual(set, left, right, context) {
+            return false
+        }
+        return HaveEqualEmittedModifiers(set, left, right, context)
+    }
+
+    private func HaveEqualEmittedModifiers(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        var a = UnwrapNonModifierAnnotations(set, left)
+        var b = UnwrapNonModifierAnnotations(set, right)
+        let modA = a as MetadataModifiedTypeSymbol
+        let modB = b as MetadataModifiedTypeSymbol
+        if modA != nil || modB != nil {
+            if modA == nil || modB == nil || modA.Modifiers.Length != modB.Modifiers.Length {
+                return false
+            }
+            for var i = 0; i < modA.Modifiers.Length; i++ {
+                if modA.Modifiers[i].IsRequired != modB.Modifiers[i].IsRequired ||
+                    !AreEmittedIdentitiesEqual(set, modA.Modifiers[i].Type, modB.Modifiers[i].Type, context) {
+                    return false
+                }
+            }
+            a = UnwrapNonModifierAnnotations(set, modA.Unmodified)
+            b = UnwrapNonModifierAnnotations(set, modB.Unmodified)
+        }
+        if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
+            if conA.TypeArguments.Length != conB.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < conA.TypeArguments.Length; i++ {
+                if !HaveEqualEmittedModifiers(set, conA.TypeArguments[i], conB.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is MetadataArrayTypeSymbol arrA && b is MetadataArrayTypeSymbol arrB {
+            return HaveEqualEmittedModifiers(set, arrA.ElementType, arrB.ElementType, context)
+        }
+        if a is MetadataArrayTypeSymbol arrL && b is SliceTypeSymbol sliceR {
+            return HaveEqualEmittedModifiers(set, arrL.ElementType, sliceR.ElementType, context)
+        }
+        if a is SliceTypeSymbol sliceL && b is MetadataArrayTypeSymbol arrR {
+            return HaveEqualEmittedModifiers(set, sliceL.ElementType, arrR.ElementType, context)
+        }
+        if a is SliceTypeSymbol sliceA && b is SliceTypeSymbol sliceB {
+            return HaveEqualEmittedModifiers(set, sliceA.ElementType, sliceB.ElementType, context)
+        }
+        if a is RectangularArrayTypeSymbol rectA && b is RectangularArrayTypeSymbol rectB {
+            return HaveEqualEmittedModifiers(set, rectA.ElementType, rectB.ElementType, context)
+        }
+        if a is PointerTypeSymbol ptrA && b is PointerTypeSymbol ptrB {
+            return HaveEqualEmittedModifiers(set, ptrA.PointeeType, ptrB.PointeeType, context)
+        }
+        if a is ByRefTypeSymbol refA && b is ByRefTypeSymbol refB {
+            return HaveEqualEmittedModifiers(set, refA.PointeeType, refB.PointeeType, context)
+        }
+        if a is MetadataFunctionPointerTypeSymbol fpA && b is MetadataFunctionPointerTypeSymbol fpB {
+            if fpA.ParameterTypes.Length != fpB.ParameterTypes.Length ||
+                !HaveEqualEmittedModifiers(set, fpA.ReturnType, fpB.ReturnType, context) {
+                return false
+            }
+            for var i = 0; i < fpA.ParameterTypes.Length; i++ {
+                if !HaveEqualEmittedModifiers(set, fpA.ParameterTypes[i], fpB.ParameterTypes[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if MetadataAssignability.TryGetValueNullableUnderlying(set, a, out var valA) &&
+            MetadataAssignability.TryGetValueNullableUnderlying(set, b, out var valB) {
+            return HaveEqualEmittedModifiers(set, valA!!, valB!!, context)
+        }
+        if a is StructSymbol structA && b is StructSymbol structB {
+            return HaveEqualModifierArrays(
+                set,
+                Conversion.GetEffectiveStructTypeArguments(structA),
+                Conversion.GetEffectiveStructTypeArguments(structB),
+                context
+            )
+        }
+        if a is InterfaceSymbol ifaceA && b is InterfaceSymbol ifaceB {
+            return HaveEqualModifierArrays(
+                set,
+                ifaceA.EnclosingTypeArguments,
+                ifaceB.EnclosingTypeArguments,
+                context
+            ) &&
+                HaveEqualModifierArrays(set, ifaceA.TypeArguments, ifaceB.TypeArguments, context)
+        }
+        if a is EnumSymbol enumA && b is EnumSymbol enumB {
+            return HaveEqualModifierArrays(set, enumA.EnclosingTypeArguments, enumB.EnclosingTypeArguments, context)
+        }
+        if a is DelegateTypeSymbol delA && b is DelegateTypeSymbol delB {
+            return HaveEqualModifierArrays(set, delA.TypeArguments, delB.TypeArguments, context)
+        }
+        return true
+    }
+
+    private func HaveEqualModifierArrays(
+        set ReferenceImageSet,
+        left System.Collections.Immutable.ImmutableArray[TypeSymbol],
+        right System.Collections.Immutable.ImmutableArray[TypeSymbol],
+        context CompilationImportContext
+    ) bool {
+        let leftLen = if left.IsDefault {
+            0
+        } else {
+            left.Length
+        }
+        let rightLen = if right.IsDefault {
+            0
+        } else {
+            right.Length
+        }
+        if leftLen != rightLen {
+            return false
+        }
+        for var i = 0; i < leftLen; i++ {
+            if !HaveEqualEmittedModifiers(set, left[i], right[i], context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func UnwrapNonModifierAnnotations(set ReferenceImageSet, type TypeSymbol) TypeSymbol {
+        var current = type
+        while true {
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                !MetadataAssignability.IsNonNullableValueType(set, nullableUnderlying) {
+                current = nullableUnderlying
+                continue
+            }
+            return current
+        }
+    }
+
     private func NormalizeForEmittedMetadataIdentity(
         set ReferenceImageSet,
         type TypeSymbol,
         context CompilationImportContext
     ) TypeSymbol {
-        var current = MetadataAssignability.UnwrapStructural(set, type)
+        var current = UnwrapNonModifierAnnotations(set, type)
+        if current is MetadataModifiedTypeSymbol modified {
+            let normInner = NormalizeForEmittedMetadataIdentity(set, modified.Unmodified, context)
+            let modBuilder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[MetadataCustomModifier](modified.Modifiers.Length)
+            for mod in modified.Modifiers {
+                modBuilder.Add(
+                    MetadataCustomModifier(NormalizeForEmittedMetadataIdentity(set, mod.Type, context), mod.IsRequired)
+                )
+            }
+            return MetadataModifiedTypeSymbol(
+                normInner,
+                modBuilder.MoveToImmutable(),
+                modified.OwnerImageSet,
+                modified.IsCompilationOwned
+            )
+        }
         if MetadataAssignability.TryGetValueNullableUnderlying(set, current, out var valUnderlying) {
             return NullableTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, valUnderlying!!, context))
         }
@@ -173,9 +344,9 @@ internal class ClrInterfaceClosure {
                 .ImmutableArray
                 .CreateBuilder[TypeSymbol](mdFnPtr.ParameterTypes.Length)
             for p in mdFnPtr.ParameterTypes {
-                builder.Add(NormalizePreservingModifiers(set, p, context))
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, p, context))
             }
-            let normRet = NormalizePreservingModifiers(set, mdFnPtr.ReturnType, context)
+            let normRet = NormalizeForEmittedMetadataIdentity(set, mdFnPtr.ReturnType, context)
             return MetadataFunctionPointerTypeSymbol(
                 mdFnPtr.Header,
                 mdFnPtr.RequiredParameterCount,
@@ -285,23 +456,6 @@ internal class ClrInterfaceClosure {
         return current
     }
 
-    private func NormalizePreservingModifiers(
-        set ReferenceImageSet,
-        type TypeSymbol,
-        context CompilationImportContext
-    ) TypeSymbol {
-        if type is MetadataModifiedTypeSymbol modified {
-            let normInner = NormalizeForEmittedMetadataIdentity(set, modified.Unmodified, context)
-            return MetadataModifiedTypeSymbol(
-                normInner,
-                modified.Modifiers,
-                modified.OwnerImageSet,
-                modified.IsCompilationOwned
-            )
-        }
-        return NormalizeForEmittedMetadataIdentity(set, type, context)
-    }
-
     private func NormalizeTypeArguments(
         set ReferenceImageSet,
         args System.Collections.Immutable.ImmutableArray[TypeSymbol],
@@ -371,9 +525,10 @@ internal class ClrInterfaceClosure {
             if declaredInterfaces.IsDefaultOrEmpty {
                 return closure
             }
+            let effectiveContext = context ?? CompilationImportContext(set)
             let pending = Queue[TypeSymbol]()
             for declared in declaredInterfaces {
-                if declared != nil && closure.TryAddMetadataInterface(set, declared, symbolEmitter, context) {
+                if declared != nil && closure.TryAddMetadataInterface(set, declared, symbolEmitter, effectiveContext) {
                     pending.Enqueue(declared)
                 }
             }
@@ -381,21 +536,21 @@ internal class ClrInterfaceClosure {
                 let current = MetadataAssignability.UnwrapStructural(set, pending.Dequeue())
                 if current is MetadataTypeSymbol mdIface {
                     for direct in mdIface.Interfaces {
-                        if closure.TryAddMetadataInterface(set, direct, symbolEmitter, context) {
+                        if closure.TryAddMetadataInterface(set, direct, symbolEmitter, effectiveContext) {
                             pending.Enqueue(direct)
                         }
                     }
                 } else if current is ConstructedMetadataTypeSymbol constructedIface {
                     let typeMap = MetadataTypeMap.ForType(constructedIface.Definition, constructedIface.TypeArguments)
                     for direct in constructedIface.Definition.Interfaces {
-                        let substituted = MetadataTypeSubstitution.Substitute(set, direct, typeMap, context)
-                        if closure.TryAddMetadataInterface(set, substituted, symbolEmitter, context) {
+                        let substituted = MetadataTypeSubstitution.Substitute(set, direct, typeMap, effectiveContext)
+                        if closure.TryAddMetadataInterface(set, substituted, symbolEmitter, effectiveContext) {
                             pending.Enqueue(substituted)
                         }
                     }
                 } else {
-                    for transitive in MetadataAssignability.GetAllInterfaces(set, current, context) {
-                        if closure.TryAddMetadataInterface(set, transitive, symbolEmitter, context) {
+                    for transitive in MetadataAssignability.GetAllInterfaces(set, current, effectiveContext) {
+                        if closure.TryAddMetadataInterface(set, transitive, symbolEmitter, effectiveContext) {
                             pending.Enqueue(transitive)
                         }
                     }
