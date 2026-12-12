@@ -11188,7 +11188,8 @@ partial class Binder {
         }
 
         // Projects a handle-backed metadata receiver onto the active resolver's CLR shape so
-        // imported extension-member filtering covers handle-backed types (ADR-0209 PR 6b).
+        // imported extension-member filtering covers handle-backed types while preserving
+        // value-type Nullable<T> arguments and array elements (ADR-0209 PR 6b).
         private func TryProjectMetadataReceiverToClrType(
             type TypeSymbol,
             references ReferenceResolver?,
@@ -11196,7 +11197,14 @@ partial class Binder {
         ) bool {
             clrType = nil
             let resolver = references ?? ReferenceResolver.Default()
-            let unwrapped = MetadataMemberLookup.StripModifiers(UnwrapReceiverNullability(type))
+            let unwrapped = MetadataMemberLookup.StripModifiers(type.StripReferenceNullability(deep: false))
+            if unwrapped.TryGetValueNullableUnderlying(out var valueUnderlying) {
+                if !TryProjectMetadataReceiverToClrType(valueUnderlying, resolver, out var underlyingClr) ||
+                    underlyingClr == nil {
+                    return false
+                }
+                return NullableLifting.TryConstructNullable(resolver, underlyingClr, out clrType)
+            }
             switch unwrapped {
                 case def is MetadataTypeSymbol {
                     return resolver.TryResolveType(def.FullName, requireExternalVisibility: false, out clrType)

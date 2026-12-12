@@ -510,4 +510,44 @@ namespace Demo
         Assert.Equal(ReferenceNullabilityKind.Nullable, innerPairType.TypeArguments[0].ReferenceNullability)
         Assert.Equal(ReferenceNullabilityKind.NotNull, innerPairType.TypeArguments[1].ReferenceNullability)
     }
+
+    @Fact
+    func LookupMembers_OnHandleBackedNullableValueElementReceivers_PreservesValueNullableForExtensions() {
+        using let fixture = CSharpFixture(`using System.Collections.Generic;
+namespace DemoExt
+{
+    public static class SeqExtensions
+    {
+        public static int OnlyNullableInts(this IEnumerable<int?> items) => 1;
+        public static int OnlyNonNullInts(this IEnumerable<int> items) => 2;
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        Assert.True(resolver.TryResolveTypeSymbol("System.Collections.Generic.List`1", out var listSym))
+        let listDef = Assert.IsType[MetadataTypeSymbol](listSym)
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let listOfNullableInt = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](nullableInt))
+        let arrayOfNullableInt = set.GetArray(nullableInt)
+        Assert.Null(listOfNullableInt.ClrType)
+        Assert.Null(arrayOfNullableInt.ClrType)
+
+        let tree = SyntaxTree.Parse(
+            SourceText.From("package Consumer\nimport DemoExt\nfunc Main() {}\n", "Consumer.gs")
+        )
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        // List[int32?] must offer OnlyNullableInts and reject OnlyNonNullInts.
+        let listNullableExt = model.LookupMembers(0, listOfNullableInt, "OnlyNullableInts")
+        Assert.Single(listNullableExt)
+        Assert.Empty(model.LookupMembers(0, listOfNullableInt, "OnlyNonNullInts"))
+
+        // int32?[] (MetadataArrayTypeSymbol) must offer OnlyNullableInts and reject OnlyNonNullInts.
+        let arrayNullableExt = model.LookupMembers(0, arrayOfNullableInt, "OnlyNullableInts")
+        Assert.Single(arrayNullableExt)
+        Assert.Empty(model.LookupMembers(0, arrayOfNullableInt, "OnlyNonNullInts"))
+    }
 }
