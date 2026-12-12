@@ -76,6 +76,15 @@ internal shared class NullableFlagsBuilder {
             hasWrapped = true
             CheckBoundedTypeTree(wrapped, depth + 1, ref remaining)
         }
+        if !hasWrapped {
+            let metadataParts = MetadataTypeKeys.Parts(type)
+            if !metadataParts.IsEmpty {
+                hasWrapped = true
+                for part in metadataParts {
+                    CheckBoundedTypeTree(part, depth + 1, ref remaining)
+                }
+            }
+        }
         if !hasWrapped && type.ClrType is {} clrType {
             CheckBoundedClrType(clrType, depth, ref remaining)
         }
@@ -664,6 +673,49 @@ internal shared class NullableFlagsBuilder {
             }
             return
         }
+        if type is MetadataModifiedTypeSymbol modified {
+            Append(modified.Unmodified, builder, isRoot)
+            return
+        }
+        if type is MetadataTypeSymbol mdType {
+            if !mdType.Kinds.IsValueType {
+                builder.Add(NotAnnotated)
+            }
+            return
+        }
+        if type is ConstructedMetadataTypeSymbol constructedMd {
+            if constructedMd.TypeArguments.Length == 1 &&
+                constructedMd
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(constructedMd.Definition.Module, constructedMd.Definition.Handle, SpecialType.Nullable) {
+                Append(constructedMd.TypeArguments[0], builder, isRoot)
+                return
+            }
+            if !constructedMd.Definition.Kinds.IsValueType {
+                builder.Add(NotAnnotated)
+            } else {
+                builder.Add(Oblivious)
+            }
+            for arg in constructedMd.TypeArguments {
+                Append(arg, builder)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol mdArray {
+            builder.Add(NotAnnotated)
+            Append(mdArray.ElementType, builder)
+            return
+        }
+        if type is MetadataFunctionPointerTypeSymbol mdPointer {
+            builder.Add(Oblivious)
+            Append(mdPointer.ReturnType, builder)
+            for parameter in mdPointer.ParameterTypes {
+                Append(parameter, builder)
+            }
+            return
+        }
         if type is ImportedTypeSymbol imported {
             let clr Type? = imported.ClrType
             if clr?.IsGenericParameter == true {
@@ -831,6 +883,30 @@ internal shared class NullableFlagsBuilder {
             Append(slice.ElementType, builder)
             return
         }
+        if type is MetadataModifiedTypeSymbol modified {
+            AppendGenericArguments(modified.Unmodified, builder)
+            return
+        }
+        if type is MetadataArrayTypeSymbol mdArray {
+            Append(mdArray.ElementType, builder)
+            return
+        }
+        if type is ConstructedMetadataTypeSymbol constructedMd {
+            for arg in constructedMd.TypeArguments {
+                Append(arg, builder)
+            }
+            return
+        }
+        if type is MetadataFunctionPointerTypeSymbol mdPointer {
+            Append(mdPointer.ReturnType, builder)
+            for parameter in mdPointer.ParameterTypes {
+                Append(parameter, builder)
+            }
+            return
+        }
+        if type is MetadataTypeSymbol {
+            return
+        }
         if type is ImportedTypeSymbol imported {
             if !imported.TypeArguments.IsDefaultOrEmpty {
                 for arg in imported.TypeArguments {
@@ -912,19 +988,26 @@ internal shared class NullableFlagsBuilder {
     }
 
     private func IsValueTypeNullableLowering(inner TypeSymbol) bool {
-        if inner is TypeParameterSymbol tp && tp.HasValueTypeConstraint {
+        let core = MetadataModifiers.Strip(inner)
+        if core is TypeParameterSymbol tp && tp.HasValueTypeConstraint {
             return true
         }
-        if ClrTypeUtilities.SafeIsValueType(inner?.ClrType) {
+        if core is MetadataTypeSymbol md {
+            return md.Kinds.IsValueType
+        }
+        if core is ConstructedMetadataTypeSymbol cmd {
+            return cmd.Definition.Kinds.IsValueType
+        }
+        if ClrTypeUtilities.SafeIsValueType(core?.ClrType) {
             return true
         }
-        if inner is StructSymbol s && !s.IsClass {
+        if core is StructSymbol s && !s.IsClass {
             return true
         }
-        if inner is TupleTypeSymbol {
+        if core is TupleTypeSymbol {
             return true
         }
-        if inner is EnumSymbol {
+        if core is EnumSymbol {
             return true
         }
         return false
