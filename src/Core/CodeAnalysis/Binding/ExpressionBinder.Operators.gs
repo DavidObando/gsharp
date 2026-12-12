@@ -1469,11 +1469,22 @@ internal partial class ExpressionBinder {
         canBeVoid bool,
         targetType TypeSymbol? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
+        // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
+        // must not consume the outer targetless-conditional deferral flag before
+        // the block's trailing expression binds.
+        let deferTail = targetType == nil && binderCtx.DeferTargetlessConditional
+        this.binderCtx.DeferTargetlessConditional = false
         let BindTrailingExpression = func () BoundExpression {
-            if targetType != nil {
-                return BindExpression(expression, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            this.binderCtx.DeferTargetlessConditional = deferTail
+            try {
+                if targetType != nil {
+                    return BindExpression(expression, targetType)
+                }
+                return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
             }
-            return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
         }
         return BindStatementsBeforeValue(statements, expression, BindTrailingExpression)
     }

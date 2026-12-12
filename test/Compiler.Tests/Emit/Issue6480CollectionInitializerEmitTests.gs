@@ -824,6 +824,57 @@ let _ = Bad(false)`
         Assert.DoesNotContain("GS0266", diagnostics)
     }
 
+    @Fact
+    func ImportedClr_BlockWithPrefixConditionalAndTrailingDeferredConditional_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Build(b bool, c bool) List[IBlob] {
+    return List[IBlob]{
+        {
+            let n = if b { 1 } else { 2 }
+            if c { ImpA{TextA: "p" + n.ToString()} } else { ImpB{TextB: "q" + n.ToString()} }
+        },
+    }
+}
+
+Console.WriteLine(Build(true, true)[0].Kind())
+Console.WriteLine(Build(false, false)[0].Kind())`
+        Assert.Equal(
+            "A(p1)${Environment.NewLine}B(q2)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_CleanupBlockWithUnifiedBaseTail_RebindsToInterfaceTarget() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.IO
+
+func Build(flag bool) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "clean",
+        {
+            using let s = MemoryStream()
+            flag ? SharedSubA{LabelA: "ca"} : SharedSubB{LabelB: "cb"}
+        },
+    }
+}
+
+Console.WriteLine(Build(true).Summary())
+Console.WriteLine(Build(false).Summary())`
+        Assert.Equal(
+            "clean:SA(ca)${Environment.NewLine}clean:SB(cb)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;

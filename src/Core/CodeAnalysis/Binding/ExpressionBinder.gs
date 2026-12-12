@@ -6359,7 +6359,16 @@ internal partial class ExpressionBinder {
                     CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
                 }
                 case block is BoundBlockExpression {
-                    CollectUnifiedBranchyLeaves(block.Expression, stripTopLevelNullable, leaves)
+                    if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
+                        resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
+                        DelegateRefKindUtilities.TryFindCleanupBlockResultInitializer(
+                        block.Statements,
+                        resultLocal
+                    ) is {} initExpr {
+                        CollectUnifiedBranchyLeaves(initExpr, stripTopLevelNullable, leaves)
+                    } else {
+                        CollectUnifiedBranchyLeaves(block.Expression, stripTopLevelNullable, leaves)
+                    }
                 }
                 case cond is BoundConditionalExpression {
                     CollectUnifiedBranchyLeaves(cond.WhenTrue, stripTopLevelNullable, leaves)
