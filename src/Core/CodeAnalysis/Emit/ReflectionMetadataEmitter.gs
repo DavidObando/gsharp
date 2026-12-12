@@ -1032,7 +1032,8 @@ internal class ReflectionMetadataEmitter {
             this.memberRefs.GetTypeReference,
             this.userTokens.ResolveUserCtorTokenForPrimary,
             this.userTokens.ResolveUserCtorTokenForDefault,
-            this.userTokens.ResolveUserCtorTokenForExplicit
+            this.userTokens.ResolveUserCtorTokenForExplicit,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-13: AssemblyAttributeEmitter owns the assembly-level attribute
         // orchestrators and ParseAssemblyVersion. It wires up after
