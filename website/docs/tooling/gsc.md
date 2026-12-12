@@ -72,7 +72,7 @@ gsc @app.rsp
 | `/targetingpack:<dir>` | Set a targeting-pack root that contains `data/FrameworkList.xml`. Framework trust for assemblies loaded from that pack comes from its manifest, not from the packs of the host .NET installation. May be repeated. Without it, a direct `gsc` run uses the host packs. Normally passed by the SDK. |
 | `/additionalfile:<file>` | Forward a non-source generator input, such as an Avalonia `.axaml`, to `gsgen`. May be repeated. Meaningful when `/analyzer` is present. |
 | `/globaloption:<key>=<value>` | Forward a project-wide analyzer-config option to `gsgen` as `build_property.<key>`. May be repeated. Meaningful when `/analyzer` is present. |
-| `/gsanalyzer:<file>` | Load a G# diagnostic analyzer assembly and run it in-process after binding. May be repeated. This is different from `/analyzer`, which names a source-generator assembly for `gsgen`. |
+| `/gsanalyzer:<file>` | Load a G# diagnostic analyzer assembly and run it in-process after binding. Analyzers run only when `/out:` is supplied; immediate execution without `/out:` reports no analyzer diagnostics. May be repeated. This is different from `/analyzer`, which names a source-generator assembly for `gsgen`. |
 | `/gsdiag:<ID>=<severity>` | Override the severity of one diagnostic ID. Severities are `none`, `hidden` (alias `silent`), `info` (alias `suggestion`), `warning`, and `error`. Separate several entries with commas or semicolons; may be repeated. Applied in the same pass as `/nowarn` and `/warnaserror`. `none` suppresses the diagnostic; promoting a hidden diagnostic makes it visible. |
 | `/lib:<path>` | Accepted for csc compatibility. Currently a no-op; pass full references with `/r:` or `/reference:`. |
 | `/implicitimports` | Enable the implicit `System` import. |
@@ -92,7 +92,7 @@ gsc @app.rsp
 | `/optimize`, `/optimize+` | Enable JIT optimization for emitted assemblies. This is the default. |
 | `/optimize-` | Disable JIT optimization for emitted assemblies. |
 | `/optimize:true`, `/optimize:false` | Enable or disable JIT optimization. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
-| `/runtime-async`, `/runtime-async+` | Opt into .NET 11 Runtime Async emission. Off by default. The target framework must be .NET 11 (`net11.0`) or newer; otherwise the compilation fails with GS0645. SDK projects use the `GSharpRuntimeAsync` property instead. `/runtimeasync` is an alias. |
+| `/runtime-async`, `/runtime-async+` | Opt into .NET 11 Runtime Async emission. Off by default. The core library in the supplied references must be .NET 11 (`net11.0`) or newer; otherwise the compilation fails with GS0645. The check reads the references, so `/targetframework:net11.0` with .NET 10 references still fails. SDK projects use the `GSharpRuntimeAsync` property instead. `/runtimeasync` is an alias. |
 | `/runtime-async-` | Disable Runtime Async emission. |
 | `/runtime-async:true`, `/runtime-async:false` | Enable or disable Runtime Async emission. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
 | `/debug` | Emit a sidecar Portable PDB. Equivalent to `/debug:portable`. |
