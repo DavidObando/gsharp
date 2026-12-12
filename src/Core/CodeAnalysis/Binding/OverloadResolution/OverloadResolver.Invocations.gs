@@ -464,7 +464,6 @@ internal partial class OverloadResolver {
             }
         }
         if !parameters.IsDefaultOrEmpty {
-            let callerInfo = CallerInfo.ForUserCall(syntax.Location, getCurrentFunction(), parameters, parameterSyntax)
             let filled = permutedArgs.ToBuilder()
             if isVariadic && filled.Count == functionType.Arity && filled[fixedCount] == nil {
                 filled.RemoveAt(fixedCount)
@@ -482,7 +481,7 @@ internal partial class OverloadResolver {
                     )
                     return false
                 }
-                let argument = CreateOptionalUserDefaultArgument(parameters[i], callerInfo: callerInfo)
+                let argument = CreateOptionalUserDefaultArgument(parameters[i])
                 if i < filled.Count {
                     filled[i] = argument
                 } else {

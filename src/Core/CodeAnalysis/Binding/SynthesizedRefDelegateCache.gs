@@ -208,6 +208,7 @@ internal class SynthesizedRefDelegateCache {
                         parameter.DeclaringSyntax,
                         name: "arg${i}"
                     )
+                    openParam.SetCallerInfo(default(CallerInfoAttributes))
                     if parameter.HasExplicitDefaultValue {
                         openParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
                     }
@@ -236,6 +237,7 @@ internal class SynthesizedRefDelegateCache {
         for var i = 0; i < parameters.Length; i++ {
             let parameter = parameters[i]
             let canonicalParam = ParameterSymbol(parameter, parameter.Type, parameter.DeclaringSyntax, name: "arg${i}")
+            canonicalParam.SetCallerInfo(default(CallerInfoAttributes))
             if parameter.HasExplicitDefaultValue {
                 canonicalParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
             }
@@ -268,10 +270,7 @@ internal class SynthesizedRefDelegateCache {
                 return false
             }
             for parameter in parameters {
-                if parameter.HasExplicitDefaultValue ||
-                    parameter.CallerInfo.HasAny ||
-                    parameter.IsVariadic ||
-                    !IsValidGenericSlot(parameter.Type) {
+                if parameter.HasExplicitDefaultValue || parameter.IsVariadic || !IsValidGenericSlot(parameter.Type) {
                     return false
                 }
             }
@@ -368,35 +367,6 @@ internal class SynthesizedRefDelegateCache {
                             .Append(defaultText)
                     } else {
                         sb.Append("nil")
-                    }
-                }
-                if parameter.CallerInfo.HasAny {
-                    let callerInfo = parameter.CallerInfo
-                    sb
-                        .Append("@ci:")
-                        .Append(
-                        if callerInfo.HasCallerLineNumber {
-                            'L'
-                        } else {
-                            '-'
-                        }
-                    )
-                        .Append(
-                        if callerInfo.HasCallerFilePath {
-                            'F'
-                        } else {
-                            '-'
-                        }
-                    )
-                        .Append(
-                        if callerInfo.HasCallerMemberName {
-                            'M'
-                        } else {
-                            '-'
-                        }
-                    )
-                    if callerInfo.CallerArgumentExpressionParameterName is {} argExprName {
-                        sb.Append(':').Append(argExprName.Length).Append(':').Append(argExprName)
                     }
                 }
                 if parameter.IsVariadic {

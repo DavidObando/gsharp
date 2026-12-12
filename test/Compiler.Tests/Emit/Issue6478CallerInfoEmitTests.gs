@@ -176,7 +176,7 @@ class Issue6478CallerInfoEmitTests {
                 let caller = Path.Combine(directory, "Issue6478.Round5.dll")
                 EmitGSharp(Round5GSharpSource, caller, "Issue6478.Round5", []string{imported}, fileName: "Round5.gs")
                 Assert.Equal(
-                    "nil|OrderAnnotatedFirst|<null>|<null>|OrderUnannotatedFirst|./*x*/Child|1",
+                    "nil|<null>|<null>|True|<null>|<null>|True|<null>|Run|./*x*/Child|1",
                     Invoke([]string{imported}, caller, "Round5.Driver")
                 )
             }
@@ -867,31 +867,48 @@ import ImportedRound3
 
 protocol EmptyP { }
 
+delegate RefCallerDel(ref x int32, @CallerMemberName name string? = nil) string;
+
 class Driver {
     shared {
         func TakeP(@CallerMemberName p EmptyP? = nil) string -> if p == nil { "nil" } else { "non-nil" }
 
         func OrderAnnotatedFirst() string {
             var n = 1
-            let annotated = (ref x int32, @CallerMemberName name string? = nil) -> name ?? "<null>"
+            var annotated = (ref x int32, @CallerMemberName name string? = nil) -> name ?? "<null>"
             let plain = (ref x int32, name string? = nil) -> name ?? "<null>"
-            return annotated(ref n) + "|" + plain(ref n)
+            let r1 = annotated(ref n)
+            let r2 = plain(ref n)
+            let same = (cast[object](annotated).GetType() == cast[object](plain).GetType()).ToString()
+            annotated = plain
+            let _ = annotated(ref n)
+            return "$r1|$r2|$same"
         }
 
         func OrderUnannotatedFirst() string {
             var m int64 = 1
-            let plain = (ref y int64, name string? = nil) -> name ?? "<null>"
+            var plain = (ref y int64, name string? = nil) -> name ?? "<null>"
             let annotated = (ref y int64, @CallerMemberName name string? = nil) -> name ?? "<null>"
-            return plain(ref m) + "|" + annotated(ref m)
+            let r1 = plain(ref m)
+            let r2 = annotated(ref m)
+            let same = (cast[object](plain).GetType() == cast[object](annotated).GetType()).ToString()
+            plain = annotated
+            let _ = plain(ref m)
+            return "$r1|$r2|$same"
         }
 
         func Run() string {
             let pRes = TakeP()
             let o1 = OrderAnnotatedFirst()
             let o2 = OrderUnannotatedFirst()
+            let nonRef = (@CallerMemberName name string? = nil) -> name ?? "<null>"
+            let rNonRef = nonRef()
+            var v = 1
+            let declared RefCallerDel = (ref x int32, name string?) -> name ?? "<null>"
+            let rDeclared = declared(ref v)
             let nh Holder? = Holder()
             let trivia = nh?./*x*/Child[1] ?? "<null>"
-            return "$pRes|$o1|$o2|$trivia"
+            return "$pRes|$o1|$o2|$rNonRef|$rDeclared|$trivia"
         }
     }
 }
