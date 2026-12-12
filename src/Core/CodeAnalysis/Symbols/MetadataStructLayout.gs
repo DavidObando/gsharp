@@ -43,11 +43,92 @@ internal class MetadataByteRange {
 
     shared {
         private const MaxOverlapIterations int32 = 4096
+        private const MaxAggregateOverlapSteps int32 = 65536
+        internal const MaxNormalizedRanges int32 = 4096
+
+        /// Tests whether any range in [`gcRanges`](paramref) overlaps any range in [`nonRefRanges`](paramref).
+        /// Uses an O(R + N) sorted two-pointer sweep for single intervals and a bounded aggregate step budget
+        /// for strided pairs, failing closed (`false`) if the budget is exceeded.
+        internal func TryAnyOverlap(
+            gcRanges ImmutableArray[MetadataByteRange],
+            nonRefRanges ImmutableArray[MetadataByteRange],
+            out hasOverlap bool
+        ) bool {
+            hasOverlap = false
+            if gcRanges.IsEmpty || nonRefRanges.IsEmpty {
+                return true
+            }
+            // Normalize places all Count == 1 ranges first (sorted and disjoint), followed by strided ranges.
+            var gcSingleCount = 0
+            while gcSingleCount < gcRanges.Length && gcRanges[gcSingleCount].Count == 1 {
+                gcSingleCount++
+            }
+            var nrSingleCount = 0
+            while nrSingleCount < nonRefRanges.Length && nonRefRanges[nrSingleCount].Count == 1 {
+                nrSingleCount++
+            }
+
+            // O(R + N) two-pointer sweep across sorted disjoint single intervals.
+            var gi = 0
+            var ni = 0
+            while gi < gcSingleCount && ni < nrSingleCount {
+                let g = gcRanges[gi]
+                let n = nonRefRanges[ni]
+                if g.End <= n.Start {
+                    gi++
+                } else if n.End <= g.Start {
+                    ni++
+                } else {
+                    hasOverlap = true
+                    return true
+                }
+            }
+
+            // Bounded checks involving any strided ranges (strided GC vs all non-ref, single GC vs strided non-ref).
+            var remainingBudget = MaxAggregateOverlapSteps
+            for var gIdx = gcSingleCount; gIdx < gcRanges.Length; gIdx++ {
+                for var nIdx = 0; nIdx < nonRefRanges.Length; nIdx++ {
+                    if !TryOverlapsWithBudget(gcRanges[gIdx], nonRefRanges[nIdx], &remainingBudget, out var overlaps) {
+                        return false
+                    }
+                    if overlaps {
+                        hasOverlap = true
+                        return true
+                    }
+                }
+            }
+            for var gIdx = 0; gIdx < gcSingleCount; gIdx++ {
+                for var nIdx = nrSingleCount; nIdx < nonRefRanges.Length; nIdx++ {
+                    if !TryOverlapsWithBudget(gcRanges[gIdx], nonRefRanges[nIdx], &remainingBudget, out var overlaps) {
+                        return false
+                    }
+                    if overlaps {
+                        hasOverlap = true
+                        return true
+                    }
+                }
+            }
+            return true
+        }
 
         /// Tests whether two byte ranges overlap. Returns `false` (fail closed) only when an unequal-stride
         /// check exceeds the bounded step budget; equal-stride and single-interval checks are exact in O(1).
         internal func TryOverlaps(left MetadataByteRange, right MetadataByteRange, out overlaps bool) bool {
+            var budget = MaxOverlapIterations
+            return TryOverlapsWithBudget(left, right, &budget, out overlaps)
+        }
+
+        private func TryOverlapsWithBudget(
+            left MetadataByteRange,
+            right MetadataByteRange,
+            ref remainingBudget int32,
+            out overlaps bool
+        ) bool {
             overlaps = false
+            if remainingBudget <= 0 {
+                return false
+            }
+            remainingBudget--
             if left.End <= right.Start || right.End <= left.Start {
                 return true
             }
@@ -99,7 +180,8 @@ internal class MetadataByteRange {
                     return true
                 }
                 steps++
-                if steps >= MaxOverlapIterations {
+                remainingBudget--
+                if steps >= MaxOverlapIterations || remainingBudget <= 0 {
                     return false
                 }
             }
@@ -1470,9 +1552,15 @@ internal shared class MetadataStructLayout {
                         return false
                     }
                     explicitGcRanges.Add(shifted)
+                    if explicitGcRanges.Count > MetadataByteRange.MaxNormalizedRanges * 2 {
+                        return false
+                    }
                 }
                 for nonRefRange in fieldLayout.NonReferenceRanges {
                     explicitNonRefRanges.Add(nonRefRange.Shift(field.ExplicitOffset))
+                    if explicitNonRefRanges.Count > MetadataByteRange.MaxNormalizedRanges * 2 {
+                        return false
+                    }
                 }
                 computedFields.Add(
                     MetadataFieldLayout(
@@ -1494,12 +1582,13 @@ internal shared class MetadataStructLayout {
             if containsRefs {
                 normalizedGcRanges = MetadataByteRange.Normalize(explicitGcRanges)
                 normalizedNonRefRanges = MetadataByteRange.Normalize(explicitNonRefRanges)
-                for gcRange in normalizedGcRanges {
-                    for nonRefRange in normalizedNonRefRanges {
-                        if !MetadataByteRange.TryOverlaps(gcRange, nonRefRange, out var hasOverlap) || hasOverlap {
-                            return false
-                        }
-                    }
+                if normalizedGcRanges.Length > MetadataByteRange.MaxNormalizedRanges ||
+                    normalizedNonRefRanges.Length > MetadataByteRange.MaxNormalizedRanges {
+                    return false
+                }
+                if !MetadataByteRange.TryAnyOverlap(normalizedGcRanges, normalizedNonRefRanges, out var hasOverlap) ||
+                    hasOverlap {
+                    return false
                 }
             }
         }
@@ -1531,7 +1620,8 @@ internal shared class MetadataStructLayout {
 
         var exportedNonRef = ImmutableArray.Create(MetadataByteRange(0, int64(totalSize), int64(totalSize), 1))
         if containsRefs {
-            if !MetadataByteRange.TryComplement(normalizedGcRanges, totalSize, out exportedNonRef) {
+            if !MetadataByteRange.TryComplement(normalizedGcRanges, totalSize, out exportedNonRef) ||
+                exportedNonRef.Length > MetadataByteRange.MaxNormalizedRanges {
                 return false
             }
         }
@@ -1939,26 +2029,29 @@ internal shared class MetadataStructLayout {
         if type == nil {
             return true
         }
+        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         var stack Stack[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
             let node = UnwrapNonNullable(current)
             current = nil
-            if node is TypeParameterSymbol || node is MissingTypeSymbol {
-                return true
-            }
-            if node.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-                current = nullableUnderlying
-                continue
-            }
-            for part in MetadataTypeKeys.Parts(node) {
-                stack ??= Stack[TypeSymbol]()
-                stack.Push(part)
-            }
-            if node is TupleTypeSymbol tuple {
-                for elem in tuple.ElementTypes {
+            if visited.Add(node) {
+                if node is TypeParameterSymbol || node is MissingTypeSymbol {
+                    return true
+                }
+                if node.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    current = nullableUnderlying
+                    continue
+                }
+                for part in MetadataTypeKeys.Parts(node) {
                     stack ??= Stack[TypeSymbol]()
-                    stack.Push(elem)
+                    stack.Push(part)
+                }
+                if node is TupleTypeSymbol tuple {
+                    for elem in tuple.ElementTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(elem)
+                    }
                 }
             }
             if stack != nil && stack.Count > 0 {

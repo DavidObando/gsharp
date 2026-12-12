@@ -1632,6 +1632,73 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func DisjointExplicitDiamondDag_20Levels_CompletesBoundedWithoutQuadraticBlowup() {
+        // S0 is a 16-byte explicit struct with object at offset 0. Each Si places two disjoint Si-1 fields
+        // side by side at offset 0 and offset (16 << (i - 1)), doubling the disjoint GC slot count each level.
+        let lines = List[string]()
+        lines.Add("using System.Runtime.InteropServices;")
+        lines.Add("namespace N5144DisjointDiamond {")
+        lines.Add("    [StructLayout(LayoutKind.Explicit, Size = 16)]")
+        lines.Add("    public struct S0 { [FieldOffset(0)] public object Ref; }")
+        for var i = 1; i <= 20; i++ {
+            let halfSize = 16 << (i - 1)
+            lines.Add("    [StructLayout(LayoutKind.Explicit)]")
+            lines.Add(
+                "    public struct S${i} { [FieldOffset(0)] public S${i - 1} Left; [FieldOffset(${halfSize})] public S${i - 1} Right; }"
+            )
+        }
+        lines.Add("}")
+        using let fixture = CSharpFixture(string.Join("\n", lines), assemblyName: "DisjointDiamond5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("DisjointDiamond5144")!!
+
+        // S12 has 4096 disjoint GC slots: verified in O(R + N) via sorted two-pointer sweep.
+        let s12 = TypeOf(module, "N5144DisjointDiamond.S12")
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(s12, out var layout12, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.Equal(16 << 12, layout12.Size)
+        Assert.Equal(4096, layout12.GcSlotRanges.Length)
+
+        // S20 would require 2^20 disjoint GC ranges: fails closed immediately at the 4096-range bound.
+        let s20 = TypeOf(module, "N5144DisjointDiamond.S20")
+        Assert.False(MetadataStructLayout.TryComputeLayout(s20, out _, pointerSize: 8, allowManagedReferences: true))
+    }
+
+    @Fact
+    func BranchingGenericRecursion_GrowPairTT_CompletesInLinearTimeAndFailsClosed() {
+        // Synthetic PE with `Pair<T1, T2>` and `struct Grow<T> { Grow<Pair<T, T>> Next; }`.
+        // Each depth step shares the same TypeSymbol in both type arguments of Pair<X, X>, creating a 2^depth
+        // tree over only `depth` unique TypeSymbols. Visited deduplication keeps traversal O(depth).
+        let peBytes = BuildBranchingGenericRecursionPe("BranchingRec5144")
+        using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+        using let baseResolver = ReferenceResolver.Default()
+        let combined = ImmutableArray.CreateBuilder[ReferenceImage]()
+        combined.Add(ReferenceImage(peBytes, nil, true))
+        for m in baseResolver.ImageSet!!.Modules {
+            combined.Add(ReferenceImage(m.Image, m.Path, false))
+        }
+        let set = ReferenceImageSet(combined.ToImmutable())
+        let mod = set.FindModule("BranchingRec5144")!!
+        let growDef = TypeOf(mod, "Grow`1")
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                growDef,
+                ImmutableArray.Create(TypeSymbol.Int32),
+                out var growInt
+            )
+        )
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(growInt, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(growInt, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.False(MetadataStructLayout.IsBlittable(growInt))
+        Assert.False(MetadataStructLayout.IsUnmanaged(growInt))
+    }
+
+    @Fact
     func MissingDependencyMissingOffsetCyclicAndMalformedInlineArrayStructs_FailClosedWithoutThrowing() {
         // 1. Missing dependency field type.
         using let dep = CSharpFixture(
@@ -2102,6 +2169,99 @@ func Main() {
             blob.WriteBytes(rawBlob)
             md.AddCustomAttribute(tHandle, inlineAttrCtor, md.GetOrAddBlob(blob))
         }
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    // Builds a synthetic PE containing:
+    // - Pair`2 (struct Pair<T1, T2> { T1 A; T2 B; })
+    // - Grow`1 (struct Grow<T> { Grow<Pair<T, T>> Next; })
+    private func BuildBranchingGenericRecursionPe(assemblyName string)[]uint8 {
+        let md = MetadataBuilder()
+        md.AddModule(
+            0,
+            md.GetOrAddString(assemblyName + ".dll"),
+            md.GetOrAddGuid(Guid.NewGuid()),
+            GuidHandle(),
+            GuidHandle()
+        )
+        md.AddAssembly(
+            md.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef EntityHandle = md.AddAssemblyReference(
+            md.GetOrAddString("System.Private.CoreLib"),
+            Version(10, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            BlobHandle()
+        )
+        let valueTypeRef EntityHandle = md.AddTypeReference(
+            coreRef,
+            md.GetOrAddString("System"),
+            md.GetOrAddString("ValueType")
+        )
+        md.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            StringHandle(),
+            md.GetOrAddString("<Module>"),
+            EntityHandle(),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+
+        let pairHandle = MetadataTokens.TypeDefinitionHandle(2)
+        let growHandle = MetadataTokens.TypeDefinitionHandle(3)
+
+        let fA = BlobBuilder()
+        BlobEncoder(fA).FieldSignature().GenericTypeParameter(0)
+        let fAHandle = md.AddFieldDefinition(FieldAttributes.Public, md.GetOrAddString("A"), md.GetOrAddBlob(fA))
+
+        let fB = BlobBuilder()
+        BlobEncoder(fB).FieldSignature().GenericTypeParameter(1)
+        let _ = md.AddFieldDefinition(FieldAttributes.Public, md.GetOrAddString("B"), md.GetOrAddBlob(fB))
+
+        // Grow<Pair<!0, !0>>
+        let fNext = BlobBuilder()
+        let growInst = BlobEncoder(fNext).FieldSignature().GenericInstantiation(growHandle, 1, isValueType: true)
+        let pairInst = growInst.AddArgument().GenericInstantiation(pairHandle, 2, isValueType: true)
+        pairInst.AddArgument().GenericTypeParameter(0)
+        pairInst.AddArgument().GenericTypeParameter(0)
+        let fNextHandle = md.AddFieldDefinition(
+            FieldAttributes.Public,
+            md.GetOrAddString("Next"),
+            md.GetOrAddBlob(fNext)
+        )
+
+        let seqStructAttrs = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout
+        let actualPair EntityHandle = md.AddTypeDefinition(
+            seqStructAttrs,
+            StringHandle(),
+            md.GetOrAddString("Pair`2"),
+            valueTypeRef,
+            fAHandle,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        md.AddGenericParameter(actualPair, GenericParameterAttributes.None, md.GetOrAddString("T1"), 0)
+        md.AddGenericParameter(actualPair, GenericParameterAttributes.None, md.GetOrAddString("T2"), 1)
+
+        let actualGrow EntityHandle = md.AddTypeDefinition(
+            seqStructAttrs,
+            StringHandle(),
+            md.GetOrAddString("Grow`1"),
+            valueTypeRef,
+            fNextHandle,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        md.AddGenericParameter(actualGrow, GenericParameterAttributes.None, md.GetOrAddString("T"), 0)
 
         let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
         let peBlob = BlobBuilder()
