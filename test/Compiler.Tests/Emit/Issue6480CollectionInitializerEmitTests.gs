@@ -551,6 +551,55 @@ Console.WriteLine(src.Take({ let n = 0 2 }))`
         )
     }
 
+    @Fact
+    func ImportedClr_TernaryWithNestedCoalesceNullableLeft_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Build(flag bool, a ImpA?) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "nc",
+        flag ? ImpC{TextC: "c"} : (a ?? ImpB{TextB: "b"}),
+    }
+}
+
+Console.WriteLine(Build(true, nil).Summary())
+Console.WriteLine(Build(false, ImpA{TextA: "a"}).Summary())
+Console.WriteLine(Build(false, nil).Summary())`
+        let expected = string.Join(Environment.NewLine, []string{"nc:C(c)", "nc:A(a)", "nc:B(b)"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_ByteTarget_TernaryWithBareDefaultAndConstant_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func RunClr(flag bool) string {
+    return ByteConsumer.Take(flag ? default : 1)
+}
+
+func RunSource(flag bool) string {
+    return TakeByte(flag ? default : 1)
+}
+
+func TakeByte(value uint8) string {
+    return "src-b:" + value.ToString()
+}
+
+Console.WriteLine(RunClr(true))
+Console.WriteLine(RunClr(false))
+Console.WriteLine(RunSource(true))
+Console.WriteLine(RunSource(false))`
+        let expected = string.Join(Environment.NewLine, []string{"clr-b:0", "clr-b:1", "src-b:0", "src-b:1"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -661,6 +710,10 @@ namespace Goo {
     public static class BlockConsumer {
         public static string Take(string value) => "clr-s:" + value;
         public static string Take(int value) => "clr-i:" + value;
+    }
+
+    public static class ByteConsumer {
+        public static string Take(byte value) => "clr-b:" + value;
     }
 }
 `

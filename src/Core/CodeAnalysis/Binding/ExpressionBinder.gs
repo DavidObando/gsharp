@@ -6386,9 +6386,7 @@ internal partial class ExpressionBinder {
             conversions ConversionClassifier?
         ) ClrOverloadResolution
             .ImplicitConversionKind {
-            if branch is BoundDefaultExpression &&
-                branch.Type == TypeSymbol.Error &&
-                branch.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+            if branch is BoundDefaultExpression && branch.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
             }
             if branch.Type == TypeSymbol.Never {

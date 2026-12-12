@@ -275,7 +275,11 @@ class BoundErrorExpression : BoundExpression {
             if branches.Count > 0 {
                 let builder = ImmutableArray.CreateBuilder[BoundExpression](branches.Count)
                 for branch in branches {
-                    if branch is BoundErrorExpression nested && !nested.DeferredBranches.IsDefaultOrEmpty {
+                    if branch is BoundErrorExpression nested &&
+                        !nested.DeferredBranches.IsDefaultOrEmpty &&
+                        nested.Syntax is not BinaryExpressionSyntax{
+                        OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
+                    } {
                         builder.AddRange(nested.DeferredBranches)
                     } else {
                         builder.Add(branch)
