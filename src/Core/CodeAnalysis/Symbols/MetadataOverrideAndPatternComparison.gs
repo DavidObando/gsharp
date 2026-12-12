@@ -730,7 +730,7 @@ internal shared class MetadataOverrideAndPatternComparison {
             rows.Select(
                 (
                     r ClrSignatureMetadata.ResolvedMethodImplRow
-                ) -> "${r.BodyModule.Assembly.GetName().Name ?? ""}!0x${r.BodyToken.ToString("X8")}->${MetadataTypeKeys.Of(r.Target.DeclaringType)}::${MethodIdentity(r.Target)}"
+                ) -> "${r.BodyModule.Assembly.GetName().Name ?? ""}!0x${r.BodyToken.ToString("X8")}->${MetadataTypeKeys.OfSignature(r.Target.DeclaringType)}::${MethodIdentity(r.Target)}"
             )
         )
     }

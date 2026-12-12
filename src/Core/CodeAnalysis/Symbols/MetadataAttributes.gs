@@ -87,6 +87,7 @@ internal shared class MetadataAttributes {
     internal const ExtensionName string = "ExtensionAttribute"
     internal const IsReadOnlyName string = "IsReadOnlyAttribute"
     internal const IsByRefLikeName string = "IsByRefLikeAttribute"
+    internal const InlineArrayName string = "InlineArrayAttribute"
     internal const DoesNotReturnName string = "DoesNotReturnAttribute"
     internal const EditorBrowsableName string = "EditorBrowsableAttribute"
     internal const DecimalConstantName string = "DecimalConstantAttribute"
@@ -695,6 +696,28 @@ internal shared class MetadataAttributes {
             return nil
         }
         return cast[EditorBrowsableState](blob.ReadInt32())
+    }
+
+    /// Reads the positive element count of `[InlineArrayAttribute(int)]` without constructing the attribute type.
+    internal func TryReadInlineArrayLength(reader MetadataReader, entity EntityHandle, out length int32) bool {
+        length = 0
+        if !TryFindAttribute(reader, entity, CompilerServicesNamespace, InlineArrayName, out var attribute) {
+            return false
+        }
+        if MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor)) != 1 {
+            return false
+        }
+        var blob = reader.GetBlobReader(attribute.Value)
+        // Exact ECMA-335 CustomAttrib payload: uint16 prolog (1), int32 length (> 0), uint16 NumNamed (0).
+        if blob.Length != 8 || blob.ReadUInt16() != 1 {
+            return false
+        }
+        let parsed = blob.ReadInt32()
+        if parsed <= 0 || blob.ReadUInt16() != 0 || blob.RemainingBytes != 0 {
+            return false
+        }
+        length = parsed
+        return true
     }
 
     /// Reads the layout metadata of a non-interface type definition (ADR-0209 Q20).

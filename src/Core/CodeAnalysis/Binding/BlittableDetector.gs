@@ -80,7 +80,7 @@ internal class BlittableDetector {
         if type.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(type) {
             return false
         }
-        let type = type.StripTopLevelPlatform()
+        let type = MetadataModifiers.Strip(type.StripTopLevelPlatform())
         if IsBlittablePrimitive(type) {
             return true
         }
@@ -106,11 +106,16 @@ internal class BlittableDetector {
         // Issue #1336: a raw unmanaged pointer (`*T`) and an enum are unmanaged
         // (and blittable — a pointer is an address-sized integer, an enum is
         // its integral underlying type).
-        if type is PointerTypeSymbol or FunctionPointerTypeSymbol {
+        if type is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             return true
         }
         if type is EnumSymbol {
             return true
+        }
+        if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+            // Keep the handle-backed traversal memo query-local so depth-limited walks never poison
+            // this detector's persistent cache for valid descendants queried later.
+            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged)
         }
         if unmanaged && type is TypeParameterSymbol tp {
             return Binder.IsUnmanagedTypeForConstraint(tp)
@@ -269,15 +274,14 @@ internal class BlittableDetector {
         /// @param type The candidate type.
         /// @returns Whether the type has a value-struct layout.
         internal func IsValueStruct(type TypeSymbol?) bool {
-            return type != nil &&
-                !type.IsStatedNullable &&
-                type is not EnumSymbol &&
-                (
-                type is StructSymbol{IsClass: false} ||
-                    (
-                    type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false} && type != TypeSymbol.Decimal
-                )
-            )
+            if type == nil || type.IsStatedNullable || type is EnumSymbol || type == TypeSymbol.Void {
+                return false
+            }
+            if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+                return MetadataStructLayout.IsValueStruct(type)
+            }
+            return type is StructSymbol{IsClass: false} ||
+                (type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false} && type != TypeSymbol.Decimal)
         }
 
         /// ADR-0122 §4 / issue #1034. Returns `true` when [`type`](paramref)
@@ -294,6 +298,8 @@ internal class BlittableDetector {
                 return false
             }
             let isValueStruct = (type is StructSymbol{IsClass: false}) ||
+                (type is MetadataTypeSymbol metaType && metaType.Kinds.IsValueType) ||
+                (type is ConstructedMetadataTypeSymbol constructed && constructed.Definition.Kinds.IsValueType) ||
                 (type is not StructSymbol && type.ClrType is {IsValueType: true})
             if !isValueStruct {
                 return false
@@ -311,6 +317,7 @@ internal class BlittableDetector {
                 type == TypeSymbol.String ||
                 type == TypeSymbol.Decimal ||
                 type == TypeSymbol.Object ||
+                type == TypeSymbol.Void ||
                 type == TypeSymbol.Null
         }
 

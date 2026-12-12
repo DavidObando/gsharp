@@ -734,7 +734,7 @@ internal shared class MetadataTypeOperationsComparison {
                 elem.MakeArrayType(constraint.GetArrayRank())
             }
         }
-        if constraint.IsGenericType && !constraint.IsGenericTypeDefinition {
+        if constraint.IsGenericType && (!constraint.IsGenericTypeDefinition || constraint.IsRuntimeProvidedType()) {
             let origArgs = constraint.GetGenericArguments()
             let newArgs = [origArgs.Length]Type
             var changed = false
@@ -785,7 +785,7 @@ internal shared class MetadataTypeOperationsComparison {
     private func SortDistinctKeys(types[]Type) string -> string.Join(
         ",",
         types
-            .Select((t Type) -> MetadataTypeKeys.Of(t))
+            .Select((t Type) -> MetadataTypeKeys.OfSignature(t))
             .Distinct(StringComparer.Ordinal)
             .OrderBy((k string) -> k, StringComparer.Ordinal)
     )

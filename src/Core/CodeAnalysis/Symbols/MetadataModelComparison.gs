@@ -92,6 +92,7 @@ internal shared class MetadataModelComparison {
         MetadataMemberLookupComparison.Compare(resolver, set, result, skipHostFallback)
         MetadataTypeOperationsComparison.Compare(resolver, set, result, skipHostFallback)
         MetadataOverrideAndPatternComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataStructLayoutComparison.Compare(resolver, set, result, skipHostFallback)
         return result
     }
 
@@ -137,27 +138,58 @@ internal shared class MetadataModelComparison {
         skipHostFallback bool
     ) {
         let expected = resolver.ReadIndexedTypeNames()
-        if expected.Count != set.SearchedCount {
+        if !resolver.IsHostBacked && expected.Count != set.SearchedCount {
             result.Add(ModelDisagreement("Q1.modules", "reference set", "${expected.Count}", "${set.SearchedCount}"))
             return
         }
-        for var i = 0; i < expected.Count; i++ {
-            if !Includes(resolver, set.Modules[i], skipHostFallback) {
+        let pairs = List[(Expected List[string], ModuleIndex int32)](set.SearchedCount)
+        if expected.Count == set.SearchedCount {
+            for var i = 0; i < expected.Count; i++ {
+                pairs.Add((expected[i], i))
+            }
+        } else {
+            // Host-backed sets skip dynamic or in-memory assemblies that have no PE image on disk (ADR-0209 §5).
+            var asmIndex = 0
+            for var m = 0; m < set.SearchedCount; m++ {
+                let targetName = set.Modules[m].Identity.Name
+                while asmIndex < resolver.Assemblies.Length && !string.Equals(
+                    resolver.Assemblies[asmIndex].GetName().Name,
+                    targetName,
+                    StringComparison.OrdinalIgnoreCase
+                ) {
+                    asmIndex++
+                }
+                if asmIndex < expected.Count {
+                    pairs.Add((expected[asmIndex], m))
+                    asmIndex++
+                }
+            }
+        }
+        for (expectedNames, moduleIndex) in pairs {
+            if !Includes(resolver, set.Modules[moduleIndex], skipHostFallback) {
                 continue
             }
-            let actual = set.GetIndexedNames(i)
-            if expected[i].SequenceEqual(actual) {
+            let actual = set.GetIndexedNames(moduleIndex)
+            if expectedNames.SequenceEqual(actual) {
+                continue
+            }
+            // ADR-0209 §7d D3: RuntimeAssembly.GetTypes order is unspecified for host-backed resolvers.
+            if resolver.IsHostBacked && expectedNames.Count == actual.Count && expectedNames.OrderBy(
+                (n string) -> n,
+                StringComparer.Ordinal
+            )
+                .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
                 continue
             }
             var at = 0
-            while at < expected[i].Count && at < actual.Count && expected[i][at] == actual[at] {
+            while at < expectedNames.Count && at < actual.Count && expectedNames[at] == actual[at] {
                 at++
             }
             result.Add(
                 ModelDisagreement(
                     "Q1.names",
-                    set.Modules[i].Identity.Name,
-                    "${expected[i].Count} names; at ${at}: ${NameAt(expected[i], at)}",
+                    set.Modules[moduleIndex].Identity.Name,
+                    "${expectedNames.Count} names; at ${at}: ${NameAt(expectedNames, at)}",
                     "${actual.Count} names; at ${at}: ${NameAt(actual, at)}"
                 )
             )
@@ -574,7 +606,7 @@ internal shared class MetadataModelComparison {
                 parts.Add(
                     string.Join(
                         "+",
-                        argument.GetGenericParameterConstraints().Select((c Type) -> MetadataTypeKeys.Of(c))
+                        argument.GetGenericParameterConstraints().Select((c Type) -> MetadataTypeKeys.OfSignature(c))
                     )
                 )
             } catch (ex Exception) when ex is FileNotFoundException ||
@@ -595,14 +627,21 @@ internal shared class MetadataModelComparison {
                 all[i].Name + ":" + i.ToString() + ":" + (cast[int32](all[i].GenericParameterAttributes)).ToString()
             )
         }
+        let isRuntime = type.IsRuntimeProvidedType()
+        let rawName = type.Name
+        let rawNamespace = if type.DeclaringType == nil {
+            type.Namespace ?? ""
+        } else {
+            ""
+        }
         let own = string.Join(
             "|",
             type.FullName ?? "",
-            type.Name,
-            if type.DeclaringType == nil {
-                type.Namespace ?? ""
+            rawName,
+            if isRuntime {
+                MetadataTypeNameReader.Escape(rawNamespace)
             } else {
-                ""
+                rawNamespace
             },
             string.Join(",", parameters),
             type.IsInterface,
@@ -622,7 +661,7 @@ internal shared class MetadataModelComparison {
             let isEnum = type.BaseType?.FullName == "System.Enum" && type.FullName != "System.Enum"
             let isDelegate = ClrTypeUtilities.IsDelegateType(type)
             // The key holds the defining assembly and the type arguments of the base.
-            let baseName = MetadataTypeKeys.Of(type.BaseType)
+            let baseName = MetadataTypeKeys.OfSignature(type.BaseType)
             return own + "|" + string.Join("|", valueType, isEnum, isDelegate, baseName, ConstraintsOf(type))
         } catch (ex Exception) when ex is FileNotFoundException ||
             ex is FileLoadException ||
