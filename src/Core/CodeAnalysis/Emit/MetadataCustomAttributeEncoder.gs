@@ -1128,7 +1128,7 @@ internal class MetadataCustomAttributeEncoder {
                     boxedType = this.imageSet.GetArray(TypeSymbol.String)
                     return true
                 }
-                if typeof(Type).IsAssignableFrom(elemType) || typeof(TypeSymbol).IsAssignableFrom(elemType) {
+                if IsSameOrDerivedFrom(elemType, typeof(Type)) || IsSameOrDerivedFrom(elemType, typeof(TypeSymbol)) {
                     if this.TryGetSystemTypeSymbol() is {} sysTypeDef {
                         boxedType = this.imageSet.GetArray(sysTypeDef)
                         return true
@@ -1757,6 +1757,17 @@ internal class MetadataCustomAttributeEncoder {
     )
 
     shared {
+        private func IsSameOrDerivedFrom(type Type, ancestor Type) bool {
+            var current Type? = type
+            while current != nil {
+                if ClrTypeUtilities.AreSame(current, ancestor) {
+                    return true
+                }
+                current = current.BaseType
+            }
+            return false
+        }
+
         private func ApplySuffixes(parts(Name string, Assembly string), suffixes List[string]?)(
             Name string,
             Assembly string
