@@ -1201,6 +1201,15 @@ partial class SemanticModel {
             extSetter.Function.AssociatedExtensionProperty != nil ||
                 extSetter.Function.AssociatedExtensionIndexer != nil
         ): ReferencedImportedSymbol(extSetter)
+        case block is BoundBlockExpression when block.Syntax is not BlockExpressionSyntax &&
+            block.Statements.Length > 0 &&
+            block.Statements[^1] is BoundExpressionStatement{Expression: BoundUserInstanceCallExpression userSetter} &&
+            userSetter.Method.AssociatedSymbol is PropertySymbol setterProp &&
+            object.ReferenceEquals(setterProp.SetterSymbol, userSetter.Method): ReferencedCallSymbol(
+            userSetter.ConstrainedInterfaceType ?? userSetter.Receiver.Type,
+            userSetter.Method,
+            userSetter.Type
+        )
         case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
         ReferencedImportedSymbol(capturedRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&

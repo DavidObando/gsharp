@@ -390,10 +390,16 @@ internal partial class ExpressionBinder {
         ) {
             return false
         }
-        let extParams = CollectStaticExtensionCandidateParameterLists(classSymbol, methodName)
-        if extParams.Count == 0 {
+        let extProbes = CollectApplicableStaticExtensionProbeEntries(
+            classSymbol,
+            methodName,
+            explicitTypeArgs,
+            typeArgSymbols
+        )
+        if extProbes.Count == 0 {
             return false
         }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
         let diagMark = Diagnostics.Count
         let preRetryNarrowing = CaptureNarrowingBindSnapshot()
         let reboundBuilder = arguments.ToBuilder()
@@ -403,9 +409,9 @@ internal partial class ExpressionBinder {
             if entry.Slot < 0 || entry.Slot >= reboundBuilder.Count {
                 continue
             }
-            if TryResolveTargetDependentBlockTarget(
-                extParams,
-                parameterOffset: 0,
+            if TryResolveStaticExtensionTargetDependentBlockTarget(
+                targetType,
+                extProbes,
                 ce.Arguments.Count,
                 entry.Slot,
                 entry.ArgName,
@@ -1139,6 +1145,7 @@ internal partial class ExpressionBinder {
                 receiver: receiver
             )
         }
+        var staticExtConflicted HashSet[int32]? = nil
         let hasUnresolvedDeferred = () -> deferredIndices.Any(
             (idx int32) -> if collectedTargets != nil {
                 !collectedTargets.ContainsKey(idx)
@@ -1155,15 +1162,25 @@ internal partial class ExpressionBinder {
                 explicitTypeArgSymbols,
                 deferredIndices,
                 boundArgs,
+                out staticExtConflicted,
                 collectedTargets
             )
         }
-        if classSymbol != nil && hasUnresolvedDeferred() {
-            let staticExtMethods = CollectApplicableStaticExtensionProbeMethods(
-                classSymbol,
-                methodName,
-                explicitTypeArgs
-            )
+        if classSymbol != nil && deferredIndices.Any(
+            (idx int32) -> if collectedTargets != nil {
+                !collectedTargets.ContainsKey(idx)
+            } else {
+                boundArgs[idx] is BoundErrorExpression && staticExtConflicted?.Contains(idx) != true
+            }
+        ) {
+            // Keep probe methods open during ordinary binding when passing explicitTypeArgs into
+            // ResolveDeferredArrowLambdaArgumentsWithProbes (#6388); pass explicitTypeArgs during
+            // diagnostic recovery (#6405).
+            let staticExtMethods = if collectedTargets != nil {
+                CollectApplicableStaticExtensionProbeMethods(classSymbol, methodName, explicitTypeArgs)
+            } else {
+                CollectApplicableStaticExtensionProbeMethods(classSymbol, methodName)
+            }
             if staticExtMethods.Count > 0 {
                 let extProbes = List[MemberLookup.ImportedMethodProbe]{
                     MemberLookup.ImportedMethodProbe(staticExtMethods, receiverParameterOffset: 0)
@@ -3124,9 +3141,14 @@ internal partial class ExpressionBinder {
                         (
                         !ordinaryBlockConflict &&
                             classSymbol != nil &&
-                            TryResolveTargetDependentBlockTarget(
-                            CollectStaticExtensionCandidateParameterLists(classSymbol, methodName),
-                            parameterOffset: 0,
+                            TryResolveStaticExtensionTargetDependentBlockTarget(
+                            GetStaticExtensionTargetType(classSymbol),
+                            CollectApplicableStaticExtensionProbeEntries(
+                                classSymbol,
+                                methodName,
+                                explicitTypeArgs,
+                                typeArgSymbols
+                            ),
                             ce.Arguments.Count,
                             argSlot,
                             argumentName,
