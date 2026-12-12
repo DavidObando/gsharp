@@ -130,4 +130,35 @@ internal shared class ConstantFieldMetadataEmitter {
         attributeValue.WriteUInt16(0)
         emitCtx.Metadata.AddCustomAttribute(parent, ctor, emitCtx.Metadata.GetOrAddBlob(attributeValue))
     }
+
+    /// Handle-backed overload of (cref:Emit) that emits a decimal constant attribute without
+    /// touching `typeof(DecimalConstantAttribute)` (ADR-0209 PR 5).
+    func Emit(emitCtx EmitContext, symbolEmitter MetadataSymbolEmitter, field FieldDefinitionHandle, value object?) {
+        if value is decimal decimalValue {
+            EmitDecimalConstantAttribute(emitCtx, symbolEmitter, field, decimalValue)
+            return
+        }
+        if !IsEcmaConstant(value) {
+            throw ArgumentException("Value of type '${value?.GetType()}' is not a supported field constant.", "value")
+        }
+        emitCtx.Metadata.AddConstant(field, value)
+    }
+
+    /// Handle-backed overload of (cref:EmitDecimalConstantAttribute) using
+    /// (cref:MetadataCustomAttributeEncoder) (ADR-0209 PR 5).
+    internal func EmitDecimalConstantAttribute(
+        emitCtx EmitContext,
+        symbolEmitter MetadataSymbolEmitter,
+        parent EntityHandle,
+        value decimal
+    ) {
+        let attrEncoder = MetadataCustomAttributeEncoder(
+            emitCtx.Metadata,
+            emitCtx.MetadataRows,
+            symbolEmitter,
+            emitCtx.AssemblyNameOverride ?? emitCtx.Program.PackageName ?? "Default",
+            legacyParity: true
+        )
+        attrEncoder.EmitDecimalConstantAttribute(parent, value)
+    }
 }

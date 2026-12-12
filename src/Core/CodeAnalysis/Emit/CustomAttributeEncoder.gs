@@ -60,6 +60,8 @@ internal class CustomAttributeEncoder {
     private let resolvePrimaryCtorToken((StructSymbol) -> EntityHandle)?
     private let resolveDefaultCtorToken((StructSymbol) -> EntityHandle)?
     private let resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)?
+    private let getSymbolEmitter(() -> MetadataSymbolEmitter?)?
+    private var metadataEncoder MetadataCustomAttributeEncoder?
 
     init(
         emitCtx EmitContext,
@@ -67,7 +69,8 @@ internal class CustomAttributeEncoder {
         getTypeReference(Type) -> TypeReferenceHandle,
         resolvePrimaryCtorToken((StructSymbol) -> EntityHandle)? = nil,
         resolveDefaultCtorToken((StructSymbol) -> EntityHandle)? = nil,
-        resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)? = nil
+        resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)? = nil,
+        getSymbolEmitter(() -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.wellKnown = wellKnown ?? throw ArgumentNullException("wellKnown")
@@ -75,6 +78,72 @@ internal class CustomAttributeEncoder {
         this.resolvePrimaryCtorToken = resolvePrimaryCtorToken
         this.resolveDefaultCtorToken = resolveDefaultCtorToken
         this.resolveExplicitCtorToken = resolveExplicitCtorToken
+        this.getSymbolEmitter = getSymbolEmitter
+    }
+
+    /// Returns the lazily initialized handle-backed custom-attribute encoder when a
+    /// (cref:MetadataSymbolEmitter) is available, or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetMetadataAttributeEncoder() MetadataCustomAttributeEncoder? {
+        if this.metadataEncoder != nil {
+            return this.metadataEncoder
+        }
+        if this.getSymbolEmitter?.Invoke() is not{} symbolEmitter {
+            return nil
+        }
+        let created = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.CompilationAssemblyName(),
+            legacyParity: true
+        )
+        this.metadataEncoder = created
+        return created
+    }
+
+    /// Emits a parameterless custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitParameterlessAttributeFromSymbols(parent EntityHandle, attributeFullName string) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitParameterlessAttribute(parent, attributeFullName)
+            return true
+        }
+        return false
+    }
+
+    /// Emits a single-string custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitStringAttributeFromSymbols(parent EntityHandle, attributeFullName string, value string) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitStringAttribute(parent, attributeFullName, value)
+            return true
+        }
+        return false
+    }
+
+    /// Emits a two-string custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitStringPairAttributeFromSymbols(
+        parent EntityHandle,
+        attributeFullName string,
+        firstValue string,
+        secondValue string
+    ) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitStringPairAttribute(parent, attributeFullName, firstValue, secondValue)
+            return true
+        }
+        return false
+    }
+
+    /// Emits `System.Diagnostics.DebuggableAttribute(DebuggingModes)` directly via handle-backed
+    /// symbols without `System.Type` or `GetNestedType` (ADR-0209 PR 5).
+    internal func TryEmitDebuggableAttributeFromSymbols(parent EntityHandle, optimize bool) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitDebuggableAttribute(parent, optimize)
+            return true
+        }
+        return false
     }
 
     private enum AttributeConstructorArgumentForm {
@@ -1222,6 +1291,31 @@ internal class CustomAttributeEncoder {
                 return AppendNameSuffix(
                     this.GetSerializedTypeParts(rectangular.ElementType),
                     "[" + String(',', Math.Max(rectangular.Rank - 1, 0)) + "]"
+                )
+            }
+            case modified is MetadataModifiedTypeSymbol {
+                return this.GetSerializedTypeParts(modified.Unmodified)
+            }
+            case mdArray is MetadataArrayTypeSymbol {
+                return AppendNameSuffix(
+                    this.GetSerializedTypeParts(mdArray.ElementType),
+                    if mdArray.IsVector {
+                        "[]"
+                    } else {
+                        "[*]"
+                    }
+                )
+            }
+            case ptr is PointerTypeSymbol {
+                return AppendNameSuffix(this.GetSerializedTypeParts(ptr.PointeeType), "*")
+            }
+            case mdType is MetadataTypeSymbol {
+                return (mdType.FullName, mdType.Module.Identity.ToString())
+            }
+            case constructedMeta is ConstructedMetadataTypeSymbol {
+                return (
+                    constructedMeta.Definition.FullName + this.BuildArgumentList(constructedMeta.TypeArguments),
+                    constructedMeta.Definition.Module.Identity.ToString()
                 )
             }
             case ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported when !imported

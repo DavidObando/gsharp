@@ -122,10 +122,8 @@ internal class AssemblyAttributeEmitter {
             .Program
             .AssemblyAttributes
             .FirstOrDefault(
-            (attribute BoundAttribute) -> attribute
-                .AttributeType
-                .ClrType
-                ?.FullName == "System.Reflection.AssemblyVersionAttribute"
+            (attribute BoundAttribute) -> GetAttributeFullName(attribute.AttributeType) ==
+            "System.Reflection.AssemblyVersionAttribute"
         )
         let declaredVersion string? = versionAttribute?.GetConstructorArgument(0, "version")?.Value as string
         var versionStr = declaredVersion ?? this.emitCtx.AssemblyVersionOverride
@@ -218,12 +216,95 @@ internal class AssemblyAttributeEmitter {
         let emitted = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
         for attr in this.emitCtx.Program.AssemblyAttributes {
             this.attrEncoder.EmitBoundAttribute(assemblyHandle, attr)
-            let clrTypeName string? = attr.AttributeType?.ClrType?.FullName
+            let clrTypeName string? = GetAttributeFullName(attr.AttributeType)
             if clrTypeName != nil {
                 emitted.Add(clrTypeName)
             }
         }
         return emitted.ToImmutable()
+    }
+
+    /// Emits `ReferenceAssemblyAttribute()` directly via handle-backed symbols without `System.Type`
+    /// or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func EmitReferenceAssemblyAttributeFromSymbols(
+        assemblyHandle AssemblyDefinitionHandle,
+        symbolEmitter MetadataSymbolEmitter
+    ) {
+        let encoder = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
+            legacyParity: true
+        )
+        let _ = encoder.EmitParameterlessAttribute(
+            assemblyHandle,
+            "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
+        )
+    }
+
+    /// Emits `DebuggableAttribute(DebuggingModes)` directly via handle-backed symbols without
+    /// `System.Type` or `GetNestedType` (ADR-0209 PR 5).
+    internal func EmitDebuggableAttributeFromSymbols(
+        assemblyHandle AssemblyDefinitionHandle,
+        symbolEmitter MetadataSymbolEmitter,
+        optimize bool
+    ) {
+        let encoder = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
+            legacyParity: true
+        )
+        let _ = encoder.EmitDebuggableAttribute(assemblyHandle, optimize)
+    }
+
+    /// Emits a single-string assembly attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func EmitAssemblyStringAttributeFromSymbols(
+        assemblyHandle AssemblyDefinitionHandle,
+        symbolEmitter MetadataSymbolEmitter,
+        attributeFullName string,
+        value string
+    ) {
+        let encoder = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
+            legacyParity: true
+        )
+        let _ = encoder.EmitStringAttribute(assemblyHandle, attributeFullName, value)
+    }
+
+    /// Emits a two-string assembly attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func EmitAssemblyStringPairAttributeFromSymbols(
+        assemblyHandle AssemblyDefinitionHandle,
+        symbolEmitter MetadataSymbolEmitter,
+        attributeFullName string,
+        firstValue string,
+        secondValue string
+    ) {
+        let encoder = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
+            legacyParity: true
+        )
+        let _ = encoder.EmitStringPairAttribute(assemblyHandle, attributeFullName, firstValue, secondValue)
+    }
+
+    private func GetAttributeFullName(type TypeSymbol?) string? {
+        if type is MetadataTypeSymbol md {
+            return md.FullName
+        }
+        if type is ConstructedMetadataTypeSymbol cmd {
+            return cmd.Definition.FullName
+        }
+        return type?.ClrType?.FullName
     }
 
     /// Emits every user-declared `@module:` annotation on the module row.

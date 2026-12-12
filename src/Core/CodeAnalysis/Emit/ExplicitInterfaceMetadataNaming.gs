@@ -48,8 +48,11 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 "${sourceInterface.PackageName}.$qualifiedInterfaceName.$memberName"
             }
         }
-        let interfaceName string? = if target is ImportedTypeSymbol imported &&
-            !imported.TypeArguments.IsDefaultOrEmpty {
+        let interfaceName string? = if target is ConstructedMetadataTypeSymbol constructedMeta {
+            FormatTypeArgument(constructedMeta)
+        } else if target is MetadataTypeSymbol metadataType {
+            metadataType.FullName
+        } else if target is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
             FormatTypeArgument(imported)
         } else if target is ImportedTypeSymbol importedOpen && importedOpen.OpenDefinition != nil {
             importedOpen.OpenDefinition.FullName
@@ -306,9 +309,152 @@ internal shared class ExplicitInterfaceMetadataNaming {
             case impPlain is ImportedTypeSymbol when impPlain.ClrType?.FullName is {} fullName {
                 return fullName
             }
+            case modified is MetadataModifiedTypeSymbol {
+                return FormatTypeArgument(modified.Unmodified)
+            }
+            case mdArray is MetadataArrayTypeSymbol {
+                return if mdArray.IsVector {
+                    "[]${FormatTypeArgument(mdArray.ElementType)}"
+                } else {
+                    "[*]${FormatTypeArgument(mdArray.ElementType)}"
+                }
+            }
+            case mdFnPtr is MetadataFunctionPointerTypeSymbol {
+                return FormatMetadataFunctionPointer(mdFnPtr)
+            }
+            case constructed is ConstructedMetadataTypeSymbol {
+                let tupleElements = ImmutableArray.CreateBuilder[TypeSymbol]()
+                if TryCollectMetadataTupleElements(constructed, tupleElements, allowSingleElementRest: false) {
+                    let elemParts = [tupleElements.Count]string
+                    for var i = 0; i < tupleElements.Count; i++ {
+                        elemParts[i] = FormatTypeArgument(tupleElements[i])
+                    }
+                    return "(${string.Join(", ", elemParts)})"
+                }
+                let argParts = [constructed.TypeArguments.Length]string
+                for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                    argParts[i] = FormatTypeArgument(constructed.TypeArguments[i])
+                }
+                return "${constructed.Definition.FullName}[${string.Join(", ", argParts)}]"
+            }
+            case mdType is MetadataTypeSymbol {
+                if mdType.Module.IsCoreLibrary && TryGetBuiltInPrimitiveName(mdType.FullName, out var builtInName) {
+                    return builtInName
+                }
+                return mdType.FullName
+            }
             default {
                 return type.Name
             }
         }
+    }
+
+    private func TryGetBuiltInPrimitiveName(fullName string, out builtInName string) bool {
+        builtInName = switch fullName {
+            case "System.Boolean": TypeSymbol.Bool.Name
+            case "System.Byte": TypeSymbol.UInt8.Name
+            case "System.SByte": TypeSymbol.Int8.Name
+            case "System.Int16": TypeSymbol.Int16.Name
+            case "System.UInt16": TypeSymbol.UInt16.Name
+            case "System.Int32": TypeSymbol.Int32.Name
+            case "System.UInt32": TypeSymbol.UInt32.Name
+            case "System.Int64": TypeSymbol.Int64.Name
+            case "System.UInt64": TypeSymbol.UInt64.Name
+            case "System.IntPtr": TypeSymbol.NInt.Name
+            case "System.UIntPtr": TypeSymbol.NUInt.Name
+            case "System.Single": TypeSymbol.Float32.Name
+            case "System.Double": TypeSymbol.Float64.Name
+            case "System.Decimal": TypeSymbol.Decimal.Name
+            case "System.Char": TypeSymbol.Char.Name
+            case "System.String": TypeSymbol.String.Name
+            case "System.Object": TypeSymbol.Object.Name
+            case "System.Void": TypeSymbol.Void.Name
+            default: string.Empty
+        }
+        return builtInName.Length > 0
+    }
+
+    private func TryCollectMetadataTupleElements(
+        type TypeSymbol,
+        elementTypes ImmutableArray[TypeSymbol].Builder,
+        allowSingleElementRest bool
+    ) bool {
+        if type is not ConstructedMetadataTypeSymbol constructed {
+            return false
+        }
+        let defName = constructed.Definition.FullName
+        if !defName.StartsWith("System.ValueTuple`", System.StringComparison.Ordinal) {
+            return false
+        }
+        let args = constructed.TypeArguments
+        if args.Length == 1 {
+            if !allowSingleElementRest {
+                return false
+            }
+            elementTypes.Add(args[0])
+            return true
+        }
+        if args.Length < 2 || args.Length > 8 {
+            return false
+        }
+        let directCount = if args.Length == 8 {
+            7
+        } else {
+            args.Length
+        }
+        for var i = 0; i < directCount; i++ {
+            elementTypes.Add(args[i])
+        }
+        return args.Length != 8 || TryCollectMetadataTupleElements(args[7], elementTypes, allowSingleElementRest: true)
+    }
+
+    private func FormatMetadataFunctionPointer(fnPtr MetadataFunctionPointerTypeSymbol) string {
+        let paramParts = [fnPtr.ParameterTypes.Length]string
+        for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
+            paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i])
+        }
+        let retIsVoid = object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) ||
+            (
+            fnPtr.ReturnType is MetadataTypeSymbol retMd &&
+                retMd.Module.IsCoreLibrary &&
+                retMd.FullName == "System.Void"
+        )
+        if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Default {
+            return if !retIsVoid {
+                "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType)}"
+            } else {
+                "*func(${string.Join(", ", paramParts)})"
+            }
+        }
+        let retPart = if !retIsVoid {
+            FormatTypeArgument(fnPtr.ReturnType)
+        } else {
+            "void"
+        }
+        if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Unmanaged {
+            let convSuffix = if !fnPtr.UnmanagedConventions.IsEmpty {
+                let convNames = [fnPtr.UnmanagedConventions.Length]string
+                for var i = 0; i < fnPtr.UnmanagedConventions.Length; i++ {
+                    let modName = fnPtr.UnmanagedConventions[i].Name
+                    convNames[i] = if modName.StartsWith("CallConv", System.StringComparison.Ordinal) {
+                        modName.Substring("CallConv".Length)
+                    } else {
+                        modName
+                    }
+                }
+                "[${string.Join(", ", convNames)}]"
+            } else {
+                string.Empty
+            }
+            return "unmanaged$convSuffix (${string.Join(", ", paramParts)}) -> $retPart"
+        }
+        let convLabel = switch fnPtr.Header.CallingConvention {
+            case System.Reflection.Metadata.SignatureCallingConvention.CDecl: "Cdecl"
+            case System.Reflection.Metadata.SignatureCallingConvention.StdCall: "Stdcall"
+            case System.Reflection.Metadata.SignatureCallingConvention.ThisCall: "Thiscall"
+            case System.Reflection.Metadata.SignatureCallingConvention.FastCall: "Fastcall"
+            default: fnPtr.Header.CallingConvention.ToString()
+        }
+        return "unmanaged[$convLabel] (${string.Join(", ", paramParts)}) -> $retPart"
     }
 }

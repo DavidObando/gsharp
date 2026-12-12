@@ -138,6 +138,34 @@ internal class EmitContext {
         @NotNullWhen(true) out type Type?
     ) bool -> References.TryResolvePublishedEmbeddableAttribute(fullName, ConsumerAssemblyName, out type)
 
+    /// Resolves a handle-backed imported (cref:MetadataTypeSymbol) by full metadata name directly
+    /// from the compilation's (cref:ReferenceImageSet) without reflection (ADR-0209 PR 5).
+    internal func TryResolveMetadataType(fullName string, @NotNullWhen(true) out symbol MetadataTypeSymbol?) bool {
+        if References.ImageSet is {} imageSet {
+            let resolved = imageSet.WellKnown.TryGet(fullName) ?? imageSet.TryResolveName(fullName)
+            if resolved != nil && imageSet.GetTypeSymbol(resolved) is {} defined {
+                symbol = defined
+                return true
+            }
+        }
+        symbol = nil
+        return false
+    }
+
+    /// Resolves a handle-backed well-known (cref:MetadataTypeSymbol) directly from the
+    /// compilation's (cref:ReferenceImageSet) without reflection (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMetadataType(
+        special SpecialType,
+        @NotNullWhen(true) out symbol MetadataTypeSymbol?
+    ) bool {
+        if References.ImageSet is {} imageSet && imageSet.GetTypeSymbol(imageSet.WellKnown.Get(special)) is {} defined {
+            symbol = defined
+            return true
+        }
+        symbol = nil
+        return false
+    }
+
     /// Gets a value indicating whether this is a metadata-only reference-
     /// assembly emit (no method bodies, marked with
     /// `ReferenceAssemblyAttribute`).

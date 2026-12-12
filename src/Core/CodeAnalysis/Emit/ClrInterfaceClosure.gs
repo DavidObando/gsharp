@@ -25,14 +25,15 @@ import System.Reflection.Metadata.Ecma335
 /// `IList[T]`) use the bytes of their TypeSpec signature (a display name
 /// would conflate `Shape` with `Outer.Shape`).
 internal class ClrInterfaceClosure {
-    private let signatures SignatureEncoder
+    private let signatures SignatureEncoder?
     private let concreteKeys HashSet[Type] = HashSet[Type](TypeIdentityComparer.Instance)
     private let symbolicKeys HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private let entries List[(Symbolic TypeSymbol?, Concrete Type?, AnnotationType TypeSymbol?)] = List[
         (Symbolic TypeSymbol?, Concrete Type?, AnnotationType TypeSymbol?)
     ]()
+    private let symbolEntries List[TypeSymbol] = List[TypeSymbol]()
 
-    private init(signatures SignatureEncoder) {
+    private init(signatures SignatureEncoder?) {
         this.signatures = signatures
     }
 
@@ -41,6 +42,10 @@ internal class ClrInterfaceClosure {
     /// G# types (emitted through its symbolic TypeSpec), `Concrete`
     /// otherwise.
     prop Entries IReadOnlyList[(Symbolic TypeSymbol?, Concrete Type?, AnnotationType TypeSymbol?)] -> this.entries
+
+    /// Gets the handle-backed interface symbols in deterministic emission order
+    /// when built via (cref:BuildFromSymbols) (ADR-0209 PR 5).
+    prop SymbolEntries IReadOnlyList[TypeSymbol] -> this.symbolEntries
 
     /// Adds a concrete interface unless it is already present.
     /// @param iface The interface.
@@ -60,11 +65,43 @@ internal class ClrInterfaceClosure {
     /// @returns `true` when it was added.
     func TryAddSymbolic(iface TypeSymbol) bool {
         let signature = BlobBuilder()
-        this.signatures.EncodeTypeSymbol(BlobEncoder(signature).TypeSpecificationSignature(), iface)
+        this.signatures!!.EncodeTypeSymbol(BlobEncoder(signature).TypeSpecificationSignature(), iface)
         if !this.symbolicKeys.Add(Convert.ToBase64String(signature.ToArray())) {
             return false
         }
         this.entries.Add((iface, nil, iface))
+        return true
+    }
+
+    /// Adds a handle-backed interface symbol unless an interface with the same
+    /// emitted metadata identity is already present (ADR-0209 PR 5).
+    func TryAddMetadataInterface(
+        set ReferenceImageSet,
+        iface TypeSymbol,
+        symbolEmitter MetadataSymbolEmitter? = nil,
+        context CompilationImportContext? = nil
+    ) bool {
+        if MetadataTypeKeys.ContainsMissing(iface) {
+            return false
+        }
+        let structural = MetadataAssignability.UnwrapStructural(set, iface)
+        if !MetadataAssignability.IsInterfaceType(structural) {
+            return false
+        }
+        if symbolEmitter != nil {
+            let signature = BlobBuilder()
+            symbolEmitter.EncodeType(BlobEncoder(signature).TypeSpecificationSignature(), structural, applyRemaps: true)
+            if !this.symbolicKeys.Add(Convert.ToBase64String(signature.ToArray())) {
+                return false
+            }
+        } else {
+            for existing in this.symbolEntries {
+                if MetadataAssignability.AreStructurallyEqual(set, existing, structural, context) {
+                    return false
+                }
+            }
+        }
+        this.symbolEntries.Add(iface)
         return true
     }
 
@@ -100,6 +137,52 @@ internal class ClrInterfaceClosure {
                 for rel in MemberLookup.GetClrRelationshipTypeSymbols(current) {
                     if rel.ClrType is {IsInterface: true} && closure.AddSingle(rel) {
                         pending.Enqueue(rel)
+                    }
+                }
+            }
+            return closure
+        }
+
+        /// Builds the transitive closure of handle-backed CLR interface symbols in deterministic
+        /// breadth-first metadata table order without touching `Type.GetInterfaces()` or
+        /// `MakeGenericType` (ADR-0209 PR 5, Q5).
+        func BuildFromSymbols(
+            set ReferenceImageSet,
+            declaredInterfaces System.Collections.Immutable.ImmutableArray[TypeSymbol],
+            symbolEmitter MetadataSymbolEmitter? = nil,
+            context CompilationImportContext? = nil
+        ) ClrInterfaceClosure {
+            let closure = ClrInterfaceClosure(nil)
+            if declaredInterfaces.IsDefaultOrEmpty {
+                return closure
+            }
+            let pending = Queue[TypeSymbol]()
+            for declared in declaredInterfaces {
+                if declared != nil && closure.TryAddMetadataInterface(set, declared, symbolEmitter, context) {
+                    pending.Enqueue(declared)
+                }
+            }
+            while pending.Count > 0 {
+                let current = MetadataAssignability.UnwrapStructural(set, pending.Dequeue())
+                if current is MetadataTypeSymbol mdIface {
+                    for direct in mdIface.Interfaces {
+                        if closure.TryAddMetadataInterface(set, direct, symbolEmitter, context) {
+                            pending.Enqueue(direct)
+                        }
+                    }
+                } else if current is ConstructedMetadataTypeSymbol constructedIface {
+                    let typeMap = MetadataTypeMap.ForType(constructedIface.Definition, constructedIface.TypeArguments)
+                    for direct in constructedIface.Definition.Interfaces {
+                        let substituted = MetadataTypeSubstitution.Substitute(set, direct, typeMap, context)
+                        if closure.TryAddMetadataInterface(set, substituted, symbolEmitter, context) {
+                            pending.Enqueue(substituted)
+                        }
+                    }
+                } else {
+                    for transitive in MetadataAssignability.GetAllInterfaces(set, current, context) {
+                        if closure.TryAddMetadataInterface(set, transitive, symbolEmitter, context) {
+                            pending.Enqueue(transitive)
+                        }
                     }
                 }
             }
