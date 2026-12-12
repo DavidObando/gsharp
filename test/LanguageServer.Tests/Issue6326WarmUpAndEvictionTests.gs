@@ -4,6 +4,7 @@
 
 package GSharp.LanguageServer.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.LanguageServer
@@ -384,6 +385,7 @@ open class Issue6326WarmUpAndEvictionTests {
         workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(2)
 
         let target = typeof(StringBuilder)
+        Assert.True(ReferenceResolver.Default().TryResolveTypeSymbol("System.Text.StringBuilder", out var targetSymbol))
         let siblingName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
         let sibling = workspace.AddProject("/test/rehydrate/$siblingName/$siblingName.gsproj")
         sibling.AssemblyName = siblingName
@@ -392,7 +394,7 @@ open class Issue6326WarmUpAndEvictionTests {
         sibling.UpdateFile(sourcePath, "package System.Text\n\nclass StringBuilder { }\n")
         workspace.RegisterFile(sourcePath, sibling)
 
-        Assert.True(CrossAssemblyDefinitionResolver.TryResolveType(workspace, target, out var beforeLocation))
+        Assert.True(CrossAssemblyDefinitionResolver.TryResolveType(workspace, targetSymbol, out var beforeLocation))
         Assert.NotNull(beforeLocation)
         Assert.Contains("StringBuilder.gs", beforeLocation.Uri!!.GetFileSystemPath())
         let firstHolder = sibling.CurrentResolverHolder
@@ -406,7 +408,7 @@ open class Issue6326WarmUpAndEvictionTests {
         // Cross-assembly Go-to-Definition must re-hydrate the evicted project transparently.
         clock.Advance(TimeSpan.FromSeconds(10))
         let stampBeforeRehydrate = sibling.LastAccessTimestamp
-        Assert.True(CrossAssemblyDefinitionResolver.TryResolveType(workspace, target, out var afterLocation))
+        Assert.True(CrossAssemblyDefinitionResolver.TryResolveType(workspace, targetSymbol, out var afterLocation))
         Assert.NotNull(afterLocation)
         Assert.Contains("StringBuilder.gs", afterLocation.Uri!!.GetFileSystemPath())
         Assert.True(sibling.HasBoundState)

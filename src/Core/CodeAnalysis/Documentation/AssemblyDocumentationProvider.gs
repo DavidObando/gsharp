@@ -68,6 +68,140 @@ class AssemblyDocumentationProvider {
             AssemblyDocumentationProvider?
         ]()
 
+        private let ModuleCache ConditionalWeakTable[MetadataModule, AssemblyDocumentationProvider?] =
+        ConditionalWeakTable[MetadataModule, AssemblyDocumentationProvider?]()
+
+        /// Gets the cached documentation provider for a handle-backed metadata module (ADR-0209 PR 6b).
+        internal func ForModule(module MetadataModule?) AssemblyDocumentationProvider? {
+            if module == nil {
+                return nil
+            }
+            return ModuleCache.GetValue(module, CreateForModule)
+        }
+
+        /// Resolves ingested XML documentation for any imported symbol (handle-backed or legacy)
+        /// without requiring callers to read reflection members (ADR-0209 PR 6b).
+        /// @param symbol The symbol to resolve documentation for.
+        /// @returns The resolved documentation comment, or `null`.
+        func ResolveSymbol(symbol Symbol?) DocumentationComment? {
+            switch symbol {
+                case metadataType is MetadataTypeSymbol {
+                    let provider = ForModule(metadataType.Module)
+                    if provider == nil {
+                        return nil
+                    }
+                    let id = DocumentationIdProvider.GetDocumentationId(metadataType)
+                    return if provider.TryGetDocumentation(id, out var doc) {
+                        doc
+                    } else {
+                        default(DocumentationComment?)
+                    }
+                }
+                case constructed is ConstructedMetadataTypeSymbol {
+                    return ResolveSymbol(constructed.Definition)
+                }
+                case modified is MetadataModifiedTypeSymbol {
+                    return ResolveSymbol(modified.Unmodified)
+                }
+                case method is MetadataMethodSymbol {
+                    let provider = ForModule(method.Owner.Module)
+                    if provider == nil {
+                        return nil
+                    }
+                    let id = DocumentationIdProvider.GetDocumentationId(method)
+                    return if provider.TryGetDocumentation(id, out var doc) {
+                        doc
+                    } else {
+                        default(DocumentationComment?)
+                    }
+                }
+                case property is MetadataPropertySymbol {
+                    let provider = ForModule(property.Owner.Module)
+                    if provider == nil {
+                        return nil
+                    }
+                    let id = DocumentationIdProvider.GetDocumentationId(property)
+                    return if provider.TryGetDocumentation(id, out var doc) {
+                        doc
+                    } else {
+                        default(DocumentationComment?)
+                    }
+                }
+                case field is MetadataFieldSymbol {
+                    let provider = ForModule(field.Owner.Module)
+                    if provider == nil {
+                        return nil
+                    }
+                    let id = DocumentationIdProvider.GetDocumentationId(field)
+                    return if provider.TryGetDocumentation(id, out var doc) {
+                        doc
+                    } else {
+                        default(DocumentationComment?)
+                    }
+                }
+                case ev is MetadataEventSymbol {
+                    let provider = ForModule(ev.Owner.Module)
+                    if provider == nil {
+                        return nil
+                    }
+                    let id = DocumentationIdProvider.GetDocumentationId(ev)
+                    return if provider.TryGetDocumentation(id, out var doc) {
+                        doc
+                    } else {
+                        default(DocumentationComment?)
+                    }
+                }
+                case importedType is ImportedTypeSymbol {
+                    return Resolve(importedType.OpenDefinition ?? importedType.ClrType)
+                }
+                case importedClass is ImportedClassSymbol {
+                    return Resolve(importedClass.ClassType)
+                }
+                case importedFunction is ImportedFunctionSymbol {
+                    return importedFunction.GetDocumentation()
+                }
+                case property is PropertySymbol {
+                    if property.MetadataMember is {} metaProp {
+                        return ResolveSymbol(metaProp) ?? property.GetDocumentation()
+                    }
+                    if property.ImportedMember is {} clrProp {
+                        return Resolve(clrProp) ?? property.GetDocumentation()
+                    }
+                    return property.GetDocumentation()
+                }
+                case field is FieldSymbol {
+                    if field.MetadataMember is {} metaField {
+                        return ResolveSymbol(metaField) ?? field.GetDocumentation()
+                    }
+                    if field.ImportedMember is {} clrField {
+                        return Resolve(clrField) ?? field.GetDocumentation()
+                    }
+                    return field.GetDocumentation()
+                }
+                case clrEvent is EventSymbol {
+                    if clrEvent.MetadataMember is {} metaEvent {
+                        return ResolveSymbol(metaEvent) ?? clrEvent.GetDocumentation()
+                    }
+                    if clrEvent.ImportedMember is {} clrEvt {
+                        return Resolve(clrEvt) ?? clrEvent.GetDocumentation()
+                    }
+                    return clrEvent.GetDocumentation()
+                }
+                case function is FunctionSymbol {
+                    if function.MetadataMember is {} metaMethod {
+                        return ResolveSymbol(metaMethod) ?? function.GetDocumentation()
+                    }
+                    if function.ImportedMember is {} clrMethod {
+                        return Resolve(clrMethod) ?? function.GetDocumentation()
+                    }
+                    return function.GetDocumentation()
+                }
+                default {
+                    return symbol?.GetDocumentation()
+                }
+            }
+        }
+
         /// Gets the cached documentation provider for an assembly, discovering its companion
         /// xml on first request. Returns `null` when the assembly has no
         /// readable location (in-memory/dynamic assemblies).
@@ -189,6 +323,10 @@ class AssemblyDocumentationProvider {
             return AssemblyDocumentationProvider(DiscoverXmlPath(assembly))
         }
 
+        private func CreateForModule(module MetadataModule) AssemblyDocumentationProvider? {
+            return AssemblyDocumentationProvider(DiscoverXmlPathFromLocation(module.Path))
+        }
+
         private func SafeAssembly(type Type?) Assembly? {
             try {
                 return type?.Assembly
@@ -205,6 +343,13 @@ class AssemblyDocumentationProvider {
         // XML documentation alongside the reference assemblies.
         private func DiscoverXmlPath(assembly Assembly) string? {
             if !ReferenceResolver.TryGetAssemblyPath(assembly, out var location) {
+                return nil
+            }
+            return DiscoverXmlPathFromLocation(location)
+        }
+
+        private func DiscoverXmlPathFromLocation(location string?) string? {
+            if string.IsNullOrEmpty(location) {
                 return nil
             }
             let sibling = Path.ChangeExtension(location, ".xml")

@@ -56,6 +56,11 @@ class FieldSymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataFieldSymbol? {
+        get;
+        set;
+    }
+
     internal prop OriginalDefinition FieldSymbol? {
         get;
         init;

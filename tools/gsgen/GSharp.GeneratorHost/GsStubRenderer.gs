@@ -996,7 +996,7 @@ class GsStubRenderer {
             case boxedEnum is Enum {
                 // A real enum instance whose static type is not an enum (an
                 // element of an enum-typed CLR array read without its type).
-                return RenderEnumConstant(boxedEnum, SpellClrType(boxedEnum.GetType()))
+                return RenderEnumConstant(boxedEnum, SpellRuntimeType(boxedEnum.GetType()))
             }
             case s is string {
                 return "\"" + EscapeString(s) + "\""
@@ -1014,8 +1014,8 @@ class GsStubRenderer {
             case ts is TypeSymbol {
                 return "typeof(${speller.Spell(ts)})"
             }
-            case clrType is Type {
-                return "typeof(${SpellClrType(clrType)})"
+            case runtimeType is Type {
+                return "typeof(${SpellRuntimeType(runtimeType)})"
             }
             case f is float32 {
                 return f.ToString("R", CultureInfo.InvariantCulture) + "f"
@@ -1094,7 +1094,7 @@ class GsStubRenderer {
         let elementSpelling = if elementType != nil {
             speller.Spell(elementType)
         } else {
-            SpellClrType(array.GetType().GetElementType() ?? typeof(object))
+            SpellRuntimeType(array.GetType().GetElementType() ?? typeof(object))
         }
         let elements = List[string](array.Length)
         for element in array {
@@ -1260,32 +1260,9 @@ class GsStubRenderer {
             )
         }
 
-        private func HasImportedCopyConstructor(importedBase TypeSymbol?) bool {
-            if !(importedBase?.ClrType is {} clrBase) || ClrTypeUtilities.AreSame(clrBase, typeof(object)) {
-                return false
-            }
-            var matches = 0
-            for constructor in ClrTypeUtilities.SafeGetConstructors(
-                clrBase,
-                System
-                    .Reflection
-                    .BindingFlags
-                    .Instance | System
-                    .Reflection
-                    .BindingFlags
-                    .Public | System
-                    .Reflection
-                    .BindingFlags
-                    .NonPublic
-            ) {
-                let parameters = constructor.GetParameters()
-                if parameters.Length == 1 && ClrTypeUtilities.AreSame(parameters[0].ParameterType, clrBase) &&
-                    (constructor.IsPublic || constructor.IsFamily || constructor.IsFamilyOrAssembly) {
-                    matches++
-                }
-            }
-            return matches == 1
-        }
+        private func HasImportedCopyConstructor(
+            importedBase TypeSymbol?
+        ) bool -> ImportedSymbolQueries.HasAccessibleCopyConstructor(importedBase)
 
         private func DefinitionOf(type StructSymbol?) StructSymbol? -> type!!.Definition ?? type
 
@@ -1323,15 +1300,15 @@ class GsStubRenderer {
             } else {
                 type
             }
-            return if candidate is EnumSymbol || candidate?.ClrType.IsEnumSafe() == true {
+            return if ImportedSymbolQueries.IsEnumType(candidate) {
                 candidate
             } else {
                 default(TypeSymbol?)
             }
         }
 
-        private func SpellClrType(clrType Type) string -> "global::" +
-            (clrType.FullName?.Replace('+', '.') ?? clrType.Name)
+        private func SpellRuntimeType(runtimeType Type) string -> "global::" +
+            (runtimeType.FullName?.Replace('+', '.') ?? runtimeType.Name)
 
         private func EscapeString(value string) string {
             let builder = StringBuilder(value.Length)

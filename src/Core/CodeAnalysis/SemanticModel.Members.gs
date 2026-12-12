@@ -124,7 +124,9 @@ partial class SemanticModel {
                 AddTypeParameterMembers(typeParameter, name, access, result)
             }
             default {
-                if receiver.ClrType is {} clrType {
+                if receiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    AddMetadataMembers(receiver, name, result)
+                } else if receiver.ClrType is {} clrType {
                     AddClrMembers(receiver, clrType, name, result)
                 } else if BuiltInView(receiver) is {} view && view.ClrType is {} viewClrType {
                     AddClrMembers(view, viewClrType, name, result)
@@ -240,6 +242,7 @@ partial class SemanticModel {
                 copy.ExternalOverriddenRemoveMethod = clrEvent.ExternalOverriddenRemoveMethod
                 copy.ExternalOverriddenRaiseMethod = clrEvent.ExternalOverriddenRaiseMethod
                 copy.ImportedMember = clrEvent.ImportedMember
+                copy.MetadataMember = clrEvent.MetadataMember
                 if !clrEvent.Attributes.IsDefaultOrEmpty {
                     copy.SetAttributes(clrEvent.Attributes)
                 }
@@ -308,6 +311,7 @@ partial class SemanticModel {
                 copy.OverriddenMethod = function.OverriddenMethod
                 copy.ExternalOverriddenMethod = function.ExternalOverriddenMethod
                 copy.ImportedMember = function.ImportedMember
+                copy.MetadataMember = function.MetadataMember
                 if !function.TypeParameters.IsDefaultOrEmpty {
                     copy.TypeParameters = function.TypeParameters
                 }
@@ -1589,6 +1593,230 @@ partial class SemanticModel {
             return
         }
         result.Add(member)
+    }
+
+    private func AddMetadataMembers(
+        receiver TypeSymbol,
+        name string?,
+        result ImmutableArray[Symbol].Builder,
+        includeStatic bool = true
+    ) {
+        let (definition, typeArguments) = switch receiver {
+            case def is MetadataTypeSymbol: (def, ImmutableArray[TypeSymbol].Empty)
+            case constructed is ConstructedMetadataTypeSymbol: (constructed.Definition, constructed.TypeArguments)
+            default: (default(MetadataTypeSymbol?), ImmutableArray[TypeSymbol].Empty)
+        }
+        if definition == nil {
+            return
+        }
+        let set = definition.Module.Set
+        if definition.Kinds.IsInterface {
+            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
+            queue.Enqueue((definition, typeArguments))
+            while queue.Count > 0 {
+                let (currentDef, currentArgs) = queue.Dequeue()
+                if !visited.Add(currentDef) {
+                    continue
+                }
+                AddMetadataMembersOf(set, currentDef, currentArgs, includeStatic, name, result)
+                let currentType TypeSymbol = if currentArgs.IsEmpty {
+                    currentDef
+                } else {
+                    ConstructedMetadataTypeSymbol(currentDef, currentArgs)
+                }
+                for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(set, currentType) {
+                    let stripped = MetadataMemberLookup.StripModifiers(baseIface)
+                    if stripped is MetadataTypeSymbol baseDef {
+                        queue.Enqueue((baseDef, ImmutableArray[TypeSymbol].Empty))
+                    } else if stripped is ConstructedMetadataTypeSymbol baseConstructed {
+                        queue.Enqueue((baseConstructed.Definition, baseConstructed.TypeArguments))
+                    }
+                }
+            }
+            return
+        }
+        // Walk the class/struct hierarchy: own static + instance members, then inherited instance members.
+        var currentDef MetadataTypeSymbol? = definition
+        var currentArgs = typeArguments
+        var isOwnType = true
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        while currentDef != nil && visited.Add(currentDef) {
+            AddMetadataMembersOf(set, currentDef, currentArgs, includeStatic && isOwnType, name, result)
+            isOwnType = false
+            let currentType TypeSymbol = if currentArgs.IsEmpty {
+                currentDef
+            } else {
+                ConstructedMetadataTypeSymbol(currentDef, currentArgs)
+            }
+            let baseType = MetadataTypeSubstitution.GetSubstitutedBaseType(set, currentType)
+            if baseType == nil {
+                break
+            }
+            let strippedBase = MetadataMemberLookup.StripModifiers(baseType)
+            if strippedBase is MetadataTypeSymbol baseDef {
+                currentDef = baseDef
+                currentArgs = ImmutableArray[TypeSymbol].Empty
+            } else if strippedBase is ConstructedMetadataTypeSymbol baseConstructed {
+                currentDef = baseConstructed.Definition
+                currentArgs = baseConstructed.TypeArguments
+            } else if MetadataTypeSubstitution.TryGetMetadataDefinition(set, strippedBase) is {} builtInBase {
+                currentDef = builtInBase
+                currentArgs = ImmutableArray[TypeSymbol].Empty
+            } else {
+                break
+            }
+        }
+    }
+
+    private func AddMetadataMembersOf(
+        set ReferenceImageSet,
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        includeStatic bool,
+        name string?,
+        result ImmutableArray[Symbol].Builder
+    ) {
+        let module = definition.Module
+        for property in definition.Properties {
+            if !property.Signature.Parameters.IsEmpty {
+                continue
+            }
+            if name != nil && !string.Equals(property.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+            let getter = if !property.Getter.IsNil {
+                module.GetMethodSymbol(property.Getter)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            let setter = if !property.Setter.IsNil {
+                module.GetMethodSymbol(property.Setter)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            let getterPublic = getter != nil && (getter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
+            let setterPublic = setter != nil && (setter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
+            if !getterPublic && !setterPublic {
+                continue
+            }
+            let accessor = getter ?? setter
+            let isStatic = accessor != nil && (accessor.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            let sig = if typeArguments.IsEmpty {
+                property.Signature
+            } else {
+                MetadataTypeSubstitution.SubstitutePropertySignature(set, property, typeArguments)
+            }
+            var propType = MetadataMemberLookup.StripModifiers(sig.ReturnType)
+            if propType is ByRefTypeSymbol byRef {
+                propType = byRef.PointeeType
+            }
+            let symbol = PropertySymbol(
+                property.Name,
+                propType,
+                Accessibility.Public,
+                hasGetter: getter != nil,
+                hasSetter: setter != nil,
+                isAutoProperty: false,
+                isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
+                isOverride: false,
+                isStatic: isStatic,
+                isInitOnly: false,
+                metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
+            )
+            symbol.MetadataMember = property
+            symbol.AnchorContainingType(definition)
+            result.Add(symbol)
+        }
+        for field in definition.Fields {
+            if (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
+                continue
+            }
+            let isStatic = (field.Flags & FieldAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if name != nil && !string.Equals(field.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+            let fieldType = MetadataMemberLookup.StripModifiers(
+                if typeArguments.IsEmpty {
+                    field.FieldType
+                } else {
+                    MetadataTypeSubstitution.SubstituteFieldType(set, field, typeArguments)
+                }
+            )
+            let isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
+            let symbol = FieldSymbol(
+                field.Name,
+                fieldType,
+                Accessibility.Public,
+                isReadOnly: (field.Flags & FieldAttributes.InitOnly) != 0,
+                isStatic: isStatic,
+                isConst: isConst
+            )
+            symbol.MetadataMember = field
+            if isConst {
+                symbol.SetConstantValue(constantValue)
+            }
+            symbol.AnchorContainingType(definition)
+            result.Add(symbol)
+        }
+        for method in definition.Methods {
+            if (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                (method.Flags & MethodAttributes.SpecialName) != 0 {
+                continue
+            }
+            let isStatic = (method.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if name != nil && !string.Equals(method.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+            result.Add(method)
+        }
+        for ev in definition.Events {
+            if name != nil && !string.Equals(ev.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+            let adder = if !ev.Adder.IsNil {
+                module.GetMethodSymbol(ev.Adder)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            if adder == nil || (adder.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            let isStatic = (adder.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            let handlerType = MetadataMemberLookup.StripModifiers(
+                if typeArguments.IsEmpty {
+                    ev.HandlerType
+                } else {
+                    MetadataTypeSubstitution.SubstituteEventHandlerType(set, ev, typeArguments)
+                }
+            )
+            let symbol = EventSymbol(
+                ev.Name,
+                handlerType,
+                Accessibility.Public,
+                isFieldLike: false,
+                isVirtual: (adder.Flags & MethodAttributes.Virtual) != 0,
+                isOverride: false,
+                isStatic: isStatic
+            )
+            symbol.MetadataMember = ev
+            symbol.AnchorContainingType(definition)
+            result.Add(symbol)
+        }
     }
 
     private func AddClrMembers(

@@ -11,7 +11,6 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
-import System.Reflection
 
 /// Resolves an identifier token under the cursor to the member it names, or to the imported CLR
 /// type it names, when no G# declaration matches the token.
@@ -22,20 +21,25 @@ import System.Reflection
 /// else the type that its name or call names. This replaces the reflection walk of the former
 /// `ImportedClrMemberResolver`.
 internal shared class MemberTokenResolver {
-    /// Attempts to resolve the identifier under [`token`](paramref) to an imported CLR type. Covers
+    /// Attempts to resolve the identifier under [`token`](paramref) to an imported (cref:TypeSymbol). Covers
     /// bare type-name tokens like the `Console` in `Console.WriteLine`.
     /// @param tree The syntax tree providing import context.
     /// @param compilation The compilation.
     /// @param token The token under the cursor.
-    /// @param type The resolved CLR type on success.
-    /// @returns True when a CLR type was resolved.
-    func TryResolveImportedType(tree SyntaxTree, compilation Compilation, token SyntaxToken?, out type Type?) bool {
+    /// @param type The resolved imported type symbol on success.
+    /// @returns True when an imported type was resolved.
+    func TryResolveImportedType(
+        tree SyntaxTree,
+        compilation Compilation,
+        token SyntaxToken?,
+        out type TypeSymbol?
+    ) bool {
         type = nil
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return false
         }
         let includeAttributeSuffixFallback = IsAnnotationNameToken(tree.Root, token)
-        type = SemanticLookup.ResolveImportedClrType(tree, compilation, token, includeAttributeSuffixFallback)
+        type = SemanticLookup.ResolveImportedType(tree, compilation, token, includeAttributeSuffixFallback)
         return type != nil
     }
 
@@ -120,11 +124,10 @@ internal shared class MemberTokenResolver {
             let chosen = Choose(candidates, receiver.StaticMembers, receiverType)
             if chosen != nil {
                 member = chosen
-                overloadCount = if chosen is FunctionSymbol or ImportedFunctionSymbol {
+                overloadCount = if chosen is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(chosen) {
                     // The extensions of the same name are other methods, counted with an extension only.
                     candidates.Count(
-                        (c Symbol) -> c is FunctionSymbol or
-                            ImportedFunctionSymbol &&
+                        (c Symbol) -> (c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)) &&
                             IsStatic(c, receiverType) == IsStatic(chosen, receiverType) &&
                             BoundSemantics.IsReceiverExtension(c, receiverType) ==
                         BoundSemantics.IsReceiverExtension(chosen, receiverType)
@@ -142,22 +145,23 @@ internal shared class MemberTokenResolver {
         return false
     }
 
-    /// Attempts to resolve [`token`](paramref) to a member of an imported CLR type, as the reflected
-    /// member.
+    /// Attempts to resolve [`token`](paramref) to an imported member symbol (ADR-0209 PR 6b).
     /// @param tree The syntax tree providing context.
     /// @param compilation The compilation.
     /// @param token The token under the cursor.
-    /// @param member The reflected member on success.
+    /// @param member The imported member symbol on success.
     /// @returns True when an imported member was resolved.
     func TryResolveImportedMember(
         tree SyntaxTree,
         compilation Compilation,
         token SyntaxToken?,
-        out member MemberInfo?
+        out member Symbol?
     ) bool {
         member = nil
-        if TryResolveMember(tree, compilation, token, out var symbol, out _) && symbol != nil {
-            member = BoundSemantics.GetMemberInfo(symbol)
+        if TryResolveMember(tree, compilation, token, out var symbol, out _) &&
+            symbol != nil &&
+            BoundSemantics.IsImportedMember(symbol) {
+            member = symbol
         }
         return member != nil
     }
@@ -168,10 +172,10 @@ internal shared class MemberTokenResolver {
         case field is FieldSymbol: field.IsStatic
         case property is PropertySymbol: property.IsStatic
         case clrEvent is EventSymbol: clrEvent.IsStatic
-        case function is ImportedFunctionSymbol: function.Method.IsStatic && !BoundSemantics.IsReceiverExtension(
-            function,
-            receiver
-        )
+        case _ when ImportedSymbolQueries.IsImportedMethod(member): ImportedSymbolQueries.IsStaticImportedMethod(
+            member
+        ) &&
+            !BoundSemantics.IsReceiverExtension(member, receiver)
         case function is FunctionSymbol: !function.IsExtension && (function.IsStatic || function.StaticOwnerType != nil)
         case EnumMemberSymbol _: true
         default: false
@@ -204,7 +208,7 @@ internal shared class MemberTokenResolver {
             (c Symbol) -> c is FieldSymbol
         ) ??
             pool.FirstOrDefault((c Symbol) -> c is EventSymbol) ?? pool.FirstOrDefault(
-            (c Symbol) -> c is FunctionSymbol or ImportedFunctionSymbol
+            (c Symbol) -> c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)
         ) ??
             pool.FirstOrDefault()
     }
@@ -293,12 +297,12 @@ internal shared class MemberTokenResolver {
                         return ResolvedReceiver(memberType, StaticMembers: false)
                     }
                 }
-                if accessor.RightPart is NameExpressionSyntax rightName && SemanticLookup.ResolveImportedClrType(
+                if accessor.RightPart is NameExpressionSyntax rightName && SemanticLookup.ResolveImportedType(
                     tree,
                     compilation,
                     rightName.IdentifierToken
-                ) is {} nestedClrType {
-                    return ResolvedReceiver(ImportedTypeSymbol.Get(nestedClrType), StaticMembers: true)
+                ) is {} nestedType {
+                    return ResolvedReceiver(nestedType, StaticMembers: true)
                 }
                 return nil
             }
@@ -314,11 +318,11 @@ internal shared class MemberTokenResolver {
         token SyntaxToken,
         StaticMembers bool
     ) ResolvedReceiver? {
-        let imported Type? = SemanticLookup.ResolveImportedClrType(tree, compilation, token)
+        let imported TypeSymbol? = SemanticLookup.ResolveImportedType(tree, compilation, token)
         return if imported == nil {
             default(ResolvedReceiver?)
         } else {
-            ResolvedReceiver(ImportedTypeSymbol.Get(imported), StaticMembers)
+            ResolvedReceiver(imported, StaticMembers)
         }
     }
 
@@ -329,8 +333,7 @@ internal shared class MemberTokenResolver {
         case field is FieldSymbol: field.Type
         case clrEvent is EventSymbol: clrEvent.Type
         case function is FunctionSymbol: function.Type
-        case function is ImportedFunctionSymbol: function.Type
-        default: default(TypeSymbol?)
+        default: ImportedSymbolQueries.GetImportedMethodReturnType(symbol)
     }
 
     /// Infers the type that an object initializer constructs from its target expression.
@@ -441,7 +444,7 @@ internal shared class MemberTokenResolver {
             (token.Parent is CallExpressionSyntax call && MatchesToken(call.Identifier, token)) ||
                 (token.Parent is StructLiteralExpressionSyntax sl && MatchesToken(sl.TypeIdentifier, token))
         ) &&
-            SemanticLookup.ResolveImportedClrType(tree, compilation, token) != nil {
+            SemanticLookup.ResolveImportedType(tree, compilation, token) != nil {
             return false
         }
         if token.Parent is NameExpressionSyntax ne && BoundSemantics.GetNodeSymbol(compilation, ne) is TypeSymbol {
@@ -466,10 +469,9 @@ internal shared class MemberTokenResolver {
             return false
         }
         member = chosen
-        overloadCount = if chosen is FunctionSymbol or ImportedFunctionSymbol {
+        overloadCount = if chosen is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(chosen) {
             candidates.Count(
-                (c Symbol) -> c is FunctionSymbol or
-                    ImportedFunctionSymbol &&
+                (c Symbol) -> (c is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(c)) &&
                     IsStatic(c, enclosingStruct) == IsStatic(chosen, enclosingStruct)
             )
         } else {
