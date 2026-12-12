@@ -15,6 +15,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Reflection
 
 /// GS0158 on a member of a nullable receiver: `.` → `?.` (ADR-0099, moved to Core by ADR-0227 D7).
 /// @remarks The semantic model must give the receiver a nullable type. Where it has no answer (an
@@ -382,7 +383,8 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             declaration.IsPartial ||
             declaration.HasExplicitInterfaceClause ||
             declaration.IsConversionOperator ||
-            IsInsideInterface(declaration) {
+            IsInsideInterface(declaration) ||
+            ImplementsAnyInterfaceSlot(function) {
             return
         }
         let declTree = declaration.SyntaxTree
@@ -517,6 +519,120 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         return false
     }
 
+    private func ImplementsAnyInterfaceSlot(function FunctionSymbol) bool {
+        let owner = (function.ReceiverType as StructSymbol) ?? (function.ContainingType as StructSymbol)
+        if owner == nil {
+            return false
+        }
+        let sourceInterfaces = Queue[InterfaceSymbol]()
+        let visitedSourceInterfaces = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
+        let clrInterfaces = Queue[Type]()
+        let visitedClrInterfaces = HashSet[string](StringComparer.Ordinal)
+
+        let enqueueClrInterface = (clr Type?) -> {
+            if clr != nil && clr.IsInterface {
+                let key = clr.AssemblyQualifiedName ?? clr.FullName ?? clr.Name
+                if visitedClrInterfaces.Add(key) {
+                    clrInterfaces.Enqueue(clr)
+                }
+            }
+        }
+
+        for current in owner.GetHierarchy() {
+            for iface in current.Interfaces {
+                if visitedSourceInterfaces.Add(iface) {
+                    sourceInterfaces.Enqueue(iface)
+                }
+            }
+            for clrIface in current.ImplementedClrInterfaces {
+                enqueueClrInterface(clrIface.ClrType)
+            }
+            if current.ImportedBaseType?.ClrType is {} importedBaseClr {
+                for inheritedClr in ClrTypeUtilities.SafeGetInterfaces(importedBaseClr) {
+                    enqueueClrInterface(inheritedClr)
+                }
+            }
+        }
+
+        while sourceInterfaces.Count > 0 {
+            let iface = sourceInterfaces.Dequeue()
+            for method in iface.Methods {
+                if MatchesSourceInterfaceMethod(method, function) {
+                    return true
+                }
+            }
+            for baseIface in iface.BaseInterfaces {
+                if visitedSourceInterfaces.Add(baseIface) {
+                    sourceInterfaces.Enqueue(baseIface)
+                }
+            }
+            for baseClr in iface.BaseClrInterfaces {
+                enqueueClrInterface(baseClr.ClrType)
+            }
+        }
+
+        let bindingFlags = BindingFlags.Public |
+        BindingFlags.DeclaredOnly |
+        (
+            if function.IsStatic {
+                BindingFlags.Static
+            } else {
+                BindingFlags.Instance
+            }
+        )
+        while clrInterfaces.Count > 0 {
+            let clrIface = clrInterfaces.Dequeue()
+            for method in clrIface.GetMethods(bindingFlags) {
+                if MatchesClrInterfaceMethod(method, function) {
+                    return true
+                }
+            }
+            for inherited in ClrTypeUtilities.SafeGetInterfaces(clrIface) {
+                enqueueClrInterface(inherited)
+            }
+        }
+        return false
+    }
+
+    private func MatchesSourceInterfaceMethod(slot FunctionSymbol, candidate FunctionSymbol) bool {
+        if slot.Name != candidate.Name ||
+            slot.IsStatic != candidate.IsStatic ||
+            slot.Parameters.Length != candidate.Parameters.Length ||
+            slot.TypeParameters.Length != candidate.TypeParameters.Length {
+            return false
+        }
+        for var i = 0; i < slot.Parameters.Length; i++ {
+            let slotType = slot.Parameters[i].Type
+            let candidateType = candidate.Parameters[i].Type
+            if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(slotType, candidateType) &&
+                !TypeSymbol.ContainsTypeParameter(slotType) && !TypeSymbol.ContainsTypeParameter(candidateType) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func MatchesClrInterfaceMethod(slot MethodInfo, candidate FunctionSymbol) bool {
+        let slotParams = slot.GetParameters()
+        if slot.Name != candidate.Name || slotParams.Length != candidate.Parameters.Length || slot.GetGenericArguments()
+            .Length != candidate
+            .TypeParameters
+            .Length {
+            return false
+        }
+        for var i = 0; i < slotParams.Length; i++ {
+            let slotClr = slotParams[i].ParameterType
+            let candidateClr = candidate.Parameters[i].Type.ClrType
+            if !slotClr.ContainsGenericParameters && candidateClr != nil && !ClrTypeUtilities.AreSame(
+                slotClr,
+                candidateClr
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     private func IsParameterReadOnlyInBody(
         body BlockStatementSyntax,
         model SemanticModel,
@@ -536,13 +652,18 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 }
                 case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.Text ==
                 parameter.Name {
-                    let sym = model.GetSymbolInfo(indexAssign, ct).Symbol
+                    let sym = model.GetSymbolInfo(indexAssign.TargetIdentifier, ct).Symbol ?? model.GetSymbolInfo(
+                        indexAssign,
+                        ct
+                    )
+                        .Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false
                     }
                 }
                 case fieldAssign is FieldAssignmentExpressionSyntax when fieldAssign.Receiver.Text == parameter.Name {
-                    let sym = model.GetSymbolInfo(fieldAssign, ct).Symbol
+                    // `GetSymbolInfo(fieldAssign)` returns the written property/field, not the receiver (#6479).
+                    let sym = model.GetSymbolInfo(fieldAssign.Receiver, ct).Symbol
                     if sym == nil || object.ReferenceEquals(sym, parameter) {
                         return false
                     }
@@ -567,7 +688,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             if !object.ReferenceEquals(symbol, parameter) {
                 continue
             }
-            if !IsSupportedReadOnlyUsage(nameNode, info.IsArray, allowIndexing, allowCount, lengthTokens) {
+            if !IsSupportedReadOnlyUsage(nameNode, model, info.IsArray, allowIndexing, allowCount, lengthTokens, ct) {
                 return false
             }
         }
@@ -576,10 +697,12 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
 
     private func IsSupportedReadOnlyUsage(
         nameNode NameExpressionSyntax,
+        model SemanticModel,
         isArray bool,
         allowIndexing bool,
         allowCount bool,
-        lengthTokens List[SyntaxToken]
+        lengthTokens List[SyntaxToken],
+        ct System.Threading.CancellationToken
     ) bool {
         var current SyntaxNode = nameNode
         while current.Parent is ParenthesizedExpressionSyntax paren {
@@ -603,7 +726,10 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             indexExpr.Target,
             current
         ) {
-            return indexExpr.Indices.Count == 1 && !IsWriteTarget(indexExpr) && !IsAddressOrByRefUse(indexExpr)
+            return indexExpr.Indices.Count == 1 &&
+                IsSupportedReadOnlyListIndex(indexExpr.Indices[0], model, ct) &&
+                !IsWriteTarget(indexExpr) &&
+                !IsAddressOrByRefUse(indexExpr)
         }
         if parent is ForRangeStatementSyntax forRange && object.ReferenceEquals(forRange.Collection, current) &&
             forRange.SecondIdentifier == nil {
@@ -625,6 +751,36 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             return other is LiteralExpressionSyntax lit && lit.LiteralToken.Kind == SyntaxKind.NilKeyword
         }
         return false
+    }
+
+    private func IsSupportedReadOnlyListIndex(
+        indexArg ExpressionSyntax,
+        model SemanticModel,
+        ct System.Threading.CancellationToken
+    ) bool {
+        var unwrapped ExpressionSyntax = indexArg
+        while unwrapped is ParenthesizedExpressionSyntax paren {
+            unwrapped = paren.Expression
+        }
+        if unwrapped is RangeExpressionSyntax {
+            return false
+        }
+        if unwrapped is FromEndIndexExpressionSyntax {
+            return true
+        }
+        let indexType = model.GetTypeInfo(indexArg, ct).Type
+        if indexType == nil || object.ReferenceEquals(indexType, TypeSymbol.Error) {
+            return false
+        }
+        let bareIndex = indexType.StripToBareShape()
+        let fullName = bareIndex.ClrType?.FullName ?? bareIndex.Name
+        if fullName == "System.Range" {
+            return false
+        }
+        if fullName == "System.Index" {
+            return true
+        }
+        return Conversion.Classify(indexType, TypeSymbol.Int32).IsImplicit
     }
 
     private func IsWriteTarget(node SyntaxNode) bool {

@@ -503,6 +503,238 @@ func Main(src []string?) {
         Assert.Empty(service.GetFixes(narrowingComp, narrowingDiag))
     }
 
+    @Fact
+    func FixedArrayToSlice_WideningAndNarrowing_ReportsInvarianceExplanationOnBothGs0154AndGs0155() {
+        const source = `func TakeNullable(items []string?) int32 -> items.Length
+func TakeNonNull(items []string) int32 -> items.Length
+
+func Check(fixedNonNull [2]string, fixedNullable [2]string?, sliceNonNull []string) int32 {
+    let a []string? = fixedNonNull
+    let b = TakeNullable(fixedNonNull)
+    let c []string = fixedNullable
+    let d = TakeNonNull(fixedNullable)
+    let e [2]string? = sliceNonNull
+    return a.Length + b + c.Length + d + e.Length
+}
+`
+        let (errors, text) = CompileErrors(source, "fixed_to_slice6479.gs")
+        Assert.Equal(5, errors.Length)
+
+        // [2]string -> []string? (GS0155)
+        Assert.Equal("GS0155", errors[0].Id)
+        Assert.Equal("fixedNonNull", text.ToString(errors[0].Location.Span))
+        Assert.StartsWith(
+            "Cannot convert type '[2]string' to '[]string?'.",
+            errors[0].Message,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("Arrays are invariant in element nullability", errors[0].Message, StringComparison.Ordinal)
+        Assert.Contains("IReadOnlyList[string?]", errors[0].Message, StringComparison.Ordinal)
+        Assert.Contains("IEnumerable[string?]", errors[0].Message, StringComparison.Ordinal)
+
+        // [2]string -> []string? (GS0154)
+        Assert.Equal("GS0154", errors[1].Id)
+        Assert.Equal("fixedNonNull", text.ToString(errors[1].Location.Span))
+        Assert.StartsWith(
+            "Parameter 'items' requires a value of type '[]string?' but was given a value of type '[2]string'.",
+            errors[1].Message,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("Arrays are invariant in element nullability", errors[1].Message, StringComparison.Ordinal)
+        Assert.Contains("IReadOnlyList[string?]", errors[1].Message, StringComparison.Ordinal)
+
+        // [2]string? -> []string (GS0155)
+        Assert.Equal("GS0155", errors[2].Id)
+        Assert.Equal("fixedNullable", text.ToString(errors[2].Location.Span))
+        Assert.StartsWith(
+            "Cannot convert type '[2]string?' to '[]string'.",
+            errors[2].Message,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("Arrays are invariant in element nullability", errors[2].Message, StringComparison.Ordinal)
+        Assert.Contains("may be 'nil'", errors[2].Message, StringComparison.Ordinal)
+        Assert.DoesNotContain("IReadOnlyList", errors[2].Message, StringComparison.Ordinal)
+
+        // [2]string? -> []string (GS0154)
+        Assert.Equal("GS0154", errors[3].Id)
+        Assert.Equal("fixedNullable", text.ToString(errors[3].Location.Span))
+        Assert.StartsWith(
+            "Parameter 'items' requires a value of type '[]string' but was given a value of type '[2]string?'.",
+            errors[3].Message,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("may be 'nil'", errors[3].Message, StringComparison.Ordinal)
+        Assert.DoesNotContain("IReadOnlyList", errors[3].Message, StringComparison.Ordinal)
+
+        // Negative control: []string -> [2]string? is NOT strictly an invariance mismatch (slice does not decay to fixed array).
+        Assert.Equal("GS0155", errors[4].Id)
+        Assert.DoesNotContain("invariant", errors[4].Message, StringComparison.OrdinalIgnoreCase)
+    }
+
+    @Fact
+    func CodeFix_ImplicitInterfaceImplementation_DoesNotOfferUnsoundFix() {
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+
+        // Direct source interface implementation.
+        const directSource = `package DirectIface
+
+interface ICounter {
+    func Count(items []string?) int32
+}
+
+class Counter : ICounter {
+    func Count(items []string?) int32 {
+        return items.Length
+    }
+}
+
+func Main() {
+    let arr = []string{"a"}
+    let c = Counter()
+    let _ = c.Count(arr)
+}
+`
+        let directComp = Compilation(SyntaxTree.Parse(SourceText.From(directSource, "direct_iface6479.gs")))
+        let directDiag = Assert.Single(directComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(directComp, directDiag))
+
+        // Inherited source interface implementation.
+        const inheritedSource = `package InheritedIface
+
+interface IBaseCounter {
+    func Count(items []string?) int32
+}
+
+interface IDerivedCounter : IBaseCounter { }
+
+class Counter : IDerivedCounter {
+    func Count(items []string?) int32 {
+        return items.Length
+    }
+}
+
+func Main() {
+    let arr = []string{"a"}
+    let c = Counter()
+    let _ = c.Count(arr)
+}
+`
+        let inheritedComp = Compilation(SyntaxTree.Parse(SourceText.From(inheritedSource, "inherited_iface6479.gs")))
+        let inheritedDiag = Assert.Single(inheritedComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(inheritedComp, inheritedDiag))
+
+        // Imported CLR interface implementation.
+        const clrSource = `package ClrIface
+
+import System
+
+class SliceComparer : IComparable[[]string?] {
+    func CompareTo(other []string?) int32 {
+        return if other == nil { 1 } else { other.Length }
+    }
+}
+
+func Main() {
+    let arr = []string{"a"}
+    let c = SliceComparer()
+    let _ = c.CompareTo(arr)
+}
+`
+        let clrComp = Compilation(SyntaxTree.Parse(SourceText.From(clrSource, "clr_iface6479.gs")))
+        let clrDiag = Assert.Single(clrComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(clrComp, clrDiag))
+    }
+
+    @Fact
+    func CodeFix_PropertyWriteOnParameter_DoesNotOfferUnsoundFix() {
+        const source = `package PropWrite
+
+import System.Collections.Generic
+
+func Reserve(items List[string?]) int32 {
+    items.Capacity = 4
+    return items.Count
+}
+
+func Main() {
+    let xs = List[string]{"a"}
+    let _ = Reserve(xs)
+}
+`
+        let comp = Compilation(SyntaxTree.Parse(SourceText.From(source, "prop_write6479.gs")))
+        let diag = Assert.Single(comp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        Assert.Empty(service.GetFixes(comp, diag))
+    }
+
+    @Fact
+    func CodeFix_RangeSliceOnParameter_DoesNotOfferUnsoundFix_AndFromEndIndexVerifies() {
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+
+        // Direct range expression `items[1..]`.
+        const directRangeSource = `package DirectRange
+
+func Tail(items []string?) []string? {
+    return items[1..]
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = Tail(arr)
+}
+`
+        let directRangeComp = Compilation(SyntaxTree.Parse(SourceText.From(directRangeSource, "direct_range6479.gs")))
+        let directRangeDiag = Assert.Single(directRangeComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(directRangeComp, directRangeDiag))
+
+        // Saved `System.Range` variable `items[r]`.
+        const savedRangeSource = `package SavedRange
+
+import System
+
+func Tail(items []string?) []string? {
+    let r Range = 1..
+    return items[r]
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = Tail(arr)
+}
+`
+        let savedRangeComp = Compilation(SyntaxTree.Parse(SourceText.From(savedRangeSource, "saved_range6479.gs")))
+        let savedRangeDiag = Assert.Single(savedRangeComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Empty(service.GetFixes(savedRangeComp, savedRangeDiag))
+
+        // From-end `^1` and saved `System.Index`: verify IReadOnlyList[string?] handles them cleanly via delta gate.
+        const fromEndSource = `package FromEndIdx
+
+import System
+import System.Collections.Generic
+
+func Last(items []string?) string? {
+    let idx Index = ^1
+    let a = items[^1]
+    let b = items[idx]
+    return a ?? b
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = Last(arr)
+}
+`
+        let fromEndComp = Compilation(SyntaxTree.Parse(SourceText.From(fromEndSource, "from_end6479.gs")))
+        let fromEndDiag = Assert.Single(fromEndComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        let fromEndFix = Assert.Single(
+            service.GetFixes(fromEndComp, fromEndDiag),
+            (f CodeFix) -> f.Title == "Change parameter 'items' to 'IReadOnlyList[string?]'"
+        )
+        let fromEndDelta = service.ComputeDelta(fromEndComp, fromEndFix)
+        Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(fromEndDelta))
+        Assert.Contains(fromEndDelta.Removed, (d Diagnostic) -> d.Id == "GS0154")
+    }
+
     private func CompileErrors(source string, fileName string)([]Diagnostic, SourceText) {
         let text = SourceText.From(source, fileName)
         let tree = SyntaxTree.Parse(text)

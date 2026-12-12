@@ -167,6 +167,18 @@ internal shared class NullabilityInvarianceDiagnostics {
             }
             srcArgs = sourcePositions
             dstArgs = targetPositions
+        } else if bareSource is ArrayTypeSymbol && bareTarget is SliceTypeSymbol {
+            // Fixed arrays `[N]T` implicitly decay to slices `[]T`, so `[N]T` -> `[]T?` and
+            // `[N]T?` -> `[]T` fail strictly because of element-nullability invariance (#6479).
+            let sourcePositions = strippedSource.GetElementPositions()
+            if sourcePositions.IsDefaultOrEmpty ||
+                sourcePositions.Length != targetPositions.Length ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourcePositions[0], targetPositions[0]) {
+                return false
+            }
+            srcArgs = sourcePositions
+            dstArgs = targetPositions
+            isSupertypeProjection = true
         } else if !IsExcludedOuterShape(bareSource) &&
             TryProjectRuntimeEquivalentArguments(
             strippedSource,
