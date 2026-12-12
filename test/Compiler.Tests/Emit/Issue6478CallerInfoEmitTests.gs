@@ -168,6 +168,21 @@ class Issue6478CallerInfoEmitTests {
         )
     }
 
+    @Fact
+    func ReviewRound5Regressions_NativeProtocolRefDelegateCacheAndNullCondTrivia() {
+        WithDirectory(
+            (directory string) -> {
+                let imported = EmitCSharp15(directory, "Issue6478.Round5Imported", ImportedRound3Source)
+                let caller = Path.Combine(directory, "Issue6478.Round5.dll")
+                EmitGSharp(Round5GSharpSource, caller, "Issue6478.Round5", []string{imported}, fileName: "Round5.gs")
+                Assert.Equal(
+                    "nil|OrderAnnotatedFirst|<null>|<null>|OrderUnannotatedFirst|./*x*/Child|1",
+                    Invoke([]string{imported}, caller, "Round5.Driver")
+                )
+            }
+        )
+    }
+
     shared {
         private const ImportedObservableObjectSource string = `#nullable enable
 using System;
@@ -840,6 +855,43 @@ class Driver {
             let condClr = nh?.Child.Value.ClrExt() ?? "<null>"
             let condIdx = nh?.Child[1] ?? "<null>"
             return "$gNull|$gField|$cNull|$cField|$cpNull|$cpField|$extRead|$extWrite|$customWrap|$spanName|$narrowB|$narrowS|$wideU32|$wideU64|$condGs|$condClr|$condIdx"
+        }
+    }
+}
+`
+
+        private const Round5GSharpSource string = `package Round5
+import System
+import System.Runtime.CompilerServices
+import ImportedRound3
+
+protocol EmptyP { }
+
+class Driver {
+    shared {
+        func TakeP(@CallerMemberName p EmptyP? = nil) string -> if p == nil { "nil" } else { "non-nil" }
+
+        func OrderAnnotatedFirst() string {
+            var n = 1
+            let annotated = (ref x int32, @CallerMemberName name string? = nil) -> name ?? "<null>"
+            let plain = (ref x int32, name string? = nil) -> name ?? "<null>"
+            return annotated(ref n) + "|" + plain(ref n)
+        }
+
+        func OrderUnannotatedFirst() string {
+            var m int64 = 1
+            let plain = (ref y int64, name string? = nil) -> name ?? "<null>"
+            let annotated = (ref y int64, @CallerMemberName name string? = nil) -> name ?? "<null>"
+            return plain(ref m) + "|" + annotated(ref m)
+        }
+
+        func Run() string {
+            let pRes = TakeP()
+            let o1 = OrderAnnotatedFirst()
+            let o2 = OrderUnannotatedFirst()
+            let nh Holder? = Holder()
+            let trivia = nh?./*x*/Child[1] ?? "<null>"
+            return "$pRes|$o1|$o2|$trivia"
         }
     }
 }

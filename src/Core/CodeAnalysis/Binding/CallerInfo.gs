@@ -160,26 +160,21 @@ internal shared class CallerInfo {
         var chain = chainAnchor
         var start = receiverLeaf.Span.Start
         var hasOuterAccessor = false
-        var stoppedAtNullConditional = false
         while chain.Parent is AccessorExpressionSyntax outer && object.ReferenceEquals(outer.RightPart, chain) {
             if outer.IsNullConditional {
-                stoppedAtNullConditional = true
+                start = outer.DotToken.Span.Start + 1
+                hasOuterAccessor = true
                 break
             }
             start = outer.Span.Start
             chain = outer
             hasOuterAccessor = true
         }
-        if !hasOuterAccessor && !stoppedAtNullConditional {
+        if !hasOuterAccessor {
             return GetArgumentExpressionText(receiverLeaf)
         }
         let span = TextSpan.FromBounds(start, receiverLeaf.Span.End)
-        let text = receiverLeaf.SyntaxTree.Text.ToString(span).Trim()
-        return if stoppedAtNullConditional {
-            "." + text
-        } else {
-            text
-        }
+        return receiverLeaf.SyntaxTree.Text.ToString(span).Trim()
     }
 
     /// Builds caller-info context for a G# call with parameter-ordered argument syntax.
@@ -451,7 +446,9 @@ internal shared class CallerInfo {
     }
 
     private func CanConvertCallerInfo(sourceType TypeSymbol, targetType TypeSymbol) bool {
-        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void {
+        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || NativeProtocolMetadata.IsProtocol(
+            targetType.UnwrapAnyNullability()
+        ) {
             return false
         }
         let conversion = Conversion.Classify(sourceType, targetType)
