@@ -11207,15 +11207,10 @@ partial class Binder {
             }
             switch unwrapped {
                 case def is MetadataTypeSymbol {
-                    return resolver.TryResolveType(def.FullName, requireExternalVisibility: false, out clrType)
+                    return resolver.TryResolveMetadataType(def, out clrType)
                 }
                 case constructed is ConstructedMetadataTypeSymbol {
-                    if !resolver.TryResolveType(
-                        constructed.Definition.FullName,
-                        requireExternalVisibility: false,
-                        out var openClr
-                    ) ||
-                        openClr == nil {
+                    if !resolver.TryResolveMetadataType(constructed.Definition, out var openClr) || openClr == nil {
                         return false
                     }
                     let clrArgs = [constructed.TypeArguments.Length]Type

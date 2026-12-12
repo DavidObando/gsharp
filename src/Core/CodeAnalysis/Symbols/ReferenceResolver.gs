@@ -1418,6 +1418,65 @@ class ReferenceResolver : IDisposable {
         return true
     }
 
+    /// Resolves a handle-backed metadata type definition onto this resolver's matching CLR
+    /// (cref:Type) by declaring module/assembly identity, preserving access to non-public
+    /// signature types so duplicate full names across assemblies never cross-match (ADR-0209 PR 6b).
+    internal func TryResolveMetadataType(definition MetadataTypeSymbol, @NotNullWhen(true) out type Type?) bool {
+        type = nil
+        let module = definition.Module
+        let mvidHandle = module.Reader.GetModuleDefinition().Mvid
+        let targetMvid = if mvidHandle.IsNil {
+            Guid.Empty
+        } else {
+            module.Reader.GetGuid(mvidHandle)
+        }
+        if targetMvid != Guid.Empty {
+            // Pass 1: direct declaring-assembly MVID match (handles non-public types and duplicate full names).
+            for assembly in this.assemblies {
+                if TryGetManifestModuleVersionId(assembly) == targetMvid {
+                    let candidate = SafeGetType(assembly, definition.FullName)
+                    if candidate != nil {
+                        type = candidate
+                        return true
+                    }
+                }
+            }
+            // Pass 2: type forwarders whose resolved declaring module has the exact target MVID.
+            for assembly in this.assemblies {
+                let candidate = SafeGetType(assembly, definition.FullName)
+                if candidate != nil && TryGetTypeModuleVersionId(candidate) == targetMvid {
+                    type = candidate
+                    return true
+                }
+            }
+        }
+        // Core-library bridge when a standalone metadata set and a resolver use different corelib builds.
+        if module.IsCoreLibrary &&
+            TryResolveType(definition.FullName, requireExternalVisibility: false, out var coreCandidate) &&
+            coreCandidate != nil &&
+            MetadataTypeKeys.IsCoreLibrary(coreCandidate.Assembly) {
+            type = coreCandidate
+            return true
+        }
+        return false
+    }
+
+    private func TryGetManifestModuleVersionId(assembly Assembly) Guid {
+        try {
+            return assembly.ManifestModule.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
+    private func TryGetTypeModuleVersionId(type Type) Guid {
+        try {
+            return type.Module.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
     /// Resolves a fully-qualified type name to a handle-backed metadata symbol when an
     /// image set is attached, or an imported type symbol otherwise (ADR-0209 PR 6b).
     /// @param fullName The fully-qualified metadata type name.

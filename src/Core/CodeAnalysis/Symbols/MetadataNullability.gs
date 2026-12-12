@@ -145,11 +145,7 @@ internal shared class MetadataNullability {
         context CompilationImportContext? = nil
     ) TypeSymbol {
         var flagIndex = 0
-        var applied = ApplyPositionSubstitutedCore(set, openStructure, flags, &flagIndex, typeMap, context)
-        if liftNullDefault {
-            applied = NullabilityImportRule.ApplyNullDefaultLift(applied)
-        }
-        return applied
+        return ApplyPositionSubstitutedCore(set, openStructure, flags, &flagIndex, typeMap, context, liftNullDefault)
     }
 
     /// Reads the nullability-applied return type of [`method`](paramref), optionally specialized
@@ -296,8 +292,10 @@ internal shared class MetadataNullability {
         flags ImmutableArray[uint8],
         ref flagIndex int32,
         typeMap MetadataTypeMap,
-        context CompilationImportContext?
+        context CompilationImportContext?,
+        liftNullDefault bool = false
     ) TypeSymbol {
+        let outerModifiers = MetadataModifiers.Of(structure)
         let core = MetadataModifiers.Strip(structure)
         if core is ByRefTypeSymbol byRef {
             let appliedPointee = ApplyPositionSubstitutedCore(
@@ -306,10 +304,12 @@ internal shared class MetadataNullability {
                 flags,
                 &flagIndex,
                 typeMap,
-                context
+                context,
+                liftNullDefault
             )
-            return ByRefTypeSymbol.Get(appliedPointee)
+            return ReapplyModifiers(set, ByRefTypeSymbol.Get(appliedPointee), outerModifiers, typeMap, context)
         }
+        var applied TypeSymbol
         if core is TypeParameterSymbol tp {
             let resolved = typeMap.Resolve(tp)
             // CLR generic parameters with a `struct` constraint still occupy an
@@ -317,36 +317,44 @@ internal shared class MetadataNullability {
             let state = ClrNullability.ClassifyPosition(flags, flagIndex)
             flagIndex++
             if tp.HasValueTypeConstraint || tp.HasUnmanagedConstraint {
-                return resolved
-            }
-            return if object.ReferenceEquals(resolved, tp) {
-                NullabilityImportRule.ApplyConcrete(tp, state)
+                applied = resolved
             } else {
-                NullabilityImportRule.ApplyOpenSlot(resolved, state)
+                applied = if object.ReferenceEquals(resolved, tp) {
+                    NullabilityImportRule.ApplyConcrete(tp, state)
+                } else {
+                    NullabilityImportRule.ApplyOpenSlot(resolved, state)
+                }
             }
-        }
-        if core.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+        } else if core.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let appliedUnderlying = ApplyPositionSubstitutedCore(
                 set,
                 nullableUnderlying,
                 flags,
                 &flagIndex,
                 typeMap,
-                context
+                context,
+                false
             )
-            return NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
-        }
-        if core is MetadataArrayTypeSymbol arr {
+            applied = NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
+        } else if core is MetadataArrayTypeSymbol arr {
             let arrayState = ClrNullability.ClassifyPosition(flags, flagIndex)
             flagIndex++
-            let appliedElem = ApplyPositionSubstitutedCore(set, arr.ElementType, flags, &flagIndex, typeMap, context)
+            let appliedElem = ApplyPositionSubstitutedCore(
+                set,
+                arr.ElementType,
+                flags,
+                &flagIndex,
+                typeMap,
+                context,
+                false
+            )
             let rebuilt TypeSymbol = if set.IsConsumerIndependent(appliedElem) {
                 if arr.IsVector {
                     set.GetArray(appliedElem)
                 } else {
                     set.GetNonVectorArray(appliedElem)
                 }
-            } else if context != nil {
+            } else if context != nil && object.ReferenceEquals(context.ImageSet, set) {
                 if arr.IsVector {
                     context.GetArray(appliedElem)
                 } else {
@@ -355,18 +363,24 @@ internal shared class MetadataNullability {
             } else {
                 MetadataArrayTypeSymbol(appliedElem, arr.IsVector, ownerImageSet: nil, isCompilationOwned: true)
             }
-            return NullabilityImportRule.ApplyConcrete(rebuilt, arrayState)
-        }
-        if core is RectangularArrayTypeSymbol rect {
+            applied = NullabilityImportRule.ApplyConcrete(rebuilt, arrayState)
+        } else if core is RectangularArrayTypeSymbol rect {
             let arrayState = ClrNullability.ClassifyPosition(flags, flagIndex)
             flagIndex++
-            let appliedElem = ApplyPositionSubstitutedCore(set, rect.ElementType, flags, &flagIndex, typeMap, context)
-            return NullabilityImportRule.ApplyConcrete(
+            let appliedElem = ApplyPositionSubstitutedCore(
+                set,
+                rect.ElementType,
+                flags,
+                &flagIndex,
+                typeMap,
+                context,
+                false
+            )
+            applied = NullabilityImportRule.ApplyConcrete(
                 RectangularArrayTypeSymbol.Get(appliedElem, rect.Rank),
                 arrayState
             )
-        }
-        if core is ConstructedMetadataTypeSymbol constructed {
+        } else if core is ConstructedMetadataTypeSymbol constructed {
             if constructed.TypeArguments.Length == 1 && set.IsWellKnown(
                 constructed.Definition.Module,
                 constructed.Definition.Handle,
@@ -378,53 +392,172 @@ internal shared class MetadataNullability {
                     flags,
                     &flagIndex,
                     typeMap,
-                    context
+                    context,
+                    false
                 )
-                return NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
+                applied = NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
+            } else {
+                let isValue = constructed.Definition.Kinds.IsValueType
+                // Closed generic value types (other than Nullable<T>) occupy a leading `0`
+                // placeholder byte before their type arguments (ClrNullability.gs:804-817,
+                // NullableFlagsBuilder.gs:696-704).
+                let outerState = ClrNullability.ClassifyPosition(flags, flagIndex)
+                flagIndex++
+                let appliedArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+                for arg in constructed.TypeArguments {
+                    appliedArgs.Add(ApplyPositionSubstitutedCore(set, arg, flags, &flagIndex, typeMap, context, false))
+                }
+                let builtArgs = appliedArgs.MoveToImmutable()
+                let rebuilt TypeSymbol = if MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    constructed.Definition,
+                    builtArgs,
+                    out var constructedResult,
+                    context
+                ) &&
+                    constructedResult != nil {
+                    constructedResult
+                } else {
+                    ConstructedMetadataTypeSymbol(constructed.Definition, builtArgs)
+                }
+                applied = if isValue {
+                    rebuilt
+                } else {
+                    NullabilityImportRule.ApplyConcrete(rebuilt, outerState)
+                }
             }
-            let isValue = constructed.Definition.Kinds.IsValueType
-            // Closed generic value types (other than Nullable<T>) occupy a leading `0`
-            // placeholder byte before their type arguments (ClrNullability.gs:804-817,
-            // NullableFlagsBuilder.gs:696-704).
-            let outerState = ClrNullability.ClassifyPosition(flags, flagIndex)
+        } else if core is MetadataFunctionPointerTypeSymbol fp {
+            // Function pointers occupy a leading `0` placeholder byte before their return and
+            // parameter positions (ClrNullability.gs:787-792, 919-930).
             flagIndex++
-            let appliedArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
-            for arg in constructed.TypeArguments {
-                appliedArgs.Add(ApplyPositionSubstitutedCore(set, arg, flags, &flagIndex, typeMap, context))
-            }
-            let builtArgs = appliedArgs.MoveToImmutable()
-            let rebuilt TypeSymbol = if MetadataTypeSubstitution.TryConstruct(
+            let appliedReturn = ApplyPositionSubstitutedCore(
                 set,
-                constructed.Definition,
-                builtArgs,
-                out var constructedResult,
-                context
-            ) &&
-                constructedResult != nil {
-                constructedResult
-            } else {
-                ConstructedMetadataTypeSymbol(constructed.Definition, builtArgs)
+                fp.ReturnType,
+                flags,
+                &flagIndex,
+                typeMap,
+                context,
+                false
+            )
+            let appliedParams = ImmutableArray.CreateBuilder[TypeSymbol](fp.ParameterTypes.Length)
+            for paramType in fp.ParameterTypes {
+                appliedParams.Add(
+                    ApplyPositionSubstitutedCore(set, paramType, flags, &flagIndex, typeMap, context, false)
+                )
             }
-            return if isValue {
-                rebuilt
-            } else {
-                NullabilityImportRule.ApplyConcrete(rebuilt, outerState)
-            }
-        }
-        if core is PointerTypeSymbol ptr {
-            let appliedPointee = MetadataTypeSubstitution.Substitute(set, ptr.PointeeType, typeMap, context)
-            return PointerTypeSymbol.Get(appliedPointee)
-        }
-        if object.ReferenceEquals(core, TypeSymbol.Void) ||
+            let builtParams = appliedParams.MoveToImmutable()
+            applied = InternFunctionPointer(
+                set,
+                context,
+                fp.Header,
+                fp.RequiredParameterCount,
+                appliedReturn,
+                builtParams
+            )
+        } else if core is PointerTypeSymbol ptr {
+            flagIndex++
+            let appliedPointee = ApplyPositionSubstitutedCore(
+                set,
+                ptr.PointeeType,
+                flags,
+                &flagIndex,
+                typeMap,
+                context,
+                false
+            )
+            applied = PointerTypeSymbol.Get(appliedPointee)
+        } else if object.ReferenceEquals(core, TypeSymbol.Void) ||
             (core is MetadataTypeSymbol voidDef && voidDef.Module.IsCoreLibrary && voidDef.FullName == "System.Void") {
-            return core
+            applied = core
+        } else if NullabilityImportRule.ClassifyArgument(core) == TypeArgumentKind.Value {
+            applied = core
+        } else {
+            let state = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
+            applied = NullabilityImportRule.ApplyConcrete(core, state)
         }
-        if NullabilityImportRule.ClassifyArgument(core) == TypeArgumentKind.Value {
-            return core
+        if liftNullDefault {
+            applied = NullabilityImportRule.ApplyNullDefaultLift(applied)
         }
-        let state = ClrNullability.ClassifyPosition(flags, flagIndex)
-        flagIndex++
-        return NullabilityImportRule.ApplyConcrete(core, state)
+        return ReapplyModifiers(set, applied, outerModifiers, typeMap, context)
+    }
+
+    private func ReapplyModifiers(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        modifiers ImmutableArray[MetadataCustomModifier],
+        typeMap MetadataTypeMap,
+        context CompilationImportContext?
+    ) TypeSymbol {
+        if modifiers.IsDefaultOrEmpty {
+            return type
+        }
+        var changed = false
+        let subBuilder = ImmutableArray.CreateBuilder[MetadataCustomModifier](modifiers.Length)
+        for modifier in modifiers {
+            let subModType = MetadataTypeSubstitution.Substitute(set, modifier.Type, typeMap, context)
+            if !object.ReferenceEquals(subModType, modifier.Type) {
+                changed = true
+            }
+            subBuilder.Add(MetadataCustomModifier(subModType, modifier.IsRequired))
+        }
+        let finalModifiers = if changed {
+            subBuilder.MoveToImmutable()
+        } else {
+            modifiers
+        }
+        if set.IsConsumerIndependent(type) && AllModifiersConsumerIndependent(set, finalModifiers) {
+            return set.GetModified(type, finalModifiers)
+        }
+        if context != nil && object.ReferenceEquals(context.ImageSet, set) {
+            return context.GetModified(type, finalModifiers)
+        }
+        return MetadataModifiedTypeSymbol(type, finalModifiers, ownerImageSet: nil, isCompilationOwned: true)
+    }
+
+    private func InternFunctionPointer(
+        set ReferenceImageSet,
+        context CompilationImportContext?,
+        header SignatureHeader,
+        requiredParameterCount int32,
+        returnType TypeSymbol,
+        parameterTypes ImmutableArray[TypeSymbol]
+    ) MetadataFunctionPointerTypeSymbol {
+        if set.IsConsumerIndependent(returnType) && AllTypesConsumerIndependent(set, parameterTypes) {
+            return set.GetFunctionPointer(header, requiredParameterCount, returnType, parameterTypes)
+        }
+        if context != nil && object.ReferenceEquals(context.ImageSet, set) {
+            return context.GetFunctionPointer(header, requiredParameterCount, returnType, parameterTypes)
+        }
+        return MetadataFunctionPointerTypeSymbol(
+            header,
+            requiredParameterCount,
+            returnType,
+            parameterTypes,
+            ownerImageSet: nil,
+            isCompilationOwned: true
+        )
+    }
+
+    private func AllTypesConsumerIndependent(set ReferenceImageSet, types ImmutableArray[TypeSymbol]) bool {
+        for type in types {
+            if !set.IsConsumerIndependent(type) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func AllModifiersConsumerIndependent(
+        set ReferenceImageSet,
+        modifiers ImmutableArray[MetadataCustomModifier]
+    ) bool {
+        for modifier in modifiers {
+            if !set.IsConsumerIndependent(modifier.Type) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Tells whether a position type has exactly one position of its own: a built-in, a non-generic definition, a type

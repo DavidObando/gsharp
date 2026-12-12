@@ -15,6 +15,7 @@ import System.Diagnostics.CodeAnalysis
 import System.Globalization
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
 import System.Text
 
 /// Produces a classified, declaratively-formatted display of a (cref:Symbol)
@@ -773,7 +774,7 @@ shared class SymbolDisplay {
     ) {
         builder.Add(SymbolDisplayPartKind.PropertyName, FormatMetadataMemberName(declaringType, name, format))
         builder.Space()
-        builder.Type(FormatType(propertyType, format.QualifyNames))
+        builder.Type(FormatMetadataSignatureType(propertyType, format.QualifyNames))
         if format.IncludePropertyAccessors {
             builder.Space()
             builder.Punctuation("{")
@@ -789,6 +790,19 @@ shared class SymbolDisplay {
             }
             builder.Space()
             builder.Punctuation("}")
+        }
+    }
+
+    private func FormatMetadataSignatureType(
+        type TypeSymbol,
+        qualifyNames bool,
+        includeAnnotatedNullability bool = false
+    ) string {
+        let stripped = MetadataMemberLookup.StripModifiers(type)
+        return if stripped is ByRefTypeSymbol byRef {
+            "${FormatType(byRef.PointeeType, qualifyNames, includeAnnotatedNullability)}@"
+        } else {
+            FormatType(stripped, qualifyNames, includeAnnotatedNullability)
         }
     }
 
@@ -855,8 +869,12 @@ shared class SymbolDisplay {
             "SuspendingAttribute"
         ) {
             let lastParam = parameters[logicalCount - 1]
-            let lastType = MetadataMemberLookup.StripModifiers(lastParam.Type)
-            if lastType is MetadataTypeSymbol lastDef && lastDef.FullName == "Gsharp.Concurrency.Context" {
+            let lastType = MetadataMemberLookup.StripModifiers(
+                MetadataMemberLookup.StripModifiers(lastParam.Type).StripTopLevelReferenceNullability()
+            )
+            if lastType is MetadataTypeSymbol lastDef &&
+                lastDef.FullName == "Gsharp.Concurrency.Context" &&
+                lastParam.Name == FunctionSymbol.HiddenContextParameterName {
                 logicalCount--
             }
         }
@@ -867,14 +885,7 @@ shared class SymbolDisplay {
             }
             builder.Add(SymbolDisplayPartKind.ParameterName, parameters[i].Name)
             builder.Space()
-            let paramType = MetadataMemberLookup.StripModifiers(parameters[i].Type)
-            builder.Type(
-                if paramType is ByRefTypeSymbol byRef {
-                    "${FormatType(byRef.PointeeType, format.QualifyNames)}@"
-                } else {
-                    FormatType(paramType, format.QualifyNames)
-                }
-            )
+            builder.Type(FormatMetadataSignatureType(parameters[i].Type, format.QualifyNames))
         }
         builder.Punctuation(")")
         let rawReturn = MetadataMemberLookup.StripModifiers(returnType)
@@ -885,7 +896,7 @@ shared class SymbolDisplay {
         }
         if !IsVoid(displayReturn) {
             builder.Space()
-            builder.Type(FormatType(displayReturn, format.QualifyNames))
+            builder.Type(FormatMetadataSignatureType(displayReturn, format.QualifyNames))
         }
     }
 
@@ -1225,7 +1236,9 @@ shared class SymbolDisplay {
                     return "$nullableArrayPrefix?${FormatType(nullableImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
                 let underlying = FormatType(nullable.UnderlyingType, qualifyNames, includeAnnotatedNullability)
-                return if nullable.UnderlyingType is FunctionTypeSymbol or FunctionPointerTypeSymbol {
+                return if nullable.UnderlyingType is FunctionTypeSymbol or
+                    FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol {
                     "($underlying)?"
                 } else {
                     "$underlying?"
@@ -1261,7 +1274,9 @@ shared class SymbolDisplay {
                     return "$platformArrayPrefix!${FormatType(platformImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
                 let platformUnderlying = FormatType(platform.UnderlyingType, qualifyNames, includeAnnotatedNullability)
-                return if platform.UnderlyingType is FunctionTypeSymbol {
+                return if platform.UnderlyingType is FunctionTypeSymbol or
+                    FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol {
                     "($platformUnderlying)!"
                 } else {
                     "$platformUnderlying!"
@@ -1284,6 +1299,13 @@ shared class SymbolDisplay {
             }
             case functionPointer is FunctionPointerTypeSymbol {
                 return FormatFunctionPointerType(functionPointer, qualifyNames, includeAnnotatedNullability)
+            }
+            case metadataFunctionPointer is MetadataFunctionPointerTypeSymbol {
+                return FormatMetadataFunctionPointerType(
+                    metadataFunctionPointer,
+                    qualifyNames,
+                    includeAnnotatedNullability
+                )
             }
             case array is ArrayTypeSymbol {
                 return "[${array.Length}]${FormatType(array.ElementType, qualifyNames, includeAnnotatedNullability)}"
@@ -1754,6 +1776,63 @@ shared class SymbolDisplay {
             "*func($parameters)"
         } else {
             "*func($parameters) $returnType"
+        }
+    }
+
+    private func FormatMetadataFunctionPointerType(
+        functionPointer MetadataFunctionPointerTypeSymbol,
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
+    ) string {
+        let parameters = string.Join(
+            ", ",
+            functionPointer.ParameterTypes.Select(
+                (t TypeSymbol) -> FormatMetadataSignatureType(t, qualifyNames, includeAnnotatedNullability)
+            )
+        )
+        let strippedReturn = MetadataMemberLookup.StripModifiers(functionPointer.ReturnType)
+        let returnType = FormatMetadataSignatureType(strippedReturn, qualifyNames, includeAnnotatedNullability)
+        let cc = functionPointer.Header.CallingConvention
+        let unmanagedConvs = functionPointer.UnmanagedConventions
+        if cc != SignatureCallingConvention.Default || !unmanagedConvs.IsEmpty {
+            if cc == SignatureCallingConvention.Unmanaged || !unmanagedConvs.IsEmpty {
+                let convNames = unmanagedConvs.Select(FormatCallConvModifierShortName).ToArray()
+                let slot = if convNames.Length == 0 {
+                    string.Empty
+                } else {
+                    "[${string.Join(", ", convNames)}]"
+                }
+                return "unmanaged$slot ($parameters) -> $returnType"
+            }
+            let fixedName = switch cc {
+                case SignatureCallingConvention.CDecl: "Cdecl"
+                case SignatureCallingConvention.StdCall: "StdCall"
+                case SignatureCallingConvention.ThisCall: "ThisCall"
+                case SignatureCallingConvention.FastCall: "FastCall"
+                default: cc.ToString()
+            }
+            return "unmanaged[$fixedName] ($parameters) -> $returnType"
+        }
+        return if IsVoid(strippedReturn) {
+            "*func($parameters)"
+        } else {
+            "*func($parameters) $returnType"
+        }
+    }
+
+    private func FormatCallConvModifierShortName(modifierType TypeSymbol) string {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        let key = MetadataTypeKeys.Of(modifierType)
+        let separator = key.IndexOf('!')
+        let fullName = if separator >= 0 {
+            key.Substring(separator + 1)
+        } else {
+            key
+        }
+        return if fullName.StartsWith(prefix, StringComparison.Ordinal) {
+            fullName.Substring(prefix.Length)
+        } else {
+            modifierType.Name
         }
     }
 

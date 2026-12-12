@@ -1892,6 +1892,8 @@ partial class SemanticModel {
                     if propType is ByRefTypeSymbol byRef {
                         propType = byRef.PointeeType
                     }
+                    let returnRefKind = GetMetadataPropertyReturnRefKind(property, getter)
+                    let isInitOnly = setter != nil && IsMetadataInitOnlySetter(setter)
                     let getterAccessibility = if getter == nil {
                         default(Accessibility?)
                     } else {
@@ -1912,11 +1914,11 @@ partial class SemanticModel {
                         isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
                         isOverride: false,
                         isStatic: isStatic,
-                        isInitOnly: false,
+                        isInitOnly: isInitOnly,
                         getterAccessibility: getterAccessibility,
                         setterAccessibility: setterAccessibility,
                         metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
-                    )
+                    ){ReturnRefKind = returnRefKind}
                     symbol.MetadataMember = property
                     symbol.AnchorContainingType(declaringType)
                     return cast[Symbol](symbol)
@@ -2051,6 +2053,75 @@ partial class SemanticModel {
             )
             result.Add(cachedEvent)
         }
+    }
+
+    private func GetMetadataPropertyReturnRefKind(
+        property MetadataPropertySymbol,
+        getter MetadataMethodSymbol?
+    ) RefKind {
+        let rawPropType = property.Signature.ReturnType
+        let isByRef = MetadataModifiers.Strip(rawPropType) is ByRefTypeSymbol ||
+            (getter != nil && MetadataModifiers.Strip(getter.Signature.ReturnType) is ByRefTypeSymbol)
+        if !isByRef {
+            return RefKind.None
+        }
+        let reader = property.Owner.Module.Reader
+        if HasRequiredMetadataModifier(rawPropType, "System.Runtime.InteropServices.InAttribute") ||
+            MetadataAttributes.HasAttribute(
+            reader,
+            property.Handle,
+            MetadataAttributes.CompilerServicesNamespace,
+            MetadataAttributes.IsReadOnlyName
+        ) {
+            return RefKind.RefReadOnly
+        }
+        if getter != nil {
+            if HasRequiredMetadataModifier(getter.Signature.ReturnType, "System.Runtime.InteropServices.InAttribute") {
+                return RefKind.RefReadOnly
+            }
+            let getterDef = reader.GetMethodDefinition(getter.Handle)
+            for paramHandle in getterDef.GetParameters() {
+                if reader.GetParameter(paramHandle).SequenceNumber == 0 {
+                    if MetadataAttributes.HasAttribute(
+                        reader,
+                        paramHandle,
+                        MetadataAttributes.CompilerServicesNamespace,
+                        MetadataAttributes.IsReadOnlyName
+                    ) {
+                        return RefKind.RefReadOnly
+                    }
+                    break
+                }
+            }
+        }
+        return RefKind.Ref
+    }
+
+    private func IsMetadataInitOnlySetter(setter MetadataMethodSymbol) bool -> HasRequiredMetadataModifier(
+        setter.Signature.ReturnType,
+        "System.Runtime.CompilerServices.IsExternalInit"
+    )
+
+    private func HasRequiredMetadataModifier(type TypeSymbol, modifierFullName string) bool {
+        for modifier in MetadataModifiers.Of(type) {
+            if modifier.IsRequired && IsMetadataModifierNamed(modifier.Type, modifierFullName) {
+                return true
+            }
+        }
+        if MetadataModifiers.Strip(type) is ByRefTypeSymbol byRef {
+            for modifier in MetadataModifiers.Of(byRef.PointeeType) {
+                if modifier.IsRequired && IsMetadataModifierNamed(modifier.Type, modifierFullName) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsMetadataModifierNamed(type TypeSymbol, fullName string) bool -> switch type {
+        case def is MetadataTypeSymbol: string.Equals(def.FullName, fullName, StringComparison.Ordinal)
+        case missing is MissingTypeSymbol: string.Equals(missing.FullName, fullName, StringComparison.Ordinal)
+        default: false
     }
 
     private func AddClrMembers(

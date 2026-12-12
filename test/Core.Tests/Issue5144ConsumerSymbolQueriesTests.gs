@@ -4,6 +4,8 @@
 
 package GSharp.Core.Tests
 
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Symbols.Display
@@ -669,5 +671,382 @@ func Main() {}
         // Different modules (A.dll handle-backed vs B.dll legacy with identical token): false.
         Assert.False(ImportedSymbolQueries.SameImportedMethod(handleMethodA, legacyMethodB))
         Assert.False(ImportedSymbolQueries.SameImportedMethod(legacyMethodB, handleMethodA))
+    }
+
+    @Fact
+    func LookupMembers_DuplicateFullNameAcrossAssemblies_ResolvesExtensionByDeclaringModuleIdentity() {
+        const sourceA = `namespace Demo
+{
+    public interface IA { }
+    public interface IBoxA<T> { }
+    public class Widget : IA { }
+    public class GenericBox<T> : IBoxA<T> { }
+    internal class SecretArg { }
+    public static class AExtensions
+    {
+        public static int OnlyOnA(this IA w) => 1;
+        public static int OnlyOnBoxA(this IBoxA<int> b) => 2;
+    }
+}
+`
+        const sourceB = `namespace Demo
+{
+    public interface IB { }
+    public interface IBoxB<T> { }
+    public class Widget : IB { }
+    public class GenericBox<T> : IBoxB<T> { }
+    internal class SecretArg { }
+    public static class BExtensions
+    {
+        public static int OnlyOnB(this IB w) => 10;
+        public static int OnlyOnBoxB(this IBoxB<int> b) => 20;
+    }
+}
+`
+        using let fixtureA = CSharpFixture(sourceA, assemblyName: "DupExtA")
+        using let fixtureB = CSharpFixture(sourceB, assemblyName: "DupExtB")
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath, fixtureB.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        let widgetBRef = set.TryResolveNameInAssembly("DupExtB", "Demo.Widget")!!
+        let widgetB = set.GetTypeSymbol(widgetBRef)!!
+        let boxBRef = set.TryResolveNameInAssembly("DupExtB", "Demo.GenericBox`1")!!
+        let boxBDef = set.GetTypeSymbol(boxBRef)!!
+        let boxBOfInt = set.GetConstructed(boxBDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let secretBRef = set.TryResolveNameInAssembly("DupExtB", "Demo.SecretArg")!!
+        let secretB = set.GetTypeSymbol(secretBRef)!!
+
+        // Non-public signature type resolves to DupExtB's own CLR type, not DupExtA's.
+        Assert.True(resolver.TryResolveMetadataType(secretB, out var secretBClr))
+        Assert.Equal("DupExtB", secretBClr.Assembly.GetName().Name)
+
+        let tree = SyntaxTree.Parse(SourceText.From("import Demo\nlet x = 1\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        let widgetBMembers = model.LookupMembers(14, widgetB)
+        Assert.Contains(widgetBMembers, (m Symbol) -> m.Name == "OnlyOnB")
+        Assert.DoesNotContain(widgetBMembers, (m Symbol) -> m.Name == "OnlyOnA")
+
+        let boxBMembers = model.LookupMembers(14, boxBOfInt)
+        Assert.Contains(boxBMembers, (m Symbol) -> m.Name == "OnlyOnBoxB")
+        Assert.DoesNotContain(boxBMembers, (m Symbol) -> m.Name == "OnlyOnBoxA")
+    }
+
+    @Fact
+    func LookupMembers_OnHandleBackedRefAndInitOnlyProperties_PreservesReturnRefKindAndIsInitOnly() {
+        const source = `namespace Demo
+{
+    public class PropHost
+    {
+        private int _value;
+        public ref int MutableRef => ref _value;
+        public ref readonly int ReadOnlyRef => ref _value;
+        public int Plain => _value;
+        public string Name { get; init; } = "";
+        public string Writable { get; set; } = "";
+    }
+}
+`
+        using let fixture = CSharpFixture(source)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.PropHost", out var hostType))
+        Assert.Null(hostType.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("let x = 1\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        let mutableRef = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "MutableRef")))
+        Assert.Equal(RefKind.Ref, mutableRef.ReturnRefKind)
+        Assert.False(mutableRef.IsInitOnly)
+
+        let readOnlyRef = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "ReadOnlyRef")))
+        Assert.Equal(RefKind.RefReadOnly, readOnlyRef.ReturnRefKind)
+        Assert.False(readOnlyRef.IsInitOnly)
+
+        let plain = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "Plain")))
+        Assert.Equal(RefKind.None, plain.ReturnRefKind)
+        Assert.False(plain.IsInitOnly)
+
+        let initOnly = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "Name")))
+        Assert.True(initOnly.HasSetter)
+        Assert.True(initOnly.IsInitOnly)
+
+        let writable = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "Writable")))
+        Assert.True(writable.HasSetter)
+        Assert.False(writable.IsInitOnly)
+    }
+
+    @Fact
+    func MetadataNullabilityAndDisplay_HandleBackedFunctionPointerFields_SubstituteNullabilityAndFormatSignatures() {
+        const source = `#nullable enable
+namespace Demo
+{
+    public unsafe class Managed<T> where T : class
+    {
+        public delegate*<T?, T?> ManagedPtr;
+        public delegate* unmanaged[Cdecl]<int, T?> UnmanagedCdeclPtr;
+        public delegate* unmanaged[Cdecl, SuppressGCTransition]<int, T?> UnmanagedExtendedPtr;
+        public delegate* unmanaged<int, void> UnmanagedDefaultPtr;
+    }
+}
+`
+        using let fixture = CSharpFixture(source, allowUnsafe: true)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Managed`1", out var managedOpen))
+        let managedDef = Assert.IsType[MetadataTypeSymbol](managedOpen)
+        let set = resolver.ImageSet!!
+        let managedOfString = set.GetConstructed(managedDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+
+        let tree = SyntaxTree.Parse(SourceText.From("class SourceItem {}\nlet x = 1\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let sourceItem = Assert.Single(compilation.GlobalScope.Structs, (s StructSymbol) -> s.Name == "SourceItem")
+        let importContext = compilation.GetImportContext()!!
+        let managedOfSource = importContext.GetConstructed(managedDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        let model = compilation.GetSemanticModel(tree)
+
+        let managedPtrField = Assert.IsType[FieldSymbol](
+            Assert.Single(model.LookupMembers(0, managedOfString, "ManagedPtr"))
+        )
+        let managedFp = Assert.IsType[MetadataFunctionPointerTypeSymbol](managedPtrField.Type)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, managedFp.ReturnType.ReferenceNullability)
+        Assert.Single(managedFp.ParameterTypes)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, managedFp.ParameterTypes[0].ReferenceNullability)
+        Assert.Equal(
+            "Demo.Managed[string].ManagedPtr *func(string?) string?",
+            SymbolDisplay.ToImportedDisplayString(managedPtrField, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        let cdeclField = Assert.IsType[FieldSymbol](
+            Assert.Single(model.LookupMembers(0, managedOfString, "UnmanagedCdeclPtr"))
+        )
+        Assert.Equal(
+            "Demo.Managed[string].UnmanagedCdeclPtr unmanaged[Cdecl] (int32) -> string?",
+            SymbolDisplay.ToImportedDisplayString(cdeclField, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        let extendedField = Assert.IsType[FieldSymbol](
+            Assert.Single(model.LookupMembers(0, managedOfString, "UnmanagedExtendedPtr"))
+        )
+        let extendedFp = Assert.IsType[MetadataFunctionPointerTypeSymbol](extendedField.Type)
+        Assert.Equal(2, extendedFp.UnmanagedConventions.Length)
+        Assert.Equal(
+            "Demo.Managed[string].UnmanagedExtendedPtr unmanaged[Cdecl, SuppressGCTransition] (int32) -> string?",
+            SymbolDisplay.ToImportedDisplayString(extendedField, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        let defaultUnmanagedField = Assert.IsType[FieldSymbol](
+            Assert.Single(model.LookupMembers(0, managedOfString, "UnmanagedDefaultPtr"))
+        )
+        Assert.Equal(
+            "Demo.Managed[string].UnmanagedDefaultPtr unmanaged (int32) -> void",
+            SymbolDisplay.ToImportedDisplayString(defaultUnmanagedField, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        // Compilation-owned type argument interns function pointers in CompilationImportContext cleanly.
+        let sourcePtrField = Assert.IsType[FieldSymbol](
+            Assert.Single(model.LookupMembers(0, managedOfSource, "ManagedPtr"))
+        )
+        let sourceFp = Assert.IsType[MetadataFunctionPointerTypeSymbol](sourcePtrField.Type)
+        Assert.True(sourceFp.IsCompilationOwned)
+        Assert.Equal(
+            "Demo.Managed[SourceItem].ManagedPtr *func(SourceItem?) SourceItem?",
+            SymbolDisplay.ToImportedDisplayString(sourcePtrField, SymbolDisplayFormat.Hover, compilation)
+        )
+    }
+
+    @Fact
+    func SymbolDisplay_HandleBackedMetadataMethods_HidesSuspendingContextAndFormatsByRefReturn() {
+        // 1. Emit a real G# assembly with a suspending method carrying the hidden `<>ctx` (default null -> Context?).
+        let emitDir = Path.Combine(AppContext.BaseDirectory, "issue5144-suspend-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(emitDir)
+        try {
+            let suspendPath = Path.Combine(emitDir, "SuspendContract.dll")
+            let suspendSource = `package SuspendDemo
+public class Worker {
+    public suspend func Step(x int32) int32 {
+        return x + 1
+    }
+}
+`
+            let suspendTree = SyntaxTree.Parse(SourceText.From(suspendSource, "SuspendContract.gs"))
+            let suspendCompilation = Compilation(suspendTree)
+            using let peStream = MemoryStream()
+            let emitResult = suspendCompilation.Emit(
+                peStream: peStream,
+                pdbStream: nil,
+                refStream: nil,
+                assemblyName: "SuspendContract",
+                assemblyVersion: "1.0.0.0"
+            )
+            Assert.True(
+                emitResult.Success,
+                string.Join("; ", emitResult.Diagnostics.Select((d Diagnostic) -> d.Message))
+            )
+            File.WriteAllBytes(suspendPath, peStream.ToArray())
+
+            // 2. Also compile a C# assembly with an explicitly declared `ctx` on a [Suspending] method and ref returns.
+            let runtimePath = typeof(Gsharp.Concurrency.SuspendingAttribute).Assembly.Location
+            const csharpSource = `#nullable enable
+using Gsharp.Concurrency;
+namespace Demo
+{
+    public class RefAndContextApi
+    {
+        private int _v;
+        public ref int GetMutableRef() => ref _v;
+        public ref readonly int GetReadOnlyRef() => ref _v;
+        [Suspending]
+        public static int ExplicitContext(int x, Context? ctx = null) => x;
+    }
+}
+`
+            using let csharpFixture = CSharpFixture(
+                csharpSource,
+                additionalReferences: []Microsoft
+                    .CodeAnalysis
+                    .MetadataReference{Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(runtimePath)}
+            )
+            using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences(
+                []string{suspendPath, csharpFixture.AssemblyPath, runtimePath}
+            )
+            let consumerTree = SyntaxTree.Parse(SourceText.From("let x = 1\n", "Consumer.gs"))
+            let compilation = Compilation(resolver, consumerTree)
+            let model = compilation.GetSemanticModel(consumerTree)
+
+            Assert.True(resolver.TryResolveTypeSymbol("SuspendDemo.Worker", out var workerType))
+            let stepMethod = Assert.Single(model.LookupMembers(0, workerType, "Step"))
+            let stepDisplay = SymbolDisplay.ToImportedDisplayString(stepMethod, SymbolDisplayFormat.Hover, compilation)
+            Assert.DoesNotContain(FunctionSymbol.HiddenContextParameterName, stepDisplay, StringComparison.Ordinal)
+            Assert.DoesNotContain("Gsharp.Concurrency.Context", stepDisplay, StringComparison.Ordinal)
+            Assert.Contains("Step(x int32)", stepDisplay, StringComparison.Ordinal)
+
+            Assert.True(resolver.TryResolveTypeSymbol("Demo.RefAndContextApi", out var apiType))
+            let explicitMethod = Assert.Single(model.LookupMembers(0, apiType, "ExplicitContext"))
+            let explicitDisplay = SymbolDisplay.ToImportedDisplayString(
+                explicitMethod,
+                SymbolDisplayFormat.Hover,
+                compilation
+            )
+            Assert.Equal(
+                "func (Demo.RefAndContextApi) ExplicitContext(x int32, ctx Gsharp.Concurrency.Context?) int32",
+                explicitDisplay
+            )
+
+            let mutableRefMethod = Assert.Single(model.LookupMembers(0, apiType, "GetMutableRef"))
+            Assert.Equal(
+                "func (Demo.RefAndContextApi) GetMutableRef() int32@",
+                SymbolDisplay.ToImportedDisplayString(mutableRefMethod, SymbolDisplayFormat.Hover, compilation)
+            )
+
+            let readOnlyRefMethod = Assert.Single(model.LookupMembers(0, apiType, "GetReadOnlyRef"))
+            Assert.Equal(
+                "func (Demo.RefAndContextApi) GetReadOnlyRef() int32@",
+                SymbolDisplay.ToImportedDisplayString(readOnlyRefMethod, SymbolDisplayFormat.Hover, compilation)
+            )
+        } finally {
+            if Directory.Exists(emitDir) {
+                Directory.Delete(emitDir, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func MetadataNullability_ApplyPositionSubstituted_PreservesOuterAndPointeeCustomModifiers() {
+        const source = `#nullable enable
+namespace Demo
+{
+    public class ModHost<T> where T : class
+    {
+        public volatile T? VolatileItem;
+        private T? _slot;
+        public ref readonly T? GetReadOnlyRef() => ref _slot;
+    }
+    public class OuterTag { }
+    public class InnerTag { }
+}
+`
+        using let fixture = CSharpFixture(source)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.ModHost`1", out var modHostOpen))
+        let modHostDef = Assert.IsType[MetadataTypeSymbol](modHostOpen)
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.OuterTag", out var outerTag))
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.InnerTag", out var innerTag))
+
+        let tree = SyntaxTree.Parse(SourceText.From("class SourceItem {}\nlet x = 1\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let sourceItem = Assert.Single(compilation.GlobalScope.Structs, (s StructSymbol) -> s.Name == "SourceItem")
+        let importContext = compilation.GetImportContext()!!
+
+        // 1. Volatile field retains modreq(IsVolatile) around substituted nullable string?.
+        let volatileField = modHostDef.Fields.Single((f MetadataFieldSymbol) -> f.Name == "VolatileItem")
+        let appliedVolatile = MetadataNullability.ApplyFieldType(
+            volatileField,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+            importContext
+        )
+        let volatileMods = MetadataModifiers.Of(appliedVolatile)
+        Assert.Contains(
+            volatileMods,
+            (m MetadataCustomModifier) -> m.IsRequired &&
+                m.Type is MetadataTypeSymbol md &&
+                md.FullName == "System.Runtime.CompilerServices.IsVolatile"
+        )
+        Assert.Equal(ReferenceNullabilityKind.Nullable, MetadataModifiers.Strip(appliedVolatile).ReferenceNullability)
+
+        // 2. Both outer and pointee custom modifiers survive substitution + nullability + liftNullDefault
+        //    in exact blob order for both consumer-independent and compilation-owned arguments.
+        let tp = modHostDef.TypeParameters[0]
+        let innerMods = ImmutableArray.Create(MetadataCustomModifier(innerTag, isRequired: true))
+        let outerMods = ImmutableArray.Create(MetadataCustomModifier(outerTag, isRequired: false))
+        let modifiedStructure = set.GetModified(ByRefTypeSymbol.Get(set.GetModified(tp, innerMods)), outerMods)
+
+        let stringMap = MetadataTypeMap.ForType(modHostDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let appliedString = MetadataNullability.ApplyPositionSubstituted(
+            set,
+            modifiedStructure,
+            ImmutableArray.Create[uint8](1),
+            stringMap,
+            liftNullDefault: true,
+            importContext
+        )
+        let appliedStringOuter = Assert.IsType[MetadataModifiedTypeSymbol](appliedString)
+        Assert.Same(set, appliedStringOuter.OwnerImageSet)
+        Assert.False(appliedStringOuter.IsCompilationOwned)
+        Assert.Single(appliedStringOuter.Modifiers)
+        Assert.Same(outerTag, appliedStringOuter.Modifiers[0].Type)
+        Assert.False(appliedStringOuter.Modifiers[0].IsRequired)
+        let appliedStringByRef = Assert.IsType[ByRefTypeSymbol](appliedStringOuter.Unmodified)
+        let appliedStringInner = Assert.IsType[MetadataModifiedTypeSymbol](appliedStringByRef.PointeeType)
+        Assert.Single(appliedStringInner.Modifiers)
+        Assert.Same(innerTag, appliedStringInner.Modifiers[0].Type)
+        Assert.True(appliedStringInner.Modifiers[0].IsRequired)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, appliedStringInner.Unmodified.ReferenceNullability)
+
+        // Compilation-owned argument interns modifiers in CompilationImportContext (never ReferenceImageSet).
+        let sourceMap = MetadataTypeMap.ForType(modHostDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        let appliedSource = MetadataNullability.ApplyPositionSubstituted(
+            set,
+            modifiedStructure,
+            ImmutableArray.Create[uint8](2),
+            sourceMap,
+            liftNullDefault: false,
+            importContext
+        )
+        let appliedSourceOuter = Assert.IsType[MetadataModifiedTypeSymbol](appliedSource)
+        Assert.True(appliedSourceOuter.IsCompilationOwned)
+        Assert.Null(appliedSourceOuter.OwnerImageSet)
+        let appliedSourceByRef = Assert.IsType[ByRefTypeSymbol](appliedSourceOuter.Unmodified)
+        let appliedSourceInner = Assert.IsType[MetadataModifiedTypeSymbol](appliedSourceByRef.PointeeType)
+        Assert.True(appliedSourceInner.IsCompilationOwned)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, appliedSourceInner.Unmodified.ReferenceNullability)
     }
 }
