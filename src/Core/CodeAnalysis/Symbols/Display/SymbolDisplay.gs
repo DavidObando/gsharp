@@ -315,36 +315,43 @@ shared class SymbolDisplay {
                 )
             }
             case metadataMethod is MetadataMethodSymbol {
-                let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(metadataMethod)
+                let importContext = MatchImportContext(compilation, metadataMethod.Owner.Module.Set)
+                let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(
+                    metadataMethod,
+                    context: importContext
+                )
                 AppendMetadataMethod(builder, format, metadataMethod, metadataMethod.Owner, returnType, parameters)
             }
             case metadataProperty is MetadataPropertySymbol {
+                let importContext = MatchImportContext(compilation, metadataProperty.Owner.Module.Set)
                 AppendMetadataProperty(
                     builder,
                     format,
                     metadataProperty.Owner,
                     metadataProperty.Name,
-                    MetadataNullability.ApplyPropertyType(metadataProperty),
+                    MetadataNullability.ApplyPropertyType(metadataProperty, context: importContext),
                     !metadataProperty.Getter.IsNil,
                     !metadataProperty.Setter.IsNil
                 )
             }
             case metadataField is MetadataFieldSymbol {
+                let importContext = MatchImportContext(compilation, metadataField.Owner.Module.Set)
                 AppendMetadataField(
                     builder,
                     format,
                     metadataField.Owner,
                     metadataField.Name,
-                    MetadataNullability.ApplyFieldType(metadataField)
+                    MetadataNullability.ApplyFieldType(metadataField, context: importContext)
                 )
             }
             case metadataEvent is MetadataEventSymbol {
+                let importContext = MatchImportContext(compilation, metadataEvent.Owner.Module.Set)
                 AppendMetadataEvent(
                     builder,
                     format,
                     metadataEvent.Owner,
                     metadataEvent.Name,
-                    MetadataNullability.ApplyEventHandlerType(metadataEvent)
+                    MetadataNullability.ApplyEventHandlerType(metadataEvent, context: importContext)
                 )
             }
             case import_ is ImportSymbol {
@@ -714,6 +721,15 @@ shared class SymbolDisplay {
         builder.Add(SymbolDisplayPartKind.Identifier, FormatClrMemberName(event.DeclaringType, event.Name, format))
         builder.Space()
         builder.Type(FormatClrTypeName(event.EventHandlerType, format.QualifyNames))
+    }
+
+    private func MatchImportContext(compilation Compilation?, set ReferenceImageSet) CompilationImportContext? {
+        let context = compilation?.GetImportContext()
+        return if context != nil && object.ReferenceEquals(context.ImageSet, set) {
+            context
+        } else {
+            nil
+        }
     }
 
     private func AppendMetadataType(

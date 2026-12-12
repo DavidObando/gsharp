@@ -1733,6 +1733,12 @@ partial class SemanticModel {
             return
         }
         let set = definition.Module.Set
+        let compilationContext = compilation.GetImportContext()
+        let importContext = if compilationContext != nil && object.ReferenceEquals(compilationContext.ImageSet, set) {
+            compilationContext
+        } else {
+            CompilationImportContext(set, compilation.EffectiveConsumerAssemblyName)
+        }
         if definition.Kinds.IsInterface {
             let visited = HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](
                 MetadataConstructedTypeComparer.Instance
@@ -1747,10 +1753,11 @@ partial class SemanticModel {
                 let currentType TypeSymbol = if currentArgs.IsEmpty {
                     currentDef
                 } else {
-                    ConstructedMetadataTypeSymbol(currentDef, currentArgs)
+                    importContext.GetConstructed(currentDef, currentArgs)
                 }
                 AddMetadataMembersOf(
                     set,
+                    importContext,
                     currentDef,
                     currentArgs,
                     currentType,
@@ -1761,7 +1768,11 @@ partial class SemanticModel {
                     seenEventNames: nil,
                     result
                 )
-                for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(set, currentType) {
+                for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(
+                    set,
+                    currentType,
+                    importContext
+                ) {
                     let stripped = MetadataMemberLookup.StripModifiers(baseIface)
                     if stripped is MetadataTypeSymbol baseDef {
                         queue.Enqueue((baseDef, ImmutableArray[TypeSymbol].Empty))
@@ -1785,10 +1796,11 @@ partial class SemanticModel {
             let currentType TypeSymbol = if currentArgs.IsEmpty {
                 currentDef
             } else {
-                ConstructedMetadataTypeSymbol(currentDef, currentArgs)
+                importContext.GetConstructed(currentDef, currentArgs)
             }
             AddMetadataMembersOf(
                 set,
+                importContext,
                 currentDef,
                 currentArgs,
                 currentType,
@@ -1800,7 +1812,7 @@ partial class SemanticModel {
                 result
             )
             isOwnType = false
-            let baseType = MetadataTypeSubstitution.GetSubstitutedBaseType(set, currentType)
+            let baseType = MetadataTypeSubstitution.GetSubstitutedBaseType(set, currentType, importContext)
             if baseType == nil {
                 break
             }
@@ -1822,6 +1834,7 @@ partial class SemanticModel {
 
     private func AddMetadataMembersOf(
         set ReferenceImageSet,
+        importContext CompilationImportContext,
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol],
         declaringType TypeSymbol,
@@ -1874,7 +1887,7 @@ partial class SemanticModel {
                         compilation.PlatformNilChecks
                     )
                     var propType = MetadataMemberLookup.StripModifiers(
-                        MetadataNullability.ApplyPropertyType(property, typeArguments)
+                        MetadataNullability.ApplyPropertyType(property, typeArguments, importContext)
                     )
                     if propType is ByRefTypeSymbol byRef {
                         propType = byRef.PointeeType
@@ -1930,7 +1943,7 @@ partial class SemanticModel {
                         compilation.PlatformNilChecks
                     )
                     let fieldType = MetadataMemberLookup.StripModifiers(
-                        MetadataNullability.ApplyFieldType(field, typeArguments)
+                        MetadataNullability.ApplyFieldType(field, typeArguments, importContext)
                     )
                     var isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
                     if !isConst &&
@@ -1973,7 +1986,7 @@ partial class SemanticModel {
             if !isStatic &&
                 seenVirtualMethodSlots != nil &&
                 (method.Flags & MethodAttributes.Virtual) != 0 &&
-                !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method)) {
+                !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method, importContext)) {
                 continue
             }
             let cachedMethod = metadataMembers.GetOrAdd(
@@ -1983,7 +1996,11 @@ partial class SemanticModel {
                         compilation.Nullability,
                         compilation.PlatformNilChecks
                     )
-                    let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(method, typeArguments)
+                    let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(
+                        method,
+                        typeArguments,
+                        importContext
+                    )
                     return cast[Symbol](ConstructedMetadataMethodSymbol(method, declaringType, returnType, parameters))
                 }
             )
@@ -2016,7 +2033,7 @@ partial class SemanticModel {
                         compilation.PlatformNilChecks
                     )
                     let handlerType = MetadataMemberLookup.StripModifiers(
-                        MetadataNullability.ApplyEventHandlerType(ev, typeArguments)
+                        MetadataNullability.ApplyEventHandlerType(ev, typeArguments, importContext)
                     )
                     let symbol = EventSymbol(
                         ev.Name,

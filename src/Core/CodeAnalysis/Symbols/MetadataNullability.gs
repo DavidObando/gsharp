@@ -346,6 +346,12 @@ internal shared class MetadataNullability {
                 } else {
                     set.GetNonVectorArray(appliedElem)
                 }
+            } else if context != nil {
+                if arr.IsVector {
+                    context.GetArray(appliedElem)
+                } else {
+                    context.GetNonVectorArray(appliedElem)
+                }
             } else {
                 MetadataArrayTypeSymbol(appliedElem, arr.IsVector, ownerImageSet: nil, isCompilationOwned: true)
             }

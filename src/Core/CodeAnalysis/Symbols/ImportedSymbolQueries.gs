@@ -335,6 +335,11 @@ shared class ImportedSymbolQueries {
             if set.IsWellKnown(def.Module, def.Handle, SpecialType.Object) {
                 return false
             }
+            let importContext = if set.IsConsumerIndependent(unwrapped) {
+                default(CompilationImportContext?)
+            } else {
+                CompilationImportContext(set)
+            }
             var matches = 0
             for ctor in def.Constructors {
                 let access = ctor.Flags & MethodAttributes.MemberAccessMask
@@ -346,7 +351,12 @@ shared class ImportedSymbolQueries {
                 let sig = if target.TypeArguments.IsEmpty {
                     ctor.Signature
                 } else {
-                    MetadataTypeSubstitution.SubstituteMethodSignature(set, ctor, target.TypeArguments)
+                    MetadataTypeSubstitution.SubstituteMethodSignature(
+                        set,
+                        ctor,
+                        target.TypeArguments,
+                        context: importContext
+                    )
                 }
                 if sig.Parameters.Length == 1 &&
                     AreSameMetadataType(MetadataMemberLookup.StripModifiers(sig.Parameters[0].Type), unwrapped) {

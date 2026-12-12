@@ -550,4 +550,74 @@ namespace DemoExt
         Assert.Single(arrayNullableExt)
         Assert.Empty(model.LookupMembers(0, arrayOfNullableInt, "OnlyNonNullInts"))
     }
+
+    @Fact
+    func LookupMembers_OnHandleBackedGenericOverSourceType_UsesCompilationImportContextWithoutThrowing() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace DemoSourceArg
+{
+    public class GenericCopyableBase<T>
+    {
+        protected GenericCopyableBase(GenericCopyableBase<T> original) { }
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("System.Collections.Generic.List`1", out var listSym))
+        Assert.True(resolver.TryResolveTypeSymbol("System.Collections.Generic.IList`1", out var ilistSym))
+        Assert.True(resolver.TryResolveTypeSymbol("DemoSourceArg.GenericCopyableBase`1", out var copyableDefSym))
+        let listDef = Assert.IsType[MetadataTypeSymbol](listSym)
+        let ilistDef = Assert.IsType[MetadataTypeSymbol](ilistSym)
+        let copyableDef = Assert.IsType[MetadataTypeSymbol](copyableDefSym)
+
+        const source = `package Consumer
+class SourceItem {
+    var Id int32
+}
+func Main() {}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let sourceItem = Assert.Single(compilation.GlobalScope.Structs, (s StructSymbol) -> s.Name == "SourceItem")
+        let importContext = compilation.GetImportContext()!!
+        let listOfSource = importContext.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        let ilistOfSource = importContext.GetConstructed(ilistDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        let copyableOfSource = importContext.GetConstructed(copyableDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        Assert.Null(listOfSource.ClrType)
+        Assert.True(listOfSource.IsCompilationOwned)
+
+        let model = compilation.GetSemanticModel(tree)
+
+        // Unfiltered LookupMembers on List[SourceItem] must not throw ownership-guard exceptions.
+        let allListMembers = model.LookupMembers(0, listOfSource)
+        Assert.NotEmpty(allListMembers)
+        let findMethod = Assert.Single(model.LookupMembers(0, listOfSource, "Find"))
+        Assert.Equal(
+            "func (System.Collections.Generic.List[SourceItem]) Find(match System.Predicate[SourceItem]) SourceItem?",
+            SymbolDisplay.ToImportedDisplayString(findMethod, SymbolDisplayFormat.Hover, compilation)
+        )
+        let getEnumerator = Assert.Single(model.LookupMembers(0, listOfSource, "GetEnumerator"))
+        Assert.Equal(
+            "func (System.Collections.Generic.List[SourceItem]) GetEnumerator() System.Collections.Generic.List[SourceItem].Enumerator",
+            SymbolDisplay.ToImportedDisplayString(getEnumerator, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        // Interface hierarchy walk on IList[SourceItem] -> ICollection[SourceItem] -> IEnumerable[SourceItem].
+        let ilistMembers = model.LookupMembers(0, ilistOfSource)
+        Assert.NotEmpty(ilistMembers)
+        Assert.Contains(
+            ilistMembers,
+            (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) &&
+                m.Name == "GetEnumerator" &&
+                SymbolDisplay.ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation).Contains(
+                "IEnumerator[SourceItem]",
+                StringComparison.Ordinal
+            )
+        )
+
+        // HasAccessibleCopyConstructor on GenericCopyableBase[SourceItem] must also use a compilation context.
+        Assert.True(ImportedSymbolQueries.HasAccessibleCopyConstructor(copyableOfSource))
+    }
 }
