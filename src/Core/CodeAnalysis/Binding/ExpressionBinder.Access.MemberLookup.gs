@@ -5432,7 +5432,8 @@ internal partial class ExpressionBinder {
                 clrType,
                 out var indexIndexer,
                 out var indexIndexerAmbiguous,
-                fromDerivedType: allowProtectedConcrete
+                fromDerivedType: allowProtectedConcrete,
+                receiverSymbol: target.Type
             ) {
                 let allowProt = IsFamilyAccessibleClrMember(indexIndexer.DeclaringType, target)
                 if GetVisibleGetter(indexIndexer, fromDerivedType: allowProt) == nil {
@@ -5483,7 +5484,8 @@ internal partial class ExpressionBinder {
                 out var intIndexer,
                 out var countedReadAmbiguous,
                 out var countedReadAmbiguousName,
-                fromDerivedType: allowProtectedConcrete
+                fromDerivedType: allowProtectedConcrete,
+                receiverSymbol: target.Type
             ) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                 let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
@@ -5955,7 +5957,8 @@ internal partial class ExpressionBinder {
                 clrType,
                 out indexer,
                 out var indexWriteAmbiguous,
-                fromDerivedType: allowProtectedConcreteWrite
+                fromDerivedType: allowProtectedConcreteWrite,
+                receiverSymbol: targetType
             ) {
                 arguments = BindClrIndexerArguments(
                     targetType,
@@ -5997,7 +6000,8 @@ internal partial class ExpressionBinder {
                 out indexer,
                 out var countedWriteAmbiguous,
                 out var countedWriteAmbiguousName,
-                fromDerivedType: allowProtectedConcreteWrite
+                fromDerivedType: allowProtectedConcreteWrite,
+                receiverSymbol: targetType
             ) {
                 foundClrIndexer = true
                 var offsetExpr BoundExpression
@@ -7751,7 +7755,7 @@ internal partial class ExpressionBinder {
                         let otherDecl = other.Member.DeclaringType
                         if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
                             ClrSymbolicTypeStrictlyInherits(other.DeclaringOwner, candidate.DeclaringOwner) &&
-                            SameClrIndexerRefKind(other.Member, candidate.Member) {
+                            SameClrIndexerRefKind(other.Symbol, other.Member, candidate.Symbol, candidate.Member) {
                             hidden = true
                             break
                         }
@@ -11072,7 +11076,8 @@ internal partial class ExpressionBinder {
                 clrType,
                 out var rangeIndexer,
                 out var rangeIndexerAmbiguous,
-                fromDerivedType: allowProtectedRange
+                fromDerivedType: allowProtectedRange,
+                receiverSymbol: target.Type
             ) {
                 let allowProt = IsFamilyAccessibleClrMember(rangeIndexer.DeclaringType, target)
                 if GetVisibleGetter(rangeIndexer, fromDerivedType: allowProt) == nil {
@@ -11672,7 +11677,8 @@ internal partial class ExpressionBinder {
                 clrType,
                 out var rangeIndexer,
                 out var rangeValIndexerAmbiguous,
-                fromDerivedType: allowProtectedRangeVal
+                fromDerivedType: allowProtectedRangeVal,
+                receiverSymbol: target.Type
             ) {
                 let allowProt = IsFamilyAccessibleClrMember(rangeIndexer.DeclaringType, target)
                 if GetVisibleGetter(rangeIndexer, fromDerivedType: allowProt) == nil {
@@ -12795,11 +12801,15 @@ internal partial class ExpressionBinder {
         expectedParamClrType Type,
         @NotNullWhen(true) out indexer PropertyInfo?,
         out ambiguous bool,
-        fromDerivedType bool = false
+        fromDerivedType bool = false,
+        receiverSymbol TypeSymbol? = nil
     ) bool {
         indexer = nil
         ambiguous = false
-        let placeholderSym = TypeSymbol.Object
+        let effectiveReceiverSym = receiverSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+            clrType,
+            NullabilityFreeReason.TypeStructure
+        )
         let candidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
         for candidateType in EnumerateNativeShapeTypes(clrType) {
             let flags = ClrMemberVisibility.Widen(
@@ -12814,7 +12824,7 @@ internal partial class ExpressionBinder {
                     GetVisibleGetter(property, fromDerivedType: fromDerivedType) != nil ||
                         GetVisibleSetter(property, fromDerivedType: fromDerivedType) != nil
                 ) {
-                    candidates.Add((placeholderSym, property))
+                    candidates.Add((effectiveReceiverSym, property))
                 }
             }
         }
@@ -12849,13 +12859,15 @@ internal partial class ExpressionBinder {
         clrType Type,
         @NotNullWhen(true) out indexer PropertyInfo?,
         out ambiguous bool,
-        fromDerivedType bool = false
+        fromDerivedType bool = false,
+        receiverSymbol TypeSymbol? = nil
     ) bool -> TryFindExactClrIndexer(
         clrType,
         typeof(Range),
         out indexer,
         out ambiguous,
-        fromDerivedType: fromDerivedType
+        fromDerivedType: fromDerivedType,
+        receiverSymbol: receiverSymbol
     )
 
     // Issue #1022: a type that exposes a `this[System.Index]` indexer can serve
@@ -12864,13 +12876,15 @@ internal partial class ExpressionBinder {
         clrType Type,
         @NotNullWhen(true) out indexer PropertyInfo?,
         out ambiguous bool,
-        fromDerivedType bool = false
+        fromDerivedType bool = false,
+        receiverSymbol TypeSymbol? = nil
     ) bool -> TryFindExactClrIndexer(
         clrType,
         typeof(Index),
         out indexer,
         out ambiguous,
-        fromDerivedType: fromDerivedType
+        fromDerivedType: fromDerivedType,
+        receiverSymbol: receiverSymbol
     )
 
     private func BindRefReturnIndexerAssignment(
@@ -12987,7 +13001,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out intIndexer PropertyInfo?,
         out ambiguous bool,
         out ambiguousName string?,
-        fromDerivedType bool = false
+        fromDerivedType bool = false,
+        receiverSymbol TypeSymbol? = nil
     ) bool {
         lengthMember = nil
         intIndexer = nil
@@ -13005,7 +13020,8 @@ internal partial class ExpressionBinder {
             typeof(int32),
             out var resolvedInt,
             out var intAmbiguous,
-            fromDerivedType: fromDerivedType
+            fromDerivedType: fromDerivedType,
+            receiverSymbol: receiverSymbol
         )
         if hasLength && hasInt {
             lengthMember = lengthProp
@@ -14529,7 +14545,12 @@ internal partial class ExpressionBinder {
             return List[Type]{clrType}
         }
 
-        private func SameClrIndexerRefKind(a MemberInfo, b MemberInfo) bool {
+        private func SameClrIndexerRefKind(
+            aReceiverSym TypeSymbol,
+            a MemberInfo,
+            bReceiverSym TypeSymbol,
+            b MemberInfo
+        ) bool {
             if a is PropertyInfo pa && b is PropertyInfo pb {
                 let aParams = pa.GetIndexParameters()
                 let bParams = pb.GetIndexParameters()
@@ -14538,7 +14559,22 @@ internal partial class ExpressionBinder {
                 }
                 for var i = 0; i < aParams.Length; i++ {
                     if RefCapabilities.GetParameterRefKind(aParams[i]) !=
-                    RefCapabilities.GetParameterRefKind(bParams[i]) || !ClrTypeUtilities.AreSame(
+                    RefCapabilities.GetParameterRefKind(bParams[i]) {
+                        return false
+                    }
+                    var aSym = MemberLookup.GetIndexerParameterTypeSymbol(aReceiverSym, pa, i)
+                    if aSym is ByRefTypeSymbol aByRef && aParams[i].ParameterType.IsByRef {
+                        aSym = aByRef.PointeeType
+                    }
+                    var bSym = MemberLookup.GetIndexerParameterTypeSymbol(bReceiverSym, pb, i)
+                    if bSym is ByRefTypeSymbol bByRef && bParams[i].ParameterType.IsByRef {
+                        bSym = bByRef.PointeeType
+                    }
+                    if aSym != TypeSymbol.Error && bSym != TypeSymbol.Error {
+                        if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(aSym, bSym) {
+                            return false
+                        }
+                    } else if !ClrTypeUtilities.AreSame(
                         ConversionClassifier.GetPlainValueClrParameterType(aParams[i]),
                         ConversionClassifier.GetPlainValueClrParameterType(bParams[i])
                     ) {
@@ -14683,7 +14719,7 @@ internal partial class ExpressionBinder {
                     for other in distinct {
                         let otherDecl = other.Member.DeclaringType
                         if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
-                            SameClrIndexerRefKind(other.Member, candidate.Member) {
+                            SameClrIndexerRefKind(other.Symbol, other.Member, candidate.Symbol, candidate.Member) {
                             hidden = true
                             break
                         }

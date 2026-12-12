@@ -10449,6 +10449,114 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R65_ExactClrIndexerHiding_ComparesProjectedParameterSymbols_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r65-projected-exact-hiding")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR65;
+
+public interface IBaseIdx65<U>
+{
+    int this[Index i, U? tag = default] { get; }
+}
+
+public interface IDerivedIdx65<T, U> : IBaseIdx65<U>
+{
+    new int this[Index i, T? tag = default] { get; }
+}
+
+public sealed class SameIdxImpl65<T> : IDerivedIdx65<T, T>
+{
+    int IBaseIdx65<T>.this[Index i, T? tag] => 100 + i.Value;
+    public int this[Index i, T? tag = default] => 200 + i.Value;
+}
+
+public interface IBaseRng65<U>
+{
+    int this[Range r, U? tag = default] { get; }
+}
+
+public interface IDerivedRng65<T, U> : IBaseRng65<U>
+{
+    new int this[Range r, T? tag = default] { get; }
+}
+
+public sealed class SameRngImpl65<T> : IDerivedRng65<T, T>
+{
+    int IBaseRng65<T>.this[Range r, T? tag] => 300 + r.Start.Value;
+    public int this[Range r, T? tag = default] => 400 + r.Start.Value;
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR65", libSrc, nullable: true)
+
+            let ExpectAmbiguous = func (tag string, src string) {
+                let exe = Path.Combine(dir, tag + ".dll")
+                let log = Compile(dir, tag + ".gs", src, exe, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(exe), tag + " must report GS0266:\n" + log)
+                Assert.Equal([]string{"GS0266"}, ErrorIds(log))
+            }
+
+            ExpectAmbiguous("constrained_idx_amb", `package main
+import System
+import ExtR65
+class A65 { }
+class B65 { }
+func Read[T IDerivedIdx65[A65, B65]](x T) int32 -> x[^1]
+func Main() { }
+`)
+            ExpectAmbiguous("concrete_idx_amb", `package main
+import System
+import ExtR65
+class A65 { }
+class B65 { }
+func Read(x IDerivedIdx65[A65, B65]) int32 -> x[^1]
+func Main() { }
+`)
+            ExpectAmbiguous("concrete_rng_amb", `package main
+import System
+import ExtR65
+class A65 { }
+class B65 { }
+func Read(x IDerivedRng65[A65, B65]) int32 -> x[1..2]
+func Main() { }
+`)
+
+            let okSrc = `package main
+import System
+import ExtR65
+
+class A65 { }
+
+func ReadConstrained[T IDerivedIdx65[A65, A65]](x T) int32 -> x[^3]
+func ReadConcrete(x IDerivedIdx65[A65, A65]) int32 -> x[^4]
+func ReadConcreteRange(x IDerivedRng65[A65, A65]) int32 -> x[2..5]
+
+func Main() {
+    let idx = SameIdxImpl65[A65]()
+    let rng = SameRngImpl65[A65]()
+    Console.WriteLine(
+        ReadConstrained(idx).ToString() + ":" +
+        ReadConcrete(idx).ToString() + ":" +
+        ReadConcreteRange(rng).ToString()
+    )
+}
+`
+            let okExe = Path.Combine(dir, "ok65.dll")
+            let okLog = Compile(dir, "ok65.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "Same-type derived exact indexer must hide base cleanly:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"203:204:402"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
