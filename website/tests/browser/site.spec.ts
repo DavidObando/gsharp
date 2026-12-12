@@ -127,6 +127,57 @@ test('Next article links keep the development version', async ({page}) => {
   await expect(page).toHaveURL(/\/docs\/next\/getting-started\/quickstart/);
 });
 
+test('showcase figures load with credits and fit narrow and wide layouts', async ({page}) => {
+  // Keep regressions offline; verify upstream URLs when changing image references.
+  await page.route('https://raw.githubusercontent.com/**', async (route) => {
+    expect(route.request().url()).toMatch(/\/[a-f0-9]{40}\//);
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="840"><rect width="1320" height="840" fill="#655f65"/></svg>',
+    });
+  });
+  await page.goto('showcase');
+  await expectHydrated(page);
+  const figures = page.locator('main figure');
+  await expect(figures).toHaveCount(17);
+  await expect(figures.locator('img')).toHaveCount(4);
+  await expect(figures.getByRole('img')).toHaveCount(17);
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
+      for (const image of await figures.locator('img').all()) {
+        await image.scrollIntoViewIfNeeded();
+        await expect(image).toHaveAttribute('alt', /.+/);
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) =>
+          img.complete && img.naturalWidth > 0)).toBe(true);
+        const caption = image.locator('xpath=ancestor::figure/figcaption');
+        await expect(caption.getByRole('link', {name: 'Image source'})).toBeVisible();
+        await expect(caption.getByRole('link', {name: /license/i})).toBeVisible();
+      }
+      expect(await figures.evaluateAll((elements) => elements.every((figure) => {
+        const bounds = figure.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth &&
+          figure.scrollWidth <= figure.clientWidth;
+      }))).toBe(true);
+      const accessibility = await new AxeBuilder({page}).include('main figure').analyze();
+      expect(accessibility.violations.map(({id, nodes}) => [id, nodes.length])).toEqual([]);
+    }
+  }
+});
+
+test('showcase projects appear in version-filtered site search', async ({page}) => {
+  await page.goto('docs/next/intro');
+  await expectHydrated(page);
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('searchbox').fill('Oahu');
+  const profile = dialog.locator('.gs-search-result > a[href*="/showcase"]');
+  await expect(profile.first()).toBeVisible();
+  await dialog.getByRole('combobox').selectOption(release.docsVersion);
+  await expect(profile.first()).toBeVisible();
+});
+
 test('released, archived, and Next routes retain their own installation guidance', async ({page}) => {
   for (const [route, version, sdk] of [
     ['docs/getting-started/install', release.docsVersion, release.version],

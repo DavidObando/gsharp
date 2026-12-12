@@ -3,6 +3,10 @@ title: "Built with G#"
 description: "Stories of applications, libraries, and tools built with G#."
 ---
 
+import {Screenshot, ProjectDiagram} from '@site/src/components/ShowcaseMedia';
+
+<div data-pagefind-body data-pagefind-filter="version:general">
+
 # Built with G#
 
 G# projects range from desktop applications and reusable libraries to the compiler and tools that make the language work. These independent projects show different ways developers use G# on .NET.
@@ -14,6 +18,16 @@ The profiles describe publicly available projects; inclusion is not an endorseme
 ### Oahu: an existing application takes the migration route
 
 *Desktop application and command-line tools | C# to G#*
+
+<Screenshot
+  repository="DavidObando/Oahu"
+  revision="b8d878879927e40a18c2d81eebb13e7369b830cd"
+  path="docs/oahu-gui.png"
+  width={1320} height={840}
+  alt="Oahu's Goo desktop interface showing a sample audiobook library, download states, and selected-book details."
+  credit="Screenshot from the Oahu project"
+  license="GPL-3.0"
+/>
 
 Oahu did not begin as a demonstration of a new programming language. The Audible downloader grew from a C# application, with a history rooted in BookLibConnect. Its move to G# came later, through the project's own C#-to-G# migration tool, `cs2gs`.
 
@@ -28,6 +42,11 @@ The result gives readers two paths into the code: a documented migration of an e
 ### G#: the language builds its own toolchain
 
 *Compiler and developer tools | Self-hosting*
+
+<ProjectDiagram
+  steps={['Released compiler', 'G# toolchain source', 'Self-hosted compiler']}
+  caption="A released compiler builds the G# source into a compiler that can rebuild that source."
+/>
 
 For a substantial G# codebase, the language's own repository is a natural place to look. The compiler, language server, formatter, and migration tools use the language they help developers write.
 
@@ -45,6 +64,16 @@ The repository is deliberately not G# everywhere. The Visual Studio extension an
 
 *Desktop application | Audio processing and service integration*
 
+<Screenshot
+  repository="DavidObando/Waikiki"
+  revision="99e0f27c694cbdae57078d72675f8f69f57a8eab"
+  path="docs/screenshot.png"
+  width={1040} height={720}
+  alt="Waikiki showing sample cover art, audiobook chapters, track selection, and the Upload to Yoto action."
+  credit="Copyright (c) 2026 David Obando"
+  license="MIT"
+/>
+
 Waikiki starts with a household task: take audiobooks or music already on a computer and make them available through a Yoto player. It reads audiobook chapters, prepares tracks and artwork, and uploads a playlist to the user's Yoto account.
 
 The interesting engineering is partly what happens when the process stops. Uploads can resume after an interruption, updating the same card instead of creating another. Behind the Goo interface, separate G# libraries handle MP4 metadata and chapter extraction, Yoto authentication and uploads, and the job's state.
@@ -59,6 +88,11 @@ Waikiki is an independent hobby project, not an official Yoto application. Its s
 
 *Linux desktop application | G# and Goo*
 
+<ProjectDiagram
+  steps={['Browse folders', 'Select and preview', 'Manage files']}
+  caption="Gloop brings navigation, previews, and file operations into one desktop workflow; this is not a screenshot."
+/>
+
 A file manager has to do more than draw a directory listing. It must handle previews, selection, file operations, navigation, and the expectations of the surrounding desktop. Gloop brings those concerns together in a keyboard-first application built with G# and Goo.
 
 Its interface includes list and tile views, image and text previews, optional split panes, bookmarks, and a terminal opened in the current folder. Shortcuts can be rebound, and appearance settings apply immediately.
@@ -72,6 +106,11 @@ Gloop targets Linux and Wayland, with stated Vulkan and system-library requireme
 ### AppShot: a small tool for seeing one window
 
 *Windows command-line tool and library | Native platform integration*
+
+<ProjectDiagram
+  steps={['Window handle', 'Windows capture', 'Image file']}
+  caption="AppShot selects a window, captures its visible content, and encodes an image file."
+/>
 
 AppShot has a narrow job: list capturable application windows, then save an image of the selected one. It can serve a person taking a screenshot or a vision-capable agent inspecting an application's visible state.
 
@@ -89,6 +128,16 @@ AppShot is a compact example of G# working at a platform boundary: ordinary .NET
 
 *GUI framework | Declarative interfaces and Vulkan rendering*
 
+<Screenshot
+  repository="obselate/goo"
+  revision="449ddcffd792b8d7a8ea588280bb35f4ab15a8bb"
+  path="docs/tutorials/images/drawing-a-gauge.png"
+  width={480} height={380}
+  alt="Goo's gauge tutorial displaying a blue arc at 72 percent and a Change value button."
+  credit="Copyright (c) 2026 Xaz"
+  license="MIT"
+/>
+
 Goo is written in G#, but it does not ask every application author to make the same language choice. Its documentation and templates support C#, F#, G#, Visual Basic, and PowerShell.
 
 The framework describes interfaces in code, without XAML. A `Cell` owns state and builds a view; immutable view nodes describe what appears on screen. Changes to observed values can schedule a rebuild. Rendering uses Vulkan.
@@ -102,6 +151,16 @@ That distinction gives Goo its place in the collection. It is not only software 
 ### Goo Widgets: turning a UI framework into reusable pieces
 
 *UI component library | Composition and shared themes*
+
+<Screenshot
+  repository="obselate/goo-widgets"
+  revision="8588c53129532f76ee2561d535ea102e9221d9aa"
+  path="docs/assets/goo-widgets-gallery.png"
+  width={1700} height={1075}
+  alt="Goo Widgets Gallery showing card variants and an empty-state component in its dark theme."
+  credit="Copyright (c) 2026 obselate"
+  license="MIT"
+/>
 
 A rendering framework supplies the foundation of an interface. Goo Widgets addresses the next layer: reusable components that application developers can compose instead of rebuilding.
 
@@ -117,6 +176,11 @@ Like Goo itself, the package is intended for use beyond G#. C#, F#, and Visual B
 
 *Animation library | Simulation and coordination*
 
+<ProjectDiagram
+  steps={['Springs and keyframes', 'Animated values', 'Goo rendering']}
+  caption="Simulation helpers coordinate animated values; Goo owns the clock and renderer."
+/>
+
 Goo Animations takes a concern that can become scattered across event handlers and gives it a separate vocabulary. Springs, keyframes, cubic tweens, playback loops, staggered transitions, and timelines describe how values should change.
 
 The division of responsibility is explicit. Goo owns animated values, the clock, and rendering. Goo Animations supplies simulation factories and helpers that coordinate those values.
@@ -130,6 +194,11 @@ The repository includes examples using plain Goo and Goo Widgets, with APIs docu
 ### sharptui: an application tree inside the terminal
 
 *Terminal UI framework | Retained layout and interaction*
+
+<ProjectDiagram
+  steps={['Input and commands', 'Control tree', 'Terminal output']}
+  caption="sharptui organizes terminal interaction around a retained tree of controls."
+/>
 
 sharptui approaches terminal applications through a retained tree of controls. An application has a root; rows, columns, and boxes arrange content; events and commands handle interaction.
 
@@ -145,6 +214,11 @@ For the gallery, sharptui broadens the picture beyond graphical desktops. It sho
 
 *Decision-model library and server | Structured model inference*
 
+<ProjectDiagram
+  steps={['Bounded question', 'Model label logits', 'Typed decision']}
+  caption="Cider exposes bounded model decisions rather than asking callers to interpret free-form text."
+/>
+
 Many language-model integrations start by generating text and then trying to interpret it. Cider takes a narrower approach: ask for a bounded decision and expose the result through typed primitives such as `Choice`, `Score`, and `Noul`.
 
 Written in G#, the library supports small Qwen models through in-process GGUF loading or remote Ollama and System One endpoints. Its documented approach reads model logits over permitted labels instead of relying on a free-form answer to carry the decision.
@@ -159,6 +233,11 @@ Cider's story is about constraining an interface to the job at hand. Rather than
 
 *Vector decision-model library | Reusable representations*
 
+<ProjectDiagram
+  steps={['Content', 'Reusable vectors', 'Typed decisions']}
+  caption="Hyperplane separates the reader that produces vectors from the layer that makes decisions."
+/>
+
 Hyperplane draws a boundary between reading content and making a decision about it. A reader turns content into vectors. A separate layer answers typed questions over those representations, without requiring another language-model call for every decision.
 
 The library supports several routes: scoring described options, consulting historical outcomes, fitting decision families from labeled data, and performing geometric comparisons. Its API distinguishes abstention, calibration status, and supporting evidence rather than presenting every numerical result as the same kind of confidence.
@@ -172,6 +251,11 @@ For readers, Hyperplane offers a library organized around an architectural disti
 ### Vortex: following an event through a distributed log
 
 *Event-streaming infrastructure | G# with C# components*
+
+<ProjectDiagram
+  steps={['Producers', 'Ordered event log', 'Consumers']}
+  caption="Producers append records; consumers read the log and track their resume offsets."
+/>
 
 Vortex gives the collection a systems-oriented codebase. Its source is divided into storage, networking, replication, coordination, processing, schema, client, server, and command-line projects.
 
@@ -189,6 +273,11 @@ Readers can approach Vortex by following one record across those project boundar
 
 *Game sample in Mibo.Samples | F# interoperability*
 
+<ProjectDiagram
+  steps={['World state', 'Update phase', 'Render frame']}
+  caption="The PlatformerGs port separates world updates from the values used to draw a frame."
+/>
+
 PlatformerGs is a G# port of a platformer sample from Mibo, an F# game framework. Its documentation makes an important distinction: the port uses Mibo's Adaptive architecture rather than copying the original sample's MVU/Elmish loop.
 
 The G# project contains the game logic, including world generation, simulation, and view construction. A mutable world advances through an update phase, while a render-frame value carries the information needed for drawing.
@@ -202,6 +291,11 @@ That makes it useful as more than a game screenshot. It is a written account of 
 ### Gopi: one small interface, two .NET languages
 
 *GUI starter examples | G# and F#*
+
+<ProjectDiagram
+  steps={['G# or F# source', 'Goo controls', 'Counter window']}
+  caption="Two implementations build the same small interface with the same framework."
+/>
 
 Gopi puts two implementations of a small application side by side: a window with a button and a counter, written once in G# and once in F#.
 
@@ -217,6 +311,11 @@ Gopi belongs in the collection as a learning example, not as a full application 
 
 *Windows Forms template | A small .NET integration example*
 
+<ProjectDiagram
+  steps={['G# source', 'Windows Forms', 'Counter window']}
+  caption="The template connects G# application code to an existing .NET desktop framework."
+/>
+
 Not every G# interface needs a new UI framework. GSharpWinFormsTemplate starts with Windows Forms and a small counter demonstration.
 
 The repository is installable as a local `dotnet new` template. Its purpose is to remove the initial project setup so a developer can move directly into a G# Windows Forms application.
@@ -228,6 +327,11 @@ For the gallery, it supplies a useful counterpoint to the Goo projects. G# can p
 ### G# Examples: keeping the first programs small
 
 *Learning examples | Console projects and source basics*
+
+<ProjectDiagram
+  steps={['Small G# project', 'dotnet run', 'Console output']}
+  caption="Each example keeps the path from an inspectable program to its output short."
+/>
 
 Rick Beerendonk's G# Examples takes the opposite approach from the larger codebases in this collection. The inspected snapshot contains small projects for a simple console program and comments.
 
@@ -241,6 +345,11 @@ A showcase needs this scale too. The compiler demonstrates how much can be built
 
 *Web API example | G# with an Aspire host project*
 
+<ProjectDiagram
+  steps={['HTTP request', 'G# MapGet handler', 'Greeting response']}
+  caption="The minimal API serves a greeting; the separate Aspire host does not orchestrate this service."
+/>
+
 The web is one of the first places a .NET developer looks when trying a new language. WebApp12-GS-Aspire answers with the smallest useful case: one G# file that starts Kestrel and returns a greeting from `/`.
 
 The service came from the `gsharp-web` template. It creates a `WebApplication`, binds a function to a `Func[string]` value, and registers that value with `MapGet`. Its README explains why the handler is not written inline in the 0.4 template: the compiler then could not convert a function literal directly while resolving that extension-method overload.
@@ -250,3 +359,5 @@ The repository also places the service in a solution beside C# Aspire host and s
 Its value is a short path from `dotnet run` to an HTTP response, and a record of how an early G# web template met the ASP.NET Core minimal-API surface.
 
 [Explore WebApp12-GS-Aspire](https://github.com/miserix13/WebApp12-GS-Aspire)
+
+</div>
