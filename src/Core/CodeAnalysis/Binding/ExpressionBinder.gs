@@ -6220,7 +6220,8 @@ internal partial class ExpressionBinder {
         internal func ClassifyDeferredBranchyArgumentForClr(
             argument BoundExpression,
             targetType TypeSymbol,
-            conversions ConversionClassifier? = nil
+            conversions ConversionClassifier? = nil,
+            stripTopLevelNullable bool = false
         ) ClrOverloadResolution
             .ImplicitConversionKind {
             if !IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
@@ -6246,7 +6247,7 @@ internal partial class ExpressionBinder {
             for var i = 0; i < errorExpr.DeferredBranches.Length; i++ {
                 CollectUnifiedBranchyLeaves(
                     errorExpr.DeferredBranches[i],
-                    stripTopLevelNullable: isNullCoalesce && i == 0,
+                    stripTopLevelNullable: stripTopLevelNullable || (isNullCoalesce && i == 0),
                     leaves
                 )
             }
@@ -6411,10 +6412,18 @@ internal partial class ExpressionBinder {
                 )
             }
             if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
-                return ClassifyDeferredBranchyArgumentForClr(branch, targetType, conversions)
+                return ClassifyDeferredBranchyArgumentForClr(
+                    branch,
+                    targetType,
+                    conversions,
+                    stripTopLevelNullable: stripTopLevelNullable
+                )
             }
             if branch.Type == TypeSymbol.Error {
                 return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if stripTopLevelNullable && branch.Type == TypeSymbol.Null {
+                return ClrOverloadResolution.ImplicitConversionKind.Identity
             }
             var branchType = branch.Type
             if stripTopLevelNullable && branchType.TryGetStatedNullableUnderlying(out var nonNullLeft) {

@@ -968,6 +968,48 @@ Console.WriteLine(Build(true, ImpA{TextA: "a"}, nil, nil).Summary())`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func ImportedClr_CoalesceWithDeferredNullableConditionalLeft_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Build(flag bool, a ImpA?, b ImpB?) List[IBlob] {
+    return List[IBlob]{
+        (flag ? a : b) ?? ImpC{TextC: "fb"},
+    }
+}
+
+Console.WriteLine(Build(true, ImpA{TextA: "a"}, nil)[0].Kind())
+Console.WriteLine(Build(false, nil, ImpB{TextB: "b"})[0].Kind())
+Console.WriteLine(Build(false, ImpA{TextA: "a"}, nil)[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(a)", "B(b)", "C(fb)"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_CoalesceWithNilBranchConditionalLeft_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Build(flag bool, a ImpA?) List[IBlob] {
+    return List[IBlob]{
+        (flag ? a : nil) ?? ImpB{TextB: "fb"},
+    }
+}
+
+Console.WriteLine(Build(true, ImpA{TextA: "a"})[0].Kind())
+Console.WriteLine(Build(true, nil)[0].Kind())
+Console.WriteLine(Build(false, ImpA{TextA: "a"})[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(a)", "B(fb)", "B(fb)"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;

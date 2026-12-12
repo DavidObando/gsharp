@@ -274,8 +274,12 @@ class BoundErrorExpression : BoundExpression {
             let error = BoundErrorExpression(syntax)
             if branches.Count > 0 {
                 let builder = ImmutableArray.CreateBuilder[BoundExpression](branches.Count)
+                let isCoalescing = syntax is BinaryExpressionSyntax{
+                    OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
+                }
                 for branch in branches {
-                    if branch is BoundErrorExpression nested &&
+                    if !isCoalescing &&
+                        branch is BoundErrorExpression nested &&
                         !nested.DeferredBranches.IsDefaultOrEmpty &&
                         nested.Syntax is not BinaryExpressionSyntax{
                         OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
