@@ -132,7 +132,16 @@ internal partial class ExpressionBinder {
                 let id = nextExpressionFrameId
                 expressionNarrowingFrames.Add((id, topFrame, initialAliases, savedStatementAliases))
                 try {
-                    let bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var bound BoundExpression
+                    try {
+                        bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(syntax.ThenBlock, bound)
                     trueExitNarrowing = CaptureNarrowingBindSnapshot()
                     RestoreNarrowingBindSnapshot(postHeaderNarrowing!!)

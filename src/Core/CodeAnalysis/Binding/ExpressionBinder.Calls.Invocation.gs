@@ -6420,15 +6420,27 @@ internal partial class ExpressionBinder {
             let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
                 parameters[parameters.Length - 1]
             )
-            if parameters.Length == arguments.Length {
+            if arguments.Length <= parameters.Length {
                 var mapping[]?int32 = nil
-                if !hasNamedArguments || ClrOverloadResolution.TryBuildNamedArgumentReordering(
-                    candidate,
-                    arguments.Length,
-                    cast[IReadOnlyList[string]](argumentNames),
-                    isExpanded: false,
-                    out mapping
-                ) {
+                var normalApplies = false
+                if hasNamedArguments {
+                    normalApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                        candidate,
+                        arguments.Length,
+                        cast[IReadOnlyList[string]](argumentNames),
+                        isExpanded: false,
+                        out mapping
+                    )
+                } else {
+                    normalApplies = true
+                    for var j = arguments.Length; j < parameters.Length; j++ {
+                        if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                            normalApplies = false
+                            break
+                        }
+                    }
+                }
+                if normalApplies {
                     arityMatching.Add(
                         (
                             candidate,
@@ -6444,15 +6456,27 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if hasParams && arguments.Length >= parameters.Length - 1 {
+            if hasParams {
                 var expandedMapping[]?int32 = nil
-                if !hasNamedArguments || ClrOverloadResolution.TryBuildNamedArgumentReordering(
-                    candidate,
-                    arguments.Length,
-                    cast[IReadOnlyList[string]](argumentNames),
-                    isExpanded: true,
-                    out expandedMapping
-                ) {
+                var expandedApplies = false
+                if hasNamedArguments {
+                    expandedApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                        candidate,
+                        arguments.Length,
+                        cast[IReadOnlyList[string]](argumentNames),
+                        isExpanded: true,
+                        out expandedMapping
+                    )
+                } else {
+                    expandedApplies = true
+                    for var j = arguments.Length; j < parameters.Length - 1; j++ {
+                        if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                            expandedApplies = false
+                            break
+                        }
+                    }
+                }
+                if expandedApplies {
                     arityMatching.Add((candidate, expandedMapping, true, parameters.Length - 1))
                 }
             }

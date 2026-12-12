@@ -1952,12 +1952,90 @@ internal partial class ExpressionBinder {
         let coalesceDiagMark = Diagnostics.Count
         let coalesceSuppressionMark = Diagnostics.SuppressionCount
         let leftEntryAliases = GetCurrentExpressionCallableAliases()
-        var boundLeft = if coalesceTargetType != nil &&
-            syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken &&
-            IsTargetDependentExpressionSyntax(syntax.Left) {
-            BindExpression(syntax.Left, coalesceTargetType)
+        var unwrappedCoalesceLeft = syntax.Left
+        while unwrappedCoalesceLeft is ParenthesizedExpressionSyntax parenthesizedLeft {
+            unwrappedCoalesceLeft = parenthesizedLeft.Expression
+        }
+        var unwrappedCoalesceRight = syntax.Right
+        while unwrappedCoalesceRight is ParenthesizedExpressionSyntax parenthesizedRight {
+            unwrappedCoalesceRight = parenthesizedRight.Expression
+        }
+        let isCoalesce = syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken
+        let leftIsBranchy = isCoalesce && IsTargetTypedBranchyArgumentSyntax(unwrappedCoalesceLeft)
+        let rightIsBranchy = isCoalesce && IsTargetTypedBranchyArgumentSyntax(unwrappedCoalesceRight)
+        var boundLeft BoundExpression
+        if isCoalesce && coalesceTargetType != nil && IsTargetDependentExpressionSyntax(syntax.Left) {
+            let leftTarget = if coalesceTargetType.AdmitsNil {
+                coalesceTargetType
+            } else {
+                cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
+            }
+            boundLeft = BindExpression(syntax.Left, leftTarget)
         } else {
-            BindExpression(syntax.Left)
+            let prevLeftDefer = binderCtx.DeferTargetlessConditional
+            let leftSnapshot = if leftIsBranchy && coalesceTargetType != nil {
+                CaptureNarrowingBindSnapshot()
+            } else {
+                default(StatementBinder.NarrowingBindSnapshot?)
+            }
+            let leftExprFrames = if leftIsBranchy && coalesceTargetType != nil {
+                CaptureExpressionNarrowingFrames()
+            } else {
+                default(
+                    List[
+                        (
+                            Id int32,
+                            Frame NarrowingFrame?,
+                            Entries NarrowingFrameSnapshot?,
+                            Aliases HashSet[VariableSymbol]
+                        )
+                    ]?
+                )
+            }
+            let leftDiagMark = Diagnostics.Count
+            let leftSuppressionMark = Diagnostics.SuppressionCount
+            if leftIsBranchy && (deferTargetlessCoalesce || coalesceTargetType != nil) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                boundLeft = BindExpression(syntax.Left)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevLeftDefer
+            }
+            if leftIsBranchy && coalesceTargetType != nil {
+                let leftTarget = if coalesceTargetType.AdmitsNil {
+                    coalesceTargetType
+                } else {
+                    cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
+                }
+                let shouldRebindLeft = (
+                    IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) &&
+                        CanDeferredBranchyArgumentConvertTo(boundLeft, leftTarget, conversions)
+                ) ||
+                    (
+                    boundLeft.Type != TypeSymbol.Error &&
+                        boundLeft.Type.AdmitsNil &&
+                        !conversions.ClassifyArgumentConversion(boundLeft, leftTarget).IsImplicit &&
+                        CanRebindUnifiedBranchyArgumentTo(boundLeft, leftTarget, conversions)
+                )
+                if shouldRebindLeft {
+                    Diagnostics.TruncateTo(leftDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(leftSuppressionMark)
+                    RestoreExpressionNarrowingFrames(leftExprFrames)
+                    if leftSnapshot is {} savedLeftSnapshot {
+                        RestoreNarrowingBindSnapshot(savedLeftSnapshot)
+                    }
+                    boundLeft = BindExpression(syntax.Left, leftTarget)
+                } else if IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) {
+                    Diagnostics.TruncateTo(leftDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(leftSuppressionMark)
+                    RestoreExpressionNarrowingFrames(leftExprFrames)
+                    if leftSnapshot is {} savedLeftSnapshot {
+                        RestoreNarrowingBindSnapshot(savedLeftSnapshot)
+                    }
+                    boundLeft = BindExpression(syntax.Left)
+                }
+            }
         }
         // ADR-0069 / issue #700: `&&` short-circuits — the right operand is
         // only evaluated when the left operand was true. Thread any
@@ -2021,9 +2099,9 @@ internal partial class ExpressionBinder {
             applyShortCircuitOperandEffects(syntax.Right, boundRight, rightAliases)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             ReportDuplicatePatternVariables(PatternVariables.Classify(boundRight).WhenFalse, leftWhenFalse)
-        } else if syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken &&
+        } else if isCoalesce &&
             coalesceTargetType != nil &&
-            IsTargetDependentExpressionSyntax(syntax.Right) {
+            (IsTargetDependentExpressionSyntax(syntax.Right) || rightIsBranchy) {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
@@ -2031,11 +2109,19 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             intersectNarrowingWithSnapshot?(preRightSnapshot)
-        } else if syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
+        } else if isCoalesce {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
-            boundRight = BindExpression(syntax.Right)
+            let prevRightDefer = binderCtx.DeferTargetlessConditional
+            if deferTargetlessCoalesce && rightIsBranchy {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                boundRight = BindExpression(syntax.Right)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevRightDefer
+            }
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             intersectNarrowingWithSnapshot?(preRightSnapshot)
@@ -2061,6 +2147,17 @@ internal partial class ExpressionBinder {
                 leftUtf8.CreateSpan,
                 leftUtf8.Slice
             )
+        }
+        if deferTargetlessCoalesce &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+        ) &&
+            (boundLeft is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundLeft, out _)) &&
+            (boundRight is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundRight, out _)) {
+            Diagnostics.TruncateTo(coalesceDiagMark)
+            Diagnostics.RestoreSuppressionsTo(coalesceSuppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundLeft, boundRight})
         }
         let operation = BindBinaryOperation(
             syntax,

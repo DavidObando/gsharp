@@ -144,7 +144,20 @@ internal partial class ExpressionBinder {
                 let postHeaderSnapshot = CaptureNarrowingBindSnapshot()
                 var defaultExitSnapshot StatementBinder.NarrowingBindSnapshot? = nil
                 let bindDefaultResult = func () BoundExpression {
-                    let boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    var unwrappedDefault = armSyntax.Result
+                    while unwrappedDefault is ParenthesizedExpressionSyntax parenthesizedDefault {
+                        unwrappedDefault = parenthesizedDefault.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedDefault) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var boundDefault BoundExpression
+                    try {
+                        boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(armSyntax.Result, boundDefault)
                     defaultExitSnapshot = CaptureNarrowingBindSnapshot()
                     TruncateBranchSiblingExpressions(beforeDefaultArm)
@@ -248,7 +261,25 @@ internal partial class ExpressionBinder {
             let armResult = BindWithPatternVariables(
                 guardWhenTrue,
                 () -> {
-                    return BindExpressionWithNarrowing(armSyntax.Result, frame, out armExitFrame, targetType, canBeVoid)
+                    var unwrappedArm = armSyntax.Result
+                    while unwrappedArm is ParenthesizedExpressionSyntax parenthesizedArm {
+                        unwrappedArm = parenthesizedArm.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedArm) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    try {
+                        return BindExpressionWithNarrowing(
+                            armSyntax.Result,
+                            frame,
+                            out armExitFrame,
+                            targetType,
+                            canBeVoid
+                        )
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                 },
                 armSyntax.Result
             )
@@ -325,6 +356,16 @@ internal partial class ExpressionBinder {
                 voidArms.Add(BoundSwitchExpressionArm(nil, arm.Pattern, arm.Guard, DiscardValue(arm.Result)))
             }
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
+        }
+        if deferOnFailure && armResults.Any(
+            (arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) &&
+            armResults.All(
+            (arm BoundExpression) -> arm is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) {
+            Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
         }
         // ADR-0225: a switch expression that is open at the cut can still get the missing arms. Without a
         // target type, a later arm can also change the result type of the arms.

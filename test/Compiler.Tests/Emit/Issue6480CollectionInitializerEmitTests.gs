@@ -875,6 +875,99 @@ Console.WriteLine(Build(false).Summary())`
         )
     }
 
+    @Fact
+    func ImportedClr_OptionalTrailingParameter_IncompatibleIfBranches_ReportsGS0155_NotGS0159() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+func Bad(flag bool) OptionalAddBag {
+    return OptionalAddBag{
+        if flag { ImpA{TextA: "a"} } else { 42 },
+    }
+}
+
+let _ = Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("to 'Goo.IBlob'", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
+    @Fact
+    func ImportedClr_NestedIfLetThenBlock_DeferredIfElse_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Pick(maybe string?, flag bool) List[IBlob] {
+    return List[IBlob]{
+        if let x = maybe { if flag { ImpA{TextA: x} } else { ImpB{TextB: x} } } else { ImpC{TextC: "none"} },
+    }
+}
+
+Console.WriteLine(Pick("hi", true)[0].Kind())
+Console.WriteLine(Pick("hi", false)[0].Kind())
+Console.WriteLine(Pick(nil, true)[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(hi)", "B(hi)", "C(none)"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_NestedSwitchArms_OrdinaryAndDefault_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Pick(n int32, flag bool) List[IBlob] {
+    return List[IBlob]{
+        switch n {
+            case 0: if flag { ImpA{TextA: "c0a"} } else { ImpB{TextB: "c0b"} }
+            default: if flag { ImpB{TextB: "da"} } else { ImpC{TextC: "dc"} }
+        },
+    }
+}
+
+Console.WriteLine(Pick(0, true)[0].Kind())
+Console.WriteLine(Pick(0, false)[0].Kind())
+Console.WriteLine(Pick(1, true)[0].Kind())
+Console.WriteLine(Pick(1, false)[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(c0a)", "B(c0b)", "B(da)", "C(dc)"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_CoalesceWithBranchyLeftAndRight_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Build(flag bool, a ImpA?, leftA SharedSubA?, leftB SharedSubB?) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "cr",
+        a ?? (flag ? SharedSubA{LabelA: "ra"} : SharedSubB{LabelB: "rb"}),
+        (flag ? leftA : leftB) ?? ImpC{TextC: "fb"},
+    }
+}
+
+Console.WriteLine(Build(true, nil, SharedSubA{LabelA: "la"}, nil).Summary())
+Console.WriteLine(Build(false, nil, nil, SharedSubB{LabelB: "lb"}).Summary())
+Console.WriteLine(Build(true, ImpA{TextA: "a"}, nil, nil).Summary())`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"cr:SA(ra),SA(la)", "cr:SB(rb),SB(lb)", "cr:A(a),C(fb)"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -1015,6 +1108,11 @@ namespace Goo {
     public static class FormatConsumer {
         public static string Take(System.FormattableString value, int n) => "fmt:" + value.ToString() + ":" + n;
         public static string Take(object value, string s) => "obj:" + value + ":" + s;
+    }
+
+    public class OptionalAddBag {
+        private readonly List<string> _items = new();
+        public void Add(IBlob child, int index = 0) => _items.Add(child.Kind() + "@" + index);
     }
 }
 `
