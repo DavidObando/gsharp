@@ -600,6 +600,27 @@ Console.WriteLine(RunSource(false))`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func ImportedClr_ListOfInterface_UnifiedCommonBaseWithNonImplementingBranch_FailsAtCompileTime() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System.Collections.Generic
+
+func Bad(flag bool) List[IBlob] {
+    return List[IBlob]{
+        if flag { SharedSubA{LabelA: "a"} } else { SharedNonBlob{Note: "nope"} },
+    }
+}
+
+let _ = Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.DoesNotContain("GS0634", diagnostics)
+        Assert.True(diagnostics.Contains("GS0156"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -669,6 +690,10 @@ namespace Goo {
     public class SharedSubB : SharedBase, IBlob {
         public string LabelB { get; set; } = "";
         public string Kind() => "SB(" + LabelB + ")";
+    }
+
+    public class SharedNonBlob : SharedBase {
+        public string Note { get; set; } = "";
     }
 
     public static class InConsumer {

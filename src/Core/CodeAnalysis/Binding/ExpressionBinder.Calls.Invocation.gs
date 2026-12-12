@@ -5392,21 +5392,63 @@ internal partial class ExpressionBinder {
             }
         )
             .ToList()
-        // Issue #6480: when a deferred branchy argument (`if`/`else`, `?:`,
-        // `switch`, `??`) is passed to a class receiver (such as `List[IItem]`),
-        // never let an abstract non-generic interface member that widens that
-        // deferred slot to `System.Object` (such as `IList.Add(object)`) absorb
-        // an incompatible branch while the receiver's own surface exposes a
-        // same-arity non-widening member. Keep typed explicit interface members
-        // such as `IBag.Add(IItem)`.
-        if clrType != nil && !clrType.IsInterface && arguments.Any(
-            (argument BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(argument, out _)
-        ) {
+        // Issue #6480: when a deferred or naturally-unified branchy argument
+        // (`if`/`else`, `?:`, `switch`, `??`) is passed to a class receiver
+        // (such as `List[IBlob]`), never let an abstract non-generic interface
+        // member that widens that slot to `System.Object` (such as
+        // `IList.Add(object)`) absorb an incompatible branch while the
+        // receiver's own surface exposes a same-arity non-widening member.
+        // Keep typed explicit interface members (such as `IExplicitBag.Add(IBlob)`)
+        // and preserve #2918/#4036 erasure fallbacks when a non-widening
+        // candidate already symbolically accepts the unified branchy argument.
+        let IsBranchyGuardArgument = func (argument BoundExpression) bool {
+            return IsDeferredBranchyArgumentPlaceholder(argument, out _) || TryGetUnifiedBranchySyntax(argument, out _)
+        }
+        if clrType != nil && !clrType.IsInterface && arguments.Any(IsBranchyGuardArgument) {
             let IsNonGenericInterfaceMember = func (candidate MethodInfo) bool {
                 return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
             }
             let hasNamedForFilter = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
-            let WidensDeferredBranchySlotToObject = func (candidate MethodInfo) bool {
+            let NonWideningSymbolicallyAccepts = func (argIndex int32, argument BoundExpression) bool {
+                if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                    return false
+                }
+                for own in candidates {
+                    if IsNonGenericInterfaceMember(own) {
+                        continue
+                    }
+                    let ownParams = own.GetParameters()
+                    if ownParams.Length != arguments.Length {
+                        continue
+                    }
+                    var ownMapping[]?int32 = nil
+                    if hasNamedForFilter && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                        own,
+                        arguments.Length,
+                        cast[IReadOnlyList[string]](argumentNames),
+                        isExpanded: false,
+                        out ownMapping
+                    ) {
+                        continue
+                    }
+                    let ownSlot = ownMapping?[argIndex] ?? argIndex
+                    if ownSlot < 0 || ownSlot >= ownParams.Length {
+                        continue
+                    }
+                    let ownTarget = if effectiveReceiverType != nil {
+                        MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, own, ownSlot)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(ownParams[ownSlot])
+                    }
+                    if conversions.ClassifyArgumentConversion(argument, ownTarget).IsImplicit ||
+                        IsImplicitConstantNarrowingArgument(argument, ownTarget) ||
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, ownTarget) {
+                        return true
+                    }
+                }
+                return false
+            }
+            let WidensBranchySlotToObject = func (candidate MethodInfo) bool {
                 if !IsNonGenericInterfaceMember(candidate) {
                     return false
                 }
@@ -5425,7 +5467,7 @@ internal partial class ExpressionBinder {
                     return false
                 }
                 for var i = 0; i < arguments.Length; i++ {
-                    if !IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                    if !IsBranchyGuardArgument(arguments[i]) || NonWideningSymbolicallyAccepts(i, arguments[i]) {
                         continue
                     }
                     let slot = mapping?[i] ?? i
@@ -5450,7 +5492,7 @@ internal partial class ExpressionBinder {
                 }
             }
             if hasNonWideningSameArity {
-                candidates.RemoveAll((candidate MethodInfo) -> WidensDeferredBranchySlotToObject(candidate))
+                candidates.RemoveAll((candidate MethodInfo) -> WidensBranchySlotToObject(candidate))
             }
         }
         // Issue #4036: the filter above decided WHICH candidates survive. This
@@ -6344,14 +6386,14 @@ internal partial class ExpressionBinder {
         if candidates.Count == 0 {
             return false
         }
-        var hasDeferred = false
+        var hasBranchy = false
         for argument in arguments {
-            if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
-                hasDeferred = true
+            if IsDeferredBranchyArgumentPlaceholder(argument, out _) || TryGetUnifiedBranchySyntax(argument, out _) {
+                hasBranchy = true
                 break
             }
         }
-        if !hasDeferred {
+        if !hasBranchy {
             return false
         }
         let arityMatching = List[(Method MethodInfo, Mapping[]?int32)]()
@@ -6383,7 +6425,8 @@ internal partial class ExpressionBinder {
             default(ImmutableArray[TypeSymbol?])
         }
         for var i = 0; i < arguments.Length; i++ {
-            if !IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax) {
+            let isDeferred = IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax)
+            if !isDeferred && !TryGetUnifiedBranchySyntax(arguments[i], out branchySyntax) {
                 continue
             }
             var commonTarget TypeSymbol? = nil
@@ -6430,7 +6473,12 @@ internal partial class ExpressionBinder {
             } else {
                 nil
             }
-            let syntaxToBind = branchySyntax
+            if !isDeferred && targetForRebind == nil {
+                continue
+            }
+            if branchySyntax is not{} syntaxToBind {
+                continue
+            }
             let rebind() -> BoundExpression = () -> if targetForRebind != nil {
                 BindExpression(syntaxToBind, targetForRebind)
             } else {
