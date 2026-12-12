@@ -542,6 +542,7 @@ internal partial class OverloadResolver {
             )
         )
             .IsImplicit &&
+            !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
             (
             !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
                 argument,

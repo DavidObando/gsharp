@@ -2067,6 +2067,7 @@ internal partial class ExpressionBinder {
                     boundLeft.Type != TypeSymbol.Error &&
                         boundLeft.Type.AdmitsNil &&
                         !conversions.ClassifyArgumentConversion(boundLeft, leftTarget).IsImplicit &&
+                        !conversions.CanApplyUserDefinedImplicitArgumentConversion(boundLeft, leftTarget) &&
                         CanRebindUnifiedBranchyArgumentTo(boundLeft, leftTarget, conversions)
                 )
                 if shouldRebindLeft {

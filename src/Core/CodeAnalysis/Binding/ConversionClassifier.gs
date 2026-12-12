@@ -2737,10 +2737,10 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
-                    } else if !parameterConversion.IsImplicit && ExpressionBinder.TryGetUnifiedBranchySyntax(
-                        argument,
-                        out var unifiedBranchySyntax
-                    ) &&
+                    } else if !parameterConversion.IsImplicit &&
+                        !CanApplyUserDefinedImplicitArgumentConversion(argument, unifiedBranchyTarget) &&
+                        !CanApplyUserDefinedImplicitArgumentConversion(argument, rejectionTargetType) &&
+                        ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedBranchySyntax) &&
                         ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, unifiedBranchyTarget, this) {
                         // Issue #6480: a branchy argument whose natural unified
                         // type (e.g. a shared base class) does not implicitly
@@ -4629,10 +4629,9 @@ internal class ConversionClassifier {
             }
             return true
         }
-        if !ClassifyArgumentConversion(argument, targetType).IsImplicit && ExpressionBinder.TryGetUnifiedBranchySyntax(
-            argument,
-            out var unifiedSyntax
-        ) &&
+        if !ClassifyArgumentConversion(argument, targetType).IsImplicit &&
+            !CanApplyUserDefinedImplicitArgumentConversion(argument, targetType) &&
+            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedSyntax) &&
             ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, targetType, this) {
             let syntaxToRebind = unifiedSyntax
             let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
@@ -4677,6 +4676,7 @@ internal class ConversionClassifier {
             argument = BoundDefaultExpression(argument.Syntax, expectedType)
         }
         if !isDeferredBranchy && !ClassifyArgumentConversion(argument, expectedType).IsImplicit &&
+            !CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
             ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedBranchySyntax) &&
             ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, expectedType, this) {
             let syntaxToRebind = unifiedBranchySyntax

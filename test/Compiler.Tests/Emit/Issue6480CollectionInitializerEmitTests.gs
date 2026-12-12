@@ -1116,6 +1116,35 @@ Console.WriteLine(Run(false, false))`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func UnifiedBranchyArgument_UsesBaseImplicitConversionOperator_AcrossByValueInParamsAndVariadic() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo", deterministic: true)
+        let source = `package Issue6480.BaseImplicitOperator
+import System
+import Goo
+
+func TakeSrc(s string) string -> "src:" + s
+func TakeVar(items ...string) string -> "var:" + items[0]
+
+func Run(flag bool) string {
+    let a = StringConsumer.Take(flag ? ConvLeft{} : ConvRight{})
+    let b = StringConsumer.TakeIn(flag ? ConvLeft{} : ConvRight{})
+    let c = StringConsumer.TakeParams(flag ? ConvLeft{} : ConvRight{})
+    let d = TakeSrc(flag ? ConvLeft{} : ConvRight{})
+    let e = TakeVar(flag ? ConvLeft{} : ConvRight{})
+    return "$a|$b|$c|$d|$e"
+}
+
+Console.WriteLine(Run(true))
+Console.WriteLine(Run(false))`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"val:base|in:base|params:base|src:base|var:base", "val:base|in:base|params:base|src:base|var:base"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -1278,6 +1307,24 @@ namespace Goo {
         public void Add([System.Diagnostics.CodeAnalysis.AllowNull] IBlob child) =>
             _items.Add(child is null ? "null" : child.Kind());
         public string Summary() => string.Join(",", _items);
+    }
+
+    public class ConvBase {
+        public static implicit operator string(ConvBase _) => "base";
+    }
+
+    public class ConvLeft : ConvBase {
+        public static implicit operator string(ConvLeft _) => "left";
+    }
+
+    public class ConvRight : ConvBase {
+        public static implicit operator string(ConvRight _) => "right";
+    }
+
+    public static class StringConsumer {
+        public static string Take(string value) => "val:" + value;
+        public static string TakeIn(in string value) => "in:" + value;
+        public static string TakeParams(params string[] values) => "params:" + values[0];
     }
 }
 `

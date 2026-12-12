@@ -560,6 +560,7 @@ internal partial class ExpressionBinder {
                 !IsDeferredBranchyArgumentPlaceholder(preBound, out _) &&
                 !(
                 !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
+                    !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
                     TryGetUnifiedBranchySyntax(preBound, out _) &&
                     CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions)
             ) {
@@ -586,6 +587,7 @@ internal partial class ExpressionBinder {
             conversions.BindCallArgumentWithRefKind(location, bound, parameterType, parameter, argumentIndex + 1)
         } else if preBound != nil {
             if !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
+                !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
                 TryGetUnifiedBranchySyntax(preBound, out var unifiedIndexerSyntax) &&
                 CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions) {
                 let syntaxToRebind = unifiedIndexerSyntax
