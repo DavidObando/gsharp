@@ -20,9 +20,11 @@ import System.Linq
 /// plans to build the kickoff stub and `MoveNext` body.
 shared class AsyncStateMachineRewriter {
     // Liveness diagnostics and emission must see the same explicit and implicit suspension points.
+    // MoveNextBodyRewriter guards native synchronous finally blocks across suspension via `cachedState < 0`,
+    // so only awaited finally blocks need lifting (#6476).
     internal func PrepareBody(body BoundBlockStatement, references ReferenceResolver?) BoundBlockStatement {
         let channelAwaited = ChannelOperationRewriter.Rewrite(body, references)
-        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited)
+        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited, preserveFinallyAcrossSuspension: true)
         return SpillSequenceSpiller.Rewrite(exhRewritten)
     }
 
