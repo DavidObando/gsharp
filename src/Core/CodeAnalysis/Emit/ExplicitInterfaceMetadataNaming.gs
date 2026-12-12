@@ -166,15 +166,15 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
     }
 
-    private func FormatTypeArgument(type TypeSymbol) string {
+    private func FormatTypeArgument(type TypeSymbol, ownerSet ReferenceImageSet? = nil) string {
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return FormatTypeArgument(annotatedBase)
+            return FormatTypeArgument(annotatedBase, ownerSet)
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return FormatTypeArgument(platformUnderlying)
+            return FormatTypeArgument(platformUnderlying, ownerSet)
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return "${FormatTypeArgument(nullableUnderlying)}?"
+            return "${FormatTypeArgument(nullableUnderlying, ownerSet)}?"
         }
         switch type {
             case slice is SliceTypeSymbol {
@@ -310,32 +310,34 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 return fullName
             }
             case modified is MetadataModifiedTypeSymbol {
-                return FormatTypeArgument(modified.Unmodified)
+                return FormatTypeArgument(modified.Unmodified, ownerSet)
             }
             case mdArray is MetadataArrayTypeSymbol {
                 // Legacy TypeSymbol.FromClrType wraps imported 1D arrays (`int[]`, `int[*]`) as
                 // ImportedTypeSymbol unless they contain a function pointer (where it produces
                 // SliceTypeSymbol -> `[]...`). Preserve that exact ClrType.FullName spelling.
                 if mdArray.IsVector && ContainsMetadataFunctionPointer(mdArray.ElementType) {
-                    return "[]${FormatTypeArgument(mdArray.ElementType)}"
+                    return "[]${FormatTypeArgument(mdArray.ElementType, ownerSet)}"
                 }
-                return FormatClrArrayFullName(mdArray)
+                let effectiveSet = ownerSet ?? TryFindOwnerImageSet(mdArray)
+                return FormatClrArrayFullName(mdArray, effectiveSet)
             }
             case mdFnPtr is MetadataFunctionPointerTypeSymbol {
-                return FormatMetadataFunctionPointer(mdFnPtr)
+                return FormatMetadataFunctionPointer(mdFnPtr, ownerSet)
             }
             case constructed is ConstructedMetadataTypeSymbol {
+                let effectiveSet = constructed.Definition.Module.Set
                 let tupleElements = ImmutableArray.CreateBuilder[TypeSymbol]()
                 if TryCollectMetadataTupleElements(constructed, tupleElements, allowSingleElementRest: false) {
                     let elemParts = [tupleElements.Count]string
                     for var i = 0; i < tupleElements.Count; i++ {
-                        elemParts[i] = FormatTypeArgument(tupleElements[i])
+                        elemParts[i] = FormatTypeArgument(tupleElements[i], effectiveSet)
                     }
                     return "(${string.Join(", ", elemParts)})"
                 }
                 let argParts = [constructed.TypeArguments.Length]string
                 for var i = 0; i < constructed.TypeArguments.Length; i++ {
-                    argParts[i] = FormatTypeArgument(constructed.TypeArguments[i])
+                    argParts[i] = FormatTypeArgument(constructed.TypeArguments[i], effectiveSet)
                 }
                 return "${constructed.Definition.FullName}[${string.Join(", ", argParts)}]"
             }
@@ -363,7 +365,22 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return false
     }
 
-    private func FormatClrArrayFullName(array MetadataArrayTypeSymbol) string {
+    private func TryFindOwnerImageSet(type TypeSymbol) ReferenceImageSet? {
+        if type is MetadataTypeSymbol md {
+            return md.Module.Set
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return constructed.Definition.Module.Set
+        }
+        for part in MetadataTypeKeys.Parts(type) {
+            if TryFindOwnerImageSet(part) is {} found {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func FormatClrArrayFullName(array MetadataArrayTypeSymbol, ownerSet ReferenceImageSet?) string {
         let suffixes = System.Collections.Generic.List[string]()
         var current TypeSymbol = array
         while true {
@@ -421,21 +438,33 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
             break
         }
-        var result = FormatClrElementFullName(current)
+        var result = FormatClrElementFullName(current, ownerSet)
         for var i = suffixes.Count - 1; i >= 0; i-- {
             result += suffixes[i]
         }
         return result
     }
 
-    private func FormatClrElementFullName(type TypeSymbol) string {
+    private func FormatClrElementFullName(type TypeSymbol, ownerSet ReferenceImageSet?) string {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return FormatClrElementFullName(annotatedBase, ownerSet)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return FormatClrElementFullName(platformUnderlying, ownerSet)
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            return FormatClrElementFullName(modified.Unmodified, ownerSet)
+        }
         if type.TryGetValueNullableUnderlying(out var valUnderlying) {
-            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying)
+            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying, ownerSet)
             return if string.IsNullOrEmpty(innerAsm) {
                 "System.Nullable`1[[" + innerName + "]]"
             } else {
                 "System.Nullable`1[[" + innerName + ", " + innerAsm + "]]"
             }
+        }
+        if type.TryGetReferenceNullableUnderlying(out var refUnderlying) {
+            return FormatClrElementFullName(refUnderlying, ownerSet)
         }
         if TryGetBuiltInClrFullName(type, out var builtInFullName) {
             return builtInFullName
@@ -444,9 +473,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
             return md.FullName
         }
         if type is ConstructedMetadataTypeSymbol constructed {
+            let effectiveSet = constructed.Definition.Module.Set
             let argParts = [constructed.TypeArguments.Length]string
             for var i = 0; i < constructed.TypeArguments.Length; i++ {
-                let (argName, argAsm) = FormatClrElementParts(constructed.TypeArguments[i])
+                let (argName, argAsm) = FormatClrElementParts(constructed.TypeArguments[i], effectiveSet)
                 argParts[i] = if string.IsNullOrEmpty(argAsm) {
                     "[" + argName + "]"
                 } else {
@@ -461,16 +491,73 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return CustomAttributeEncoder.GetMetadataTypeName(type)
     }
 
-    private func FormatClrElementParts(type TypeSymbol)(Name string, Assembly string) {
+    private func FormatClrElementParts(type TypeSymbol, ownerSet ReferenceImageSet?)(Name string, Assembly string) {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return FormatClrElementParts(annotatedBase, ownerSet)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return FormatClrElementParts(platformUnderlying, ownerSet)
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            return FormatClrElementParts(modified.Unmodified, ownerSet)
+        }
+        // Preserve symbolic value-type Nullable<V> BEFORE inspecting ClrType (which erases int32? to Int32).
+        if type.TryGetValueNullableUnderlying(out var valUnderlying) {
+            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying, ownerSet)
+            let nullableAsm = if ownerSet != nil && ownerSet.GetTypeSymbol(
+                ownerSet.WellKnown.Get(SpecialType.Nullable)
+            ) is {} nullableDef {
+                nullableDef.Module.Identity.ToString()
+            } else {
+                innerAsm
+            }
+            let nullableName = if string.IsNullOrEmpty(innerAsm) {
+                "System.Nullable`1[[" + innerName + "]]"
+            } else {
+                "System.Nullable`1[[" + innerName + ", " + innerAsm + "]]"
+            }
+            return (nullableName, nullableAsm)
+        }
+        if type.TryGetReferenceNullableUnderlying(out var refUnderlying) {
+            return FormatClrElementParts(refUnderlying, ownerSet)
+        }
+        // Resolve built-in primitives against the owning target ReferenceImageSet rather than host ClrType.
+        let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
+        if builtInSpecial != SpecialType.None && ownerSet != nil && ownerSet.GetTypeSymbol(
+            ownerSet.WellKnown.Get(builtInSpecial)
+        ) is {} wellKnownDef {
+            return (wellKnownDef.FullName, wellKnownDef.Module.Identity.ToString())
+        }
         if type is MetadataTypeSymbol md {
             return (md.FullName, md.Module.Identity.ToString())
         }
         if type is ConstructedMetadataTypeSymbol constructed {
-            return (FormatClrElementFullName(constructed), constructed.Definition.Module.Identity.ToString())
+            let effectiveSet = constructed.Definition.Module.Set
+            return (
+                FormatClrElementFullName(constructed, effectiveSet),
+                constructed.Definition.Module.Identity.ToString()
+            )
         }
         if type is MetadataArrayTypeSymbol mdArr {
-            let (_, elemAsm) = FormatClrElementParts(mdArr.ElementType)
-            return (FormatClrArrayFullName(mdArr), elemAsm)
+            let effectiveSet = ownerSet ?? TryFindOwnerImageSet(mdArr)
+            let (_, elemAsm) = FormatClrElementParts(mdArr.ElementType, effectiveSet)
+            return (FormatClrArrayFullName(mdArr, effectiveSet), elemAsm)
+        }
+        if type is SliceTypeSymbol slice {
+            let (innerName, innerAsm) = FormatClrElementParts(slice.ElementType, ownerSet)
+            return (innerName + "[]", innerAsm)
+        }
+        if type is ArrayTypeSymbol fixedArr {
+            let (innerName, innerAsm) = FormatClrElementParts(fixedArr.ElementType, ownerSet)
+            return (innerName + "[]", innerAsm)
+        }
+        if type is RectangularArrayTypeSymbol rect {
+            let (innerName, innerAsm) = FormatClrElementParts(rect.ElementType, ownerSet)
+            return (innerName + "[" + System.String(',', System.Math.Max(rect.Rank - 1, 0)) + "]", innerAsm)
+        }
+        if type is PointerTypeSymbol ptr {
+            let (innerName, innerAsm) = FormatClrElementParts(ptr.PointeeType, ownerSet)
+            return (innerName + "*", innerAsm)
         }
         if type.ClrType is {} clrType {
             return (
@@ -478,7 +565,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 clrType.Assembly.FullName ?? clrType.Assembly.GetName().Name ?? string.Empty
             )
         }
-        return (FormatClrElementFullName(type), string.Empty)
+        return (FormatClrElementFullName(type, ownerSet), string.Empty)
     }
 
     private func TryGetBuiltInClrFullName(type TypeSymbol, out fullName string) bool {
@@ -583,10 +670,13 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return args.Length != 8 || TryCollectMetadataTupleElements(args[7], elementTypes, allowSingleElementRest: true)
     }
 
-    private func FormatMetadataFunctionPointer(fnPtr MetadataFunctionPointerTypeSymbol) string {
+    private func FormatMetadataFunctionPointer(
+        fnPtr MetadataFunctionPointerTypeSymbol,
+        ownerSet ReferenceImageSet?
+    ) string {
         let paramParts = [fnPtr.ParameterTypes.Length]string
         for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-            paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i])
+            paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i], ownerSet)
         }
         let retIsVoid = object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) ||
             (
@@ -596,13 +686,13 @@ internal shared class ExplicitInterfaceMetadataNaming {
         )
         if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Default {
             return if !retIsVoid {
-                "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType)}"
+                "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType, ownerSet)}"
             } else {
                 "*func(${string.Join(", ", paramParts)})"
             }
         }
         let retPart = if !retIsVoid {
-            FormatTypeArgument(fnPtr.ReturnType)
+            FormatTypeArgument(fnPtr.ReturnType, ownerSet)
         } else {
             "void"
         }

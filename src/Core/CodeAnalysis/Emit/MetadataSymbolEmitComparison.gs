@@ -725,9 +725,9 @@ internal shared class MetadataSymbolEmitComparison {
 
         let typeArity = symbol.TypeParameters.Length
         if probes != nil && typeArity > 0 && typeArity <= 2 && clrType.IsGenericTypeDefinition {
-            let probeSymbols = probes.GetSymbolArgs(typeArity)
+            let probeMetadataSymbols = probes.GetMetadataSymbolArgs(typeArity)
             let probeClr = probes.GetClrArgs(typeArity)
-            if MetadataTypeSubstitution.TryConstruct(set, symbol, probeSymbols, out var constructedSymbol) &&
+            if MetadataTypeSubstitution.TryConstruct(set, symbol, probeMetadataSymbols, out var constructedSymbol) &&
                 constructedSymbol != nil &&
                 TryMakeGenericType(clrType, probeClr) is {} constructedClr {
                 CompareSerializedTypeName(
@@ -1444,10 +1444,12 @@ internal shared class MetadataSymbolEmitComparison {
         }
         let clrInt = resolver.FindTypeForComparison(intResolved.Module!!.Identity.Name, "System.Int32")
         let clrStr = resolver.FindTypeForComparison(strResolved.Module!!.Identity.Name, "System.String")
-        if clrInt == nil || clrStr == nil {
+        let mdInt = set.GetTypeSymbol(intResolved)
+        let mdStr = set.GetTypeSymbol(strResolved)
+        if clrInt == nil || clrStr == nil || mdInt == nil || mdStr == nil {
             return nil
         }
-        return EmitProbes(TypeSymbol.Int32, TypeSymbol.String, clrInt, clrStr)
+        return EmitProbes(TypeSymbol.Int32, TypeSymbol.String, mdInt, mdStr, clrInt, clrStr)
     }
 
     private func FormatBytes(bytes ImmutableArray[uint8]) string -> if bytes.IsDefaultOrEmpty {
@@ -1523,12 +1525,23 @@ internal shared class MetadataSymbolEmitComparison {
     private class EmitProbes {
         private let sym1 ImmutableArray[TypeSymbol]
         private let sym2 ImmutableArray[TypeSymbol]
+        private let mdSym1 ImmutableArray[TypeSymbol]
+        private let mdSym2 ImmutableArray[TypeSymbol]
         private let clr1[]Type
         private let clr2[]Type
 
-        internal init(symInt TypeSymbol, symStr TypeSymbol, clrInt Type, clrStr Type) {
+        internal init(
+            symInt TypeSymbol,
+            symStr TypeSymbol,
+            mdInt MetadataTypeSymbol,
+            mdStr MetadataTypeSymbol,
+            clrInt Type,
+            clrStr Type
+        ) {
             sym1 = ImmutableArray.Create(symInt)
             sym2 = ImmutableArray.Create(symInt, symStr)
+            mdSym1 = ImmutableArray.Create[TypeSymbol](mdInt)
+            mdSym2 = ImmutableArray.Create[TypeSymbol](mdInt, mdStr)
             clr1 = []Type{clrInt}
             clr2 = []Type{clrInt, clrStr}
         }
@@ -1537,6 +1550,12 @@ internal shared class MetadataSymbolEmitComparison {
             sym1
         } else {
             sym2
+        }
+
+        internal func GetMetadataSymbolArgs(arity int32) ImmutableArray[TypeSymbol] -> if arity == 1 {
+            mdSym1
+        } else {
+            mdSym2
         }
 
         internal func GetClrArgs(arity int32)[]Type -> if arity == 1 {

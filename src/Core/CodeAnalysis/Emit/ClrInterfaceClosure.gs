@@ -95,14 +95,99 @@ internal class ClrInterfaceClosure {
                 return false
             }
         } else {
+            let effectiveContext = context ?? CompilationImportContext(set)
+            let normalized = NormalizeForEmittedMetadataIdentity(set, structural, effectiveContext)
             for existing in this.symbolEntries {
-                if MetadataAssignability.AreStructurallyEqual(set, existing, structural, context) {
+                let normalizedExisting = NormalizeForEmittedMetadataIdentity(
+                    set,
+                    MetadataAssignability.UnwrapStructural(set, existing),
+                    effectiveContext
+                )
+                if MetadataAssignability.AreStructurallyEqual(set, normalizedExisting, normalized, effectiveContext) {
                     return false
                 }
             }
         }
         this.symbolEntries.Add(iface)
         return true
+    }
+
+    private func NormalizeForEmittedMetadataIdentity(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext
+    ) TypeSymbol {
+        var current = MetadataAssignability.UnwrapStructural(set, type)
+        if MetadataAssignability.TryGetValueNullableUnderlying(set, current, out var valUnderlying) {
+            return NullableTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, valUnderlying!!, context))
+        }
+        if current is ArrayTypeSymbol fixedArr {
+            return context.GetArray(NormalizeForEmittedMetadataIdentity(set, fixedArr.ElementType, context))
+        }
+        if current is SliceTypeSymbol slice {
+            return context.GetArray(NormalizeForEmittedMetadataIdentity(set, slice.ElementType, context))
+        }
+        if current is MetadataArrayTypeSymbol mdArr {
+            let normElem = NormalizeForEmittedMetadataIdentity(set, mdArr.ElementType, context)
+            return if mdArr.IsVector {
+                context.GetArray(normElem)
+            } else {
+                context.GetNonVectorArray(normElem)
+            }
+        }
+        if current is RectangularArrayTypeSymbol rect {
+            return RectangularArrayTypeSymbol.Get(
+                NormalizeForEmittedMetadataIdentity(set, rect.ElementType, context),
+                rect.Rank
+            )
+        }
+        if current is PointerTypeSymbol ptr {
+            return PointerTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, ptr.PointeeType, context))
+        }
+        if current is ByRefTypeSymbol byRef {
+            return ByRefTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, byRef.PointeeType, context))
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            let builder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+            for arg in constructed.TypeArguments {
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, arg, context))
+            }
+            return context.GetConstructed(constructed.Definition, builder.MoveToImmutable())
+        }
+        if current is TupleTypeSymbol tuple {
+            let builder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
+            for elem in tuple.ElementTypes {
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, elem, context))
+            }
+            return TupleTypeSymbol.Get(builder.MoveToImmutable())
+        }
+        if current is MapTypeSymbol mapType {
+            return MapTypeSymbol.Get(
+                NormalizeForEmittedMetadataIdentity(set, mapType.KeyType, context),
+                NormalizeForEmittedMetadataIdentity(set, mapType.ValueType, context)
+            )
+        }
+        if current is SequenceTypeSymbol seq {
+            return SequenceTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, seq.ElementType, context))
+        }
+        if current is AsyncSequenceTypeSymbol aseq {
+            return AsyncSequenceTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, aseq.ElementType, context))
+        }
+        if current is ChannelTypeSymbol ch {
+            return ChannelTypeSymbol.Get(
+                NormalizeForEmittedMetadataIdentity(set, ch.ElementType, context),
+                ch.Direction
+            )
+        }
+        return current
     }
 
     private func AddSingle(iface TypeSymbol) bool {

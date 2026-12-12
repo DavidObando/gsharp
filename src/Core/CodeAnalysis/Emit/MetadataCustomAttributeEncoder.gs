@@ -404,6 +404,16 @@ internal class MetadataCustomAttributeEncoder {
     private func GetCoreSerializedTypeParts(type TypeSymbol)(Name string, Assembly string) {
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
         if builtInSpecial != SpecialType.None {
+            // Legacy CustomAttributeEncoder.GetSerializedTypeParts falls back to `type.ClrType.Assembly`
+            // (the host runtime corelib) for built-in TypeSymbol instances such as TypeSymbol.Int32
+            // inside symbolic generics like `typeof(Dictionary[int32, Local])`. Preserve that spelling
+            // in legacyParity mode while resolving target corelib in faithful mode.
+            if this.legacyParity && type.ClrType is {} legacyClr {
+                return (
+                    legacyClr.FullName ?? legacyClr.Name,
+                    legacyClr.Assembly.FullName ?? legacyClr.Assembly.GetName().Name ?? this.compilationAssemblyName
+                )
+            }
             if this.imageSet.GetTypeSymbol(this.imageSet.WellKnown.Get(builtInSpecial)) is {} wellKnownDef {
                 return (wellKnownDef.FullName, wellKnownDef.Module.Identity.ToString())
             }
@@ -1251,7 +1261,8 @@ internal class MetadataCustomAttributeEncoder {
         isProperty = false
         metadataName = nil
         let candidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
-        let seenNames = HashSet[string](StringComparer.Ordinal)
+        let seenPropertySignatures = List[(Name string, Type TypeSymbol)]()
+        let seenFieldNames = HashSet[string](StringComparer.Ordinal)
         var current TypeSymbol? = UnwrapAttributeType(attributeType)
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         while current != nil {
@@ -1296,20 +1307,36 @@ internal class MetadataCustomAttributeEncoder {
                 if !getterIsPublicInstance && !setterIsPublicInstance {
                     continue
                 }
-                // Record public instance property hiding BEFORE checking setter writability so a
-                // derived get-only (or non-public-setter) property hides a base writable property.
-                if seenNames.Add(prop.Name) && setterIsPublicInstance {
-                    let resolvedPropType = if typeMap.IsEmpty {
-                        prop.Signature.ReturnType
-                    } else {
-                        MetadataTypeSubstitution.Substitute(
-                            this.imageSet,
-                            prop.Signature.ReturnType,
-                            typeMap,
-                            this.importContext
-                        )
+                let resolvedPropType = if typeMap.IsEmpty {
+                    prop.Signature.ReturnType
+                } else {
+                    MetadataTypeSubstitution.Substitute(
+                        this.imageSet,
+                        prop.Signature.ReturnType,
+                        typeMap,
+                        this.importContext
+                    )
+                }
+                // Match reflection Type.GetMembers property hiding by (name, propertyType, indexParams):
+                // a derived get-only `int X` hides base writable `int X`, while derived get-only
+                // `string X` does NOT hide base writable `int X`.
+                var hidden = false
+                for seen in seenPropertySignatures {
+                    if seen.Name == prop.Name && MetadataAssignability.AreStructurallyEqual(
+                        this.imageSet,
+                        seen.Type,
+                        resolvedPropType,
+                        this.importContext
+                    ) {
+                        hidden = true
+                        break
                     }
-                    candidates.Add((prop.Name, resolvedPropType, true))
+                }
+                if !hidden {
+                    seenPropertySignatures.Add((prop.Name, resolvedPropType))
+                    if setterIsPublicInstance {
+                        candidates.Add((prop.Name, resolvedPropType, true))
+                    }
                 }
             }
             for field in def.Fields {
@@ -1318,7 +1345,7 @@ internal class MetadataCustomAttributeEncoder {
                     continue
                 }
                 // Record public instance field hiding BEFORE filtering initonly/literal fields.
-                if seenNames.Add(field.Name) &&
+                if seenFieldNames.Add(field.Name) &&
                     (field.Flags & FieldAttributes.InitOnly) == 0 &&
                     (field.Flags & FieldAttributes.Literal) == 0 {
                     let resolvedFieldType = if typeMap.IsEmpty {

@@ -1255,7 +1255,7 @@ internal class CustomAttributeEncoder {
     /// the wrapped part's (respectively the core library's).
     /// @param type The symbolic type to serialise.
     /// @returns The assembly-qualified name.
-    private func GetSerializedTypeName(type TypeSymbol) string {
+    internal func GetSerializedTypeName(type TypeSymbol) string {
         let (name, assembly) = this.GetSerializedTypeParts(type)
         return name + ", " + assembly
     }
