@@ -588,6 +588,119 @@ log=[filter:unmatched:finally=False][inner-finally][outer-catch:unmatched][acatc
         Assert.Equal(expected, output)
     }
 
+    @Fact
+    func AwaitInTry_SyncCatchFinally_PreservesOuterWhenFilterOrder() {
+        const Source = `package Issue6476AwaitInTryOuterFilterOrder
+import System
+import System.Threading.Tasks
+
+shared class Trace {
+    var Log string = ""
+    var InnerFinallyRan bool = false
+}
+
+func RecordFilter(tag string) bool {
+    let sawFinally = Trace.InnerFinallyRan
+    Trace.Log += "[filter:${tag}:finally=${sawFinally}]"
+    return !sawFinally
+}
+
+func HelperThatThrows() {
+    throw FormatException("from-callee")
+}
+
+async func RethrowFromSyncCatch() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            await Task.Yield()
+            throw InvalidOperationException("rethrow-x")
+        } catch (e InvalidOperationException) {
+            rethrow
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e InvalidOperationException) when (RecordFilter("rethrow")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e InvalidOperationException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func ThrowNewFromSyncCatch() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            await Task.Yield()
+            throw InvalidOperationException("orig")
+        } catch (e InvalidOperationException) {
+            throw ArgumentException("new-y")
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e ArgumentException) when (RecordFilter("throw-new")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e ArgumentException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func CalleeThrowFromSyncCatch() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            await Task.Yield()
+            throw InvalidOperationException("orig")
+        } catch (e InvalidOperationException) {
+            HelperThatThrows()
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e FormatException) when (RecordFilter("callee")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e FormatException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func UnmatchedAfterAwait() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            await Task.Yield()
+            throw ArgumentException("unmatched")
+        } catch (e InvalidOperationException) {
+            Trace.Log += "[unexpected-inner-catch]"
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e ArgumentException) when (RecordFilter("unmatched")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e ArgumentException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func RunAll() Task {
+    await RethrowFromSyncCatch()
+    await ThrowNewFromSyncCatch()
+    await CalleeThrowFromSyncCatch()
+    await UnmatchedAfterAwait()
+    Console.WriteLine("log=" + Trace.Log)
+}
+
+RunAll().GetAwaiter().GetResult()
+`
+        let output = CompileVerifyAndRun(Source)
+        let expected = `log=[filter:rethrow:finally=False][inner-finally][outer-catch:rethrow-x][filter:throw-new:finally=False][inner-finally][outer-catch:new-y][filter:callee:finally=False][inner-finally][outer-catch:from-callee][filter:unmatched:finally=False][inner-finally][outer-catch:unmatched]
+`.ReplaceLineEndings(Environment.NewLine)
+        Assert.Equal(expected, output)
+    }
+
     shared {
         private func CompileVerifyAndRun(source string) string {
             let directory = Path.Combine(AppContext.BaseDirectory, "Issue6476Emit_" + Guid.NewGuid().ToString("N"))
