@@ -128,14 +128,17 @@ test('Next article links keep the development version', async ({page}) => {
 });
 
 test('showcase figures load with credits and fit narrow and wide layouts', async ({page}) => {
-  // Keep regressions offline; verify upstream URLs when changing image references.
-  await page.route('https://raw.githubusercontent.com/**', async (route) => {
-    expect(route.request().url()).toMatch(/\/[a-f0-9]{40}\//);
-    await route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="840"><rect width="1320" height="840" fill="#655f65"/></svg>',
+  // Keep regressions offline. Set SHOWCASE_LIVE_IMAGES=1 to load the pinned upstream images.
+  const live = process.env.SHOWCASE_LIVE_IMAGES === '1';
+  if (!live) {
+    await page.route('https://raw.githubusercontent.com/**', async (route) => {
+      expect(route.request().url()).toMatch(/\/[a-f0-9]{40}\//);
+      await route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="840"><rect width="1320" height="840" fill="#655f65"/></svg>',
+      });
     });
-  });
+  }
   await page.goto('showcase');
   await expectHydrated(page);
   const figures = page.locator('main figure');
@@ -151,6 +154,13 @@ test('showcase figures load with credits and fit narrow and wide layouts', async
         await expect(image).toHaveAttribute('alt', /.+/);
         await expect.poll(() => image.evaluate((img: HTMLImageElement) =>
           img.complete && img.naturalWidth > 0)).toBe(true);
+        if (live) {
+          expect(await image.evaluate((img: HTMLImageElement) =>
+            [img.naturalWidth, img.naturalHeight])).toEqual([
+            Number(await image.getAttribute('width')),
+            Number(await image.getAttribute('height')),
+          ]);
+        }
         const caption = image.locator('xpath=ancestor::figure/figcaption');
         await expect(caption.getByRole('link', {name: 'Image source'})).toBeVisible();
         await expect(caption.getByRole('link', {name: /license/i})).toBeVisible();
