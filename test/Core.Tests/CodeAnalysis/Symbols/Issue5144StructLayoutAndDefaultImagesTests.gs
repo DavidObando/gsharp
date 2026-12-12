@@ -410,36 +410,27 @@ open class Issue5144StructLayoutAndDefaultImagesTests {
             )
         )
 
-        // TupleTypeSymbol layouts (2-element, Nullable<tuple>, 8-element TRest, and reference rejection).
+        // TupleTypeSymbol backs System.ValueTuple which uses LayoutKind.Auto (CoreCLR reorders fields,
+        // e.g. (byte, long, byte) occupies 16 bytes on x64 rather than 24). Layout calculation fails
+        // closed consistently with AutoLayout structs while IsUnmanaged/IsBlittable preserve BlittableDetector parity.
+        let mixedTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create(TypeSymbol.UInt8, TypeSymbol.Int64, TypeSymbol.UInt8)
+        )
+        Assert.Equal(16, Unsafe.SizeOf[ValueTuple[uint8, int64, uint8]]())
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(mixedTuple, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(mixedTuple, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.False(MetadataStructLayout.IsBlittable(mixedTuple))
+        Assert.True(MetadataStructLayout.IsUnmanaged(mixedTuple))
+
         let pairIntLong = TupleTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32, TypeSymbol.Int64))
-        Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(pairIntLong, out var pairLayout, pointerSize: 8))
-        Assert.Equal(16, pairLayout.Size)
-        Assert.Equal(8, pairLayout.Alignment)
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(pairIntLong, out _, pointerSize: 8))
         Assert.False(MetadataStructLayout.IsBlittable(pairIntLong))
         Assert.True(MetadataStructLayout.IsUnmanaged(pairIntLong))
 
         let nullablePair = NullableTypeSymbol.Get(pairIntLong)
-        Assert.True(
-            MetadataStructLayout.TryComputeUnmanagedLayout(nullablePair, out var nullPairLayout, pointerSize: 8)
-        )
-        Assert.Equal(24, nullPairLayout.Size)
-        Assert.Equal(8, nullPairLayout.Alignment)
-
-        let eightLongs = TupleTypeSymbol.Get(
-            ImmutableArray.Create(
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64,
-                TypeSymbol.Int64
-            )
-        )
-        Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(eightLongs, out var eightLayout, pointerSize: 8))
-        Assert.Equal(64, eightLayout.Size)
-        Assert.Equal(8, eightLayout.Alignment)
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(nullablePair, out _, pointerSize: 8))
 
         let refTuple = TupleTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32, TypeSymbol.String))
         Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(refTuple, out _, pointerSize: 8))
@@ -495,6 +486,253 @@ struct SourceOuter {
         Assert.Equal(8, outerLayout.Alignment)
         Assert.Equal(0, outerLayout.Fields[0].Offset)
         Assert.Equal(8, outerLayout.Fields[1].Offset)
+    }
+
+    @Fact
+    func PackedInlineArray_RespectsPackOnElementStrideAndAggregateAlignment_MatchingLiveCoreClr() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.CompilerServices;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144PackedIA {",
+                "    [StructLayout(LayoutKind.Sequential, Pack = 1)]",
+                "    [InlineArray(3)]",
+                "    public struct InlineLong3Pack1 { private long _e; }",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct InlineLong3Pack1AfterByte { public byte Tag; public InlineLong3Pack1 Buf; }",
+                "    [StructLayout(LayoutKind.Sequential, Size = 9)]",
+                "    public struct Size9Align8 { public long A; public byte B; }",
+                "    [InlineArray(3)]",
+                "    public struct InlineSize9NoPack { private Size9Align8 _e; }",
+                "    [StructLayout(LayoutKind.Sequential, Pack = 4)]",
+                "    [InlineArray(3)]",
+                "    public struct InlineSize9Pack4 { private Size9Align8 _e; }",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct InlineSize9Pack4AfterByte { public byte Tag; public InlineSize9Pack4 Buf; }",
+                "    [StructLayout(LayoutKind.Sequential, Pack = 1)]",
+                "    [InlineArray(3)]",
+                "    public struct InlineSize9Pack1 { private Size9Align8 _e; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "PackedInlineArray5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("PackedInlineArray5144")!!
+        let alc = AssemblyLoadContext("PackedInlineArrayOracle5144", isCollectible: true)
+        try {
+            let runtimeAsm = alc.LoadFromStream(MemoryStream(File.ReadAllBytes(fixture.AssemblyPath), writable: false))
+            let cases = [](string, int32, int32){
+                ("N5144PackedIA.InlineLong3Pack1", 24, 1),
+                ("N5144PackedIA.InlineLong3Pack1AfterByte", 25, 1),
+                ("N5144PackedIA.InlineSize9NoPack", 48, 8),
+                ("N5144PackedIA.InlineSize9Pack4", 36, 4),
+                ("N5144PackedIA.InlineSize9Pack4AfterByte", 40, 4),
+                ("N5144PackedIA.InlineSize9Pack1", 27, 1)
+            }
+            Assert.NotEmpty(cases)
+            for (name, expectedSize, expectedAlign) in cases {
+                let sym = TypeOf(module, name)
+                let rtType = runtimeAsm.GetType(name)!!
+                Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(sym, out var layout, pointerSize: 8), name)
+                Assert.Equal(RuntimeUnsafeSizeOf(rtType), layout.Size)
+                Assert.Equal(expectedSize, layout.Size)
+                Assert.Equal(expectedAlign, layout.Alignment)
+            }
+            Assert.True(
+                MetadataStructLayout.TryComputeUnmanagedLayout(
+                    TypeOf(module, "N5144PackedIA.InlineLong3Pack1AfterByte"),
+                    out var afterByte,
+                    pointerSize: 8
+                )
+            )
+            Assert.Equal(1, afterByte.Fields[1].Offset)
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    @Fact
+    func SequentialStructWithManagedReferences_FailsClosedEvenWithAllowManagedReferences() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.InteropServices;",
+                "namespace N5144RefLayout {",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct SeqRefReordered { public byte A; public object B; public byte C; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct ExplicitWithRef { [FieldOffset(0)] public object B; [FieldOffset(8)] public byte C; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "RefLayout5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("RefLayout5144")!!
+        let alc = AssemblyLoadContext("RefLayoutOracle5144", isCollectible: true)
+        try {
+            let runtimeAsm = alc.LoadFromStream(MemoryStream(File.ReadAllBytes(fixture.AssemblyPath), writable: false))
+            let rtSeqRef = runtimeAsm.GetType("N5144RefLayout.SeqRefReordered")!!
+            // CoreCLR promotes Sequential + GC reference to AutoLayout (16 bytes on x64, not 24).
+            if nint.Size == 8 {
+                Assert.Equal(16, RuntimeUnsafeSizeOf(rtSeqRef))
+            }
+            let seqRefSym = TypeOf(module, "N5144RefLayout.SeqRefReordered")
+            Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(seqRefSym, out _, pointerSize: 8))
+            Assert.False(
+                MetadataStructLayout.TryComputeLayout(seqRefSym, out _, pointerSize: 8, allowManagedReferences: true)
+            )
+
+            // Explicit layout with references preserves exact offsets and still succeeds when allowManagedReferences: true.
+            let expRefSym = TypeOf(module, "N5144RefLayout.ExplicitWithRef")
+            Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(expRefSym, out _, pointerSize: 8))
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    expRefSym,
+                    out var expLayout,
+                    pointerSize: 8,
+                    allowManagedReferences: true
+                )
+            )
+            Assert.Equal(16, expLayout.Size)
+            Assert.True(expLayout.ContainsReferences)
+            if nint.Size == 8 {
+                Assert.Equal(
+                    RuntimeUnsafeSizeOf(runtimeAsm.GetType("N5144RefLayout.ExplicitWithRef")!!),
+                    expLayout.Size
+                )
+            }
+        } finally {
+            alc.Unload()
+        }
+
+        // Source StructSymbol with sequential reference fields also fails closed.
+        const gsharpSource = `
+package P5144SourceRef
+import System.Runtime.InteropServices
+
+@StructLayout(LayoutKind.Sequential)
+struct SourceSeqRef {
+    var A uint8
+    var B object
+    var C uint8
+}
+`
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(gsharpSource))
+        let scope_ = GSharpBinder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        Assert.Empty(scope_.Diagnostics)
+        let sourceSeqRef = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceSeqRef")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(sourceSeqRef, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(sourceSeqRef, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+    }
+
+    @Fact
+    func SourceRefStruct_FailsClosedInUnmanagedLayout_MatchingImportedRefStruct() {
+        const gsharpSource = `
+package P5144SourceRefStruct
+
+ref struct SourceRefOnly {
+    var Value int32
+}
+`
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(gsharpSource))
+        let scope_ = GSharpBinder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        Assert.Empty(scope_.Diagnostics)
+        let sourceRefStruct = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceRefOnly")
+        Assert.True(sourceRefStruct.IsRefStruct)
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(sourceRefStruct, out _, pointerSize: 8))
+        Assert.False(MetadataStructLayout.IsBlittable(sourceRefStruct))
+        Assert.False(MetadataStructLayout.IsUnmanaged(sourceRefStruct))
+    }
+
+    @Fact
+    func DiamondStructDag_25Levels_CompletesInLinearTimeForLayoutAndBlittability() {
+        // Build a 25-level diamond DAG (S_i has two fields of S_{i-1}). Unmemoized traversal visits
+        // 2^25 (~33.5M) nodes; per-query memoization visits 26 nodes.
+        let lines = List[string]()
+        lines.Add("using System.Runtime.InteropServices;")
+        lines.Add("namespace N5144Diamond {")
+        lines.Add("    [StructLayout(LayoutKind.Sequential, Pack = 1)]")
+        lines.Add("    public struct S0 { public byte A; }")
+        for var i = 1; i <= 25; i++ {
+            lines.Add("    [StructLayout(LayoutKind.Sequential, Pack = 1)]")
+            lines.Add("    public struct S${i} { public S${i - 1} Left; public S${i - 1} Right; }")
+        }
+        lines.Add("}")
+        using let fixture = CSharpFixture(string.Join("\n", lines), assemblyName: "DiamondDag5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("DiamondDag5144")!!
+        let top = TypeOf(module, "N5144Diamond.S25")
+
+        Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(top, out var layout, pointerSize: 8))
+        Assert.Equal(1 << 25, layout.Size)
+        Assert.Equal(1, layout.Alignment)
+        Assert.True(MetadataStructLayout.IsBlittable(top))
+        Assert.True(MetadataStructLayout.IsUnmanaged(top))
+    }
+
+    @Fact
+    func WithRuntimeReferences_CollectsTransitiveAdjacentNonFrameworkDependencies_AsNonSearchedModules() {
+        using let leaf = CSharpFixture(
+            "using System.Runtime.InteropServices; namespace N5144Adj { [StructLayout(LayoutKind.Sequential)] public struct LeafVal { public long X; } }",
+            assemblyName: "AdjLeaf5144"
+        )
+        using let dep = CSharpFixture(
+            "using System.Runtime.InteropServices; namespace N5144Adj { [StructLayout(LayoutKind.Sequential)] public struct DepVal { public byte Tag; public LeafVal Leaf; } }",
+            []MetadataReference{MetadataReference.CreateFromFile(leaf.AssemblyPath)},
+            assemblyName: "AdjDep5144"
+        )
+        using let consumer = CSharpFixture(
+            "using System.Runtime.InteropServices; namespace N5144Adj { [StructLayout(LayoutKind.Sequential)] public struct ConsumerVal { public int Id; public DepVal Dep; } }",
+            []MetadataReference{
+                MetadataReference.CreateFromFile(leaf.AssemblyPath),
+                MetadataReference.CreateFromFile(dep.AssemblyPath)
+            },
+            assemblyName: "AdjConsumer5144"
+        )
+
+        // Place Consumer.dll, AdjDep5144.dll, and AdjLeaf5144.dll in one directory, and pass ONLY Consumer.dll
+        // to WithRuntimeReferences so DriverReferenceLoadContext probes the adjacent dependencies.
+        let sharedDir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(sharedDir)
+        let leafCopy = Path.Combine(sharedDir, "AdjLeaf5144.dll")
+        let depCopy = Path.Combine(sharedDir, "AdjDep5144.dll")
+        let consumerCopy = Path.Combine(sharedDir, "AdjConsumer5144.dll")
+        File.Copy(leaf.AssemblyPath, leafCopy)
+        File.Copy(dep.AssemblyPath, depCopy)
+        File.Copy(consumer.AssemblyPath, consumerCopy)
+        try {
+            using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{consumerCopy})
+            let set = resolver.ImageSet!!
+
+            let consumerMod = set.FindModule("AdjConsumer5144")!!
+            let depMod = set.FindModule("AdjDep5144")!!
+            let leafMod = set.FindModule("AdjLeaf5144")!!
+            Assert.True(consumerMod.IsSearched)
+            Assert.False(depMod.IsSearched)
+            Assert.False(leafMod.IsSearched)
+
+            // Field type from adjacent Dependency.dll resolves to a real MetadataTypeSymbol (not MissingTypeSymbol),
+            // and layout calculation traverses Consumer -> Dependency -> Leaf cleanly.
+            let consumerVal = TypeOf(consumerMod, "N5144Adj.ConsumerVal")
+            let depField = consumerVal.Fields.Single((f MetadataFieldSymbol) -> f.Name == "Dep")
+            Assert.IsType[MetadataTypeSymbol](depField.FieldType)
+            Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(consumerVal, out var layout, pointerSize: 8))
+            Assert.Equal(24, layout.Size)
+            Assert.Equal(8, layout.Alignment)
+            Assert.Equal(0, layout.Fields[0].Offset)
+            Assert.Equal(8, layout.Fields[1].Offset)
+            Assert.True(MetadataStructLayout.IsBlittable(consumerVal))
+        } finally {
+            try {
+                if Directory.Exists(sharedDir) {
+                    Directory.Delete(sharedDir, recursive: true)
+                }
+            } catch (IOException) { }
+        }
     }
 
     @Fact

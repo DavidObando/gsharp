@@ -968,6 +968,7 @@ class ReferenceResolver : IDisposable {
 
     private class DriverReferenceLoadContext : AssemblyLoadContext {
         private let directories HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        private let orderedDirectories List[string] = List[string]()
         private let capturedProbeImages Dictionary[string, []uint8] = Dictionary[string, []uint8](
             StringComparer.OrdinalIgnoreCase
         )
@@ -995,7 +996,14 @@ class ReferenceResolver : IDisposable {
         // Issue #3818: a reference reused from the host context (rather than
         // loaded here) still contributes its directory, so a private
         // dependency sitting beside it stays resolvable from this context.
-        func AddProbeDirectory(path string) -> directories.Add(Path.GetDirectoryName(path) ?? string.Empty)
+        func AddProbeDirectory(path string) {
+            let dir = Path.GetDirectoryName(path) ?? string.Empty
+            lock probeGate {
+                if directories.Add(dir) {
+                    orderedDirectories.Add(dir)
+                }
+            }
+        }
 
         private func ResolveOrFreezeHostReuse(fullPath string) Assembly? {
             lock probeGate {
@@ -1018,7 +1026,11 @@ class ReferenceResolver : IDisposable {
             @NotNullWhen(true) out probedPath string?,
             out hostReused Assembly?
         ) bool {
-            for directory in directories {
+            var snapshot[]string
+            lock probeGate {
+                snapshot = orderedDirectories.ToArray()
+            }
+            for directory in snapshot {
                 let fullPath = Path.GetFullPath(Path.Combine(directory, simpleName + ".dll"))
                 if HasCapturedProbeBytes(fullPath) || File.Exists(fullPath) {
                     probedPath = fullPath
@@ -4210,26 +4222,101 @@ class ReferenceResolver : IDisposable {
                 return
             }
             using let measurement = CompilationMeasurements.BeginPhase("references.image-set")
-            let set = TryBuildHostImageSet(created.assemblies)
+            let set = TryBuildHostImageSet(created.assemblies, created.runtimeContext as DriverReferenceLoadContext)
             created.imageSet = set
             if mode == MetadataModelMode.Compare {
                 MetadataModelComparison.CompareAndReport(created, set)
             }
         }
 
-        internal func TryBuildHostImageSet(loaded ImmutableArray[Assembly]) ReferenceImageSet? {
+        internal func TryBuildHostImageSet(loaded ImmutableArray[Assembly]) ReferenceImageSet? -> TryBuildHostImageSet(
+            loaded,
+            runtimeContext: nil
+        )
+
+        private func TryBuildHostImageSet(
+            loaded ImmutableArray[Assembly],
+            runtimeContext DriverReferenceLoadContext?
+        ) ReferenceImageSet? {
             let hostTpaSet = HostTpaPathsSet.Value
             let images = ImmutableArray.CreateBuilder[ReferenceImage]()
             let seen = HashSet[object](ReferenceEqualityComparer.Instance)
+            let seenSimpleNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            let pending = Queue[[]uint8]()
             for asm in loaded {
                 if !TryReadHostAssemblyImage(asm, hostTpaSet, out var image, out var path) || image == nil {
                     continue
                 }
                 seen.Add(image)
+                if asm.GetName().Name is {} asmName && !string.IsNullOrEmpty(asmName) {
+                    seenSimpleNames.Add(asmName)
+                }
                 images.Add(ReferenceImage(image, path, true))
+                if runtimeContext != nil {
+                    pending.Enqueue(image)
+                }
             }
             if images.Count == 0 {
                 return nil
+            }
+            // Collect transitive non-framework dependency images via DriverReferenceLoadContext's directory
+            // probing policy (BFS in deterministic module and AssemblyRef table order), marked non-searched.
+            if runtimeContext != nil {
+                while pending.Count > 0 {
+                    let current = pending.Dequeue()
+                    try {
+                        using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(current))
+                        if !pe.HasMetadata {
+                            continue
+                        }
+                        let reader = pe.GetMetadataReader()
+                        for refHandle in reader.AssemblyReferences {
+                            let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
+                            if string.IsNullOrEmpty(refName) || !seenSimpleNames.Add(refName) {
+                                continue
+                            }
+                            if !runtimeContext.TryResolveProbeDecision(
+                                refName,
+                                out var probedPath,
+                                out var hostReused
+                            ) ||
+                                probedPath == nil {
+                                continue
+                            }
+                            var depBytes([]uint8)? = nil
+                            var depPath string? = nil
+                            if hostReused != nil &&
+                                TryReadHostAssemblyImage(
+                                hostReused,
+                                hostTpaSet,
+                                out var reusedBytes,
+                                out var reusedPath
+                            ) &&
+                                reusedBytes != nil {
+                                depBytes = reusedBytes
+                                depPath = reusedPath
+                            } else {
+                                let fullPath = Path.GetFullPath(probedPath)
+                                depPath = fullPath
+                                depBytes = if hostTpaSet.Contains(fullPath) {
+                                    FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
+                                } else {
+                                    runtimeContext.GetOrCaptureProbeBytes(fullPath)
+                                }
+                            }
+                            if depBytes != nil && seen.Add(depBytes) && HasAssemblyMetadata(depBytes) {
+                                images.Add(ReferenceImage(depBytes, depPath, false))
+                                pending.Enqueue(depBytes)
+                            }
+                        }
+                    } catch (ex Exception) when ex is IOException ||
+                        ex is UnauthorizedAccessException ||
+                        ex is BadImageFormatException ||
+                        ex is NotSupportedException {
+                        // Skip unreadable probed dependencies without failing host set construction.
+
+                    }
+                }
             }
             for tpaPath in GetHostTrustedPlatformAssemblies() {
                 try {

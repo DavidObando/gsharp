@@ -131,12 +131,14 @@ internal shared class MetadataStructLayout {
             return false
         }
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        let memo = Dictionary[TypeSymbol, MetadataComputedLayout?](ReferenceEqualityComparer.Instance)
         return TryComputeLayoutCore(
             type,
             effectivePointerSize,
             allowManagedReferences,
             context,
             visiting,
+            memo,
             depth: 0,
             isTopLevel: true,
             out layout
@@ -264,7 +266,8 @@ internal shared class MetadataStructLayout {
             return false
         }
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        return ClassifyBlittableCore(type, visiting, unmanaged: false, context: context, depth: 0)
+        let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged: false, context: context, depth: 0)
     }
 
     /// Returns `true` when [`type`](paramref) is unmanaged per #1336 without reflection.
@@ -273,17 +276,26 @@ internal shared class MetadataStructLayout {
             return false
         }
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        return ClassifyBlittableCore(type, visiting, unmanaged: true, context: context, depth: 0)
+        let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged: true, context: context, depth: 0)
     }
 
     /// Internal entry point shared with (cref:BlittableDetector) so mixed source and handle-backed structs share one
-    /// cycle-tracking set.
+    /// cycle-tracking set and completed-result cache.
     internal func ClassifyHandleBackedType(
         type TypeSymbol,
         visiting HashSet[TypeSymbol],
         unmanaged bool,
-        context CompilationImportContext? = nil
-    ) bool -> ClassifyBlittableCore(type, visiting, unmanaged, context, depth: 0)
+        context CompilationImportContext? = nil,
+        memo Dictionary[TypeSymbol, bool]? = nil
+    ) bool -> ClassifyBlittableCore(
+        type,
+        visiting,
+        memo ?? Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance),
+        unmanaged,
+        context,
+        depth: 0
+    )
 
     /// Identifies aggregate value structs on handle-backed and source symbols without reading `ClrType`.
     internal func IsValueStruct(type TypeSymbol?) bool {
@@ -356,6 +368,7 @@ internal shared class MetadataStructLayout {
         allowManagedReferences bool,
         context CompilationImportContext?,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
         depth int32,
         isTopLevel bool,
         out layout MetadataComputedLayout?
@@ -365,6 +378,44 @@ internal shared class MetadataStructLayout {
             return false
         }
         let type = UnwrapNonNullable(rawType)
+        if !isTopLevel && memo.TryGetValue(type, out var cached) {
+            layout = cached
+            return cached != nil
+        }
+        let ok = TryComputeLayoutUncached(
+            type,
+            pointerSize,
+            allowManagedReferences,
+            context,
+            visiting,
+            memo,
+            depth,
+            isTopLevel,
+            out layout
+        )
+        // Store completed results separately from active-path cycle detection (never cache an in-progress cycle node).
+        if !isTopLevel && !visiting.Contains(type) {
+            memo[type] = if ok {
+                layout
+            } else {
+                nil
+            }
+        }
+        return ok
+    }
+
+    private func TryComputeLayoutUncached(
+        type TypeSymbol,
+        pointerSize int32,
+        allowManagedReferences bool,
+        context CompilationImportContext?,
+        visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
+        depth int32,
+        isTopLevel bool,
+        out layout MetadataComputedLayout?
+    ) bool {
+        layout = nil
         if type is MissingTypeSymbol || type is TypeParameterSymbol || object.ReferenceEquals(type, TypeSymbol.Error) ||
             object.ReferenceEquals(type, TypeSymbol.Void) || object.ReferenceEquals(type, TypeSymbol.Null) ||
             object.ReferenceEquals(type, TypeSymbol.Never) {
@@ -380,6 +431,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth,
                 isTopLevel,
                 out layout
@@ -424,17 +476,10 @@ internal shared class MetadataStructLayout {
             return false
         }
 
-        // TupleTypeSymbol (2+ elements, chunked into 7 + TRest matching System.ValueTuple).
-        if type is TupleTypeSymbol tupleSym {
-            return TryComputeTupleLayout(
-                tupleSym,
-                pointerSize,
-                allowManagedReferences,
-                context,
-                visiting,
-                depth,
-                out layout
-            )
+        // System.ValueTuple uses LayoutKind.Auto in CoreCLR (reordering fields by alignment),
+        // so TupleTypeSymbol fails closed consistently with other AutoLayout structs.
+        if type is TupleTypeSymbol {
+            return false
         }
 
         // Source StructSymbol.
@@ -445,12 +490,16 @@ internal shared class MetadataStructLayout {
             if structSym.IsGenericDefinition {
                 return false
             }
+            if structSym.IsRefStruct && !allowManagedReferences {
+                return false
+            }
             return TryComputeSourceStructLayout(
                 structSym,
                 pointerSize,
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth,
                 out layout
             )
@@ -478,6 +527,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth,
                 out layout
             )
@@ -512,6 +562,7 @@ internal shared class MetadataStructLayout {
                     allowManagedReferences,
                     context,
                     visiting,
+                    memo,
                     depth,
                     isTopLevel,
                     out layout
@@ -525,6 +576,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth,
                 out layout
             )
@@ -588,6 +640,7 @@ internal shared class MetadataStructLayout {
         allowManagedReferences bool,
         context CompilationImportContext?,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
         depth int32,
         isTopLevel bool,
         out layout MetadataComputedLayout?
@@ -611,11 +664,16 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth + 1,
                 isTopLevel: false,
                 out var inner
             ) ||
                 inner == nil {
+                return false
+            }
+            // CoreCLR promotes sequential structs containing GC references (including Nullable<T>) to AutoLayout.
+            if inner.ContainsReferences {
                 return false
             }
             let align = inner.Alignment
@@ -636,7 +694,7 @@ internal shared class MetadataStructLayout {
                 kind: LayoutKind.Sequential,
                 packingSize: 0,
                 explicitSize: 0,
-                containsReferences: inner.ContainsReferences,
+                containsReferences: false,
                 isInlineArray: false,
                 inlineArrayLength: 0,
                 fields: fields
@@ -647,161 +705,13 @@ internal shared class MetadataStructLayout {
         }
     }
 
-    private func TryComputeTupleLayout(
-        tupleSym TupleTypeSymbol,
-        pointerSize int32,
-        allowManagedReferences bool,
-        context CompilationImportContext?,
-        visiting HashSet[TypeSymbol],
-        depth int32,
-        out layout MetadataComputedLayout?
-    ) bool {
-        layout = nil
-        if tupleSym.ElementTypes.IsDefaultOrEmpty {
-            return false
-        }
-        if !visiting.Add(tupleSym) {
-            return false
-        }
-        try {
-            return TryComputeTupleSliceLayout(
-                tupleSym.ElementTypes,
-                startIndex: 0,
-                pointerSize,
-                allowManagedReferences,
-                context,
-                visiting,
-                depth + 1,
-                out layout
-            )
-        } finally {
-            visiting.Remove(tupleSym)
-        }
-    }
-
-    private func TryComputeTupleSliceLayout(
-        elements ImmutableArray[TypeSymbol],
-        startIndex int32,
-        pointerSize int32,
-        allowManagedReferences bool,
-        context CompilationImportContext?,
-        visiting HashSet[TypeSymbol],
-        depth int32,
-        out layout MetadataComputedLayout?
-    ) bool {
-        layout = nil
-        let remaining = elements.Length - startIndex
-        if remaining <= 0 {
-            return false
-        }
-        let directCount = if remaining <= 7 {
-            remaining
-        } else {
-            7
-        }
-        let fieldSpecs = List[(Name string, FieldType TypeSymbol, ExplicitOffset int32)](directCount + 1)
-        for var i = 0; i < directCount; i++ {
-            fieldSpecs.Add(("Item${i + 1}", elements[startIndex + i], -1))
-        }
-        var restLayout MetadataComputedLayout? = nil
-        if remaining > 7 {
-            if !TryComputeTupleSliceLayout(
-                elements,
-                startIndex + 7,
-                pointerSize,
-                allowManagedReferences,
-                context,
-                visiting,
-                depth + 1,
-                out restLayout
-            ) ||
-                restLayout == nil {
-                return false
-            }
-        }
-        let fieldLayouts = ImmutableArray.CreateBuilder[MetadataFieldLayout](
-            directCount +
-                (
-                if restLayout != nil {
-                    1
-                } else {
-                    0
-                }
-            )
-        )
-        var offset int64 = 0
-        var maxAlign = 1
-        var containsRefs = false
-        for spec in fieldSpecs {
-            if !TryComputeLayoutCore(
-                spec.FieldType,
-                pointerSize,
-                allowManagedReferences,
-                context,
-                visiting,
-                depth,
-                isTopLevel: false,
-                out var fieldLayout
-            ) ||
-                fieldLayout == nil {
-                return false
-            }
-            if !TryAlignUp(offset, fieldLayout.Alignment, out var alignedOffset) {
-                return false
-            }
-            let nextOffset = int64(alignedOffset) + int64(fieldLayout.Size)
-            if nextOffset > int64(int32.MaxValue) {
-                return false
-            }
-            fieldLayouts.Add(
-                MetadataFieldLayout(spec.Name, alignedOffset, fieldLayout.Size, fieldLayout.Alignment, spec.FieldType)
-            )
-            offset = nextOffset
-            if fieldLayout.Alignment > maxAlign {
-                maxAlign = fieldLayout.Alignment
-            }
-            containsRefs |= fieldLayout.ContainsReferences
-        }
-        if restLayout != nil {
-            if !TryAlignUp(offset, restLayout.Alignment, out var restOffset) {
-                return false
-            }
-            let nextOffset = int64(restOffset) + int64(restLayout.Size)
-            if nextOffset > int64(int32.MaxValue) {
-                return false
-            }
-            fieldLayouts.Add(
-                MetadataFieldLayout("Rest", restOffset, restLayout.Size, restLayout.Alignment, elements[startIndex + 7])
-            )
-            offset = nextOffset
-            if restLayout.Alignment > maxAlign {
-                maxAlign = restLayout.Alignment
-            }
-            containsRefs |= restLayout.ContainsReferences
-        }
-        if !TryAlignUp(Math.Max(int64(1), offset), maxAlign, out var totalSize) {
-            return false
-        }
-        layout = MetadataComputedLayout(
-            size: totalSize,
-            alignment: maxAlign,
-            kind: LayoutKind.Sequential,
-            packingSize: 0,
-            explicitSize: 0,
-            containsReferences: containsRefs,
-            isInlineArray: false,
-            inlineArrayLength: 0,
-            fields: fieldLayouts.MoveToImmutable()
-        )
-        return true
-    }
-
     private func TryComputeSourceStructLayout(
         structSym StructSymbol,
         pointerSize int32,
         allowManagedReferences bool,
         context CompilationImportContext?,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
         depth int32,
         out layout MetadataComputedLayout?
     ) bool {
@@ -863,6 +773,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth + 1,
                 out layout
             )
@@ -879,6 +790,7 @@ internal shared class MetadataStructLayout {
         allowManagedReferences bool,
         context CompilationImportContext?,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
         depth int32,
         out layout MetadataComputedLayout?
     ) bool {
@@ -956,6 +868,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 effectiveContext,
                 visiting,
+                memo,
                 depth + 1,
                 out layout
             )
@@ -974,6 +887,7 @@ internal shared class MetadataStructLayout {
         allowManagedReferences bool,
         context CompilationImportContext?,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, MetadataComputedLayout?],
         depth int32,
         out layout MetadataComputedLayout?
     ) bool {
@@ -989,6 +903,7 @@ internal shared class MetadataStructLayout {
                 allowManagedReferences,
                 context,
                 visiting,
+                memo,
                 depth,
                 isTopLevel: false,
                 out var elemLayout
@@ -996,16 +911,24 @@ internal shared class MetadataStructLayout {
                 elemLayout == nil {
                 return false
             }
-            let total = int64(elemLayout.Size) * int64(inlineArrayLength)
+            // Apply CoreCLR's packing limit to both element stride alignment and aggregate alignment.
+            let effectiveAlign = EffectiveFieldAlignment(elemLayout.Alignment, pack)
+            if elemLayout.ContainsReferences && effectiveAlign < pointerSize {
+                return false
+            }
+            if !TryAlignUp(int64(elemLayout.Size), effectiveAlign, out var elementStride) {
+                return false
+            }
+            let total = int64(elementStride) * int64(inlineArrayLength)
             if total <= 0 || total > int64(int32.MaxValue) {
                 return false
             }
             let fieldLayout = ImmutableArray.Create(
-                MetadataFieldLayout(elem.Name, 0, elemLayout.Size, elemLayout.Alignment, elem.FieldType)
+                MetadataFieldLayout(elem.Name, 0, elemLayout.Size, effectiveAlign, elem.FieldType)
             )
             layout = MetadataComputedLayout(
                 size: int32(total),
-                alignment: elemLayout.Alignment,
+                alignment: effectiveAlign,
                 kind: kind,
                 packingSize: pack,
                 explicitSize: 0,
@@ -1031,11 +954,16 @@ internal shared class MetadataStructLayout {
                     allowManagedReferences,
                     context,
                     visiting,
+                    memo,
                     depth,
                     isTopLevel: false,
                     out var fieldLayout
                 ) ||
                     fieldLayout == nil {
+                    return false
+                }
+                if fieldLayout.ContainsReferences {
+                    // CoreCLR promotes sequential structs containing GC references to AutoLayout and reorders fields.
                     return false
                 }
                 let effectiveAlign = EffectiveFieldAlignment(fieldLayout.Alignment, pack)
@@ -1053,7 +981,6 @@ internal shared class MetadataStructLayout {
                 if effectiveAlign > maxAlign {
                     maxAlign = effectiveAlign
                 }
-                containsRefs |= fieldLayout.ContainsReferences
             }
             unpaddedEnd = currentOffset
         } else {
@@ -1068,6 +995,7 @@ internal shared class MetadataStructLayout {
                     allowManagedReferences,
                     context,
                     visiting,
+                    memo,
                     depth,
                     isTopLevel: false,
                     out var fieldLayout
@@ -1131,6 +1059,7 @@ internal shared class MetadataStructLayout {
     private func ClassifyBlittableCore(
         rawType TypeSymbol,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
         depth int32
@@ -1142,6 +1071,24 @@ internal shared class MetadataStructLayout {
             return false
         }
         let type = UnwrapNonNullable(rawType)
+        if memo.TryGetValue(type, out var cached) {
+            return cached
+        }
+        let result = ClassifyBlittableUncached(type, visiting, memo, unmanaged, context, depth)
+        if !visiting.Contains(type) {
+            memo[type] = result
+        }
+        return result
+    }
+
+    private func ClassifyBlittableUncached(
+        type TypeSymbol,
+        visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, bool],
+        unmanaged bool,
+        context CompilationImportContext?,
+        depth int32
+    ) bool {
         if object.ReferenceEquals(type, TypeSymbol.Error) {
             return true
         }
@@ -1182,7 +1129,14 @@ internal shared class MetadataStructLayout {
             }
             try {
                 for elem in tupleSym.ElementTypes {
-                    if !ClassifyBlittableCore(elem, visiting, unmanaged: true, context: context, depth: depth + 1) {
+                    if !ClassifyBlittableCore(
+                        elem,
+                        visiting,
+                        memo,
+                        unmanaged: true,
+                        context: context,
+                        depth: depth + 1
+                    ) {
                         return false
                     }
                 }
@@ -1195,7 +1149,7 @@ internal shared class MetadataStructLayout {
             if structSym.IsGenericDefinition {
                 return false
             }
-            return ClassifySourceStructBlittable(structSym, visiting, unmanaged, context, depth)
+            return ClassifySourceStructBlittable(structSym, visiting, memo, unmanaged, context, depth)
         }
         if type is MetadataTypeSymbol metadataType {
             return ClassifyMetadataTypeBlittable(
@@ -1203,6 +1157,7 @@ internal shared class MetadataStructLayout {
                 metadataType,
                 ImmutableArray[TypeSymbol].Empty,
                 visiting,
+                memo,
                 unmanaged,
                 context,
                 depth
@@ -1214,6 +1169,7 @@ internal shared class MetadataStructLayout {
                 constructed.Definition,
                 constructed.TypeArguments,
                 visiting,
+                memo,
                 unmanaged,
                 context,
                 depth
@@ -1225,6 +1181,7 @@ internal shared class MetadataStructLayout {
     private func ClassifySourceStructBlittable(
         structSym StructSymbol,
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
         depth int32
@@ -1252,7 +1209,7 @@ internal shared class MetadataStructLayout {
                     continue
                 }
                 if field.Type is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(field.Type, visiting, unmanaged, context, depth + 1) {
+                    !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1) {
                     return false
                 }
             }
@@ -1262,7 +1219,7 @@ internal shared class MetadataStructLayout {
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
                         if property.Type is StructSymbol{IsClass: true} ||
-                            !ClassifyBlittableCore(property.Type, visiting, unmanaged, context, depth + 1) {
+                            !ClassifyBlittableCore(property.Type, visiting, memo, unmanaged, context, depth + 1) {
                             return false
                         }
                     }
@@ -1286,6 +1243,7 @@ internal shared class MetadataStructLayout {
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol],
         visiting HashSet[TypeSymbol],
+        memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
         depth int32
@@ -1351,7 +1309,7 @@ internal shared class MetadataStructLayout {
                     MetadataTypeSubstitution.Substitute(set, rawFieldType, typeMap, effectiveContext)
                 }
                 if fieldType is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(fieldType, visiting, unmanaged, effectiveContext, depth + 1) {
+                    !ClassifyBlittableCore(fieldType, visiting, memo, unmanaged, effectiveContext, depth + 1) {
                     return false
                 }
             }
