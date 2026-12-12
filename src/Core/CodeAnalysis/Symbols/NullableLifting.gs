@@ -151,6 +151,16 @@ shared class NullableLifting {
         if nullable.UnderlyingType is TupleTypeSymbol {
             return true
         }
+        if nullable.UnderlyingType != nil {
+            let underlying = MetadataMemberLookup.StripModifiers(nullable.UnderlyingType)
+            if underlying is MetadataTypeSymbol metadataDef && metadataDef.Kinds.IsValueType {
+                return true
+            }
+            if underlying is ConstructedMetadataTypeSymbol constructedMetadata &&
+                constructedMetadata.Definition.Kinds.IsValueType {
+                return true
+            }
+        }
         if ClrTypeUtilities.SafeIsValueType(nullable.UnderlyingType?.ClrType) {
             return true
         }

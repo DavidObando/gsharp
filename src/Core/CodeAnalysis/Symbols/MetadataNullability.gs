@@ -312,11 +312,13 @@ internal shared class MetadataNullability {
         }
         if core is TypeParameterSymbol tp {
             let resolved = typeMap.Resolve(tp)
+            // CLR generic parameters with a `struct` constraint still occupy an
+            // explicit `0` placeholder byte in `[Nullable]` metadata (NullableFlagsBuilder.gs:551-556).
+            let state = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
             if tp.HasValueTypeConstraint || tp.HasUnmanagedConstraint {
                 return resolved
             }
-            let state = ClrNullability.ClassifyPosition(flags, flagIndex)
-            flagIndex++
             return if object.ReferenceEquals(resolved, tp) {
                 NullabilityImportRule.ApplyConcrete(tp, state)
             } else {
@@ -359,14 +361,27 @@ internal shared class MetadataNullability {
             )
         }
         if core is ConstructedMetadataTypeSymbol constructed {
-            let isValue = constructed.Definition.Kinds.IsValueType
-            let outerState = if isValue {
-                ClrNullabilityState.NotAnnotated
-            } else {
-                let s = ClrNullability.ClassifyPosition(flags, flagIndex)
-                flagIndex++
-                s
+            if constructed.TypeArguments.Length == 1 && set.IsWellKnown(
+                constructed.Definition.Module,
+                constructed.Definition.Handle,
+                SpecialType.Nullable
+            ) {
+                let appliedUnderlying = ApplyPositionSubstitutedCore(
+                    set,
+                    constructed.TypeArguments[0],
+                    flags,
+                    &flagIndex,
+                    typeMap,
+                    context
+                )
+                return NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
             }
+            let isValue = constructed.Definition.Kinds.IsValueType
+            // Closed generic value types (other than Nullable<T>) occupy a leading `0`
+            // placeholder byte before their type arguments (ClrNullability.gs:804-817,
+            // NullableFlagsBuilder.gs:696-704).
+            let outerState = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
             let appliedArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
             for arg in constructed.TypeArguments {
                 appliedArgs.Add(ApplyPositionSubstitutedCore(set, arg, flags, &flagIndex, typeMap, context))

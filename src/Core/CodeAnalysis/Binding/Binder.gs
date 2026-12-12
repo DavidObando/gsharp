@@ -10814,13 +10814,17 @@ partial class Binder {
                     } else {
                         binder.memberLookup.CollectImportedExtensionMethods(name)
                     }
-                    let imported = FilterImportedExtensionMethods(candidates, receiverType)
+                    let imported = FilterImportedExtensionMethods(candidates, receiverType, references)
                     let propertyCandidates = if name == nil {
                         binder.memberLookup.CollectAllImportedExtensionProperties()
                     } else {
                         binder.memberLookup.CollectImportedExtensionProperties(name)
                     }
-                    let importedProperties = FilterImportedExtensionProperties(propertyCandidates, receiverType)
+                    let importedProperties = FilterImportedExtensionProperties(
+                        propertyCandidates,
+                        receiverType,
+                        references
+                    )
                     let allIndexerCandidates = binder.memberLookup.CollectImportedExtensionIndexers()
                     let matchingIndexers = if name == nil {
                         allIndexerCandidates
@@ -10830,7 +10834,7 @@ partial class Binder {
                         )
                             .ToList()
                     }
-                    let importedIndexers = FilterImportedExtensionIndexers(matchingIndexers, receiverType)
+                    let importedIndexers = FilterImportedExtensionIndexers(matchingIndexers, receiverType, references)
                     let staticPropCandidates = if name == nil {
                         binder.memberLookup.CollectAllImportedStaticExtensionProperties()
                     } else {
@@ -10914,9 +10918,10 @@ partial class Binder {
         /// Filters [`candidates`](paramref) to C# 15 imported extension indexers whose receiver accepts [`receiverType`](paramref) (#6335).
         internal func FilterImportedExtensionIndexers(
             candidates IEnumerable[ImportedExtensionIndexer],
-            receiverType TypeSymbol
+            receiverType TypeSymbol,
+            references ReferenceResolver? = nil
         ) ImmutableArray[ImportedExtensionIndexer] {
-            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType), references)
             if probe == nil {
                 return ImmutableArray[ImportedExtensionIndexer].Empty
             }
@@ -10980,9 +10985,10 @@ partial class Binder {
         /// Filters [`candidates`](paramref) to C# 14/15 imported extension properties whose receiver accepts [`receiverType`](paramref) (#6335).
         internal func FilterImportedExtensionProperties(
             candidates IEnumerable[ImportedExtensionProperty],
-            receiverType TypeSymbol
+            receiverType TypeSymbol,
+            references ReferenceResolver? = nil
         ) ImmutableArray[ImportedExtensionProperty] {
-            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType), references)
             if probe == nil {
                 return ImmutableArray[ImportedExtensionProperty].Empty
             }
@@ -11110,9 +11116,10 @@ partial class Binder {
         /// @returns The applicable extension methods, in the order of [`candidates`](paramref).
         internal func FilterImportedExtensionMethods(
             candidates IEnumerable[MethodInfo],
-            receiverType TypeSymbol
+            receiverType TypeSymbol,
+            references ReferenceResolver? = nil
         ) ImmutableArray[MethodInfo] {
-            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType), references)
             if probe == nil {
                 return ImmutableArray[MethodInfo].Empty
             }
@@ -11154,12 +11161,18 @@ partial class Binder {
         // A receiver without a CLR shape of its own is probed through the shape a call projects it to (see
         // `ExpressionBinder.TryBindImportedExtensionCall`): its erased CLR type, and for a declared class whose
         // erasure is absent or `object`, the interface it implements.
-        private func ImportedExtensionProbeReceiver(receiverType TypeSymbol) TypeSymbol? {
+        private func ImportedExtensionProbeReceiver(
+            receiverType TypeSymbol,
+            references ReferenceResolver? = nil
+        ) TypeSymbol? {
             if receiverType.ClrType != nil && !TypeSymbol.ContainsSameCompilationUserType(receiverType) {
                 return receiverType
             }
             var projected Type? = nil
-            if !MemberLookup.TryProjectErasedClrType(receiverType, out projected) {
+            if TryProjectMetadataReceiverToClrType(receiverType, references, out var metadataClr) &&
+                metadataClr != nil {
+                projected = metadataClr
+            } else if !MemberLookup.TryProjectErasedClrType(receiverType, out projected) {
                 projected = nil
             }
             if receiverType is StructSymbol{IsClass: true} userClass &&
@@ -11171,6 +11184,92 @@ partial class Binder {
                 default(TypeSymbol?)
             } else {
                 ImportedTypeSymbol.GetWithoutNullability(projected, NullabilityFreeReason.TypeStructure)
+            }
+        }
+
+        // Projects a handle-backed metadata receiver onto the active resolver's CLR shape so
+        // imported extension-member filtering covers handle-backed types (ADR-0209 PR 6b).
+        private func TryProjectMetadataReceiverToClrType(
+            type TypeSymbol,
+            references ReferenceResolver?,
+            out clrType Type?
+        ) bool {
+            clrType = nil
+            let resolver = references ?? ReferenceResolver.Default()
+            let unwrapped = MetadataMemberLookup.StripModifiers(UnwrapReceiverNullability(type))
+            switch unwrapped {
+                case def is MetadataTypeSymbol {
+                    return resolver.TryResolveType(def.FullName, requireExternalVisibility: false, out clrType)
+                }
+                case constructed is ConstructedMetadataTypeSymbol {
+                    if !resolver.TryResolveType(
+                        constructed.Definition.FullName,
+                        requireExternalVisibility: false,
+                        out var openClr
+                    ) ||
+                        openClr == nil {
+                        return false
+                    }
+                    let clrArgs = [constructed.TypeArguments.Length]Type
+                    for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                        let arg = constructed.TypeArguments[i]
+                        if TryProjectMetadataReceiverToClrType(arg, resolver, out var mappedArg) && mappedArg != nil {
+                            clrArgs[i] = mappedArg
+                        } else if arg.ClrType is {} rawArgClr && resolver.TryMapClrTypeToReferences(
+                            rawArgClr,
+                            out var remappedArg
+                        ) &&
+                            remappedArg != nil {
+                            clrArgs[i] = remappedArg
+                        } else if resolver.TryResolveType(
+                            "System.Object",
+                            requireExternalVisibility: false,
+                            out var objClr
+                        ) &&
+                            objClr != nil {
+                            clrArgs[i] = objClr
+                        } else {
+                            return false
+                        }
+                    }
+                    try {
+                        clrType = openClr.MakeGenericType(clrArgs)
+                        return true
+                    } catch (Exception) {
+                        return false
+                    }
+                }
+                case arr is MetadataArrayTypeSymbol {
+                    if !TryProjectMetadataReceiverToClrType(arr.ElementType, resolver, out var elemClr) ||
+                        elemClr == nil {
+                        return false
+                    }
+                    clrType = if arr.IsVector {
+                        elemClr.MakeArrayType()
+                    } else {
+                        elemClr.MakeArrayType(1)
+                    }
+                    return true
+                }
+                case rect is RectangularArrayTypeSymbol when rect.ClrType == nil {
+                    if !TryProjectMetadataReceiverToClrType(rect.ElementType, resolver, out var elemClr) ||
+                        elemClr == nil {
+                        return false
+                    }
+                    clrType = elemClr.MakeArrayType(rect.Rank)
+                    return true
+                }
+                default {
+                    if unwrapped.ClrType is {} builtInClr && resolver.TryMapClrTypeToReferences(
+                        builtInClr,
+                        out var mapped
+                    ) &&
+                        mapped != nil {
+                        clrType = mapped
+                        return true
+                    }
+                    return false
+                }
             }
         }
 

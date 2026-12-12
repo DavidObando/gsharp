@@ -307,4 +307,207 @@ namespace Demo
         Assert.Equal("[*]?Demo.Widget", SymbolDisplay.ToTypeDisplayString(NullableTypeSymbol.Get(widgetNonVector)))
         Assert.Equal("[*]!Demo.Widget", SymbolDisplay.ToTypeDisplayString(PlatformTypeSymbol.Get(widgetNonVector)))
     }
+
+    @Fact
+    func LookupMembers_OnHandleBackedConstructedList_IncludesLinqExtensions() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        Assert.True(resolver.TryResolveTypeSymbol("System.Collections.Generic.List`1", out var listSym))
+        let listDef = Assert.IsType[MetadataTypeSymbol](listSym)
+        let listOfInt = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Null(listOfInt.ClrType)
+
+        let tree = SyntaxTree.Parse(
+            SourceText.From("package Consumer\nimport System.Linq\nfunc Main() {}\n", "Consumer.gs")
+        )
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+        let selectMembers = model.LookupMembers(0, listOfInt, "Select")
+        Assert.NotEmpty(selectMembers)
+        Assert.Contains(selectMembers, (m Symbol) -> ImportedSymbolQueries.IsExtensionMember(m) && m.Name == "Select")
+        let whereMembers = model.LookupMembers(0, listOfInt, "Where")
+        Assert.NotEmpty(whereMembers)
+        Assert.Contains(whereMembers, (m Symbol) -> ImportedSymbolQueries.IsExtensionMember(m) && m.Name == "Where")
+    }
+
+    @Fact
+    func LookupMembers_OnRectangularArrayOfMetadataType_ExposesSystemArrayMembers() {
+        using let fixture = CSharpFixture("namespace Demo { public class Widget { } }")
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Widget", out var widgetType))
+        Assert.Null(widgetType.ClrType)
+        let widgetRect = RectangularArrayTypeSymbol.Get(widgetType, 2)
+        Assert.Null(widgetRect.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let members = compilation.GetSemanticModel(tree).LookupMembers(0, widgetRect)
+        Assert.NotEmpty(members)
+        Assert.Contains(members, (m Symbol) -> m is PropertySymbol && m.Name == "Length")
+        Assert.Contains(members, (m Symbol) -> m is PropertySymbol && m.Name == "Rank")
+        Assert.Contains(members, (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) && m.Name == "CopyTo")
+    }
+
+    @Fact
+    func LookupMembers_OnHandleBackedPropertyWithPrivateSetter_PreservesAccessorAccessibilities() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Demo
+{
+    public class Account
+    {
+        public string Name { get; private set; } = "";
+        public string Secret { private get; set; } = "";
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Account", out var accountType))
+        Assert.Null(accountType.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        let nameProp = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, accountType, "Name")))
+        Assert.True(nameProp.HasGetter)
+        Assert.True(nameProp.HasSetter)
+        Assert.Equal(Accessibility.Public, nameProp.GetterAccessibility)
+        Assert.Equal(Accessibility.Private, nameProp.SetterAccessibility)
+
+        let secretProp = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, accountType, "Secret")))
+        Assert.True(secretProp.HasGetter)
+        Assert.True(secretProp.HasSetter)
+        Assert.Equal(Accessibility.Private, secretProp.GetterAccessibility)
+        Assert.Equal(Accessibility.Public, secretProp.SetterAccessibility)
+    }
+
+    @Fact
+    func LookupMembers_OnHandleBackedDecimalConstantField_ReportsConstAndValue() {
+        using let fixture = CSharpFixture(`namespace Demo
+{
+    public class Pricing
+    {
+        public const decimal Rate = 1.5m;
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Pricing", out var pricingType))
+        Assert.Null(pricingType.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let rateField = Assert.IsType[FieldSymbol](
+            Assert.Single(compilation.GetSemanticModel(tree).LookupMembers(0, pricingType, "Rate"))
+        )
+        Assert.True(rateField.IsConst)
+        Assert.True(rateField.IsStatic)
+        Assert.Equal(decimal(1.5), rateField.ConstantValue)
+    }
+
+    @Fact
+    func LookupMembers_RepeatedQueriesOnHandleBackedReceiver_ReuseCachedSymbolInstances() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System;
+namespace Demo
+{
+    public class Sample
+    {
+        public string Prop { get; set; } = "";
+        public int Field;
+        public event EventHandler? Changed;
+        public void Ping() { }
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Sample", out var sampleType))
+        Assert.Null(sampleType.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        let allMembers = model.LookupMembers(0, sampleType)
+        let prop1 = Assert.Single(allMembers, (m Symbol) -> m is PropertySymbol && m.Name == "Prop")
+        let prop2 = Assert.Single(model.LookupMembers(0, sampleType, "Prop"))
+        let propNullable = Assert.Single(model.LookupMembers(0, NullableTypeSymbol.Get(sampleType), "Prop"))
+        Assert.Same(prop1, prop2)
+        Assert.Same(prop1, propNullable)
+
+        let field1 = Assert.Single(allMembers, (m Symbol) -> m is FieldSymbol && m.Name == "Field")
+        let field2 = Assert.Single(model.LookupMembers(0, PlatformTypeSymbol.Get(sampleType), "Field"))
+        Assert.Same(field1, field2)
+
+        let event1 = Assert.Single(allMembers, (m Symbol) -> m is EventSymbol && m.Name == "Changed")
+        let event2 = Assert.Single(model.LookupMembers(0, sampleType, "Changed"))
+        Assert.Same(event1, event2)
+
+        let method1 = Assert.Single(
+            allMembers,
+            (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) && m.Name == "Ping"
+        )
+        let method2 = Assert.Single(model.LookupMembers(0, sampleType, "Ping"))
+        let methodNullable = Assert.Single(model.LookupMembers(0, NullableTypeSymbol.Get(sampleType), "Ping"))
+        Assert.Same(method1, method2)
+        Assert.Same(method1, methodNullable)
+    }
+
+    @Fact
+    func MetadataNullability_AdvancesPlaceholderBytesForStructConstrainedTypeParameterAndGenericValueType() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace Demo
+{
+    public class Holder<T> where T : struct
+    {
+        public Dictionary<T, string?> Map { get; } = new();
+        public KeyValuePair<string, string?> Pair { get; }
+        public KeyValuePair<string?, string>? NullablePair { get; }
+    }
+}
+`)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.Holder`1", out var holderSym))
+        let holderDef = Assert.IsType[MetadataTypeSymbol](holderSym)
+        let holderOfInt = ConstructedMetadataTypeSymbol(holderDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        let tree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        // Dictionary<T, string?> with T : struct has flags [1, 0, 2]: value arg must stay string? (not string!).
+        let mapProp = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, holderOfInt, "Map")))
+        let mapType = Assert.IsType[ConstructedMetadataTypeSymbol](mapProp.Type)
+        Assert.Same(TypeSymbol.Int32, mapType.TypeArguments[0])
+        Assert.Equal(ReferenceNullabilityKind.Nullable, mapType.TypeArguments[1].ReferenceNullability)
+        Assert.Equal(
+            "Demo.Holder[int32].Map System.Collections.Generic.Dictionary[int32, string?] { get; }",
+            SymbolDisplay.ToImportedDisplayString(mapProp, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        // KeyValuePair<string, string?> has flags [0, 1, 2]: arg 0 is NotNull string, arg 1 is Nullable string?.
+        let pairProp = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, holderOfInt, "Pair")))
+        let pairType = Assert.IsType[ConstructedMetadataTypeSymbol](pairProp.Type)
+        Assert.Equal(ReferenceNullabilityKind.NotNull, pairType.TypeArguments[0].ReferenceNullability)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, pairType.TypeArguments[1].ReferenceNullability)
+        Assert.Equal(
+            "Demo.Holder[int32].Pair System.Collections.Generic.KeyValuePair[string, string?] { get; }",
+            SymbolDisplay.ToImportedDisplayString(pairProp, SymbolDisplayFormat.Hover, compilation)
+        )
+
+        // Nullable<KeyValuePair<string?, string>> keeps Nullable<T> transparent while advancing KVP's leading 0 byte.
+        let nullablePairProp = Assert.IsType[PropertySymbol](
+            Assert.Single(model.LookupMembers(0, holderOfInt, "NullablePair"))
+        )
+        Assert.True(nullablePairProp.Type.TryGetValueNullableUnderlying(out var innerPair))
+        let innerPairType = Assert.IsType[ConstructedMetadataTypeSymbol](innerPair)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, innerPairType.TypeArguments[0].ReferenceNullability)
+        Assert.Equal(ReferenceNullabilityKind.NotNull, innerPairType.TypeArguments[1].ReferenceNullability)
+    }
 }

@@ -126,8 +126,8 @@ partial class SemanticModel {
             default {
                 if receiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
                     AddMetadataMembers(receiver, name, result)
-                } else if receiver is MetadataArrayTypeSymbol metadataArray &&
-                    TryGetMetadataArrayView(metadataArray) is {} arrayDef {
+                } else if (receiver is MetadataArrayTypeSymbol || receiver is RectangularArrayTypeSymbol) &&
+                    TryGetMetadataArrayView(receiver) is {} arrayDef {
                     AddMetadataMembers(arrayDef, name, result)
                 } else if receiver.ClrType is {} clrType {
                     AddClrMembers(receiver, clrType, name, result)
@@ -1598,10 +1598,16 @@ partial class SemanticModel {
         result.Add(member)
     }
 
-    private func TryGetMetadataArrayView(metadataArray MetadataArrayTypeSymbol) MetadataTypeSymbol? {
-        let set ReferenceImageSet? = metadataArray.OwnerImageSet ??
-            TryGetMetadataImageSet(metadataArray.ElementType) ??
-            compilation.References?.ImageSet
+    private func TryGetMetadataArrayView(arrayType TypeSymbol) MetadataTypeSymbol? {
+        let set ReferenceImageSet? = switch arrayType {
+            case metadataArray is MetadataArrayTypeSymbol: metadataArray.OwnerImageSet ??
+                TryGetMetadataImageSet(metadataArray.ElementType) ??
+                compilation.References?.ImageSet
+            case rectArray is RectangularArrayTypeSymbol when rectArray.ClrType == nil ||
+                TryGetMetadataImageSet(rectArray.ElementType) != nil: TryGetMetadataImageSet(rectArray.ElementType) ??
+                compilation.References?.ImageSet
+            default: default(ReferenceImageSet?)
+        }
         if set == nil {
             return nil
         }
@@ -1681,6 +1687,36 @@ partial class SemanticModel {
             return hash.ToHashCode()
         }
     }
+
+    private class MetadataMemberCacheKeyComparer : IEqualityComparer[
+        (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+    ] {
+        shared {
+            let Instance MetadataMemberCacheKeyComparer = MetadataMemberCacheKeyComparer()
+        }
+
+        func Equals(
+            left(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+            right(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+        ) bool -> object.ReferenceEquals(left.Item1, right.Item1) && MetadataConstructedTypeComparer.Instance.Equals(
+            (left.Item2, left.Item3),
+            (right.Item2, right.Item3)
+        )
+
+        func GetHashCode(key(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) int32 {
+            var hash = HashCode()
+            hash.Add(key.Item1, ReferenceEqualityComparer.Instance)
+            hash.Add(MetadataConstructedTypeComparer.Instance.GetHashCode((key.Item2, key.Item3)))
+            return hash.ToHashCode()
+        }
+    }
+
+    private let metadataMembers ConcurrentDictionary[
+        (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+        Symbol
+    ] = ConcurrentDictionary[(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]), Symbol](
+        MetadataMemberCacheKeyComparer.Instance
+    )
 
     private func AddMetadataMembers(
         receiver TypeSymbol,
@@ -1830,28 +1866,50 @@ partial class SemanticModel {
             if !isStatic && seenPropertyNames != nil && !seenPropertyNames.Add(property.Name) {
                 continue
             }
-            var propType = MetadataMemberLookup.StripModifiers(
-                MetadataNullability.ApplyPropertyType(property, typeArguments)
+            let cachedProperty = metadataMembers.GetOrAdd(
+                (property, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    var propType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyPropertyType(property, typeArguments)
+                    )
+                    if propType is ByRefTypeSymbol byRef {
+                        propType = byRef.PointeeType
+                    }
+                    let getterAccessibility = if getter == nil {
+                        default(Accessibility?)
+                    } else {
+                        ClrAccessibility(getter.Flags)
+                    }
+                    let setterAccessibility = if setter == nil {
+                        default(Accessibility?)
+                    } else {
+                        ClrAccessibility(setter.Flags)
+                    }
+                    let symbol = PropertySymbol(
+                        property.Name,
+                        propType,
+                        Accessibility.Public,
+                        hasGetter: getter != nil,
+                        hasSetter: setter != nil,
+                        isAutoProperty: false,
+                        isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
+                        isOverride: false,
+                        isStatic: isStatic,
+                        isInitOnly: false,
+                        getterAccessibility: getterAccessibility,
+                        setterAccessibility: setterAccessibility,
+                        metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
+                    )
+                    symbol.MetadataMember = property
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
             )
-            if propType is ByRefTypeSymbol byRef {
-                propType = byRef.PointeeType
-            }
-            let symbol = PropertySymbol(
-                property.Name,
-                propType,
-                Accessibility.Public,
-                hasGetter: getter != nil,
-                hasSetter: setter != nil,
-                isAutoProperty: false,
-                isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
-                isOverride: false,
-                isStatic: isStatic,
-                isInitOnly: false,
-                metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
-            )
-            symbol.MetadataMember = property
-            symbol.AnchorContainingType(declaringType)
-            result.Add(symbol)
+            result.Add(cachedProperty)
         }
         for field in definition.Fields {
             if (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
@@ -1864,24 +1922,41 @@ partial class SemanticModel {
             if name != nil && !string.Equals(field.Name, name, StringComparison.Ordinal) {
                 continue
             }
-            let fieldType = MetadataMemberLookup.StripModifiers(
-                MetadataNullability.ApplyFieldType(field, typeArguments)
+            let cachedField = metadataMembers.GetOrAdd(
+                (field, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let fieldType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyFieldType(field, typeArguments)
+                    )
+                    var isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
+                    if !isConst &&
+                        isStatic &&
+                        (field.Flags & FieldAttributes.InitOnly) != 0 &&
+                        field.TryGetDecimalConstantValue(out var decimalValue) {
+                        isConst = true
+                        constantValue = decimalValue
+                    }
+                    let symbol = FieldSymbol(
+                        field.Name,
+                        fieldType,
+                        Accessibility.Public,
+                        isReadOnly: (field.Flags & FieldAttributes.InitOnly) != 0,
+                        isStatic: isStatic,
+                        isConst: isConst
+                    )
+                    symbol.MetadataMember = field
+                    if isConst {
+                        symbol.SetConstantValue(constantValue)
+                    }
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
             )
-            let isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
-            let symbol = FieldSymbol(
-                field.Name,
-                fieldType,
-                Accessibility.Public,
-                isReadOnly: (field.Flags & FieldAttributes.InitOnly) != 0,
-                isStatic: isStatic,
-                isConst: isConst
-            )
-            symbol.MetadataMember = field
-            if isConst {
-                symbol.SetConstantValue(constantValue)
-            }
-            symbol.AnchorContainingType(declaringType)
-            result.Add(symbol)
+            result.Add(cachedField)
         }
         for method in definition.Methods {
             if (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
@@ -1901,8 +1976,18 @@ partial class SemanticModel {
                 !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method)) {
                 continue
             }
-            let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(method, typeArguments)
-            result.Add(ConstructedMetadataMethodSymbol(method, declaringType, returnType, parameters))
+            let cachedMethod = metadataMembers.GetOrAdd(
+                (method, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(method, typeArguments)
+                    return cast[Symbol](ConstructedMetadataMethodSymbol(method, declaringType, returnType, parameters))
+                }
+            )
+            result.Add(cachedMethod)
         }
         for ev in definition.Events {
             if name != nil && !string.Equals(ev.Name, name, StringComparison.Ordinal) {
@@ -1923,21 +2008,31 @@ partial class SemanticModel {
             if !isStatic && seenEventNames != nil && !seenEventNames.Add(ev.Name) {
                 continue
             }
-            let handlerType = MetadataMemberLookup.StripModifiers(
-                MetadataNullability.ApplyEventHandlerType(ev, typeArguments)
+            let cachedEvent = metadataMembers.GetOrAdd(
+                (ev, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let handlerType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyEventHandlerType(ev, typeArguments)
+                    )
+                    let symbol = EventSymbol(
+                        ev.Name,
+                        handlerType,
+                        Accessibility.Public,
+                        isFieldLike: false,
+                        isVirtual: (adder.Flags & MethodAttributes.Virtual) != 0,
+                        isOverride: false,
+                        isStatic: isStatic
+                    )
+                    symbol.MetadataMember = ev
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
             )
-            let symbol = EventSymbol(
-                ev.Name,
-                handlerType,
-                Accessibility.Public,
-                isFieldLike: false,
-                isVirtual: (adder.Flags & MethodAttributes.Virtual) != 0,
-                isOverride: false,
-                isStatic: isStatic
-            )
-            symbol.MetadataMember = ev
-            symbol.AnchorContainingType(declaringType)
-            result.Add(symbol)
+            result.Add(cachedEvent)
         }
     }
 
