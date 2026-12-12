@@ -6140,8 +6140,7 @@ internal partial class ExpressionBinder {
                 }
             } else {
                 // Fill omitted optional index parameter with its metadata default value.
-                let effectiveReceiverSyntax SyntaxNode? = cast[SyntaxNode?](receiverSyntax) ??
-                    ResolveEnclosingIndexTarget(boundIndices)
+                let effectiveReceiverText = CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax)
                 let defExpr = ConversionClassifier.CreateOptionalDefaultArgument(
                     paramInfo,
                     closedAccessor,
@@ -6158,7 +6157,7 @@ internal partial class ExpressionBinder {
                             default(ExpressionSyntax?)
                         },
                         boundIndices.Length + 1,
-                        receiverSyntax: effectiveReceiverSyntax
+                        receiverText: effectiveReceiverText
                     )
                 )
                 if rk == RefKind.In {
@@ -6217,21 +6216,6 @@ internal partial class ExpressionBinder {
         }
         refKinds = refKindsBuilder.MoveToImmutable()
         return argsBuilder.MoveToImmutable()
-    }
-
-    private func ResolveEnclosingIndexTarget(boundIndices ImmutableArray[BoundExpression]) SyntaxNode? {
-        if boundIndices.IsDefaultOrEmpty {
-            return nil
-        }
-        var node SyntaxNode? = boundIndices[0].Syntax?.Parent
-        while node is ParenthesizedExpressionSyntax or NamedArgumentExpressionSyntax or RefArgumentExpressionSyntax {
-            node = node?.Parent
-        }
-        return switch node {
-            case indexExpr is IndexExpressionSyntax: cast[SyntaxNode?](indexExpr.Target)
-            case indexAssign is IndexAssignmentExpressionSyntax: cast[SyntaxNode?](indexAssign.TargetIdentifier)
-            default: default(SyntaxNode?)
-        }
     }
 
     private func TryCaptureExtensionIndexerArguments(

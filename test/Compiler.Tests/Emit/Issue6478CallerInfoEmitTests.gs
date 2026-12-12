@@ -153,6 +153,21 @@ class Issue6478CallerInfoEmitTests {
         )
     }
 
+    @Fact
+    func ReviewRound3Regressions_ReceiverSyntaxStandardConversionsMaxIntLineAndRunProcess() {
+        WithDirectory(
+            (directory string) -> {
+                let imported = EmitCSharp15(directory, "Issue6478.Round3Imported", ImportedRound3Source)
+                let caller = Path.Combine(directory, "Issue6478.Round3.dll")
+                EmitGSharp(Round3GSharpSource, caller, "Issue6478.Round3", []string{imported}, fileName: "Round3.gs")
+                Assert.Equal(
+                    "value|box.Value|value|box.Value|value|box.Value|h.Child|1|h.Child|2|default|Run|0|0|47|48",
+                    Invoke([]string{imported}, caller, "Round3.Driver")
+                )
+            }
+        )
+    }
+
     shared {
         private const ImportedObservableObjectSource string = `#nullable enable
 using System;
@@ -736,6 +751,95 @@ class Driver {
 }
 `
 
+        private const ImportedRound3Source string = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace ImportedRound3 {
+    public class ChildBox {
+        public string LastWrite = "<unset>";
+    }
+
+    public class Holder {
+        public ChildBox Child = new ChildBox();
+    }
+
+    public static class ChildBoxExtensions {
+        extension(ChildBox b) {
+            public string this[int i, [CallerArgumentExpression("b")] string? recv = null, [CallerArgumentExpression("i")] string? idx = null] {
+                get => (recv ?? "<null>") + "|" + (idx ?? "<null>");
+                set => b.LastWrite = (recv ?? "<null>") + "|" + (idx ?? "<null>");
+            }
+        }
+    }
+
+    public static class ExtMethods {
+        public static string ClrExt(this int self, [CallerArgumentExpression("self")] string? expr = null) => expr ?? "<null>";
+        public static string ClrExtParams(this int self, [CallerArgumentExpression("self")] string? expr = null, params int[] xs) => expr ?? "<null>";
+    }
+
+    public struct CustomStringWrapper {
+        public string Text;
+        public CustomStringWrapper(string text) { Text = text; }
+        public static implicit operator CustomStringWrapper(string s) => new CustomStringWrapper(s);
+    }
+}
+`
+
+        private const Round3GSharpSource string = `package Round3
+import System
+import System.Runtime.CompilerServices
+import ImportedRound3
+
+class IntBox {
+    var Value int32 = 10
+}
+
+struct GsWrapper {
+    var Text string?
+    init(text string?) { Text = text }
+}
+
+func (self int32) GsExtR3(@CallerArgumentExpression("self") expr string? = nil) string -> expr ?? "<null>"
+
+class Round3Api {
+    shared {
+        func NarrowByte(@CallerLineNumber line uint8 = 0) string -> line.ToString()
+        func NarrowShort(@CallerLineNumber line int16 = 0) string -> line.ToString()
+        func WideUInt32(@CallerLineNumber line uint32 = 0) string -> line.ToString()
+        func WideUInt64(@CallerLineNumber line uint64 = 0) string -> line.ToString()
+        func SpanName(@CallerMemberName name ReadOnlySpan[char] = default(ReadOnlySpan[char])) string -> name.ToString()
+        func CustomDefault(@CallerMemberName w CustomStringWrapper = default(CustomStringWrapper)) string -> w.Text ?? "default"
+    }
+}
+
+class Driver {
+    shared {
+        func Run() string {
+            let value int32? = 42
+            let box = IntBox()
+            let gNull = value?.GsExtR3() ?? "<null>"
+            let gField = box.Value.GsExtR3()
+            let cNull = value?.ClrExt() ?? "<null>"
+            let cField = box.Value.ClrExt()
+            let cpNull = value?.ClrExtParams(xs: []int32{1, 2}) ?? "<null>"
+            let cpField = box.Value.ClrExtParams(xs: []int32{1, 2})
+            let h = Holder()
+            let extRead = h.Child[1]
+            h.Child[2] = "w"
+            let extWrite = h.Child.LastWrite
+            let customWrap = Round3Api.CustomDefault()
+            let spanName = Round3Api.SpanName()
+            let narrowB = Round3Api.NarrowByte()
+            let narrowS = Round3Api.NarrowShort()
+            let wideU32 = Round3Api.WideUInt32()
+            let wideU64 = Round3Api.WideUInt64()
+            return "$gNull|$gField|$cNull|$cField|$cpNull|$cpField|$extRead|$extWrite|$customWrap|$spanName|$narrowB|$narrowS|$wideU32|$wideU64"
+        }
+    }
+}
+`
+
         private func WithDirectory(action(string) -> void) {
             let directory = Path.Combine(AppContext.BaseDirectory, "Issue6478", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
@@ -792,26 +896,23 @@ class Driver {
                 RedirectStandardError = true,
                 UseShellExecute = false
             }
+            let listResult = IlVerifier.RunProcess(listPsi, "dotnet --list-sdks", 15000)
+            Assert.Equal(0, listResult.ExitCode)
             var cscDll string? = nil
-            {
-                using let listProc = Process.Start(listPsi)!!
-                let listOutput = listProc.StandardOutput.ReadToEnd()
-                Assert.True(listProc.WaitForExit(15000))
-                for rawLine in listOutput.Split('\n') {
-                    let line = rawLine.Trim()
-                    let bracket = line.IndexOf('[')
-                    let close = line.LastIndexOf(']')
-                    if bracket <= 0 || close <= bracket {
-                        continue
-                    }
-                    let version = line.Substring(0, bracket).Trim()
-                    let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
-                    let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
-                    if File.Exists(candidate) {
-                        cscDll = candidate
-                        if version.StartsWith("11.", StringComparison.Ordinal) {
-                            break
-                        }
+            for rawLine in listResult.Stdout.Split('\n') {
+                let line = rawLine.Trim()
+                let bracket = line.IndexOf('[')
+                let close = line.LastIndexOf(']')
+                if bracket <= 0 || close <= bracket {
+                    continue
+                }
+                let version = line.Substring(0, bracket).Trim()
+                let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                if File.Exists(candidate) {
+                    cscDll = candidate
+                    if version.StartsWith("11.", StringComparison.Ordinal) {
+                        break
                     }
                 }
             }
@@ -822,10 +923,11 @@ class Driver {
                 UseShellExecute = false,
                 WorkingDirectory = directory
             }
-            using let proc = Process.Start(psi)!!
-            let output = proc.StandardOutput.ReadToEnd() + proc.StandardError.ReadToEnd()
-            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
-            Assert.True(proc.ExitCode == 0 && File.Exists(libPath), output)
+            let compileResult = IlVerifier.RunProcess(psi, libPath, 30000)
+            Assert.True(
+                compileResult.ExitCode == 0 && File.Exists(libPath),
+                compileResult.Stdout + compileResult.Stderr
+            )
             return libPath
         }
 

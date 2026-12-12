@@ -3379,7 +3379,7 @@ internal partial class ExpressionBinder {
                     ce.Arguments,
                     downstreamMapping,
                     receiverArgCount: 1,
-                    receiverSyntax: receiver.Syntax as ExpressionSyntax
+                    receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
                 )
             )
         }
@@ -3573,7 +3573,7 @@ internal partial class ExpressionBinder {
                     call.Arguments,
                     parameterMapping,
                     receiverArgCount,
-                    receiver?.Syntax as ExpressionSyntax
+                    CallerInfo.ResolveExtensionReceiverText(call, receiver)
                 )
             )
             parameterMapping = default(ImmutableArray[int32])

@@ -29,10 +29,10 @@ internal data struct CallerInfoAttributes(
 internal data struct CallerInfoContext(
     Location TextLocation,
     EnclosingFunction FunctionSymbol?,
-    ResolveArgumentSyntax((string) -> SyntaxNode?)?
+    ResolveArgumentText((string) -> string?)?
 ) : IEquatable[CallerInfoContext] {
     /// Gets whether this context carries a real call site.
-    internal prop HasCallSite bool -> Location.Text != nil || EnclosingFunction != nil || ResolveArgumentSyntax != nil
+    internal prop HasCallSite bool -> Location.Text != nil || EnclosingFunction != nil || ResolveArgumentText != nil
 }
 
 /// Resolves C# caller-info attributes for omitted optional parameters on both
@@ -101,6 +101,77 @@ internal shared class CallerInfo {
         return CallerInfoAttributes(hasLineNumber, hasFilePath, hasMemberName, argExprParamName)
     }
 
+    /// Resolves the original receiver expression text for an extension or
+    /// receiver-clause call (`value?.Ext()`, `box.Value.Ext()`), walking
+    /// G#'s right-associative `AccessorExpressionSyntax` chain to recover the
+    /// full receiver text.
+    internal func ResolveExtensionReceiverText(callSyntax CallExpressionSyntax?, receiver BoundExpression?) string? {
+        if callSyntax?.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
+            accessor.RightPart,
+            callSyntax
+        ) {
+            return GetChainedReceiverText(accessor.LeftPart, accessor)
+        }
+        return if receiver?.Syntax is {} receiverSyntax {
+            GetArgumentExpressionText(receiverSyntax)
+        } else {
+            default(string?)
+        }
+    }
+
+    /// Resolves the original receiver expression text for an extension indexer
+    /// access (`box[1]`, `h.Child[1]`, `h.Child[2] = v`, `box[3] = v`).
+    internal func ResolveIndexerReceiverText(
+        boundIndices ImmutableArray[BoundExpression],
+        fallbackReceiverSyntax SyntaxNode?
+    ) string? {
+        if !boundIndices.IsDefaultOrEmpty {
+            var node SyntaxNode? = boundIndices[0].Syntax?.Parent
+            while node is ParenthesizedExpressionSyntax or
+                NamedArgumentExpressionSyntax or
+                RefArgumentExpressionSyntax {
+                node = node?.Parent
+            }
+            if node is IndexExpressionSyntax indexExpr {
+                var chainAnchor SyntaxNode = indexExpr
+                if chainAnchor.Parent is MemberIndexAssignmentExpressionSyntax memberAssign && object.ReferenceEquals(
+                    memberAssign.Target,
+                    chainAnchor
+                ) {
+                    chainAnchor = memberAssign
+                } else if chainAnchor.Parent is CompoundIndexAssignmentExpressionSyntax compoundAssign &&
+                    object.ReferenceEquals(compoundAssign.Target, chainAnchor) {
+                    chainAnchor = compoundAssign
+                }
+                return GetChainedReceiverText(indexExpr.Target, chainAnchor)
+            }
+            if node is IndexAssignmentExpressionSyntax indexAssign {
+                return GetChainedReceiverText(indexAssign.TargetIdentifier, indexAssign)
+            }
+        }
+        return if fallbackReceiverSyntax is {} fallback {
+            GetArgumentExpressionText(fallback)
+        } else {
+            default(string?)
+        }
+    }
+
+    private func GetChainedReceiverText(receiverLeaf SyntaxNode, chainAnchor SyntaxNode) string? {
+        var chain = chainAnchor
+        var start = receiverLeaf.Span.Start
+        var hasOuterAccessor = false
+        while chain.Parent is AccessorExpressionSyntax outer && object.ReferenceEquals(outer.RightPart, chain) {
+            start = outer.Span.Start
+            chain = outer
+            hasOuterAccessor = true
+        }
+        if !hasOuterAccessor {
+            return GetArgumentExpressionText(receiverLeaf)
+        }
+        let span = TextSpan.FromBounds(start, receiverLeaf.Span.End)
+        return receiverLeaf.SyntaxTree.Text.ToString(span).Trim()
+    }
+
     /// Builds caller-info context for a G# call with parameter-ordered argument syntax.
     internal func ForUserCall(
         location TextLocation,
@@ -108,7 +179,7 @@ internal shared class CallerInfo {
         parameters ImmutableArray[ParameterSymbol],
         parameterSyntax[]ExpressionSyntax?,
         parameterOffset int32 = 0,
-        receiverSyntax ExpressionSyntax? = nil
+        receiverText string? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -118,20 +189,22 @@ internal shared class CallerInfo {
                 targetName,
                 StringComparison.Ordinal
             ) {
-                return receiverSyntax
+                return receiverText
             }
             for var i = parameterOffset; i < parameters.Length; i++ {
                 if !string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
                     continue
                 }
                 let syntaxIndex = i - parameterOffset
-                return if syntaxIndex >= 0 && syntaxIndex < parameterSyntax.Length {
-                    parameterSyntax[syntaxIndex]
+                return if syntaxIndex >= 0 &&
+                    syntaxIndex < parameterSyntax.Length &&
+                    parameterSyntax[syntaxIndex] is {} argSyntax {
+                    GetArgumentExpressionText(argSyntax)
                 } else {
-                    default(ExpressionSyntax?)
+                    default(string?)
                 }
             }
-            return default(ExpressionSyntax?)
+            return default(string?)
         }
     )
 
@@ -146,16 +219,20 @@ internal shared class CallerInfo {
         location,
         enclosingFunction,
         if argumentSyntaxAt == nil {
-            default(((string) -> SyntaxNode?)?)
+            default(((string) -> string?)?)
         } else {
             (targetName string) -> {
                 let limit = Math.Min(suppliedCount, parameters.Length)
                 for var i = 0; i < limit; i++ {
                     if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
-                        return cast[SyntaxNode?](argumentSyntaxAt(i))
+                        return if argumentSyntaxAt(i) is {} argSyntax {
+                            GetArgumentExpressionText(argSyntax)
+                        } else {
+                            default(string?)
+                        }
                     }
                 }
-                return default(SyntaxNode?)
+                return default(string?)
             }
         }
     )
@@ -168,7 +245,7 @@ internal shared class CallerInfo {
         sourceArguments SeparatedSyntaxList[ExpressionSyntax],
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
         receiverArgCount int32 = 0,
-        receiverSyntax ExpressionSyntax? = nil
+        receiverText string? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -181,17 +258,17 @@ internal shared class CallerInfo {
                 }
             }
             if targetSlot < 0 {
-                return default(ExpressionSyntax?)
+                return default(string?)
             }
             if receiverArgCount == 1 && targetSlot == 0 {
-                return receiverSyntax
+                return receiverText
             }
             if parameterMapping.IsDefault {
                 let argIndex = targetSlot - receiverArgCount
                 return if argIndex >= 0 && argIndex < sourceArguments.Count {
-                    sourceArguments[argIndex]
+                    GetArgumentExpressionText(sourceArguments[argIndex])
                 } else {
-                    default(ExpressionSyntax?)
+                    default(string?)
                 }
             }
             for var sourceIndex = 0; sourceIndex < parameterMapping.Length; sourceIndex++ {
@@ -199,16 +276,16 @@ internal shared class CallerInfo {
                     continue
                 }
                 if receiverArgCount == 1 && sourceIndex == 0 {
-                    return receiverSyntax
+                    return receiverText
                 }
                 let argIndex = sourceIndex - receiverArgCount
                 return if argIndex >= 0 && argIndex < sourceArguments.Count {
-                    sourceArguments[argIndex]
+                    GetArgumentExpressionText(sourceArguments[argIndex])
                 } else {
-                    default(ExpressionSyntax?)
+                    default(string?)
                 }
             }
-            return default(ExpressionSyntax?)
+            return default(string?)
         }
     )
 
@@ -219,31 +296,35 @@ internal shared class CallerInfo {
         parameters[]ParameterInfo,
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
         suppliedCount int32,
-        receiverSyntax SyntaxNode? = nil
+        receiverText string? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
-        if argumentSyntaxAt == nil && receiverSyntax == nil {
-            default(((string) -> SyntaxNode?)?)
+        if argumentSyntaxAt == nil && receiverText == nil {
+            default(((string) -> string?)?)
         } else {
             (targetName string) -> {
-                if receiverSyntax != nil && parameters.Length > 0 && string.Equals(
+                if receiverText != nil && parameters.Length > 0 && string.Equals(
                     parameters[0].Name,
                     targetName,
                     StringComparison.Ordinal
                 ) {
-                    return receiverSyntax
+                    return receiverText
                 }
                 if argumentSyntaxAt == nil {
-                    return default(SyntaxNode?)
+                    return default(string?)
                 }
                 let limit = Math.Min(suppliedCount, parameters.Length)
                 for var i = 0; i < limit; i++ {
                     if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
-                        return cast[SyntaxNode?](argumentSyntaxAt(i))
+                        return if argumentSyntaxAt(i) is {} argSyntax {
+                            GetArgumentExpressionText(argSyntax)
+                        } else {
+                            default(string?)
+                        }
                     }
                 }
-                return default(SyntaxNode?)
+                return default(string?)
             }
         }
     )
@@ -322,8 +403,7 @@ internal shared class CallerInfo {
             omittedParameterName,
             StringComparison.Ordinal
         ) &&
-            callerInfo.ResolveArgumentSyntax?(targetParameterName) is {} argumentSyntax &&
-            GetArgumentExpressionText(argumentSyntax) is {} expressionText &&
+            callerInfo.ResolveArgumentText?(targetParameterName) is {} expressionText &&
             TryCreateStringArgument(expressionText, targetType) is {} exprArgument {
             return exprArgument
         }
@@ -370,6 +450,21 @@ internal shared class CallerInfo {
             !conversion.IsStructuralProjection
     }
 
+    private func IsReadOnlyCharSpan(targetType TypeSymbol) bool {
+        let bare = targetType.StripToBareShape()
+        if bare is ImportedTypeSymbol{OpenDefinition: {FullName: "System.ReadOnlySpan`1"}} imported &&
+            imported.TypeArguments.Length == 1 &&
+            imported.TypeArguments[0] == TypeSymbol.Char {
+            return true
+        }
+        return bare.ClrType is {IsGenericType: true} clr && string.Equals(
+            clr.GetGenericTypeDefinition().FullName,
+            "System.ReadOnlySpan`1",
+            StringComparison.Ordinal
+        ) &&
+            clr.GetGenericArguments() is [{FullName: "System.Char"}]
+    }
+
     private func TryCreateStringArgument(text string, targetType TypeSymbol) BoundExpression? {
         if CanConvertCallerInfo(TypeSymbol.String, targetType) {
             if targetType.StripToBareShape() == TypeSymbol.String {
@@ -377,9 +472,7 @@ internal shared class CallerInfo {
             }
             return BoundConversionExpression(nil, targetType, BoundLiteralExpression(nil, text, TypeSymbol.String))
         }
-        if targetType != TypeSymbol.Error &&
-            targetType != TypeSymbol.Void &&
-            ClrOperatorResolution.TryResolveConversionForTypes(
+        if IsReadOnlyCharSpan(targetType) && ClrOperatorResolution.TryResolveConversionForTypes(
             TypeSymbol.String,
             targetType,
             allowExplicit: false,
@@ -422,8 +515,15 @@ internal shared class CallerInfo {
                 BoundConversionExpression(nil, targetType, converted)
             }
         }
+        let maxIntLiteral = BoundLiteralExpression(nil, int32.MaxValue, TypeSymbol.Int32)
         let intLiteral = BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
         if targetType != TypeSymbol.Error && targetType != TypeSymbol.Void && ExpressionBinder.TryAdaptConstantInteger(
+            maxIntLiteral,
+            targetType,
+            out _,
+            out _
+        ) &&
+            ExpressionBinder.TryAdaptConstantInteger(
             intLiteral,
             targetType,
             out var adaptedValue,

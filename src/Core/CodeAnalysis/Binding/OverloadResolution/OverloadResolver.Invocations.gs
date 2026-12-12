@@ -1581,7 +1581,7 @@ internal partial class OverloadResolver {
                 extension.Parameters,
                 permutedSyntax,
                 parameterOffset: 1,
-                receiverSyntax: receiver.Syntax as ExpressionSyntax
+                receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -1603,7 +1603,7 @@ internal partial class OverloadResolver {
             extension.Parameters,
             permutedSyntax,
             parameterOffset: 1,
-            receiverSyntax: receiver.Syntax as ExpressionSyntax
+            receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
         )
         // Pad only fixed optional parameters; the carrier is synthesized below.
         if (argumentNames.IsDefault || isVariadic) && permutedArguments.Length < fixedUserParamCount {
@@ -2090,7 +2090,7 @@ internal partial class OverloadResolver {
                 method.Parameters,
                 permutedSyntax,
                 parameterOffset,
-                receiver.Syntax as ExpressionSyntax
+                CallerInfo.ResolveExtensionReceiverText(ce, receiver)
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -2112,7 +2112,7 @@ internal partial class OverloadResolver {
             method.Parameters,
             permutedSyntax,
             parameterOffset,
-            receiver.Syntax as ExpressionSyntax
+            CallerInfo.ResolveExtensionReceiverText(ce, receiver)
         )
         // ADR-0063 / issue #1319: pad any omitted trailing optional parameters
         // with their captured default values so the per-position conversion loop
