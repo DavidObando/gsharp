@@ -2729,6 +2729,268 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-6 Regressions (PR #6474 threads 4895609956..4895610092)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_AndStaticAbstractSlot_RejectVarArgsCallingConventionMismatch() {
+        let pePath = WriteImage(BuildVarArgsMismatchImage(), "VarArgsQ29_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("VarArgsQ29_5144")!!
+
+        // 1. Instance virtual `void M(int)` vs derived `void M(int, __arglist)` -> rejected!
+        let instBase = TypeOf(module, "N5144VarArgs.InstBase")
+        let instDerived = TypeOf(module, "N5144VarArgs.InstDerived")
+        let instResult = MetadataOverrideSlots.VerifyOverride(
+            set,
+            instBase,
+            MethodNamed(instBase, "M"),
+            instDerived,
+            MethodNamed(instDerived, "M")
+        )
+        Assert.False(instResult.Succeeded)
+        Assert.Equal(MetadataOverrideVerificationFailureKind.SignatureMismatch, instResult.FailureKind)
+
+        // 2. Static abstract `static void S(int)` vs public static `static void S(int, __arglist)` -> rejected!
+        let iStatic = TypeOf(module, "N5144VarArgs.IStatic")
+        let staticImpl = TypeOf(module, "N5144VarArgs.StaticVarArgsImpl")
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iStatic,
+                MethodNamed(iStatic, "S"),
+                staticImpl,
+                MethodNamed(staticImpl, "S"),
+                isExplicit: false
+            )
+                .FailureKind
+        )
+        let completeness = MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, staticImpl, iStatic)
+        Assert.False(completeness.IsComplete)
+        Assert.Single(completeness.UnimplementedMembers)
+    }
+
+    @Fact
+    func Q29_VerifyOverride_RejectsInvariantNullableBoundTightening() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144BoundNull {",
+                    "    public interface IBox<X> { }",
+                    "    public class Base {",
+                    "        public virtual void UseBox<T>(T value) where T : IBox<string?> { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedNonNullArg<T>(T value) where T : IBox<string> { }",
+                    "        public void MatchingNullableArg<T>(T value) where T : IBox<string?> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "BoundNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("BoundNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144BoundNull.Base")
+        let candidates = TypeOf(module, "N5144BoundNull.Candidates")
+
+        // Invariant IBox<string?> -> IBox<string> tightens inner nullability and MUST fail with ConstraintMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "UseBox"),
+                candidates,
+                MethodNamed(candidates, "TightenedNonNullArg")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "UseBox"),
+                candidates,
+                MethodNamed(candidates, "MatchingNullableArg")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_DependentTypeParameterBound_DoesNotFalselyProveNotNull() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144DepNotNull {",
+                    "    public class Base {",
+                    "        public virtual void FromNullableClass<T, U>(T a, U b) where T : class? where U : T { }",
+                    "        public virtual void FromNonNullClass<T, U>(T a, U b) where T : class where U : T { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedU<T, U>(T a, U b) where T : class? where U : notnull { }",
+                    "        public void ValidU<T, U>(T a, U b) where T : class where U : notnull { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "DepNotNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DepNotNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144DepNotNull.Base")
+        let candidates = TypeOf(module, "N5144DepNotNull.Candidates")
+
+        // Base `where T : class? where U : T` does NOT prove U is non-null -> tightening U to `notnull` MUST fail!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "FromNullableClass"),
+                candidates,
+                MethodNamed(candidates, "TightenedU")
+            )
+                .FailureKind
+        )
+        // Base `where T : class where U : T` DOES prove U is non-null -> U : notnull succeeds!
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "FromNonNullClass"),
+                candidates,
+                MethodNamed(candidates, "ValidU")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverrideSignature_ChecksNestedCustomModifiersAgainstSourceSliceTypeSymbol() {
+        let pePath = WriteImage(BuildCovariantArrayElementModifierImage(), "SliceModQ29_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("CovArrModQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144CovArr.ArrBase")
+        let baseMethod = MethodNamed(baseType, "GetItems")
+
+        // Exact: `(modreq(ModA) object)[]` vs `SliceTypeSymbol.Get(TypeSymbol.Object)` -> CustomModifierMismatch!
+        let exactSliceResult = MetadataOverrideSlots.VerifyOverrideSignature(
+            set,
+            baseType,
+            baseMethod,
+            SliceTypeSymbol.Get(TypeSymbol.Object),
+            RefKind.None,
+            ImmutableArray[MetadataParameter].Empty,
+            ImmutableArray[RefKind].Empty,
+            derivedGenericArity: 0,
+            Accessibility.Public,
+            allowCovariantReturn: true,
+            checkCustomModifiers: true
+        )
+        Assert.Equal(MetadataOverrideVerificationFailureKind.CustomModifierMismatch, exactSliceResult.FailureKind)
+
+        // Covariant: `(modreq(ModA) object)[]` vs `SliceTypeSymbol.Get(TypeSymbol.String)` -> CustomModifierMismatch!
+        let covSliceResult = MetadataOverrideSlots.VerifyOverrideSignature(
+            set,
+            baseType,
+            baseMethod,
+            SliceTypeSymbol.Get(TypeSymbol.String),
+            RefKind.None,
+            ImmutableArray[MetadataParameter].Empty,
+            ImmutableArray[RefKind].Empty,
+            derivedGenericArity: 0,
+            Accessibility.Public,
+            allowCovariantReturn: true,
+            checkCustomModifiers: true
+        )
+        Assert.Equal(MetadataOverrideVerificationFailureKind.CustomModifierMismatch, covSliceResult.FailureKind)
+    }
+
+    @Fact
+    func Q23_ReadInterpolatedStringHandlerArguments_NullSingleStringReturnsEmptyWhileArrayRetainsNull() {
+        let pePath = WriteImage(BuildNullHandlerArgPayloadsImage(), "NullHandlerArgQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("NullHandlerArgQ23_5144")!!
+
+        let holder = TypeOf(module, "N5144NullArg.Holder")
+        let singleNullParam = MethodNamed(holder, "SingleNull").Signature.Parameters[0]
+        let arrayWithNullParam = MethodNamed(holder, "ArrayWithNull").Signature.Parameters[0]
+
+        // Single-string null payload (`01 00 FF 00 00`) returns empty, matching InterpolatedStringHandlerInfo.ReadForwardedNames.
+        Assert.Empty(MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, singleNullParam.Handle))
+
+        // Array overload preserves null elements (`[nil, "a"]`).
+        let arrNames = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, arrayWithNullParam.Handle)
+        Assert.Equal([]string? {nil, "a"}, arrNames.ToArray())
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_SetResultAcceptsAssignableParameterAndPrefersExactOrMostSpecific() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144AssignBuilder {",
+                    "    public struct ObjectSetResultBuilder {",
+                    "        public static ObjectSetResultBuilder Create() => default;",
+                    "        public AssignTask<string> Task => default;",
+                    "        public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine { }",
+                    "        public void SetStateMachine(IAsyncStateMachine sm) { }",
+                    "        public void SetResult(object value) { }",
+                    "        public void SetException(Exception ex) { }",
+                    "        public void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "        public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(ObjectSetResultBuilder))]",
+                    "    public struct AssignTask<T> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "AssignBuilderQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("AssignBuilderQ23_5144")!!
+
+        let assignTaskStr = set.GetConstructed(
+            TypeOf(module, "N5144AssignBuilder.AssignTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, assignTaskStr, out var shape))
+        Assert.True(shape.IsValid)
+        Assert.NotNull(shape.SetResultMethod)
+        Assert.Equal("SetResult", shape.SetResultMethod!!.Method.Name)
+        Assert.Same(TypeSymbol.Object, shape.SetResultMethod!!.GetSubstitutedSignature(set).Parameters[0].Type)
+
+        // Compare against live AsyncMethodBuilderInfo.Resolve oracle on the closed Task<string>.
+        let openClr = resolver.FindTypeForComparison("AssignBuilderQ23_5144", "N5144AssignBuilder.AssignTask`1")!!
+        let strClr = resolver.FindTypeForComparison("System.Private.CoreLib", "System.String")!!
+        let closedClr = openClr.MakeGenericType([]Type{strClr})
+        let oracle = AsyncMethodBuilderInfo.Resolve(closedClr, resolver)
+        Assert.NotNull(oracle)
+        Assert.True(oracle!!.IsValid)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -4504,6 +4766,287 @@ open class Issue5144OverrideAndPatternTests {
                 guarded,
                 validHandlerCtor,
                 metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildVarArgsMismatchImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("VarArgsQ29_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("VarArgsQ29_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+
+            // Instance default `void (int32)` vs instance VarArgs `void (int32, __arglist)`
+            let instDefaultSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let instVarArgsBlob = BlobBuilder()
+            BlobEncoder(instVarArgsBlob).MethodSignature(
+                convention: SignatureCallingConvention.VarArgs,
+                isInstanceMethod: true
+            )
+                .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let instVarArgsSig = metadata.GetOrAddBlob(instVarArgsBlob)
+
+            // Static default `void (int32)` vs static VarArgs `void (int32, __arglist)`
+            let staticDefaultBlob = BlobBuilder()
+            BlobEncoder(staticDefaultBlob).MethodSignature(
+                convention: SignatureCallingConvention.Default,
+                isInstanceMethod: false
+            )
+                .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let staticDefaultSig = metadata.GetOrAddBlob(staticDefaultBlob)
+
+            let staticVarArgsBlob = BlobBuilder()
+            BlobEncoder(staticVarArgsBlob).MethodSignature(
+                convention: SignatureCallingConvention.VarArgs,
+                isInstanceMethod: false
+            )
+                .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let staticVarArgsSig = metadata.GetOrAddBlob(staticVarArgsBlob)
+
+            var nextMethodRow = 1
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let instBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144VarArgs"),
+                metadata.GetOrAddString("InstBase"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                instDefaultSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144VarArgs"),
+                metadata.GetOrAddString("InstDerived"),
+                instBase,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                instVarArgsSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let iStatic = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144VarArgs"),
+                metadata.GetOrAddString("IStatic"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract |
+                MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("S"),
+                staticDefaultSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let staticImpl = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144VarArgs"),
+                metadata.GetOrAddString("StaticVarArgsImpl"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(staticImpl, iStatic)
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("S"),
+                staticVarArgsSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildNullHandlerArgPayloadsImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("NullHandlerArgQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("NullHandlerArgQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let handlerArgAttrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("InterpolatedStringHandlerArgumentAttribute")
+            )
+            let singleCtor = metadata.AddMemberReference(
+                handlerArgAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().String()
+                )
+            )
+            let arrayCtor = metadata.AddMemberReference(
+                handlerArgAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().String()
+                )
+            )
+            let oneObjParamSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Object()
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144NullArg"),
+                metadata.GetOrAddString("Holder"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("SingleNull"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let p1 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            // Prolog 0x0001 + null SerString (0xFF) + namedCount 0x0000.
+            metadata.AddCustomAttribute(p1, singleCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0xFF, 0x00, 0x00}))
+
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("ArrayWithNull"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(2)
+            )
+            let p2 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            // Prolog 0x0001 + count=2 + null (0xFF) + "a" (0x01, 0x61) + namedCount 0x0000.
+            metadata.AddCustomAttribute(
+                p2,
+                arrayCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0xFF, 0x01, 0x61, 0x00, 0x00})
             )
 
             let image = BlobBuilder()

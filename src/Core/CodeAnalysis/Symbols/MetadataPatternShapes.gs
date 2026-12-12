@@ -745,7 +745,13 @@ internal shared class MetadataPatternShapes {
         if !isStringArray {
             let single = blob.ReadSerializedString()
             ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "InterpolatedStringHandlerArgumentAttribute")
-            return ImmutableArray.Create[string?](single)
+            // Match InterpolatedStringHandlerInfo.ReadForwardedNames: a null single-string payload yields empty,
+            // while the string[] overload retains null elements.
+            return if single == nil {
+                ImmutableArray[string?].Empty
+            } else {
+                ImmutableArray.Create[string?](single)
+            }
         }
         if blob.RemainingBytes < 4 {
             throw BadImageFormatException("InterpolatedStringHandlerArgumentAttribute array length is truncated.")
@@ -1961,7 +1967,14 @@ internal shared class MetadataPatternShapes {
         expectedParamType TypeSymbol,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+        // Match MLC DefaultBinder.SelectMethod: accept assignable single-parameter candidates across self, base
+        // chain, and interfaces, preferring an exact match, else the unique most-specific parameter type.
+        let candidates = List[(Entry MetadataMethodInType, ParamType TypeSymbol, Depth int32)]()
+        let seenParamTypes = List[TypeSymbol]()
+        let levels = EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context)
+        for var depth = 0; depth < levels.Count; depth++ {
+            let level = levels[depth]
+            let levelAdded = List[TypeSymbol]()
             for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
@@ -1976,17 +1989,118 @@ internal shared class MetadataPatternShapes {
                     level.TypeArguments,
                     context: context
                 )
-                if sig.Parameters.Length == 1 && MetadataAssignability.AreStructurallyEqual(
-                    set,
-                    sig.Parameters[0].Type,
-                    expectedParamType,
-                    context
-                ) {
-                    return MetadataMethodInType(level.Owner, method)
+                if sig.Parameters.Length != 1 {
+                    continue
+                }
+                let paramType = sig.Parameters[0].Type
+                var hidden = false
+                for prev in seenParamTypes {
+                    if MetadataAssignability.AreStructurallyEqual(set, prev, paramType, context) {
+                        hidden = true
+                        break
+                    }
+                }
+                if hidden {
+                    continue
+                }
+                levelAdded.Add(paramType)
+                if MetadataAssignability.IsAssignableTo(set, expectedParamType, paramType, context) {
+                    candidates.Add((MetadataMethodInType(level.Owner, method), paramType, depth))
+                }
+            }
+            for added in levelAdded {
+                seenParamTypes.Add(added)
+            }
+        }
+        if candidates.Count == 0 {
+            let ifaceDepth = levels.Count
+            for iface in MetadataAssignability.GetAllInterfaces(set, type, context) {
+                if !TryUnwrapDefinitionAndArgs(set, iface, out var ifaceDef, out var ifaceArgs, context) ||
+                    ifaceDef == nil {
+                    continue
+                }
+                for method in ifaceDef.Methods {
+                    let flags = method.Flags
+                    if (flags & MethodAttributes.Static) != 0 ||
+                        (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                        method.GenericParameters.Parameters.Length != 0 ||
+                        !string.Equals(method.Name, name, StringComparison.Ordinal) {
+                        continue
+                    }
+                    let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                        set,
+                        method,
+                        ifaceArgs,
+                        context: context
+                    )
+                    if sig.Parameters.Length == 1 && MetadataAssignability.IsAssignableTo(
+                        set,
+                        expectedParamType,
+                        sig.Parameters[0].Type,
+                        context
+                    ) {
+                        candidates.Add((MetadataMethodInType(iface, method), sig.Parameters[0].Type, ifaceDepth))
+                    }
                 }
             }
         }
-        return nil
+        if candidates.Count == 0 {
+            return nil
+        }
+        // 1. Prefer exact parameter-type match (most-derived; nil if ambiguous at same depth).
+        var exactMatch MetadataMethodInType? = nil
+        var exactDepth = int32.MaxValue
+        var exactAmbiguous = false
+        for c in candidates {
+            if MetadataAssignability.AreStructurallyEqual(set, c.ParamType, expectedParamType, context) {
+                if c.Depth < exactDepth {
+                    exactMatch = c.Entry
+                    exactDepth = c.Depth
+                    exactAmbiguous = false
+                } else if c.Depth == exactDepth {
+                    exactAmbiguous = true
+                }
+            }
+        }
+        if exactMatch != nil {
+            return if exactAmbiguous {
+                nil
+            } else {
+                exactMatch
+            }
+        }
+        if candidates.Count == 1 {
+            return candidates[0].Entry
+        }
+        // 2. Select unique most-specific parameter type (assignable to every other candidate's parameter type).
+        var best MetadataMethodInType? = nil
+        for var i = 0; i < candidates.Count; i++ {
+            var dominatesAll = true
+            for var j = 0; j < candidates.Count; j++ {
+                if i == j {
+                    continue
+                }
+                let ci = candidates[i]
+                let cj = candidates[j]
+                if MetadataAssignability.AreStructurallyEqual(set, ci.ParamType, cj.ParamType, context) {
+                    if ci.Depth >= cj.Depth {
+                        dominatesAll = false
+                        break
+                    }
+                } else if !MetadataAssignability.IsAssignableTo(set, ci.ParamType, cj.ParamType, context) ||
+                    MetadataAssignability.IsAssignableTo(set, cj.ParamType, ci.ParamType, context) {
+                    dominatesAll = false
+                    break
+                }
+            }
+            if dominatesAll {
+                if best != nil {
+                    return nil
+                }
+                best = candidates[i].Entry
+            }
+        }
+        return best
     }
 
     private func FindSingleParamMethodByFullName(

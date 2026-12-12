@@ -805,6 +805,12 @@ internal shared class MetadataOverrideSlots {
                 "Static method '${derivedMethod.Name}' cannot override virtual instance method '${baseMethod.Name}'."
             )
         }
+        if !CallingConventionMatches(baseMethod.Signature.Header, derivedMethod.Signature.Header) {
+            return MetadataOverrideVerificationResult.Fail(
+                MetadataOverrideVerificationFailureKind.SignatureMismatch,
+                "Method '${derivedMethod.Name}' calling convention does not match base method '${baseMethod.Name}'."
+            )
+        }
         let baseAccess = baseMethod.Flags & MethodAttributes.MemberAccessMask
         let derivedAccess = derivedFlags & MethodAttributes.MemberAccessMask
         // Imported-on-imported FamANDAssem (private protected) requires matching FamANDAssem with internal access.
@@ -1853,7 +1859,7 @@ internal shared class MetadataOverrideSlots {
         right MetadataMethodSignature,
         context CompilationImportContext?
     ) bool {
-        if left.Parameters.Length != right.Parameters.Length {
+        if !CallingConventionMatches(left.Header, right.Header) || left.Parameters.Length != right.Parameters.Length {
             return false
         }
         if !SameSlotSignatureType(set, left.ReturnType, right.ReturnType, context) {
@@ -2104,23 +2110,49 @@ internal shared class MetadataOverrideSlots {
                     "Generic parameter ${i} has incompatible special constraints."
                 )
             }
-            // Every non-ValueType type bound declared on the derived method must already be implied by the base bounds.
-            let baseBounds = baseParams.Constraints[i]
-            let derivedBounds = derivedParams.Constraints[i]
-            for rawDerivedBound in derivedBounds {
-                let subDerivedBound = MetadataTypeSubstitution.Substitute(set, rawDerivedBound, derivedMap, context)
+            // Every non-ValueType type bound declared on the derived method must already be implied by the base bounds,
+            // preserving constraint-row nullability annotations (matching DeclarationBinder.InterfaceVerification.gs).
+            let baseBoundEntries = ReadSubstitutedConstraintBoundsWithFlags(
+                set,
+                baseMethod,
+                baseGpHandle,
+                baseParams.Constraints[i],
+                baseMap,
+                context
+            )
+            let derivedBoundEntries = ReadSubstitutedConstraintBoundsWithFlags(
+                set,
+                derivedMethod,
+                derivedGpHandle,
+                derivedParams.Constraints[i],
+                derivedMap,
+                context
+            )
+            for derivedBoundEntry in derivedBoundEntries {
+                let subDerivedBound = derivedBoundEntry.Bound
                 if MetadataTypeSubstitution.TryGetSpecialType(set, subDerivedBound) == SpecialType.ValueType {
                     continue
                 }
+                let derivedTopState = ClassifyFlagAt(set, derivedBoundEntry.Flags, 0)
+                if MetadataTypeSubstitution.TryGetSpecialType(set, subDerivedBound) == SpecialType.Object {
+                    if derivedTopState == ClrNullabilityState.NotAnnotated && !baseProvesNotNull {
+                        return MetadataOverrideVerificationResult.Fail(
+                            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+                            "Generic parameter ${i} adds a non-null object bound not implied by the base slot."
+                        )
+                    }
+                    continue
+                }
                 var implied = false
-                for rawBaseBound in baseBounds {
-                    let subBaseBound = MetadataTypeSubstitution.Substitute(set, rawBaseBound, baseMap, context)
-                    if MetadataAssignability.IsAssignableTo(
+                for baseBoundEntry in baseBoundEntries {
+                    if ConstraintBoundSatisfiesWithNullability(
                         set,
-                        subBaseBound,
+                        baseBoundEntry.Bound,
+                        baseBoundEntry.Flags,
                         subDerivedBound,
-                        context,
-                        allowNullableLift: false
+                        derivedBoundEntry.Flags,
+                        baseProvesNotNull,
+                        context
                     ) {
                         implied = true
                         break
@@ -2232,7 +2264,8 @@ internal shared class MetadataOverrideSlots {
         ordinal int32,
         attrs GenericParameterAttributes,
         rawConstraints ImmutableArray[TypeSymbol],
-        context CompilationImportContext?
+        context CompilationImportContext?,
+        visitedOrdinals HashSet[int32]? = nil
     ) bool {
         if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 ||
             HasUnmanagedMethodConstraint(method, ordinal) ||
@@ -2253,23 +2286,256 @@ internal shared class MetadataOverrideSlots {
             if idx < rawConstraints.Length {
                 let bound = MetadataModifiers.Strip(rawConstraints[idx])
                 if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType {
-                    if MetadataAssignability.IsNonNullableValueType(set, bound) {
+                    // For dependent type-parameter bounds (`where U : T`), a constraint-row flag alone does not prove
+                    // non-nullability; follow the referenced parameter's own constraint evidence (cycle-guarded).
+                    if bound is TypeParameterSymbol depTp {
+                        if depTp.IsMethodTypeParameter {
+                            let depOrdinal = depTp.Ordinal
+                            let methodParams = method.GenericParameters
+                            if depOrdinal >= 0 && depOrdinal < methodParams.Parameters.Length {
+                                let seen = visitedOrdinals ?? HashSet[int32](){ordinal}
+                                if seen.Add(depOrdinal) &&
+                                    MethodParameterProvesNotNull(
+                                    set,
+                                    method,
+                                    FindMethodGenericParameterHandle(method, depOrdinal),
+                                    depOrdinal,
+                                    methodParams.Attributes[depOrdinal],
+                                    methodParams.Constraints[depOrdinal],
+                                    context,
+                                    seen
+                                ) {
+                                    return true
+                                }
+                            }
+                        } else if depTp.HasValueTypeConstraint || depTp.ProvesNotNullConstraint {
+                            return true
+                        }
+                    } else if MetadataAssignability.IsNonNullableValueType(set, bound) {
                         return true
-                    }
-                    let state = MetadataNullability.ApplyPosition(
-                        set,
-                        TypeSymbol.Object,
-                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                    )
-                        .State
-                    if state == ClrNullabilityState.NotAnnotated {
-                        return true
+                    } else {
+                        let state = MetadataNullability.ApplyPosition(
+                            set,
+                            TypeSymbol.Object,
+                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                        )
+                            .State
+                        if state == ClrNullabilityState.NotAnnotated {
+                            return true
+                        }
                     }
                 }
             }
             idx++
         }
         return false
+    }
+
+    private func ReadSubstitutedConstraintBoundsWithFlags(
+        set ReferenceImageSet,
+        method MetadataMethodSymbol,
+        gpHandle GenericParameterHandle,
+        rawConstraints ImmutableArray[TypeSymbol],
+        typeMap MetadataTypeMap,
+        context CompilationImportContext?
+    ) List[(Bound TypeSymbol, Flags ImmutableArray[uint8])] {
+        let entries = List[(Bound TypeSymbol, Flags ImmutableArray[uint8])](rawConstraints.Length)
+        let module = method.Owner.Module
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
+        let handleList = List[GenericParameterConstraintHandle]()
+        if !gpHandle.IsNil {
+            for ch in module.Reader.GetGenericParameter(gpHandle).GetConstraints() {
+                handleList.Add(ch)
+            }
+        }
+        for var i = 0; i < rawConstraints.Length; i++ {
+            let subBound = MetadataTypeSubstitution.Substitute(set, rawConstraints[i], typeMap, context)
+            let flags = if i < handleList.Count {
+                MetadataNullability.ReadFlags(module, handleList[i], holders)
+            } else {
+                ImmutableArray[uint8].Empty
+            }
+            entries.Add((subBound, flags))
+        }
+        return entries
+    }
+
+    private func ClassifyFlagAt(set ReferenceImageSet, flags ImmutableArray[uint8], index int32) ClrNullabilityState {
+        if flags.IsDefaultOrEmpty {
+            return ClrNullabilityState.Oblivious
+        }
+        let flagByte = if flags.Length == 1 {
+            flags[0]
+        } else if index >= 0 && index < flags.Length {
+            flags[index]
+        } else {
+            uint8(0)
+        }
+        return MetadataNullability.ApplyPosition(set, TypeSymbol.Object, ImmutableArray.Create(flagByte)).State
+    }
+
+    private func ConstraintBoundSatisfiesWithNullability(
+        set ReferenceImageSet,
+        baseBound TypeSymbol,
+        baseFlags ImmutableArray[uint8],
+        derivedBound TypeSymbol,
+        derivedFlags ImmutableArray[uint8],
+        baseProvesNotNull bool,
+        context CompilationImportContext?
+    ) bool {
+        if !MetadataAssignability.IsAssignableTo(set, baseBound, derivedBound, context, allowNullableLift: false) {
+            return false
+        }
+        let baseTop = ClassifyFlagAt(set, baseFlags, 0)
+        let derivedTop = ClassifyFlagAt(set, derivedFlags, 0)
+        if derivedTop == ClrNullabilityState.NotAnnotated &&
+            baseTop == ClrNullabilityState.Annotated &&
+            !baseProvesNotNull {
+            return false
+        }
+        var baseIndex = 0
+        var derivedIndex = 0
+        return ConstraintNestedNullabilitySatisfies(
+            set,
+            baseBound,
+            baseFlags,
+            &baseIndex,
+            derivedBound,
+            derivedFlags,
+            &derivedIndex,
+            variance: GenericParameterAttributes.Covariant,
+            isTopLevel: true,
+            context: context
+        )
+    }
+
+    private func ConstraintNestedNullabilitySatisfies(
+        set ReferenceImageSet,
+        baseType TypeSymbol,
+        baseFlags ImmutableArray[uint8],
+        ref baseIndex int32,
+        derivedType TypeSymbol,
+        derivedFlags ImmutableArray[uint8],
+        ref derivedIndex int32,
+        variance GenericParameterAttributes,
+        isTopLevel bool,
+        context CompilationImportContext?
+    ) bool {
+        let a = MetadataModifiers.Strip(baseType)
+        let b = MetadataModifiers.Strip(derivedType)
+        let aConsumes = ConsumesNullablePosition(set, a)
+        let bConsumes = ConsumesNullablePosition(set, b)
+        let aState = if aConsumes {
+            let s = ClassifyFlagAt(set, baseFlags, baseIndex)
+            baseIndex++
+            s
+        } else {
+            ClrNullabilityState.Oblivious
+        }
+        let bState = if bConsumes {
+            let s = ClassifyFlagAt(set, derivedFlags, derivedIndex)
+            derivedIndex++
+            s
+        } else {
+            ClrNullabilityState.Oblivious
+        }
+        if !isTopLevel &&
+            aConsumes &&
+            bConsumes &&
+            aState != ClrNullabilityState.Oblivious &&
+            bState != ClrNullabilityState.Oblivious {
+            if variance == GenericParameterAttributes.None {
+                if aState != bState {
+                    return false
+                }
+            } else if variance == GenericParameterAttributes.Covariant {
+                if aState == ClrNullabilityState.Annotated && bState == ClrNullabilityState.NotAnnotated {
+                    return false
+                }
+            } else if variance == GenericParameterAttributes.Contravariant {
+                if aState == ClrNullabilityState.NotAnnotated && bState == ClrNullabilityState.Annotated {
+                    return false
+                }
+            }
+        }
+        if a is ConstructedMetadataTypeSymbol ca &&
+            b is ConstructedMetadataTypeSymbol cb &&
+            ca.TypeArguments.Length == cb.TypeArguments.Length &&
+            MetadataAssignability.AreStructurallyEqual(set, ca.Definition, cb.Definition, context) {
+            let gpList = ca.Definition.GenericParameters
+            for var k = 0; k < ca.TypeArguments.Length; k++ {
+                let posVariance = if k < gpList.Length {
+                    gpList[k].Variance
+                } else {
+                    GenericParameterAttributes.None
+                }
+                let effectiveVariance = CombineVariance(variance, posVariance)
+                if !ConstraintNestedNullabilitySatisfies(
+                    set,
+                    ca.TypeArguments[k],
+                    baseFlags,
+                    &baseIndex,
+                    cb.TypeArguments[k],
+                    derivedFlags,
+                    &derivedIndex,
+                    effectiveVariance,
+                    isTopLevel: false,
+                    context: context
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        if TryGetVectorElementType(a, out var aElem) &&
+            TryGetVectorElementType(b, out var bElem) &&
+            aElem != nil &&
+            bElem != nil {
+            return ConstraintNestedNullabilitySatisfies(
+                set,
+                aElem,
+                baseFlags,
+                &baseIndex,
+                bElem,
+                derivedFlags,
+                &derivedIndex,
+                CombineVariance(variance, GenericParameterAttributes.Covariant),
+                isTopLevel: false,
+                context: context
+            )
+        }
+        if a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank {
+            return ConstraintNestedNullabilitySatisfies(
+                set,
+                rra.ElementType,
+                baseFlags,
+                &baseIndex,
+                rrb.ElementType,
+                derivedFlags,
+                &derivedIndex,
+                CombineVariance(variance, GenericParameterAttributes.Covariant),
+                isTopLevel: false,
+                context: context
+            )
+        }
+        return true
+    }
+
+    private func ConsumesNullablePosition(set ReferenceImageSet, type TypeSymbol) bool ->
+    !MetadataAssignability.IsValueType(set, type)
+
+    private func CombineVariance(
+        outer GenericParameterAttributes,
+        inner GenericParameterAttributes
+    ) GenericParameterAttributes {
+        if outer == GenericParameterAttributes.None || inner == GenericParameterAttributes.None {
+            return GenericParameterAttributes.None
+        }
+        return if outer == inner {
+            GenericParameterAttributes.Covariant
+        } else {
+            GenericParameterAttributes.Contravariant
+        }
     }
 
     /// Tells whether an oblivious base constraint allows an overriding non-null `where T : class`
@@ -2372,6 +2638,12 @@ internal shared class MetadataOverrideSlots {
         }
         let a = MetadataModifiers.Strip(left)
         let b = MetadataModifiers.Strip(right)
+        if TryGetVectorElementType(a, out var aVecElem) &&
+            TryGetVectorElementType(b, out var bVecElem) &&
+            aVecElem != nil &&
+            bVecElem != nil {
+            return SameCovariantReturnModifiers(set, aVecElem, bVecElem, context)
+        }
         if a is MetadataArrayTypeSymbol aa && b is MetadataArrayTypeSymbol ab && aa.IsVector == ab.IsVector {
             return SameCovariantReturnModifiers(set, aa.ElementType, ab.ElementType, context)
         }
@@ -2436,6 +2708,12 @@ internal shared class MetadataOverrideSlots {
         if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
             return SameModifiersDeep(set, pa.PointeeType, pb.PointeeType, context)
         }
+        if TryGetVectorElementType(a, out var aVecElem) &&
+            TryGetVectorElementType(b, out var bVecElem) &&
+            aVecElem != nil &&
+            bVecElem != nil {
+            return SameModifiersDeep(set, aVecElem, bVecElem, context)
+        }
         if a is MetadataArrayTypeSymbol aa && b is MetadataArrayTypeSymbol ab {
             return SameModifiersDeep(set, aa.ElementType, ab.ElementType, context)
         }
@@ -2478,6 +2756,19 @@ internal shared class MetadataOverrideSlots {
             return SameModifiersDeep(set, innerA, innerB, context)
         }
         return true
+    }
+
+    private func TryGetVectorElementType(type TypeSymbol, out elementType TypeSymbol?) bool {
+        if type is MetadataArrayTypeSymbol arr && arr.IsVector {
+            elementType = arr.ElementType
+            return true
+        }
+        if type is SliceTypeSymbol slice {
+            elementType = slice.ElementType
+            return true
+        }
+        elementType = nil
+        return false
     }
 
     private func BuildCanonicalMethodTypeParameters(
