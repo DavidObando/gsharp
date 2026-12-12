@@ -161,7 +161,7 @@ class Issue6478CallerInfoEmitTests {
                 let caller = Path.Combine(directory, "Issue6478.Round3.dll")
                 EmitGSharp(Round3GSharpSource, caller, "Issue6478.Round3", []string{imported}, fileName: "Round3.gs")
                 Assert.Equal(
-                    "value|box.Value|value|box.Value|value|box.Value|h.Child|1|h.Child|2|default|Run|0|0|47|48",
+                    "value|box.Value|value|box.Value|value|box.Value|h.Child|1|h.Child|2|default|Run|0|0|47|48|.Child.Value|.Child.Value|.Child|1",
                     Invoke([]string{imported}, caller, "Round3.Driver")
                 )
             }
@@ -757,6 +757,7 @@ using System.Runtime.CompilerServices;
 
 namespace ImportedRound3 {
     public class ChildBox {
+        public int Value = 7;
         public string LastWrite = "<unset>";
     }
 
@@ -834,7 +835,11 @@ class Driver {
             let narrowS = Round3Api.NarrowShort()
             let wideU32 = Round3Api.WideUInt32()
             let wideU64 = Round3Api.WideUInt64()
-            return "$gNull|$gField|$cNull|$cField|$cpNull|$cpField|$extRead|$extWrite|$customWrap|$spanName|$narrowB|$narrowS|$wideU32|$wideU64"
+            let nh Holder? = h
+            let condGs = nh?.Child.Value.GsExtR3() ?? "<null>"
+            let condClr = nh?.Child.Value.ClrExt() ?? "<null>"
+            let condIdx = nh?.Child[1] ?? "<null>"
+            return "$gNull|$gField|$cNull|$cField|$cpNull|$cpField|$extRead|$extWrite|$customWrap|$spanName|$narrowB|$narrowS|$wideU32|$wideU64|$condGs|$condClr|$condIdx"
         }
     }
 }
