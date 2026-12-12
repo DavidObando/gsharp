@@ -95,6 +95,161 @@ internal class MetadataByteRange {
             }
             return k < int64(span.Count) && span.Start + k * span.Stride < aEnd
         }
+
+        /// Deduplicates and coalesces byte ranges into minimal deterministic intervals.
+        internal func Normalize(ranges List[MetadataByteRange]) ImmutableArray[MetadataByteRange] {
+            if ranges.Count == 0 {
+                return ImmutableArray[MetadataByteRange].Empty
+            }
+            let singles = List[(Start int64, End int64)]()
+            let stridedSet = HashSet[(int64, int64, int64, int32)]()
+            let strided = List[MetadataByteRange]()
+            for span in ranges {
+                if span.Length <= 0 || span.Count <= 0 {
+                    continue
+                }
+                if span.Count == 1 {
+                    singles.Add((span.Start, span.Start + span.Length))
+                } else if span.Length == span.Stride {
+                    let totalLen = int64(span.Count) * span.Stride
+                    singles.Add((span.Start, span.Start + totalLen))
+                } else if stridedSet.Add((span.Start, span.Length, span.Stride, span.Count)) {
+                    strided.Add(span)
+                }
+            }
+            let result = ImmutableArray.CreateBuilder[MetadataByteRange](singles.Count + strided.Count)
+            if singles.Count > 0 {
+                singles.Sort(
+                    (a(Start int64, End int64), b(Start int64, End int64)) -> {
+                        let cmp = a.Start.CompareTo(b.Start)
+                        return if cmp != 0 {
+                            cmp
+                        } else {
+                            a.End.CompareTo(b.End)
+                        }
+                    }
+                )
+                var curStart = singles[0].Start
+                var curEnd = singles[0].End
+                for var i = 1; i < singles.Count; i++ {
+                    let next = singles[i]
+                    if next.Start <= curEnd {
+                        if next.End > curEnd {
+                            curEnd = next.End
+                        }
+                    } else {
+                        let len = curEnd - curStart
+                        result.Add(MetadataByteRange(curStart, len, len, 1))
+                        curStart = next.Start
+                        curEnd = next.End
+                    }
+                }
+                let finalLen = curEnd - curStart
+                result.Add(MetadataByteRange(curStart, finalLen, finalLen, 1))
+            }
+            if strided.Count > 0 {
+                strided.Sort(
+                    (a MetadataByteRange, b MetadataByteRange) -> {
+                        var cmp = a.Start.CompareTo(b.Start)
+                        if cmp != 0 {
+                            return cmp
+                        }
+                        cmp = a.Length.CompareTo(b.Length)
+                        if cmp != 0 {
+                            return cmp
+                        }
+                        cmp = a.Stride.CompareTo(b.Stride)
+                        return if cmp != 0 {
+                            cmp
+                        } else {
+                            a.Count.CompareTo(b.Count)
+                        }
+                    }
+                )
+                for span in strided {
+                    result.Add(span)
+                }
+            }
+            return result.ToImmutable()
+        }
+
+        /// Computes the non-reference storage map across `[0, totalSize)` as the complement of GC slots,
+        /// ensuring nested padding bytes are treated as non-reference storage per CoreCLR rules.
+        internal func Complement(
+            gcRanges ImmutableArray[MetadataByteRange],
+            totalSize int32,
+            fallbackNonRefRanges ImmutableArray[MetadataByteRange]
+        ) ImmutableArray[MetadataByteRange] {
+            let size64 = int64(totalSize)
+            if size64 <= 0 {
+                return ImmutableArray[MetadataByteRange].Empty
+            }
+            if gcRanges.IsEmpty {
+                return ImmutableArray.Create(MetadataByteRange(0, size64, size64, 1))
+            }
+            var allSingle = true
+            for span in gcRanges {
+                if span.Count > 1 {
+                    allSingle = false
+                    break
+                }
+            }
+            if allSingle {
+                let comp = ImmutableArray.CreateBuilder[MetadataByteRange](gcRanges.Length + 1)
+                var cursor int64 = 0
+                for span in gcRanges {
+                    if span.Start > cursor {
+                        let gap = span.Start - cursor
+                        comp.Add(MetadataByteRange(cursor, gap, gap, 1))
+                    }
+                    if span.End > cursor {
+                        cursor = span.End
+                    }
+                }
+                if cursor < size64 {
+                    let tail = size64 - cursor
+                    comp.Add(MetadataByteRange(cursor, tail, tail, 1))
+                }
+                return comp.ToImmutable()
+            }
+            // Fallback when strided non-contiguous inline-array GC ranges are present: combine explicit
+            // non-reference ranges with outer bounding gaps and intra-stride gaps.
+            let combined = List[MetadataByteRange](fallbackNonRefRanges.Length + gcRanges.Length + 2)
+            for span in fallbackNonRefRanges {
+                combined.Add(span)
+            }
+            let bounding = List[MetadataByteRange](gcRanges.Length)
+            for span in gcRanges {
+                let boundLen = span.End - span.Start
+                bounding.Add(MetadataByteRange(span.Start, boundLen, boundLen, 1))
+                if span.Count > 1 && span.Stride > span.Length {
+                    combined.Add(
+                        MetadataByteRange(
+                            span.Start + span.Length,
+                            span.Stride - span.Length,
+                            span.Stride,
+                            span.Count - 1
+                        )
+                    )
+                }
+            }
+            let mergedBounds = Normalize(bounding)
+            var cursor int64 = 0
+            for span in mergedBounds {
+                if span.Start > cursor {
+                    let gap = span.Start - cursor
+                    combined.Add(MetadataByteRange(cursor, gap, gap, 1))
+                }
+                if span.End > cursor {
+                    cursor = span.End
+                }
+            }
+            if cursor < size64 {
+                let tail = size64 - cursor
+                combined.Add(MetadataByteRange(cursor, tail, tail, 1))
+            }
+            return Normalize(combined)
+        }
     }
 }
 
@@ -959,6 +1114,9 @@ internal shared class MetadataStructLayout {
         out layout MetadataComputedLayout?
     ) bool {
         layout = nil
+        if IsVariableWidthIntrinsicStruct(definition) {
+            return false
+        }
         let rawLayout = definition.Layout
         if rawLayout == nil {
             return false
@@ -1075,10 +1233,11 @@ internal shared class MetadataStructLayout {
                 elemLayout == nil {
                 return false
             }
-            // Apply CoreCLR's packing limit to both element stride alignment and aggregate alignment.
-            let effectiveAlign = EffectiveFieldAlignment(elemLayout.Alignment, pack)
+            // Apply CoreCLR's packing limit to both element stride alignment and aggregate alignment,
+            // flooring reference-containing inline arrays to pointerSize per methodtablebuilder.cpp.
+            var effectiveAlign = EffectiveFieldAlignment(elemLayout.Alignment, pack)
             if elemLayout.ContainsReferences && effectiveAlign < pointerSize {
-                return false
+                effectiveAlign = pointerSize
             }
             if !TryAlignUp(int64(elemLayout.Size), effectiveAlign, out var elementStride) {
                 return false
@@ -1096,6 +1255,20 @@ internal shared class MetadataStructLayout {
             ) {
                 return false
             }
+            let normalizedGc = if elemLayout.ContainsReferences {
+                MetadataByteRange.Normalize(List[MetadataByteRange](repeatedGc))
+            } else {
+                ImmutableArray[MetadataByteRange].Empty
+            }
+            let normalizedNonRef = if elemLayout.ContainsReferences {
+                MetadataByteRange.Complement(
+                    normalizedGc,
+                    int32(total),
+                    MetadataByteRange.Normalize(List[MetadataByteRange](repeatedNonRef))
+                )
+            } else {
+                ImmutableArray.Create(MetadataByteRange(0, total, total, 1))
+            }
             let fieldLayout = ImmutableArray.Create(
                 MetadataFieldLayout(elem.Name, 0, elemLayout.Size, effectiveAlign, elem.FieldType)
             )
@@ -1109,8 +1282,8 @@ internal shared class MetadataStructLayout {
                 isInlineArray: true,
                 inlineArrayLength: inlineArrayLength,
                 fields: fieldLayout,
-                gcSlotRanges: repeatedGc,
-                nonReferenceRanges: repeatedNonRef
+                gcSlotRanges: normalizedGc,
+                nonReferenceRanges: normalizedNonRef
             )
             return true
         }
@@ -1119,8 +1292,8 @@ internal shared class MetadataStructLayout {
         var maxAlign = 1
         var unpaddedEnd int64 = 0
         var containsRefs = false
-        var explicitGcRanges List[MetadataByteRange]? = nil
-        var explicitNonRefRanges List[MetadataByteRange]? = nil
+        var normalizedGcRanges = ImmutableArray[MetadataByteRange].Empty
+        var normalizedNonRefRanges = ImmutableArray[MetadataByteRange].Empty
 
         if kind == LayoutKind.Sequential {
             var currentOffset int64 = 0
@@ -1163,8 +1336,8 @@ internal shared class MetadataStructLayout {
         } else {
             // Explicit layout: every instance field must carry a non-negative offset, and when managed
             // references are present every GC slot must be pointer-aligned and disjoint from non-reference storage.
-            explicitGcRanges = List[MetadataByteRange]()
-            explicitNonRefRanges = List[MetadataByteRange]()
+            let explicitGcRanges = List[MetadataByteRange]()
+            let explicitNonRefRanges = List[MetadataByteRange]()
             for field in fields {
                 if field.ExplicitOffset < 0 {
                     return false
@@ -1216,14 +1389,22 @@ internal shared class MetadataStructLayout {
                 containsRefs |= fieldLayout.ContainsReferences
             }
             if containsRefs {
-                for gcRange in explicitGcRanges {
-                    for nonRefRange in explicitNonRefRanges {
+                normalizedGcRanges = MetadataByteRange.Normalize(explicitGcRanges)
+                normalizedNonRefRanges = MetadataByteRange.Normalize(explicitNonRefRanges)
+                for gcRange in normalizedGcRanges {
+                    for nonRefRange in normalizedNonRefRanges {
                         if MetadataByteRange.Overlaps(gcRange, nonRefRange) {
                             return false
                         }
                     }
                 }
             }
+        }
+
+        // CoreCLR methodtablebuilder.cpp: reference-containing structs require at least pointer alignment
+        // (even under Pack = 1) and round total size up to a multiple of pointerSize.
+        if containsRefs && maxAlign < pointerSize {
+            maxAlign = pointerSize
         }
 
         // CoreCLR ClassLayout.Size rule: an explicit positive ClassSize sets the exact minimum byte count
@@ -1241,6 +1422,10 @@ internal shared class MetadataStructLayout {
             return false
         }
 
+        if containsRefs && !TryAlignUp(int64(totalSize), pointerSize, out totalSize) {
+            return false
+        }
+
         layout = MetadataComputedLayout(
             size: totalSize,
             alignment: maxAlign,
@@ -1251,13 +1436,13 @@ internal shared class MetadataStructLayout {
             isInlineArray: false,
             inlineArrayLength: 0,
             fields: computedFields.MoveToImmutable(),
-            gcSlotRanges: if containsRefs && explicitGcRanges != nil {
-                explicitGcRanges.ToImmutableArray()
+            gcSlotRanges: if containsRefs {
+                normalizedGcRanges
             } else {
                 ImmutableArray[MetadataByteRange].Empty
             },
-            nonReferenceRanges: if containsRefs && explicitNonRefRanges != nil {
-                explicitNonRefRanges.ToImmutableArray()
+            nonReferenceRanges: if containsRefs {
+                MetadataByteRange.Complement(normalizedGcRanges, totalSize, normalizedNonRefRanges)
             } else {
                 ImmutableArray.Create(MetadataByteRange(0, int64(totalSize), int64(totalSize), 1))
             }
@@ -1676,6 +1861,16 @@ internal shared class MetadataStructLayout {
         }
         return false
     }
+
+    private func IsVariableWidthIntrinsicStruct(definition MetadataTypeSymbol) bool ->
+    definition.FullName == "System.Numerics.Vector`1" &&
+        (
+        definition.Module.IsCoreLibrary || string.Equals(
+            definition.Module.Identity.Name,
+            "System.Numerics.Vectors",
+            StringComparison.OrdinalIgnoreCase
+        )
+    )
 
     private func IsValidPackingSize(pack int32) bool -> pack == 0 ||
         (pack > 0 && pack <= 128 && (pack & (pack - 1)) == 0)

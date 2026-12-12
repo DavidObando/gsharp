@@ -1099,6 +1099,211 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func VariableWidthVectorStruct_AndEnclosingStruct_FailClosed() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Numerics;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144Vec {",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct WithVector { public byte Tag; public Vector<int> Vec; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "VariableWidthVec5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let vecResolved = set.TryResolveVisibleName("System.Numerics.Vector`1", requireCoreLibrary: false)
+        Assert.NotNull(vecResolved)
+        let vecDef = set.GetTypeSymbol(vecResolved!!)!!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(set, vecDef, ImmutableArray.Create(TypeSymbol.Int32), out var vecInt)
+        )
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(vecInt, out _, pointerSize: 8))
+        Assert.False(MetadataStructLayout.TryComputeLayout(vecInt, out _, pointerSize: 8, allowManagedReferences: true))
+
+        let withVec = TypeOf(set.FindModule("VariableWidthVec5144")!!, "N5144Vec.WithVector")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(withVec, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(withVec, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+    }
+
+    @Fact
+    func ReferenceContainingExplicitDiamondDag_25Levels_DeduplicatesRangesInLinearTime() {
+        // S0 has one object field at offset 0; each Si overlays two S_{i-1} fields at offset 0.
+        // Without range deduplication/coalescing, S25 materializes 2^25 (~33.5M) identical GC ranges.
+        let lines = List[string]()
+        lines.Add("using System.Runtime.InteropServices;")
+        lines.Add("namespace N5144RefDiamond {")
+        lines.Add("    [StructLayout(LayoutKind.Explicit)]")
+        lines.Add("    public struct S0 { [FieldOffset(0)] public object Ref; }")
+        for var i = 1; i <= 25; i++ {
+            lines.Add("    [StructLayout(LayoutKind.Explicit)]")
+            lines.Add(
+                "    public struct S${i} { [FieldOffset(0)] public S${i - 1} A; [FieldOffset(0)] public S${i - 1} B; }"
+            )
+        }
+        lines.Add("}")
+        using let fixture = CSharpFixture(string.Join("\n", lines), assemblyName: "RefDiamondDag5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("RefDiamondDag5144")!!
+        let top = TypeOf(module, "N5144RefDiamond.S25")
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(top, out var layout, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.Equal(8, layout.Size)
+        Assert.Equal(8, layout.Alignment)
+        Assert.True(layout.ContainsReferences)
+        Assert.Single(layout.GcSlotRanges)
+    }
+
+    @Fact
+    func ReferenceContainingExplicitAndInlineArrayLayouts_FloorAlignmentAndRoundSizeToPointerSize() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.CompilerServices;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144RefRound {",
+                "    [StructLayout(LayoutKind.Explicit, Size = 9)]",
+                "    public struct ExpRefSize9 { [FieldOffset(0)] public object R; [FieldOffset(8)] public byte B; }",
+                "    [StructLayout(LayoutKind.Explicit, Pack = 1)]",
+                "    public struct ExpRefPack1 { [FieldOffset(0)] public object R; [FieldOffset(8)] public byte B; }",
+                "    [StructLayout(LayoutKind.Sequential, Pack = 1)]",
+                "    [InlineArray(3)]",
+                "    public struct InlineRefPack1 { private object _e; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "RefRound5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("RefRound5144")!!
+        let alc = AssemblyLoadContext("RefRoundOracle5144", isCollectible: true)
+        try {
+            let rtAsm = alc.LoadFromStream(MemoryStream(File.ReadAllBytes(fixture.AssemblyPath), writable: false))
+
+            let expSize9 = TypeOf(module, "N5144RefRound.ExpRefSize9")
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    expSize9,
+                    out var size9Layout64,
+                    pointerSize: 8,
+                    allowManagedReferences: true
+                )
+            )
+            Assert.Equal(16, size9Layout64.Size)
+            Assert.Equal(8, size9Layout64.Alignment)
+            if nint.Size == 8 {
+                Assert.Equal(RuntimeUnsafeSizeOf(rtAsm.GetType("N5144RefRound.ExpRefSize9")!!), size9Layout64.Size)
+            }
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    expSize9,
+                    out var size9Layout32,
+                    pointerSize: 4,
+                    allowManagedReferences: true
+                )
+            )
+            Assert.Equal(12, size9Layout32.Size)
+            Assert.Equal(4, size9Layout32.Alignment)
+
+            let expPack1 = TypeOf(module, "N5144RefRound.ExpRefPack1")
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    expPack1,
+                    out var pack1Layout64,
+                    pointerSize: 8,
+                    allowManagedReferences: true
+                )
+            )
+            Assert.Equal(16, pack1Layout64.Size)
+            Assert.Equal(8, pack1Layout64.Alignment)
+            if nint.Size == 8 {
+                Assert.Equal(RuntimeUnsafeSizeOf(rtAsm.GetType("N5144RefRound.ExpRefPack1")!!), pack1Layout64.Size)
+            }
+
+            let inlineRefPack1 = TypeOf(module, "N5144RefRound.InlineRefPack1")
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    inlineRefPack1,
+                    out var inlineRefLayout64,
+                    pointerSize: 8,
+                    allowManagedReferences: true
+                )
+            )
+            Assert.Equal(24, inlineRefLayout64.Size)
+            Assert.Equal(8, inlineRefLayout64.Alignment)
+            if nint.Size == 8 {
+                Assert.Equal(
+                    RuntimeUnsafeSizeOf(rtAsm.GetType("N5144RefRound.InlineRefPack1")!!),
+                    inlineRefLayout64.Size
+                )
+            }
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    @Fact
+    func ExplicitLayoutNestedPadding_IsTreatedAsNonReferenceStorage_RejectingOuterReferenceOverlap() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.InteropServices;",
+                "namespace N5144NestedPad {",
+                "    [StructLayout(LayoutKind.Explicit, Size = 16)]",
+                "    public struct InnerRefPad { [FieldOffset(0)] public object R; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct OuterRefOverlapsInnerPadding { [FieldOffset(0)] public InnerRefPad Inner; [FieldOffset(8)] public object Other; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct OuterIntOverlapsInnerPadding { [FieldOffset(0)] public InnerRefPad Inner; [FieldOffset(8)] public int Num; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct OuterRefAliasesInnerRef { [FieldOffset(0)] public InnerRefPad Inner; [FieldOffset(0)] public string Alias; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "NestedPad5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("NestedPad5144")!!
+
+        // Outer reference at offset 8 overlaps InnerRefPad's [8, 16) padding -> CoreCLR throws TypeLoadException -> fail closed.
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144NestedPad.OuterRefOverlapsInnerPadding"),
+                out _,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+
+        // Outer non-reference at offset 8 and outer reference aliasing InnerRefPad's GC slot at offset 0 remain valid.
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144NestedPad.OuterIntOverlapsInnerPadding"),
+                out var intPadLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16, intPadLayout.Size)
+        Assert.Equal(8, intPadLayout.Alignment)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144NestedPad.OuterRefAliasesInnerRef"),
+                out var aliasLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16, aliasLayout.Size)
+        Assert.Equal(8, aliasLayout.Alignment)
+    }
+
+    @Fact
     func MissingDependencyMissingOffsetCyclicAndMalformedInlineArrayStructs_FailClosedWithoutThrowing() {
         // 1. Missing dependency field type.
         using let dep = CSharpFixture(
