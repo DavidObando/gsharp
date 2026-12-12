@@ -319,9 +319,16 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
             case mdArray is MetadataArrayTypeSymbol {
                 // Legacy TypeSymbol.FromClrType wraps imported 1D arrays (`int[]`, `int[*]`) as
-                // ImportedTypeSymbol unless they contain a function pointer (where it produces
-                // SliceTypeSymbol -> `[]...`). Preserve that exact ClrType.FullName spelling.
-                if mdArray.IsVector && ContainsMetadataFunctionPointer(mdArray.ElementType) {
+                // ImportedTypeSymbol unless they contain a function pointer or a compilation-owned/
+                // source type (where MemberLookup.MapOpenClrTypeToSymbolic produces SliceTypeSymbol
+                // -> `[]...`). Preserve that exact spelling so `IEnumerable<Local<int32>[]>` and
+                // `IEnumerable<Local<string>[]>` stay distinct and match legacy SliceTypeSymbol.
+                if mdArray.IsVector &&
+                    (
+                    mdArray.IsCompilationOwned ||
+                        ContainsMetadataFunctionPointer(mdArray.ElementType) ||
+                        ContainsSourceType(mdArray.ElementType)
+                ) {
                     return "[]${FormatTypeArgument(mdArray.ElementType, ownerSet)}"
                 }
                 let effectiveSet = ownerSet ?? TryFindOwnerImageSet(mdArray)
@@ -364,6 +371,18 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         for part in MetadataTypeKeys.Parts(type) {
             if ContainsMetadataFunctionPointer(part) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ContainsSourceType(type TypeSymbol) bool {
+        if type is StructSymbol || type is InterfaceSymbol || type is EnumSymbol || type is DelegateTypeSymbol {
+            return true
+        }
+        for part in MetadataTypeKeys.Parts(type) {
+            if ContainsSourceType(part) {
                 return true
             }
         }
@@ -492,6 +511,9 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         if type is ImportedTypeSymbol imported && imported.ClrType?.FullName is {} clrFull {
             return clrFull
+        }
+        if type is StructSymbol || type is InterfaceSymbol || type is EnumSymbol || type is DelegateTypeSymbol {
+            return FormatTypeArgument(type, ownerSet)
         }
         return CustomAttributeEncoder.GetMetadataTypeName(type)
     }

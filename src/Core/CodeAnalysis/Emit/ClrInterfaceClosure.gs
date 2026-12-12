@@ -173,9 +173,9 @@ internal class ClrInterfaceClosure {
                 .ImmutableArray
                 .CreateBuilder[TypeSymbol](mdFnPtr.ParameterTypes.Length)
             for p in mdFnPtr.ParameterTypes {
-                builder.Add(NormalizeForEmittedMetadataIdentity(set, p, context))
+                builder.Add(NormalizePreservingModifiers(set, p, context))
             }
-            let normRet = NormalizeForEmittedMetadataIdentity(set, mdFnPtr.ReturnType, context)
+            let normRet = NormalizePreservingModifiers(set, mdFnPtr.ReturnType, context)
             return MetadataFunctionPointerTypeSymbol(
                 mdFnPtr.Header,
                 mdFnPtr.RequiredParameterCount,
@@ -254,7 +254,70 @@ internal class ClrInterfaceClosure {
                 ch.Direction
             )
         }
+        if current is StructSymbol structSym &&
+            (!structSym.EnclosingTypeArguments.IsDefaultOrEmpty || !structSym.TypeArguments.IsDefaultOrEmpty) {
+            return StructSymbol.ConstructNestedGeneric(
+                structSym.Definition ?? structSym,
+                NormalizeTypeArguments(set, structSym.EnclosingTypeArguments, context),
+                NormalizeTypeArguments(set, structSym.TypeArguments, context)
+            )!!
+        }
+        if current is InterfaceSymbol ifaceSym &&
+            (!ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty || !ifaceSym.TypeArguments.IsDefaultOrEmpty) {
+            return InterfaceSymbol.ConstructNestedGeneric(
+                ifaceSym.Definition ?? ifaceSym,
+                NormalizeTypeArguments(set, ifaceSym.EnclosingTypeArguments, context),
+                NormalizeTypeArguments(set, ifaceSym.TypeArguments, context)
+            )!!
+        }
+        if current is EnumSymbol enumSym && !enumSym.EnclosingTypeArguments.IsDefaultOrEmpty {
+            return EnumSymbol.ConstructNested(
+                enumSym.Definition ?? enumSym,
+                NormalizeTypeArguments(set, enumSym.EnclosingTypeArguments, context)
+            )!!
+        }
+        if current is DelegateTypeSymbol delegateSym && !delegateSym.TypeArguments.IsDefaultOrEmpty {
+            return DelegateTypeSymbol.Construct(
+                delegateSym.Definition ?? delegateSym,
+                NormalizeTypeArguments(set, delegateSym.TypeArguments, context)
+            )!!
+        }
         return current
+    }
+
+    private func NormalizePreservingModifiers(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext
+    ) TypeSymbol {
+        if type is MetadataModifiedTypeSymbol modified {
+            let normInner = NormalizeForEmittedMetadataIdentity(set, modified.Unmodified, context)
+            return MetadataModifiedTypeSymbol(
+                normInner,
+                modified.Modifiers,
+                modified.OwnerImageSet,
+                modified.IsCompilationOwned
+            )
+        }
+        return NormalizeForEmittedMetadataIdentity(set, type, context)
+    }
+
+    private func NormalizeTypeArguments(
+        set ReferenceImageSet,
+        args System.Collections.Immutable.ImmutableArray[TypeSymbol],
+        context CompilationImportContext
+    ) System
+        .Collections
+        .Immutable
+        .ImmutableArray[TypeSymbol] {
+        if args.IsDefaultOrEmpty {
+            return args
+        }
+        let builder = System.Collections.Immutable.ImmutableArray.CreateBuilder[TypeSymbol](args.Length)
+        for arg in args {
+            builder.Add(NormalizeForEmittedMetadataIdentity(set, arg, context))
+        }
+        return builder.MoveToImmutable()
     }
 
     private func AddSingle(iface TypeSymbol) bool {

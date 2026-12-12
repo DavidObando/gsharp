@@ -338,9 +338,15 @@ internal class MetadataCustomAttributeEncoder {
     /// Splits a symbol's serialized type name into its type-name and assembly-display-name parts.
     /// Linear wrapper prefixes (arrays, pointers, byrefs, nullability, modifiers) peel iteratively
     /// so arbitrarily deep jagged chains remain stack-safe.
-    internal func GetSerializedTypeParts(type TypeSymbol)(Name string, Assembly string) {
+    internal func GetSerializedTypeParts(type TypeSymbol)(
+        Name string,
+        Assembly string
+    ) -> this.GetSerializedTypePartsCore(type, this.legacyParity)
+
+    private func GetSerializedTypePartsCore(type TypeSymbol, useLegacyHostCoreLib bool)(Name string, Assembly string) {
         var current = type
         var suffixes List[string]? = nil
+        var effectiveLegacyHostCoreLib = useLegacyHostCoreLib
         while true {
             if current.TryGetPlatformUnderlying(out var platformUnderlying) {
                 current = platformUnderlying
@@ -359,10 +365,16 @@ internal class MetadataCustomAttributeEncoder {
                     current = nullableUnderlying
                     continue
                 }
-                let nullableParts = this.BuildNullableParts(nullableUnderlying)
+                let nullableParts = this.BuildNullableParts(nullableUnderlying, effectiveLegacyHostCoreLib)
                 return ApplySuffixes(nullableParts, suffixes)
             }
             if current is MetadataArrayTypeSymbol mdArray {
+                // Pure imported decoded arrays (`!IsCompilationOwned`, e.g. `int[]` or `List<int>[]`)
+                // map to legacy `ImportedTypeSymbol(clrType)` whose assembly identity is the target
+                // reference set's corelib, not the host runtime's corelib.
+                if !mdArray.IsCompilationOwned {
+                    effectiveLegacyHostCoreLib = false
+                }
                 suffixes ??= List[string]()
                 suffixes.Add(
                     if mdArray.IsVector {
@@ -406,17 +418,17 @@ internal class MetadataCustomAttributeEncoder {
             }
             break
         }
-        return ApplySuffixes(this.GetCoreSerializedTypeParts(current), suffixes)
+        return ApplySuffixes(this.GetCoreSerializedTypeParts(current, effectiveLegacyHostCoreLib), suffixes)
     }
 
-    private func GetCoreSerializedTypeParts(type TypeSymbol)(Name string, Assembly string) {
+    private func GetCoreSerializedTypeParts(type TypeSymbol, useLegacyHostCoreLib bool)(Name string, Assembly string) {
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
         if builtInSpecial != SpecialType.None {
             // Legacy CustomAttributeEncoder.GetSerializedTypeParts falls back to `type.ClrType.Assembly`
-            // (the host runtime corelib) for built-in TypeSymbol instances such as TypeSymbol.Int32
-            // inside symbolic generics like `typeof(Dictionary[int32, Local])`. Preserve that spelling
-            // in legacyParity mode while resolving target corelib in faithful mode.
-            if this.legacyParity && type.ClrType is {} legacyClr {
+            // (the host runtime corelib) for built-in TypeSymbol instances in source/mixed-source
+            // constructions such as `typeof(Dictionary[int32, Local])`, whereas pure imported decoded
+            // constructions such as `List<int>` (`!IsCompilationOwned`) use target reference-set corelib.
+            if this.legacyParity && useLegacyHostCoreLib && type.ClrType is {} legacyClr {
                 return (
                     legacyClr.FullName ?? legacyClr.Name,
                     legacyClr.Assembly.FullName ?? legacyClr.Assembly.GetName().Name ?? this.compilationAssemblyName
@@ -431,7 +443,11 @@ internal class MetadataCustomAttributeEncoder {
         }
         if type is ConstructedMetadataTypeSymbol constructed {
             let def = constructed.Definition
-            return (def.FullName + this.BuildArgumentList(constructed.TypeArguments), def.Module.Identity.ToString())
+            let argLegacyHostCoreLib = this.legacyParity && constructed.IsCompilationOwned
+            return (
+                def.FullName + this.BuildArgumentList(constructed.TypeArguments, argLegacyHostCoreLib),
+                def.Module.Identity.ToString()
+            )
         }
         if this.TryGetStructuralTypeParts(type, out var structuralParts) {
             return structuralParts
@@ -443,7 +459,7 @@ internal class MetadataCustomAttributeEncoder {
                 if args.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(args)
+                    baseName + this.BuildArgumentList(args, this.legacyParity)
                 },
                 this.compilationAssemblyName
             )
@@ -455,7 +471,7 @@ internal class MetadataCustomAttributeEncoder {
                 if args.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(args)
+                    baseName + this.BuildArgumentList(args, this.legacyParity)
                 },
                 this.compilationAssemblyName
             )
@@ -466,7 +482,7 @@ internal class MetadataCustomAttributeEncoder {
                 if delegateType.TypeArguments.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(delegateType.TypeArguments)
+                    baseName + this.BuildArgumentList(delegateType.TypeArguments, this.legacyParity)
                 },
                 this.compilationAssemblyName
             )
@@ -477,7 +493,7 @@ internal class MetadataCustomAttributeEncoder {
                 if enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
                     baseName
                 } else {
-                    baseName + this.BuildArgumentList(enumType.EnclosingTypeArguments)
+                    baseName + this.BuildArgumentList(enumType.EnclosingTypeArguments, this.legacyParity)
                 },
                 this.compilationAssemblyName
             )
@@ -491,10 +507,10 @@ internal class MetadataCustomAttributeEncoder {
         return (CustomAttributeEncoder.GetMetadataTypeName(type), this.compilationAssemblyName)
     }
 
-    private func BuildArgumentList(typeArguments ImmutableArray[TypeSymbol]) string {
+    private func BuildArgumentList(typeArguments ImmutableArray[TypeSymbol], useLegacyHostCoreLib bool) string {
         let parts = [typeArguments.Length]string
         for var i = 0; i < typeArguments.Length; i++ {
-            let (name, assembly) = this.GetSerializedTypeParts(typeArguments[i])
+            let (name, assembly) = this.GetSerializedTypePartsCore(typeArguments[i], useLegacyHostCoreLib)
             parts[i] = if string.IsNullOrEmpty(assembly) {
                 "[" + name + "]"
             } else {
@@ -504,8 +520,8 @@ internal class MetadataCustomAttributeEncoder {
         return "[" + string.Join(",", parts) + "]"
     }
 
-    private func BuildNullableParts(underlying TypeSymbol)(Name string, Assembly string) {
-        let (innerName, innerAssembly) = this.GetSerializedTypeParts(underlying)
+    private func BuildNullableParts(underlying TypeSymbol, useLegacyHostCoreLib bool)(Name string, Assembly string) {
+        let (innerName, innerAssembly) = this.GetSerializedTypePartsCore(underlying, useLegacyHostCoreLib)
         let suffix = "[[" + innerName + ", " + innerAssembly + "]]"
         if this.imageSet.GetTypeSymbol(this.imageSet.WellKnown.Get(SpecialType.Nullable)) is {} nullableDef {
             return (nullableDef.FullName + suffix, nullableDef.Module.Identity.ToString())
@@ -1272,7 +1288,8 @@ internal class MetadataCustomAttributeEncoder {
         memberType = nil
         isProperty = false
         metadataName = nil
-        let candidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
+        let propertyCandidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
+        let fieldCandidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
         let seenPropertySignatures = List[(Name string, Type TypeSymbol)]()
         var current TypeSymbol? = UnwrapAttributeType(attributeType)
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
@@ -1346,7 +1363,7 @@ internal class MetadataCustomAttributeEncoder {
                 if !hidden {
                     seenPropertySignatures.Add((prop.Name, resolvedPropType))
                     if setterIsPublicInstance {
-                        candidates.Add((prop.Name, resolvedPropType, true))
+                        propertyCandidates.Add((prop.Name, resolvedPropType, true))
                     }
                 }
             }
@@ -1363,7 +1380,7 @@ internal class MetadataCustomAttributeEncoder {
                     } else {
                         MetadataTypeSubstitution.Substitute(this.imageSet, field.FieldType, typeMap, this.importContext)
                     }
-                    candidates.Add((field.Name, resolvedFieldType, false))
+                    fieldCandidates.Add((field.Name, resolvedFieldType, false))
                 }
             }
             let nextBase = def.BaseType
@@ -1375,6 +1392,14 @@ internal class MetadataCustomAttributeEncoder {
                 MetadataTypeSubstitution.Substitute(this.imageSet, nextBase, typeMap, this.importContext)
             }
         }
+        // Reflection Type.GetMembers enumerates properties across the entire inheritance chain
+        // BEFORE fields across the hierarchy, so a derived writable field must not shadow an
+        // inherited writable property of the same name.
+        let candidates = List[(Name string, Type TypeSymbol, IsProperty bool)](
+            propertyCandidates.Count + fieldCandidates.Count
+        )
+        candidates.AddRange(propertyCandidates)
+        candidates.AddRange(fieldCandidates)
         for candidate in candidates {
             if candidate.Name == requestedName {
                 memberType = candidate.Type
