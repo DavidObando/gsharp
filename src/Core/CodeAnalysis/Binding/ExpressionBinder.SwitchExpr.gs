@@ -346,7 +346,7 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
             }
             return FailedSwitch(discriminant, boundArmBuilders)
         }
@@ -428,7 +428,7 @@ internal partial class ExpressionBinder {
         if anyArmFailed && deferOnFailure {
             Diagnostics.TruncateTo(diagMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
         }
         let exhaustivenessPushed = Diagnostics.PushPremiseIf(isOpen, PrefixPremise.RestOfStatement)
         ExhaustivenessAnalyzer.AnalyzeSwitchExpression(
@@ -800,19 +800,50 @@ internal partial class ExpressionBinder {
                 // Issue #1274: a user class's transitive base chain may end in an
                 // imported/BCL base class (e.g. `MyStream : System.IO.Stream`),
                 // recorded as `ImportedBaseType` rather than in the `BaseClass`
-                // chain. Surface that imported base as a candidate so two sibling
-                // subclasses of the same imported base unify to it. Walk the
-                // user-base chain to find the first class carrying an imported base.
+                // chain. Surface that imported base and its non-trivial CLR base
+                // chain so sibling subclasses unify to their shared imported base.
                 for c in baseClassChain {
                     if c.ImportedBaseType != nil {
                         yield c.ImportedBaseType!!
+                        for importedAncestor in EnumerateImportedBaseClassCandidates(c.ImportedBaseType!!) {
+                            yield importedAncestor
+                        }
                         break
                     }
                 }
                 for iface in structSymbol.Interfaces {
                     yield iface
                 }
+            } else if type is ImportedTypeSymbol importedType {
+                // Issue #6480: walk the imported CLR class base chain (stopping
+                // before System.Object/ValueType/Enum/Delegate) so sibling
+                // imported classes sharing a concrete base class unify to it.
+                for importedAncestor in EnumerateImportedBaseClassCandidates(importedType) {
+                    yield importedAncestor
+                }
             }
         }
+
+        private func EnumerateImportedBaseClassCandidates(type TypeSymbol) sequence[TypeSymbol] {
+            let clrType = type.ClrType
+            if clrType == nil || clrType.IsInterface || clrType.IsValueType || clrType.IsEnum {
+                yield break
+            }
+            var current = clrType.BaseType
+            while current != nil && !IsExcludedImportedCommonBase(current) {
+                yield TypeSymbol.FromClrTypeWithoutNullability(current, NullabilityFreeReason.TypeStructure)
+                current = current.BaseType
+            }
+        }
+
+        private func IsExcludedImportedCommonBase(clrType Type) bool -> ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(object)
+        ) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(ValueType)) || ClrTypeUtilities.AreSame(clrType, typeof(Enum)) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(Delegate)) || ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(MulticastDelegate)
+        )
     }
 }

@@ -5392,6 +5392,28 @@ internal partial class ExpressionBinder {
             }
         )
             .ToList()
+        // Issue #6480: when a deferred branchy argument (`if`/`else`, `?:`,
+        // `switch`, `??`) is passed to a class receiver (such as `List[IItem]`),
+        // never let an abstract non-generic interface widening member (such as
+        // `IList.Add(object)`) absorb an incompatible branch while the
+        // receiver's own surface exposes a same-arity non-widening member.
+        if clrType != nil && !clrType.IsInterface && arguments.Any(
+            (argument BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(argument, out _)
+        ) {
+            let IsWideningInterfaceMember = func (candidate MethodInfo) bool {
+                return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
+            }
+            var hasNonWideningSameArity = false
+            for candidate in candidates {
+                if !IsWideningInterfaceMember(candidate) && candidate.GetParameters().Length == arguments.Length {
+                    hasNonWideningSameArity = true
+                    break
+                }
+            }
+            if hasNonWideningSameArity {
+                candidates.RemoveAll((candidate MethodInfo) -> IsWideningInterfaceMember(candidate))
+            }
+        }
         // Issue #4036: the filter above decided WHICH candidates survive. This
         // decides what happens to the argument once one does. When the widening
         // member was kept because the receiver's own surface would have taken
@@ -5459,6 +5481,10 @@ internal partial class ExpressionBinder {
                 // the local's type is inferred from the chosen overload below.
                 if TryGetInlineOutVarArgument(ce, i, out _) {
                     argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                    continue
+                }
+                if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                    argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }
                 // Issue #530: use GetEffectiveArgumentClrType so that a
@@ -6231,6 +6257,16 @@ internal partial class ExpressionBinder {
             )
             return BoundErrorExpression(nil)
         }
+        if TryReportDeferredBranchyClrCallFailure(
+            candidates,
+            arguments,
+            ce,
+            argumentNames,
+            effectiveReceiverType,
+            typeArgSymbols
+        ) {
+            return BoundErrorExpression(nil)
+        }
         let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
             ce,
             receiverSyntax ?? receiver?.Syntax,
@@ -6248,6 +6284,120 @@ internal partial class ExpressionBinder {
             )
         )
         return BoundErrorExpression(nil)
+    }
+
+    /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot
+    /// find function"), checks whether an arity-matching candidate exists and
+    /// at least one argument is still a deferred branchy placeholder whose own
+    /// branch mismatch diagnostic was suppressed during argument binding.
+    /// Re-binds each deferred placeholder (against the unique parameter type
+    /// when all arity-matching candidates agree on it, or without a target
+    /// otherwise) so the real branch-type/conversion error surfaces at the
+    /// `if`/`?:`/`switch`/`??` instead of GS0159.
+    private func TryReportDeferredBranchyClrCallFailure(
+        candidates IReadOnlyList[MethodInfo],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?,
+        explicitMethodTypeArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        if candidates.Count == 0 {
+            return false
+        }
+        var hasDeferred = false
+        for argument in arguments {
+            if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                hasDeferred = true
+                break
+            }
+        }
+        if !hasDeferred {
+            return false
+        }
+        let arityMatching = List[(Method MethodInfo, Mapping[]?int32)]()
+        let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+        for candidate in candidates {
+            let parameters = candidate.GetParameters()
+            if parameters.Length != arguments.Length {
+                continue
+            }
+            var mapping[]?int32 = nil
+            if hasNamedArguments && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                candidate,
+                arguments.Length,
+                cast[IReadOnlyList[string]](argumentNames),
+                isExpanded: false,
+                out mapping
+            ) {
+                continue
+            }
+            arityMatching.Add((candidate, mapping))
+        }
+        if arityMatching.Count == 0 {
+            return false
+        }
+        let diagMark = Diagnostics.Count
+        let methodTypeArgs = if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+            ImmutableArray.CreateRange[TypeSymbol?](explicitMethodTypeArgs)
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
+        for var i = 0; i < arguments.Length; i++ {
+            if !IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax) {
+                continue
+            }
+            var commonTarget TypeSymbol? = nil
+            var targetsDisagree = false
+            for entry in arityMatching {
+                let paramIndex = entry.Mapping?[i] ?? i
+                let parameters = entry.Method.GetParameters()
+                if paramIndex < 0 || paramIndex >= parameters.Length {
+                    targetsDisagree = true
+                    break
+                }
+                var candidateTarget = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                    receiverType,
+                    entry.Method,
+                    paramIndex,
+                    methodTypeArgs
+                ) ??
+                    (
+                    if receiverType != nil {
+                        MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, entry.Method, paramIndex)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                    }
+                )
+                if candidateTarget == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(candidateTarget) {
+                    targetsDisagree = true
+                    break
+                }
+                if commonTarget == nil {
+                    commonTarget = candidateTarget
+                } else if !object.Equals(commonTarget, candidateTarget) {
+                    targetsDisagree = true
+                    break
+                }
+            }
+            let targetForRebind TypeSymbol? = if !targetsDisagree {
+                commonTarget
+            } else {
+                nil
+            }
+            let syntaxToBind = branchySyntax
+            let rebind() -> BoundExpression = () -> if targetForRebind != nil {
+                BindExpression(syntaxToBind, targetForRebind)
+            } else {
+                BindExpression(syntaxToBind)
+            }
+            let _ = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
+            } else {
+                rebind()
+            }
+        }
+        return HasErrorDiagnosticSince(diagMark)
     }
 
     /// Issue #4422: before an imported call falls back to "cannot find

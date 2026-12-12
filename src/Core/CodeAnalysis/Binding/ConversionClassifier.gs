@@ -2199,6 +2199,49 @@ internal class ConversionClassifier {
                     if defTargetType != nil && defTargetType != TypeSymbol.Error {
                         rebound = BoundDefaultExpression(argument.Syntax, defTargetType)
                     }
+                } else if !parameterType.IsByRef && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
+                    argument,
+                    out _
+                ) {
+                    // Issue #6480: re-bind a deferred branchy argument (`if`/`else`,
+                    // `?:`, `switch`, `if let`, `??`) against the resolved receiver-
+                    // aware symbolic parameter type.
+                    let sourceIndex = i - receiverArgCount
+                    let deferredLocation = if !parameterArgumentLocations.IsDefault &&
+                        paramIndex < parameterArgumentLocations.Length &&
+                        parameterArgumentLocations[paramIndex] is {} mappedLocation {
+                        mappedLocation
+                    } else if call != nil && sourceIndex >= 0 && sourceIndex < call.Arguments.Count {
+                        call.Arguments[sourceIndex].Location
+                    } else {
+                        argument.Syntax?.Location ?? call?.Location ?? default(TextLocation)
+                    }
+                    var deferredTarget TypeSymbol? = nil
+                    parameterTypeOverrides?.TryGetValue(paramIndex, out deferredTarget)
+                    if deferredTarget == nil && method != nil {
+                        deferredTarget = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramIndex,
+                            symbolicMethodTypeArgs
+                        ) ??
+                            TrySubstituteParameterTypeFromReceiver(
+                            method,
+                            paramIndex,
+                            receiverType,
+                            symbolicMethodTypeArgs
+                        ) ??
+                            TrySubstituteParameterTypeFromMethodTypeArgs(method, paramIndex, symbolicMethodTypeArgs) ??
+                            (
+                            if receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
+                            } else {
+                                default(TypeSymbol?)
+                            }
+                        )
+                    }
+                    deferredTarget ??= ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                    rebound = BindConversion(deferredLocation, argument, deferredTarget)
                 } else if IsImplicitInClrArgument(argument, parameters[paramIndex]) {
                     // Issue #4400: a plain argument at an imported `in`
                     // parameter is converted to the pointee type and passed
@@ -7865,7 +7908,10 @@ internal class ConversionClassifier {
             argument BoundExpression,
             parameter ParameterInfo
         ) bool -> IsImplicitInClrParameter(parameter) &&
-            (IsPlainValueArgument(argument) || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument))
+            (
+            IsPlainValueArgument(argument) || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) ||
+                ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+        )
 
         /// Issue #4400: whether an imported parameter is an `in` (or `ref readonly`) slot. Such a slot
         /// accepts a plain value by implicit readonly reference.

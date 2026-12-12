@@ -237,6 +237,11 @@ internal shared class ClrOverloadResolution {
     /// during overload resolution. Never instantiated.
     private class NeverArgumentMarker { }
 
+    /// Issue #6480: private marker type whose (cref:Type) identity is used as
+    /// the (cref:DeferredBranchyArgumentType) sentinel for a deferred
+    /// target-typed conditional, switch, if-let, or null-coalescing argument.
+    private class DeferredBranchyArgumentMarker { }
+
     /// Issue #4037: the depth bound on a walk of forwarded class constraints
     /// (`[T U]` whose `U` is itself constrained). No real declaration
     /// nests bounds this deep; the bound exists so a cyclic chain terminates.
@@ -336,6 +341,11 @@ internal shared class ClrOverloadResolution {
     /// parameter, while contributing no generic type-argument bound of its own.
     let NeverArgumentType Type = typeof(NeverArgumentMarker)
 
+    /// Issue #6480: sentinel argument type representing a deferred target-typed
+    /// branchy argument (`if`/`else`, `?:`, `switch`, `if let`, `??`) whose
+    /// per-candidate applicability is validated symbolically.
+    let DeferredBranchyArgumentType Type = typeof(DeferredBranchyArgumentMarker)
+
     /// Issue #2126: reports whether [`argType`](paramref) is a resolution
     /// sentinel — the inline `out var` placeholder
     /// ((cref:InlineOutVarArgumentType)) or the untyped `default`
@@ -354,7 +364,10 @@ internal shared class ClrOverloadResolution {
         argType,
         SymbolicByRefArgumentType
     ) ||
-        object.ReferenceEquals(argType, NeverArgumentType)
+        object.ReferenceEquals(argType, NeverArgumentType) || object.ReferenceEquals(
+        argType,
+        DeferredBranchyArgumentType
+    )
 
     // Issue #658 / #1311 / #1634: the supplementary-interface and constant-
     // narrowing checks used to live here as mutable (later [ThreadStatic])
@@ -437,7 +450,8 @@ internal shared class ClrOverloadResolution {
         if object.ReferenceEquals(source, DefaultLiteralArgumentType) || object.ReferenceEquals(
             source,
             NeverArgumentType
-        ) {
+        ) ||
+            object.ReferenceEquals(source, DeferredBranchyArgumentType) {
             return if target.IsByRef {
                 ImplicitConversionKind.None
             } else {
@@ -5420,7 +5434,11 @@ internal shared class ClrOverloadResolution {
         source Type?,
         supplementaryInterfaceCheck((Type, Type) -> bool)?
     ) ImplicitConversionKind -> if (
-        object.ReferenceEquals(source, DefaultLiteralArgumentType) || object.ReferenceEquals(source, NeverArgumentType)
+        object.ReferenceEquals(source, DefaultLiteralArgumentType) || object.ReferenceEquals(
+            source,
+            NeverArgumentType
+        ) ||
+            object.ReferenceEquals(source, DeferredBranchyArgumentType)
     ) &&
         target.IsByRef &&
         parameter.IsIn &&
@@ -12072,7 +12090,8 @@ internal shared class ClrOverloadResolution {
         boundKind ClrInferenceBoundKind = ClrInferenceBoundKind.Lower,
         collectedBounds ClrInferenceBounds? = nil
     ) bool {
-        if parameterType == nil || argumentType == nil || object.ReferenceEquals(argumentType, NeverArgumentType) {
+        if parameterType == nil || argumentType == nil || object.ReferenceEquals(argumentType, NeverArgumentType) ||
+            object.ReferenceEquals(argumentType, DeferredBranchyArgumentType) {
             return true
         }
         if !parameterType.IsByRef && argumentType.IsByRef {

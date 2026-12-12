@@ -6203,6 +6203,97 @@ internal partial class ExpressionBinder {
             return false
         }
 
+        /// Issue #6480: reports whether a deferred branchy-argument placeholder
+        /// can target-type to [`targetType`](paramref) across all of its already-
+        /// bound branches. Shared by source and CLR overload resolution.
+        internal func CanDeferredBranchyArgumentConvertTo(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) bool -> ClassifyDeferredBranchyArgumentForClr(argument, targetType, conversions) != ClrOverloadResolution
+            .ImplicitConversionKind
+            .None
+
+        /// Issue #6480: classifies a deferred branchy-argument placeholder
+        /// against [`targetType`](paramref) by checking every already-bound
+        /// branch and returning the weakest required implicit conversion.
+        internal func ClassifyDeferredBranchyArgumentForClr(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            if !IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if !CanTargetDependentBlockArgument(deferredSyntax, targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if TypeSymbol.ContainsTypeParameter(targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            let errorExpr = argument as BoundErrorExpression
+            if errorExpr == nil || errorExpr.DeferredBranches.IsDefaultOrEmpty {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            let isNullCoalesce = deferredSyntax is BinaryExpressionSyntax{
+                OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
+            }
+            var worst = ClrOverloadResolution.ImplicitConversionKind.Identity
+            for var i = 0; i < errorExpr.DeferredBranches.Length; i++ {
+                let branch = errorExpr.DeferredBranches[i]
+                var branchKind ClrOverloadResolution.ImplicitConversionKind
+                if branch is BoundDefaultExpression &&
+                    branch.Type == TypeSymbol.Error &&
+                    branch.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                    branchKind = ClrOverloadResolution.ImplicitConversionKind.Identity
+                } else if branch.Type == TypeSymbol.Never {
+                    branchKind = ClrOverloadResolution.ImplicitConversionKind.Identity
+                } else if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
+                    branchKind = ClassifyDeferredBranchyArgumentForClr(branch, targetType, conversions)
+                    if branchKind == ClrOverloadResolution.ImplicitConversionKind.None {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                } else if branch.Type == TypeSymbol.Error {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                } else {
+                    var branchType = branch.Type
+                    if isNullCoalesce && i == 0 && branchType.TryGetStatedNullableUnderlying(out var nonNullLeft) {
+                        branchType = nonNullLeft
+                    }
+                    let conv = if conversions != nil && object.ReferenceEquals(branchType, branch.Type) {
+                        conversions.ClassifyArgumentConversion(branch, targetType)
+                    } else {
+                        Conversion.Classify(branchType, targetType)
+                    }
+                    if conv.IsIdentity {
+                        branchKind = ClrOverloadResolution.ImplicitConversionKind.Identity
+                    } else if conv.Exists && conv.IsImplicit {
+                        branchKind = if branchType.IsValueType && !targetType.IsValueType {
+                            ClrOverloadResolution.ImplicitConversionKind.Boxing
+                        } else if branchType.IsValueType && targetType.IsValueType {
+                            ClrOverloadResolution.ImplicitConversionKind.NumericWidening
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.Reference
+                        }
+                    } else if IsImplicitConstantNarrowingArgument(branch, targetType) {
+                        branchKind = ClrOverloadResolution.ImplicitConversionKind.ConstantNarrowing
+                    } else if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
+                        branchKind = ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    } else {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
+                if int32(branchKind) > int32(worst) {
+                    worst = branchKind
+                }
+            }
+            return worst
+        }
+
         private func TryGetTaskElementType(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?) bool {
             var type = type
             element = nil

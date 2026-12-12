@@ -164,10 +164,111 @@ internal partial class OverloadResolver {
             receiverType,
             boundTypeArguments,
             receiverPrepended
+        ) &&
+            !TryReportDeferredBranchyArgumentFailureForUserCandidates(
+            overloads,
+            arguments,
+            argumentNames,
+            receiverType,
+            receiverPrepended
         ) {
             Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
         }
         return nil
+    }
+
+    /// Issue #6480: before reporting GS0267 ("no applicable overload") for a
+    /// user-callable overload set, re-binds any deferred branchy argument when
+    /// an arity-matching candidate exists so the actual branch-type/conversion
+    /// diagnostic surfaces at the `if`/`?:`/`switch`/`??`.
+    private func TryReportDeferredBranchyArgumentFailureForUserCandidates(
+        candidates ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?,
+        receiverPrepended bool
+    ) bool {
+        var hasDeferred = false
+        for argument in arguments {
+            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                hasDeferred = true
+                break
+            }
+        }
+        if !hasDeferred {
+            return false
+        }
+        let receiverSubstitution = if receiverType != nil && !receiverPrepended {
+            TryBuildReceiverSubstitution(receiverType)
+        } else {
+            default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+        }
+        let arityMatching = List[FunctionSymbol]()
+        for candidate in candidates {
+            let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
+                0
+            } else {
+                1
+            }
+            if candidate.Parameters.Length - parameterOffset == arguments.Length {
+                arityMatching.Add(candidate)
+            }
+        }
+        if arityMatching.Count == 0 {
+            return false
+        }
+        let diagMark = Diagnostics.Count
+        for var i = 0; i < arguments.Length; i++ {
+            if !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax) {
+                continue
+            }
+            var commonTarget TypeSymbol? = nil
+            var targetsDisagree = false
+            for candidate in arityMatching {
+                let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
+                    0
+                } else {
+                    1
+                }
+                let paramLen = candidate.Parameters.Length - parameterOffset
+                let slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
+                if slot < 0 || slot >= paramLen {
+                    targetsDisagree = true
+                    break
+                }
+                var paramType = candidate.Parameters[slot + parameterOffset].Type
+                if receiverSubstitution != nil {
+                    paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, receiverSubstitution)
+                }
+                if paramType == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(paramType) {
+                    targetsDisagree = true
+                    break
+                }
+                if commonTarget == nil {
+                    commonTarget = paramType
+                } else if !object.Equals(commonTarget, paramType) {
+                    targetsDisagree = true
+                    break
+                }
+            }
+            let targetForRebind TypeSymbol? = if !targetsDisagree {
+                commonTarget
+            } else {
+                nil
+            }
+            let syntaxToBind = branchySyntax
+            let rebind() -> BoundExpression = () -> if targetForRebind != nil {
+                bindExpressionWithTargetType(syntaxToBind, targetForRebind)
+            } else {
+                bindExpression(syntaxToBind)
+            }
+            let _ = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
+            } else {
+                rebind()
+            }
+        }
+        return Diagnostics.HasErrorSince(diagMark)
     }
 
     /// Issue #6405: before reporting GS0267 ("no applicable overload") for a
@@ -1514,8 +1615,8 @@ internal partial class OverloadResolver {
             return true
         }
         // Check deferred placeholders and untyped lambdas before error recovery (#6283).
-        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
-            return ExpressionBinder.CanTargetDependentBlockArgument(deferredSyntax, paramType)
+        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+            return ExpressionBinder.CanDeferredBranchyArgumentConvertTo(argument, paramType, conversions)
         }
         let lambdaSyntax LambdaExpressionSyntax? = if argumentIndex < ce.Arguments.Count {
             GetLambdaArgumentSyntax(ce.Arguments[argumentIndex])
@@ -1986,7 +2087,11 @@ internal partial class OverloadResolver {
                 // applicable. Narrowly clearing the set for that case routes it
                 // there. The general wholly-unsatisfiable set is untouched and
                 // still reports GS0266 as before.
-                if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) {
+                if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) ||
+                    boundArguments.Any(
+                    (argument BoundExpression) -> argument != nil &&
+                        ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+                ) {
                     applicable = List[FunctionSymbol]()
                 }
             }
@@ -2563,8 +2668,8 @@ internal partial class OverloadResolver {
             if substitution != nil {
                 paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType!!, substitution)
             }
-            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArguments[i], out var deferredSyntax) {
-                if !ExpressionBinder.CanTargetDependentBlockArgument(deferredSyntax, paramType!!) {
+            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(boundArguments[i], out _) {
+                if !ExpressionBinder.CanDeferredBranchyArgumentConvertTo(boundArguments[i], paramType!!, conversions) {
                     return false
                 }
                 continue
@@ -2709,11 +2814,8 @@ internal partial class OverloadResolver {
                     }
                     let tailArg = boundArguments[i]
                     let argType TypeSymbol? = tailArg?.Type
-                    if tailArg != nil && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
-                        tailArg,
-                        out var tailDeferredSyntax
-                    ) {
-                        if !ExpressionBinder.CanTargetDependentBlockArgument(tailDeferredSyntax, elementType) {
+                    if tailArg != nil && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(tailArg, out _) {
+                        if !ExpressionBinder.CanDeferredBranchyArgumentConvertTo(tailArg, elementType, conversions) {
                             return false
                         }
                         continue

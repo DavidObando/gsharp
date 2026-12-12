@@ -1,0 +1,404 @@
+// <copyright file="Issue6480CollectionInitializerEmitTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests.Emit
+
+import GSharp.Compiler
+import GSharp.Compiler.Tests
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Diagnostics
+import System.IO
+import Xunit
+import Xunit.Sdk
+
+/// Issue #6480: end-to-end compile, ILVerify, and execute coverage for:
+/// 1. Child-first no-parentheses collection initializers (`Container{ Text{...} }`).
+/// 2. Target-typed `if`/`else` (and `else if`, `?:`, `switch`) elements with
+///    different branch types in collection initializers, plus accurate branch
+///    mismatch diagnostics when no `Add` overload applies.
+open class Issue6480CollectionInitializerEmitTests {
+    @Fact
+    func ImportedClr_ExactRepro1_IfElseElement_InColumnInitializer_CompilesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func A(flag bool) Blob {
+    return Column{
+        Gap: 4.0,
+        if flag { Text{Content: "yes"} } else { Container{} },
+    }
+}
+
+Console.WriteLine(A(true).Describe())
+Console.WriteLine(A(false).Describe())`
+        Assert.Equal(
+            "Column(4)[Text(yes)]${Environment.NewLine}Column(4)[Container[]]${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_ExactRepro2_ChildFirstNoParens_CompilesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func B() Blob {
+    return Container{ Text{Content: "child first"} }
+}
+
+func C() Blob {
+    return Goo.Container{ Text{Content: "qualified"} }
+}
+
+func D() Blob {
+    return Column{ Text{Content: "first"}, Gap: 2.0, Container{} }
+}
+
+Console.WriteLine(B().Describe())
+Console.WriteLine(C().Describe())
+Console.WriteLine(D().Describe())`
+        Assert.Equal(
+            "Container[Text(child first)]${Environment.NewLine}Container[Text(qualified)]${Environment.NewLine}Column(2)[Text(first),Container[]]${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_InterfaceTarget_OverloadedAdd_ElseIfTernarySwitch_CompilesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Pick(mode int32) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "ui",
+        if mode == 0 { ImpA{TextA: "a"} } else if mode == 1 { ImpB{TextB: "b"} } else { ImpC{TextC: "c"} },
+        mode == 0 ? ImpA{TextA: "t"} : ImpB{TextB: "f"},
+        switch mode { case 0: ImpA{TextA: "s0"} default: ImpC{TextC: "sd"} },
+    }
+}
+
+let list = List[IBlob]{
+    if true { ImpA{TextA: "la"} } else { ImpB{TextB: "lb"} },
+    if false { ImpA{TextA: "la"} } else { ImpB{TextB: "lb"} },
+}
+let objs = List[object]{
+    if true { 1 } else { "two" },
+    if false { 1 } else { "two" },
+}
+
+Console.WriteLine(Pick(0).Summary())
+Console.WriteLine(Pick(1).Summary())
+Console.WriteLine(Pick(2).Summary())
+Console.WriteLine(list[0].Kind() + "," + list[1].Kind())
+Console.WriteLine(objs[0].ToString() + "," + objs[1].ToString())`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"ui:A(a),A(t),A(s0)", "ui:B(b),B(f),C(sd)", "ui:C(c),B(f),C(sd)", "A(la),B(lb)", "1,two"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func SourceTypes_ChildFirstAndOverloadedInterfaceAdd_CompilesAndRuns() {
+        let source = `package App
+import System
+import System.Collections.Generic
+
+interface IItem {
+    func Render() string;
+}
+
+class TextItem : IItem {
+    var Content string = ""
+    func Render() string { return "T:" + Content }
+}
+
+class BoxItem : IItem {
+    var Children List[IItem] = List[IItem]()
+    func Add(item IItem) { Children.Add(item) }
+    func Add(raw string) { Children.Add(TextItem{Content: raw}) }
+    func Render() string {
+        var s = "B["
+        for var i = 0; i < Children.Count; i++ {
+            if i > 0 { s = s + "," }
+            s = s + Children[i].Render()
+        }
+        return s + "]"
+    }
+}
+
+func Make(flag bool) IItem {
+    return BoxItem{
+        if flag { TextItem{Content: "yes"} } else { BoxItem{ TextItem{Content: "inner"} } },
+        "lit",
+    }
+}
+
+let genericList = List[IItem]{
+    if true { TextItem{Content: "g1"} } else { BoxItem{} },
+}
+
+Console.WriteLine(Make(true).Render())
+Console.WriteLine(Make(false).Render())
+Console.WriteLine(genericList[0].Render())`
+        let expected = string.Join(Environment.NewLine, []string{"B[T:yes,T:lit]", "B[B[T:inner],T:lit]", "T:g1"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source))
+    }
+
+    @Fact
+    func ImportedClr_IncompatibleIfBranches_ReportsGS0155AtBadBranch_NotGS0159() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+func Bad(flag bool) Blob {
+    return Column{
+        Gap: 4.0,
+        if flag { Text{Content: "yes"} } else { 42 },
+    }
+}`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("(7,49", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
+    @Fact
+    func ImportedClr_OverloadedAdd_IncompatibleIfBranches_ReportsGS0263_NotGS0159() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+func Bad(flag bool) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "x",
+        if flag { ImpA{TextA: "a"} } else { 42 },
+    }
+}`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0263"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("(7,9", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
+    @Fact
+    func SourceInterfaceList_IncompatibleIfBranches_ReportsGS0155AtBadBranch_NotIListHijackOrGS0159() {
+        let source = `package App
+import System.Collections.Generic
+
+interface IItem { }
+class ItemA : IItem { }
+
+func Bad(flag bool) List[IItem] {
+    return List[IItem]{
+        if flag { ItemA{} } else { 42 },
+    }
+}`
+        let (exit, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("(9,36", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
+    @Fact
+    func SourceOverloadedAdd_IncompatibleIfBranches_ReportsGS0263_NotGS0159OrGS0267() {
+        let source = `package App
+
+interface IItem { }
+class ItemA : IItem { }
+
+class Bag {
+    func Add(item IItem) { }
+    func Add(raw string) { }
+}
+
+func Bad(flag bool) Bag {
+    return Bag{
+        if flag { ItemA{} } else { 42 },
+    }
+}`
+        let (exit, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0263"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("(13,9", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+        Assert.DoesNotContain("GS0266", diagnostics)
+        Assert.DoesNotContain("GS0267", diagnostics)
+    }
+
+    @Fact
+    func NonCollectionType_ChildFirstNoParens_ReportsGS0369_NotGS0125() {
+        let source = `package App
+
+struct Point {
+    var X int32 = 0
+    var Y int32 = 0
+}
+
+let p = Point{ 1, 2 }`
+        let (exit, diagnostics) = CompileExpectingFailure(source)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("GS0369", diagnostics)
+        Assert.DoesNotContain("GS0125", diagnostics)
+    }
+
+    shared {
+        private const ImportedGooLibrary string = `#nullable enable
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Goo {
+    public abstract class Blob {
+        public abstract string Describe();
+    }
+
+    public class Text : Blob {
+        public string Content { get; set; } = "";
+        public override string Describe() => "Text(" + Content + ")";
+    }
+
+    public class Container : Blob {
+        private readonly List<Blob> _children = new();
+        public double Padding { get; set; }
+        public void Add(Blob child) => _children.Add(child);
+        public override string Describe() => "Container[" + string.Join(",", _children.Select(c => c.Describe())) + "]";
+    }
+
+    public class Column : Blob {
+        private readonly List<Blob> _children = new();
+        public double Gap { get; set; }
+        public void Add(Blob child) => _children.Add(child);
+        public override string Describe() =>
+            "Column(" + Gap.ToString(CultureInfo.InvariantCulture) + ")[" +
+            string.Join(",", _children.Select(c => c.Describe())) + "]";
+    }
+
+    public interface IBlob {
+        string Kind();
+    }
+
+    public class ImpA : IBlob {
+        public string TextA { get; set; } = "";
+        public string Kind() => "A(" + TextA + ")";
+    }
+
+    public class ImpB : IBlob {
+        public string TextB { get; set; } = "";
+        public string Kind() => "B(" + TextB + ")";
+    }
+
+    public class ImpC : IBlob {
+        public string TextC { get; set; } = "";
+        public string Kind() => "C(" + TextC + ")";
+    }
+
+    public class OverloadedColumn {
+        private readonly List<string> _items = new();
+        public string Tag { get; set; } = "";
+        public void Add(IBlob child) => _items.Add(child.Kind());
+        public void Add(string raw) => _items.Add("S(" + raw + ")");
+        public string Summary() => Tag + ":" + string.Join(",", _items);
+    }
+}
+`
+
+        private func CompileAndRun(source string, extraReference string? = nil) string {
+            let (exit, output, diagnostics) = Compile(source, run: true, extraReference: extraReference)
+            Assert.True(exit == 0, "compile/run failed ($exit): $diagnostics")
+            return output
+        }
+
+        private func CompileExpectingFailure(source string, extraReference string? = nil)(
+            Exit int32,
+            Diagnostics string
+        ) {
+            let (exit, _, diagnostics) = Compile(source, run: false, extraReference: extraReference)
+            return (exit, diagnostics)
+        }
+
+        private func Compile(source string, run bool, extraReference string? = nil)(
+            Exit int32,
+            Output string,
+            Diagnostics string
+        ) {
+            let workDir = Path.Combine(AppContext.BaseDirectory, "issue6480-tests", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(workDir)
+            try {
+                let srcPath = Path.Combine(workDir, "Program.gs")
+                let outPath = Path.Combine(workDir, "Program.dll")
+                File.WriteAllText(srcPath, source)
+                let args = List[string]{"/out:" + outPath, "/target:exe", "/targetframework:net10.0"}
+                if extraReference != nil {
+                    args.Add("/reference:" + extraReference)
+                    let copiedRef = Path.Combine(workDir, Path.GetFileName(extraReference))
+                    File.Copy(extraReference, copiedRef, overwrite: true)
+                }
+                args.Add(srcPath)
+                using let compileOut = StringWriter()
+                using let compileErr = StringWriter()
+                let prevOut = Console.Out
+                let prevErr = Console.Error
+                Console.SetOut(compileOut)
+                Console.SetError(compileErr)
+                var compileExit int32
+                try {
+                    compileExit = Program.Main(args.ToArray())
+                } finally {
+                    Console.SetOut(prevOut)
+                    Console.SetError(prevErr)
+                }
+                let diagnostics = compileOut.ToString() + compileErr.ToString()
+                if compileExit != 0 || !run {
+                    return (compileExit, string.Empty, diagnostics)
+                }
+                if extraReference != nil {
+                    IlVerifier.Verify(outPath, additionalReferences: []string{extraReference})
+                } else {
+                    IlVerifier.Verify(outPath)
+                }
+                let runtimeConfigPath = Path.ChangeExtension(outPath, "runtimeconfig.json")
+                File.WriteAllText(runtimeConfigPath, `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" }
+  }
+}`)
+                let psi = ProcessStartInfo("dotnet", "exec \"" + outPath + "\""){
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false
+                }
+                using let proc = Process.Start(psi)!!
+                let stdout = proc.StandardOutput.ReadToEnd()
+                let stderr = proc.StandardError.ReadToEnd()
+                proc.WaitForExit()
+                if proc.ExitCode != 0 {
+                    throw XunitException("exited " + proc.ExitCode.ToString() + `
+stdout:
+` + stdout + `
+stderr:
+` + stderr)
+                }
+                return (0, stdout.ReplaceLineEndings(Environment.NewLine), diagnostics)
+            } finally {
+                Directory.Delete(workDir, recursive: true)
+            }
+        }
+    }
+}

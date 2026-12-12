@@ -122,6 +122,13 @@ class BoundErrorExpression : BoundExpression {
         set;
     }
 
+    /// Gets or sets the already-bound branch expressions of a deferred target-typed conditional,
+    /// switch, if-let, or null-coalescing argument placeholder (#6480).
+    internal prop DeferredBranches ImmutableArray[BoundExpression] {
+        get;
+        set;
+    }
+
     /// Gets whether this error keeps a record the semantic model reads: a candidate group, an
     /// inner failed call, a failed receiver, failed arguments, a failed callee, failed operands,
     /// failed patterns, or failed prefix statements.
@@ -255,6 +262,27 @@ class BoundErrorExpression : BoundExpression {
         internal func WithFailedOperands(left BoundExpression, right BoundExpression? = nil) BoundErrorExpression {
             let error = BoundErrorExpression(nil)
             error.KeepOperands(left, right)
+            return error
+        }
+
+        /// Creates a deferred branchy-argument placeholder carrying its already-bound branch
+        /// expressions so overload resolution can check candidate target types (#6480).
+        internal func ForDeferredBranchy(
+            syntax SyntaxNode,
+            branches IReadOnlyList[BoundExpression]
+        ) BoundErrorExpression {
+            let error = BoundErrorExpression(syntax)
+            if branches.Count > 0 {
+                let builder = ImmutableArray.CreateBuilder[BoundExpression](branches.Count)
+                for branch in branches {
+                    if branch is BoundErrorExpression nested && !nested.DeferredBranches.IsDefaultOrEmpty {
+                        builder.AddRange(nested.DeferredBranches)
+                    } else {
+                        builder.Add(branch)
+                    }
+                }
+                error.DeferredBranches = builder.ToImmutable()
+            }
             return error
         }
     }
