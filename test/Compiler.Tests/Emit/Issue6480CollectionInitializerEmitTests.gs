@@ -365,6 +365,129 @@ Console.WriteLine(BuildFromChannel().Describe())`
         )
     }
 
+    @Fact
+    func ImportedClr_ParenthesizedChainedTernary_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Pick(c1 bool, c2 bool) List[IBlob] {
+    return List[IBlob]{
+        c1 ? ImpA{TextA: "a"} : (c2 ? ImpB{TextB: "b"} : ImpC{TextC: "c"}),
+    }
+}
+
+Console.WriteLine(Pick(true, false)[0].Kind())
+Console.WriteLine(Pick(false, true)[0].Kind())
+Console.WriteLine(Pick(false, false)[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(a)", "B(b)", "C(c)"}) + Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_GenericSharedBase_PreservesSymbolicTypeArguments() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+class Local {
+    var Value int32 = 0
+}
+
+func Pick(flag bool) int32 {
+    let chosen = if flag {
+        GenericSubA[Local]{ Item: Local{ Value: 11 } }
+    } else {
+        GenericSubB[Local]{ Item: Local{ Value: 22 } }
+    }
+    return chosen.Item.Value
+}
+
+Console.WriteLine(Pick(true))
+Console.WriteLine(Pick(false))`
+        Assert.Equal("11${Environment.NewLine}22${Environment.NewLine}", CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_MixedDeferredAndUnifiedElseIfChain_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Pick(mode int32) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "mix",
+        if mode == 0 { ImpA{TextA: "a"} } else if mode == 1 { SharedSubA{LabelA: "sa"} } else { SharedSubB{LabelB: "sb"} },
+    }
+}
+
+Console.WriteLine(Pick(0).Summary())
+Console.WriteLine(Pick(1).Summary())
+Console.WriteLine(Pick(2).Summary())`
+        let expected = string.Join(Environment.NewLine, []string{"mix:A(a)", "mix:SA(sa)", "mix:SB(sb)"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_CoalesceWithBlockTrailingDefault_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Run(a string?) string {
+    return CoalesceConsumer.Take(a ?? { let marker = 0 default }, 1)
+}
+
+Console.WriteLine(Run("hi"))
+Console.WriteLine(Run(nil))`
+        Assert.Equal(
+            "s:hi:1${Environment.NewLine}s:<nil>:1${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func SourceAdd_WithImportedUnifiedBaseBranches_RebindsToInterfaceTarget() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+class SourceBag {
+    var Items List[string] = List[string]()
+    func Add(item IBlob) { Items.Add(item.Kind()) }
+    func Add(raw string) { Items.Add("S(" + raw + ")") }
+    func Summary() string { return string.Join(",", Items) }
+}
+
+func (b SourceBag) Push(item IBlob) {
+    b.Items.Add("ext:" + item.Kind())
+}
+
+func Build(flag bool) SourceBag {
+    let bag = SourceBag{
+        if flag { SharedSubA{LabelA: "sa"} } else { SharedSubB{LabelB: "sb"} },
+        "raw",
+    }
+    bag.Push(if !flag { SharedSubA{LabelA: "ea"} } else { SharedSubB{LabelB: "eb"} })
+    return bag
+}
+
+Console.WriteLine(Build(true).Summary())
+Console.WriteLine(Build(false).Summary())`
+        Assert.Equal(
+            "SA(sa),S(raw),ext:SB(eb)${Environment.NewLine}SB(sb),S(raw),ext:SA(ea)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -449,6 +572,23 @@ namespace Goo {
         void IExplicitBag.Add(IBlob child) => _items.Add(child.Kind());
         public void Add(string raw) => _items.Add("S(" + raw + ")");
         public string Summary() => string.Join(",", _items);
+    }
+
+    public class GenericBase<T> {
+        public T Item { get; set; } = default!;
+    }
+
+    public class GenericSubA<T> : GenericBase<T> {
+        public int ExtraA { get; set; }
+    }
+
+    public class GenericSubB<T> : GenericBase<T> {
+        public string ExtraB { get; set; } = "";
+    }
+
+    public static class CoalesceConsumer {
+        public static string Take(string? value, int n) => "s:" + (value ?? "<nil>") + ":" + n;
+        public static string Take(int value, int n) => "i:" + value + ":" + n;
     }
 }
 `

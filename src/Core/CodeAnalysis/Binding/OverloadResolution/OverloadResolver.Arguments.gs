@@ -530,7 +530,16 @@ internal partial class OverloadResolver {
                 expression: "expectedType"
             )
         )
-            .IsImplicit {
+            .IsImplicit &&
+            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+            argument,
+            Invariant.Required(
+                expectedType,
+                "a usable branchy argument target type is non-null",
+                expression: "expectedType"
+            ),
+            conversions
+        ) {
             var inner ExpressionSyntax? = argumentSyntax
             while inner is ParenthesizedExpressionSyntax parenthesized {
                 inner = parenthesized.Expression

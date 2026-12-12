@@ -825,14 +825,27 @@ internal partial class ExpressionBinder {
         }
 
         private func EnumerateImportedBaseClassCandidates(type TypeSymbol) sequence[TypeSymbol] {
-            let clrType = type.ClrType
-            if clrType == nil || clrType.IsInterface || clrType.IsValueType || clrType.IsEnum {
+            let startClr = type.ClrType
+            if startClr == nil || startClr.IsInterface || startClr.IsValueType || startClr.IsEnum {
                 yield break
             }
-            var current = clrType.BaseType
-            while current != nil && !IsExcludedImportedCommonBase(current) {
-                yield TypeSymbol.FromClrTypeWithoutNullability(current, NullabilityFreeReason.TypeStructure)
-                current = current.BaseType
+            var current TypeSymbol? = type
+            for var depth = 0; current != nil && depth < 64; depth++ {
+                var nextBase TypeSymbol? = nil
+                for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
+                    if relationship.ClrType is {IsInterface: false} {
+                        nextBase = relationship
+                        break
+                    }
+                }
+                if nextBase == nil {
+                    break
+                }
+                if nextBase.ClrType is {} nextClr && IsExcludedImportedCommonBase(nextClr) {
+                    break
+                }
+                yield nextBase
+                current = nextBase
             }
         }
 

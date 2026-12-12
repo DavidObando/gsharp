@@ -897,8 +897,12 @@ internal partial class ExpressionBinder {
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
             RestoreExpressionNarrowingFrames(afterCondition)
+            var chainedFalse = syntax.WhenFalse
+            while chainedFalse is ParenthesizedExpressionSyntax parenthesizedFalse {
+                chainedFalse = parenthesizedFalse.Expression
+            }
             let prevDeferForChainedTernary = binderCtx.DeferTargetlessConditional
-            if deferOnFailure && syntax.WhenFalse is ConditionalExpressionSyntax {
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedFalse) {
                 this.binderCtx.DeferTargetlessConditional = true
             }
             try {

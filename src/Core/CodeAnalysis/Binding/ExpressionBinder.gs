@@ -6242,12 +6242,19 @@ internal partial class ExpressionBinder {
             let isNullCoalesce = deferredSyntax is BinaryExpressionSyntax{
                 OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
             }
-            var worst = ClrOverloadResolution.ImplicitConversionKind.Identity
+            let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
             for var i = 0; i < errorExpr.DeferredBranches.Length; i++ {
-                let branch = errorExpr.DeferredBranches[i]
-                let branchKind = ClassifySingleBranchForTarget(
-                    branch,
+                CollectUnifiedBranchyLeaves(
+                    errorExpr.DeferredBranches[i],
                     stripTopLevelNullable: isNullCoalesce && i == 0,
+                    leaves
+                )
+            }
+            var worst = ClrOverloadResolution.ImplicitConversionKind.Identity
+            for entry in leaves {
+                let branchKind = ClassifySingleBranchForTarget(
+                    entry.Branch,
+                    entry.StripTopLevelNullable,
                     targetType,
                     conversions
                 )
@@ -6350,7 +6357,8 @@ internal partial class ExpressionBinder {
                     conv.Syntax is not AsExpressionSyntax {
                     CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
                 }
-                case block is BoundBlockExpression when block.Expression is BoundConditionalExpression or
+                case block is BoundBlockExpression when block.Type == TypeSymbol.Error ||
+                    block.Expression is BoundConditionalExpression or
                     BoundSwitchExpression or
                     BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} or
                     BoundConversionExpression {
@@ -6390,6 +6398,14 @@ internal partial class ExpressionBinder {
             if branch.Type == TypeSymbol.Never {
                 return ClrOverloadResolution.ImplicitConversionKind.Identity
             }
+            if branch is BoundBlockExpression blockBranch && blockBranch.Type == TypeSymbol.Error {
+                return ClassifySingleBranchForTarget(
+                    blockBranch.Expression,
+                    stripTopLevelNullable,
+                    targetType,
+                    conversions
+                )
+            }
             if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
                 return ClassifyDeferredBranchyArgumentForClr(branch, targetType, conversions)
             }
@@ -6422,6 +6438,9 @@ internal partial class ExpressionBinder {
             }
             if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+            }
+            if TryGetUnifiedBranchySyntax(branch, out _) {
+                return ClassifyUnifiedBranchyArgumentForClr(branch, targetType, conversions)
             }
             return ClrOverloadResolution.ImplicitConversionKind.None
         }
