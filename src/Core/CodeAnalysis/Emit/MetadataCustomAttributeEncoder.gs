@@ -1751,30 +1751,12 @@ internal class MetadataCustomAttributeEncoder {
         return false
     }
 
-    shared {
-        private func UnwrapAttributeType(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                if current.TryGetPlatformUnderlying(out var platformUnderlying) {
-                    current = platformUnderlying
-                    continue
-                }
-                if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-                    current = annotatedBase
-                    continue
-                }
-                if current is MetadataModifiedTypeSymbol modified {
-                    current = modified.Unmodified
-                    continue
-                }
-                if current.TryGetReferenceNullableUnderlying(out var refUnderlying) {
-                    current = refUnderlying
-                    continue
-                }
-                return current
-            }
-        }
+    private func UnwrapAttributeType(type TypeSymbol) TypeSymbol -> MetadataAssignability.UnwrapStructural(
+        this.imageSet,
+        type
+    )
 
+    shared {
         private func ApplySuffixes(parts(Name string, Assembly string), suffixes List[string]?)(
             Name string,
             Assembly string

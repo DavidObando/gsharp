@@ -312,6 +312,37 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 faithfulEncoder.WriteFixedArg(b, guidSym, "abc")
             }
         )
+
+        // Nullable imported enum (`ByteEnum?`, `Outer<int>.NestedUShortEnum?`) is a value-type Nullable<E>
+        // and NOT a valid ECMA-335 II.23.3 attribute member type; UnwrapAttributeType must NOT strip its
+        // NullableTypeSymbol wrapper, and faithful encoding must reject `nil` instead of writing enum zero.
+        let nullableByteEnum = NullableTypeSymbol.Get(byteEnum)
+        let nullableNestedEnum = NullableTypeSymbol.Get(nestedUShortConstructed)
+        Assert.False(legacyEncoder.IsValidAttributeMemberType(nullableByteEnum))
+        Assert.False(faithfulEncoder.IsValidAttributeMemberType(nullableByteEnum))
+        Assert.False(faithfulEncoder.IsValidAttributeMemberType(nullableNestedEnum))
+        Assert.False(faithfulEncoder.TryGetEnumUnderlyingType(nullableByteEnum, out _))
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.WriteFixedArg(b, nullableByteEnum, nil)
+            }
+        )
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.WriteFieldOrPropertyType(b, nullableByteEnum)
+            }
+        )
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.EncodeAttributeConstructorSignature(
+                    b,
+                    ImmutableArray.Create[TypeSymbol](nullableByteEnum)
+                )
+            }
+        )
     }
 
     // -------------------------------------------------------------------------
