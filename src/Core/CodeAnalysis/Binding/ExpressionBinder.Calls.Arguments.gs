@@ -1388,7 +1388,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 out var namedArguments,
                 out var namedRefKinds,
-                StatementBinder.GetCallableParameterNames(memberLoad)
+                StatementBinder.GetCallableParameterNames(memberLoad),
+                StatementBinder.GetLocalFunctionCallerInfo(memberLoad)
             ) {
                 result = BoundErrorExpression(nil)
                 return true
@@ -1409,7 +1410,8 @@ internal partial class ExpressionBinder {
             ce,
             arguments,
             StatementBinder.GetCallableParameterNames(memberLoad),
-            out var convertedArgs
+            out var convertedArgs,
+            StatementBinder.GetLocalFunctionCallerInfo(memberLoad)
         ) {
             result = BoundErrorExpression(nil)
             return true
@@ -2734,7 +2736,8 @@ internal partial class ExpressionBinder {
             arguments,
             out var convertedArgs,
             out var argumentRefKinds,
-            StatementBinder.GetCallableParameterNames(receiver)
+            StatementBinder.GetCallableParameterNames(receiver),
+            StatementBinder.GetLocalFunctionCallerInfo(receiver)
         ) {
             return BoundErrorExpression(nil)
         }

@@ -20,7 +20,9 @@ internal partial class DeclarationBinder {
     internal func ResolveRichAnonymousBaseConstructor(
         structSymbol StructSymbol,
         arguments ImmutableArray[BoundExpression],
-        location TextLocation
+        location TextLocation,
+        argSyntax((int32) -> ExpressionSyntax)? = nil,
+        substituteCallerInfo bool = true
     ) BaseConstructorInitializer? {
         let builder = arguments.ToBuilder()
         if structSymbol.ImportedBaseType?.ClrType is Type clrBase {
@@ -29,11 +31,21 @@ internal partial class DeclarationBinder {
                 clrBase,
                 structSymbol.ImportedBaseType,
                 builder,
-                location
+                location,
+                argSyntax,
+                substituteCallerInfo: substituteCallerInfo
             )
         }
         if structSymbol.BaseClass is {} baseClass {
-            return ResolveGSharpBaseConstructor((_ int32) -> location, structSymbol.Name, baseClass, builder, location)
+            return ResolveGSharpBaseConstructor(
+                (_ int32) -> location,
+                structSymbol.Name,
+                baseClass,
+                builder,
+                location,
+                argSyntax,
+                substituteCallerInfo: substituteCallerInfo
+            )
         }
         if !arguments.IsEmpty {
             Diagnostics.ReportBaseConstructorArgumentsWithoutBase(location)

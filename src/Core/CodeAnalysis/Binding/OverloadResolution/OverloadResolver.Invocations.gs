@@ -1444,7 +1444,8 @@ internal partial class OverloadResolver {
                         syntax,
                         boundArguments.ToImmutable(),
                         GetIndirectCallableParameterNames(dispatchCallee),
-                        out var convertedArgs
+                        out var convertedArgs,
+                        StatementBinder.GetLocalFunctionCallerInfo(dispatchCallee)
                     ) {
                         return BoundErrorExpression(nil)
                     }
@@ -1459,7 +1460,8 @@ internal partial class OverloadResolver {
                     boundArguments.ToImmutable(),
                     out var convertedDelegateArgs,
                     out var delegateRefKinds,
-                    GetIndirectCallableParameterNames(dispatchCallee)
+                    GetIndirectCallableParameterNames(dispatchCallee),
+                    StatementBinder.GetLocalFunctionCallerInfo(dispatchCallee)
                 ) {
                     return BoundErrorExpression(nil)
                 }

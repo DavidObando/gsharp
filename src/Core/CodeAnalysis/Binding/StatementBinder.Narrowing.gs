@@ -14111,6 +14111,29 @@ internal partial class StatementBinder {
         internal func GetCallableParameterNames(initializer BoundExpression) ImmutableArray[string] ->
         BuildCallableParameterNameTree(initializer)?.Names ?? default(ImmutableArray[string])
 
+        internal func GetLocalFunctionCallerInfo(expression BoundExpression) ImmutableArray[CallerInfoAttributes] {
+            var current = expression
+            while true {
+                if current is BoundConversionExpression conversion {
+                    current = conversion.Expression
+                    continue
+                }
+                if current is BoundUnaryExpression{Op: {Kind: BoundUnaryOperatorKind.NullAssertion}} assertion {
+                    current = assertion.Operand
+                    continue
+                }
+                if current is BoundBlockExpression{Expression: {} blockExpression} {
+                    current = blockExpression
+                    continue
+                }
+                break
+            }
+            if current is BoundVariableExpression variableExpression {
+                return variableExpression.Variable.LocalFunctionCallerInfo
+            }
+            return default(ImmutableArray[CallerInfoAttributes])
+        }
+
         internal func GetTupleElementCallableParameterNames(expression BoundExpression, index int32) ImmutableArray[
             string
         ] {
