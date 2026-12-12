@@ -185,7 +185,9 @@ open class Issue5144GeneratorHostHandleBackedTests {
     private func LocateRepoRoot() string? {
         var directory string? = AppContext.BaseDirectory
         while !string.IsNullOrEmpty(directory) {
-            if File.Exists(Path.Combine(directory, "GSharp.slnx")) {
+            if File.Exists(Path.Combine(directory, "Directory.Build.props")) && Directory.Exists(
+                Path.Combine(directory, "tools", "gsgen", "GSharp.GeneratorHost")
+            ) {
                 return directory
             }
             directory = Path.GetDirectoryName(directory)
