@@ -250,6 +250,7 @@ shared class MoveNextBodyRewriter {
             private let ctx RewriteContext
             private let tryDispatch TryDispatchPlan
             private var aliasOrdinal int32
+            private var finallySkipOrdinal int32
 
             init(ctx RewriteContext, tryDispatch TryDispatchPlan) {
                 this.ctx = ctx
@@ -654,11 +655,12 @@ shared class MoveNextBodyRewriter {
                 } else {
                     newTryBodyStmts.Add(result.TryBlock)
                 }
+                let guardedFinally = GuardFinally(result.FinallyBlock, !dispatchEntries.IsDefaultOrEmpty)
                 let rebuiltTry = BoundTryStatement(
                     nil,
                     BoundBlockStatement(nil, newTryBodyStmts.ToImmutable()),
                     result.CatchClauses,
-                    result.FinallyBlock
+                    guardedFinally
                 )
                 if entryLabel == nil {
                     return rebuiltTry
@@ -668,6 +670,36 @@ shared class MoveNextBodyRewriter {
                     nil,
                     ImmutableArray.Create[BoundStatement](BoundLabelStatement(nil, entryLabel), rebuiltTry)
                 )
+            }
+
+            private func GuardFinally(finallyBlock BoundStatement?, hasAwaits bool) BoundStatement? {
+                if finallyBlock == nil || !hasAwaits {
+                    return finallyBlock
+                }
+                // Async suspension leaves the protected region with cachedState >= 0;
+                // normal, return, branch, throw, and rethrow exits have cachedState < 0 (#6476).
+                // MoveNextBodyRewriter runs post-Lowerer, so emit a conditional goto + label
+                // rather than a BoundIfStatement.
+                let skipLabel = BoundLabel("<>sm_finally_skip_" + (finallySkipOrdinal++).ToString())
+                let notSuspended = BoundBinaryExpression(
+                    nil,
+                    BoundVariableExpression(nil, ctx.cachedStateLocal),
+                    Invariant.Required(
+                        BoundBinaryOperator.Bind(SyntaxKind.LessToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                        "int32 less-than operator exists for async finally suspension guard",
+                        expression: "BoundBinaryOperator.Bind(SyntaxKind.LessToken, TypeSymbol.Int32, TypeSymbol.Int32)"
+                    ),
+                    RewriteContext.Literal(StateMachineStates.FirstResumableAsyncState)
+                )
+                let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
+                stmts.Add(BoundConditionalGotoStatement(nil, skipLabel, notSuspended, jumpIfTrue: false))
+                if finallyBlock is BoundBlockStatement block {
+                    stmts.AddRange(block.Statements)
+                } else {
+                    stmts.Add(finallyBlock)
+                }
+                stmts.Add(BoundLabelStatement(nil, skipLabel))
+                return BoundBlockStatement(nil, stmts.ToImmutable())
             }
 
             protected override func RewriteAwaitExpression(node BoundAwaitExpression) BoundExpression {

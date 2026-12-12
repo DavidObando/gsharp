@@ -651,11 +651,13 @@ open class AsyncExceptionHandlerRewriterTests {
     }
 
     @Fact
-    func TryCatchFinally_WithAwaitOnlyInCatch_LiftsFinallyAfterLiftedCatch() {
-        // When a catch awaits and a finally is present, the finally must lift
-        // so it runs after the lifted catch handler, not before it.
+    func TryCatchFinally_WithAwaitOnlyInCatch_WrapsLiftedCatchInNativeFinally() {
+        // When a catch awaits and a sync finally is present, wrap both the inner
+        // try/catch and the lifted catch body in a native try/finally without a
+        // catch-all so first-pass outer `when` filters still run before finally (#6476).
+        let argExType = MakeDerivedExceptionType()
         let x = LocalVariableSymbol("x", false, TypeSymbol.Int32)
-        let e = LocalVariableSymbol("e", false, ExceptionType)
+        let e = LocalVariableSymbol("e", false, argExType)
         let tryBlock = BoundBlockStatement(
             nil,
             ImmutableArray.Create[BoundStatement](
@@ -667,7 +669,7 @@ open class AsyncExceptionHandlerRewriterTests {
             nil,
             ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, awaitExpr))
         )
-        let catchClause = BoundCatchClause(ExceptionType, e, catchBody)
+        let catchClause = BoundCatchClause(argExType, e, catchBody)
         let finallyBlock = BoundBlockStatement(
             nil,
             ImmutableArray.Create[BoundStatement](
@@ -678,9 +680,18 @@ open class AsyncExceptionHandlerRewriterTests {
         let body = BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](tryStmt))
         let result = AsyncExceptionHandlerRewriter.Rewrite(body)
         let innerBlock = Assert.IsType[BoundBlockStatement](result.Statements[0])
-        let tryStatements = innerBlock.Statements.OfType[BoundTryStatement]().ToArray()
-        Assert.Equal(2, tryStatements.Length)
-        Assert.All(tryStatements, (ts BoundTryStatement) -> Assert.Null(ts.FinallyBlock))
+        let outerTry = Assert.Single(innerBlock.Statements.OfType[BoundTryStatement]())
+        Assert.Empty(outerTry.CatchClauses)
+        Assert.Same(finallyBlock, outerTry.FinallyBlock)
+        let outerTryBody = Assert.IsType[BoundBlockStatement](outerTry.TryBlock)
+        let innerTry = Assert.IsType[BoundTryStatement](outerTryBody.Statements[0])
+        Assert.Null(innerTry.FinallyBlock)
+        Assert.Single(innerTry.CatchClauses)
+        Assert.Same(argExType, innerTry.CatchClauses[0].ExceptionType)
+        Assert.True(
+            outerTryBody.Statements.Skip(1).Any((s BoundStatement) -> AsyncBoundTreeQueries.HasAwait(s)),
+            "Lifted catch await must execute inside the native try/finally before finally runs."
+        )
     }
 
     shared {

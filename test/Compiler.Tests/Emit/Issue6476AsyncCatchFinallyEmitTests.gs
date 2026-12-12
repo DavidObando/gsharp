@@ -501,6 +501,93 @@ log=[acatch-0][sfin-0][acatch-1][sfin-1][acatch-2][sfin-2][afin-True][afin-False
         Assert.Equal(expected, output)
     }
 
+    @Fact
+    func AwaitOnlyInCatch_SyncFinally_PreservesOuterWhenFilterOrder() {
+        const Source = `package Issue6476OuterFilterOrder
+import System
+import System.Threading.Tasks
+
+shared class Trace {
+    var Log string = ""
+    var InnerFinallyRan bool = false
+}
+
+func RecordFilter(tag string) bool {
+    let sawFinally = Trace.InnerFinallyRan
+    Trace.Log += "[filter:${tag}:finally=${sawFinally}]"
+    return !sawFinally
+}
+
+async func UnmatchedException() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            throw ArgumentException("unmatched")
+        } catch (e InvalidOperationException) {
+            await Task.Yield()
+            Trace.Log += "[unexpected-inner-catch]"
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e ArgumentException) when (RecordFilter("unmatched")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e ArgumentException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func MatchedAwaitedCatchRethrow() Task {
+    Trace.InnerFinallyRan = false
+    try {
+        try {
+            throw InvalidOperationException("rethrown")
+        } catch (e InvalidOperationException) {
+            await Task.Yield()
+            Trace.Log += "[acatch]"
+            rethrow
+        } finally {
+            Trace.InnerFinallyRan = true
+            Trace.Log += "[inner-finally]"
+        }
+    } catch (e InvalidOperationException) when (RecordFilter("rethrown")) {
+        Trace.Log += "[outer-catch:" + e.Message + "]"
+    } catch (e InvalidOperationException) {
+        Trace.Log += "[wrong-fallback]"
+    }
+}
+
+async func MatchedAwaitedCatchReturn() Task[int32] {
+    Trace.InnerFinallyRan = false
+    try {
+        throw InvalidOperationException("handled")
+    } catch (e InvalidOperationException) {
+        await Task.Yield()
+        Trace.Log += "[acatch-ret]"
+        return 42
+    } finally {
+        Trace.InnerFinallyRan = true
+        Trace.Log += "[inner-finally]"
+    }
+}
+
+async func RunAll() Task {
+    await UnmatchedException()
+    await MatchedAwaitedCatchRethrow()
+    let r = await MatchedAwaitedCatchReturn()
+    Console.WriteLine("r=${r}")
+    Console.WriteLine("log=" + Trace.Log)
+}
+
+RunAll().GetAwaiter().GetResult()
+`
+        let output = CompileVerifyAndRun(Source)
+        let expected = `r=42
+log=[filter:unmatched:finally=False][inner-finally][outer-catch:unmatched][acatch][filter:rethrown:finally=False][inner-finally][outer-catch:rethrown][acatch-ret][inner-finally]
+`.ReplaceLineEndings(Environment.NewLine)
+        Assert.Equal(expected, output)
+    }
+
     shared {
         private func CompileVerifyAndRun(source string) string {
             let directory = Path.Combine(AppContext.BaseDirectory, "Issue6476Emit_" + Guid.NewGuid().ToString("N"))
@@ -536,19 +623,15 @@ log=[acatch-0][sfin-0][acatch-1][sfin-1][acatch-2][sfin-2][afin-True][afin-False
   }
 }`)
                 }
-                using let process Process? = Process.Start(
-                    ProcessStartInfo("dotnet"){
-                        ArgumentList = {"exec", "--runtimeconfig", rtConfig, outputPath},
-                        WorkingDirectory = directory,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false
-                    }
-                )
-                let output = process!!.StandardOutput.ReadToEnd()
-                let error = process!!.StandardError.ReadToEnd()
-                Assert.True(process!!.WaitForExit(30_000), "dotnet exec timed out")
-                Assert.True(process!!.ExitCode == 0, (`exited ` + "${process!!.ExitCode}" + `
+                let startInfo = ProcessStartInfo("dotnet"){
+                    ArgumentList = {"exec", "--runtimeconfig", rtConfig, outputPath},
+                    WorkingDirectory = directory,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false
+                }
+                let (runExit, output, error) = IlVerifier.RunProcess(startInfo, outputPath, 30_000)
+                Assert.True(runExit == 0, (`exited ` + "$runExit" + `
 stdout:
 ` + "$output" + `
 stderr:

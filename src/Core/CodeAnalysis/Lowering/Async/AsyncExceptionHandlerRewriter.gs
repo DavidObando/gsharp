@@ -141,18 +141,19 @@ shared class AsyncExceptionHandlerRewriter {
                 }
             }
             let finallyHasAwait = rewrittenFinally != nil && HasAwait(rewrittenFinally)
-            // Lift finally out of the protected region in three cases:
+            // Lift finally out of the protected region in two cases:
             //   1) The finally contains an await (CLR forbids await in finally).
-            //   2) Any catch contains an await (lifted catches run after the try,
-            //      so finally must also run after those lifted catch bodies).
-            //   3) The try contains an await and the caller does not guard native
+            //   2) The try contains an await and the caller does not guard native
             //      finally blocks across suspension.
+            // A sync finally paired with an awaited catch stays a native CLR finally
+            // wrapping both the inner try/catch and the lifted catch handlers so
+            // first-pass outer `when` filters still run before finally (#6476).
             let tryBodyHasAwait = HasAwait(rewrittenTry)
             // The finally to lift, or null when this try keeps its finally in
             // place. Holding the block rather than a bool keeps the
             // non-nullness that RewriteFinallyWithAwait requires visible.
             let finallyToLift BoundStatement? = if rewrittenFinally != nil &&
-                (finallyHasAwait || anyCatchHasAwait || (tryBodyHasAwait && !preserveFinallyAcrossSuspension)) {
+                (finallyHasAwait || (tryBodyHasAwait && !preserveFinallyAcrossSuspension)) {
                 rewrittenFinally
             } else {
                 default(BoundStatement?)
@@ -283,8 +284,17 @@ shared class AsyncExceptionHandlerRewriter {
                     newClauses.Add(rawClause)
                 }
             }
-            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock)
-            statements.Add(tryStmt)
+            // When a sync finally is present, wrap both the inner try/catch and
+            // the lifted catch handlers inside a native try/finally. This runs
+            // finally after the lifted catch without synthesizing a catch-all,
+            // preserving first-pass outer `when` filter dispatch (#6476).
+            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock: nil)
+            let targetStatements = if finallyBlock != nil {
+                ImmutableArray.CreateBuilder[BoundStatement]()
+            } else {
+                statements
+            }
+            targetStatements.Add(tryStmt)
             // After the try: for each lifted clause emit
             //   if (capture_i == null) goto endLabel;
             //   T e = capture_i;
@@ -309,19 +319,29 @@ shared class AsyncExceptionHandlerRewriter {
                     ),
                     nullLit
                 )
-                statements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
+                targetStatements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
                 // Rebind the original catch variable: T e = capture_i;
                 let rebind = BoundVariableDeclaration(nil, caughtVariable, BoundVariableExpression(nil, captureLocal))
-                statements.Add(rebind)
+                targetStatements.Add(rebind)
                 // Emit the handler body
                 if body is BoundBlockStatement block {
                     for stmt in block.Statements {
-                        statements.Add(stmt)
+                        targetStatements.Add(stmt)
                     }
                 } else {
-                    statements.Add(body)
+                    targetStatements.Add(body)
                 }
-                statements.Add(BoundLabelStatement(nil, endLabel))
+                targetStatements.Add(BoundLabelStatement(nil, endLabel))
+            }
+            if finallyBlock != nil {
+                statements.Add(
+                    BoundTryStatement(
+                        nil,
+                        BoundBlockStatement(nil, targetStatements.ToImmutable()),
+                        ImmutableArray[BoundCatchClause].Empty,
+                        finallyBlock
+                    )
+                )
             }
         }
 
