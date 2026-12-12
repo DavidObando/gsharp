@@ -2056,8 +2056,39 @@ internal shared class MetadataOverrideSlots {
                     context
                 )
             )
-            let addedClass = (derivedAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                !baseProvesReference
+            let baseGpHandle = FindMethodGenericParameterHandle(baseMethod, i)
+            let derivedGpHandle = FindMethodGenericParameterHandle(derivedMethod, i)
+            let baseProvesNotNull = MethodParameterProvesNotNull(
+                set,
+                baseMethod,
+                baseGpHandle,
+                i,
+                baseAttr,
+                baseParams.Constraints[i],
+                context
+            )
+            let baseAllowsObliviousNonNullClass = MethodParameterAllowsObliviousNonNullClass(
+                set,
+                baseMethod,
+                baseGpHandle,
+                baseAttr,
+                baseParams.Constraints[i],
+                context
+            )
+            let derivedState = GetGenericParameterNullabilityState(set, derivedMethod, derivedGpHandle)
+            let derivedHasNotNull = HasNotNullMethodConstraint(
+                set,
+                derivedMethod,
+                derivedGpHandle,
+                derivedAttr,
+                derivedParams.Constraints[i]
+            )
+            let derivedHasClass = (derivedAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0
+            let derivedRequiresNonNullClass = derivedHasClass && derivedState == ClrNullabilityState.NotAnnotated
+            let baseSatisfiesNonNullClass = baseProvesNotNull || baseAllowsObliviousNonNullClass
+            let addedClass = derivedHasClass &&
+                (!baseProvesReference || (derivedRequiresNonNullClass && !baseSatisfiesNonNullClass))
+            let addedNotNull = derivedHasNotNull && !baseProvesNotNull
             let addedStruct = (derivedAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 &&
                 (baseAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0
             let addedUnmanaged = HasUnmanagedMethodConstraint(derivedMethod, i) &&
@@ -2067,7 +2098,7 @@ internal shared class MetadataOverrideSlots {
                 (baseAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0
             let revokedByRefLike = (baseAttr & GenericParameterAttributes.AllowByRefLike) != 0 &&
                 (derivedAttr & GenericParameterAttributes.AllowByRefLike) == 0
-            if addedClass || addedStruct || addedUnmanaged || addedNew || revokedByRefLike {
+            if addedClass || addedNotNull || addedStruct || addedUnmanaged || addedNew || revokedByRefLike {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.ConstraintMismatch,
                     "Generic parameter ${i} has incompatible special constraints."
@@ -2130,6 +2161,159 @@ internal shared class MetadataOverrideSlots {
                     "IsUnmanagedAttribute"
                 )
             }
+        }
+        return false
+    }
+
+    private func FindMethodGenericParameterHandle(method MetadataMethodSymbol, ordinal int32) GenericParameterHandle {
+        let reader = method.Owner.Module.Reader
+        for gpHandle in reader.GetMethodDefinition(method.Handle).GetGenericParameters() {
+            if reader.GetGenericParameter(gpHandle).Index == ordinal {
+                return gpHandle
+            }
+        }
+        return default(GenericParameterHandle)
+    }
+
+    private func GetGenericParameterNullabilityState(
+        set ReferenceImageSet,
+        method MetadataMethodSymbol,
+        gpHandle GenericParameterHandle
+    ) ClrNullabilityState {
+        if gpHandle.IsNil {
+            return ClrNullabilityState.Oblivious
+        }
+        let module = method.Owner.Module
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
+        let flags = MetadataNullability.ReadFlags(module, gpHandle, holders)
+        return MetadataNullability.ApplyPosition(set, TypeSymbol.Object, flags).State
+    }
+
+    /// Tells whether generic method parameter [`gpHandle`](paramref) carries the C# `notnull` constraint,
+    /// mirroring `ClrNullability.HasNotNullConstraint` through the ADR-0193 `MetadataNullability` funnel.
+    private func HasNotNullMethodConstraint(
+        set ReferenceImageSet,
+        method MetadataMethodSymbol,
+        gpHandle GenericParameterHandle,
+        attrs GenericParameterAttributes,
+        rawConstraints ImmutableArray[TypeSymbol]
+    ) bool {
+        if gpHandle.IsNil {
+            return false
+        }
+        if (
+            attrs & (
+                GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.NotNullableValueTypeConstraint
+            )
+        ) != 0 {
+            return false
+        }
+        let module = method.Owner.Module
+        let ownFlags = MetadataNullability.ReadFlags(module, gpHandle, Array.Empty[EntityHandle]())
+        if !ownFlags.IsEmpty {
+            return MetadataNullability.ApplyPosition(set, TypeSymbol.Object, ownFlags).State ==
+            ClrNullabilityState.NotAnnotated
+        }
+        if !rawConstraints.IsEmpty {
+            return false
+        }
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
+        let contextFlags = MetadataNullability.ReadFlags(module, default(EntityHandle), holders)
+        return !contextFlags.IsEmpty && MetadataNullability.ApplyPosition(set, TypeSymbol.Object, contextFlags).State ==
+        ClrNullabilityState.NotAnnotated
+    }
+
+    /// Tells whether the base generic method parameter proves non-nullability (matching `ClrParameterProvesNotNull`).
+    private func MethodParameterProvesNotNull(
+        set ReferenceImageSet,
+        method MetadataMethodSymbol,
+        gpHandle GenericParameterHandle,
+        ordinal int32,
+        attrs GenericParameterAttributes,
+        rawConstraints ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 ||
+            HasUnmanagedMethodConstraint(method, ordinal) ||
+            HasNotNullMethodConstraint(set, method, gpHandle, attrs, rawConstraints) {
+            return true
+        }
+        if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+            GetGenericParameterNullabilityState(set, method, gpHandle) == ClrNullabilityState.NotAnnotated {
+            return true
+        }
+        if gpHandle.IsNil || rawConstraints.IsEmpty {
+            return false
+        }
+        let module = method.Owner.Module
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
+        var idx = 0
+        for constraintHandle in module.Reader.GetGenericParameter(gpHandle).GetConstraints() {
+            if idx < rawConstraints.Length {
+                let bound = MetadataModifiers.Strip(rawConstraints[idx])
+                if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType {
+                    if MetadataAssignability.IsNonNullableValueType(set, bound) {
+                        return true
+                    }
+                    let state = MetadataNullability.ApplyPosition(
+                        set,
+                        TypeSymbol.Object,
+                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                    )
+                        .State
+                    if state == ClrNullabilityState.NotAnnotated {
+                        return true
+                    }
+                }
+            }
+            idx++
+        }
+        return false
+    }
+
+    /// Tells whether an oblivious base constraint allows an overriding non-null `where T : class`
+    /// (matching `ClrParameterAllowsObliviousNonNullClass`).
+    private func MethodParameterAllowsObliviousNonNullClass(
+        set ReferenceImageSet,
+        method MetadataMethodSymbol,
+        gpHandle GenericParameterHandle,
+        attrs GenericParameterAttributes,
+        rawConstraints ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+            GetGenericParameterNullabilityState(set, method, gpHandle) == ClrNullabilityState.Oblivious {
+            return true
+        }
+        if gpHandle.IsNil || rawConstraints.IsEmpty {
+            return false
+        }
+        let module = method.Owner.Module
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, method.Owner.Handle)
+        var idx = 0
+        for constraintHandle in module.Reader.GetGenericParameter(gpHandle).GetConstraints() {
+            if idx < rawConstraints.Length {
+                let bound = MetadataModifiers.Strip(rawConstraints[idx])
+                if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType &&
+                    MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.Object &&
+                    !MetadataAssignability.IsInterfaceType(bound) && MetadataAssignability.IsReferenceTypeForVariance(
+                    set,
+                    bound,
+                    context
+                ) {
+                    let state = MetadataNullability.ApplyPosition(
+                        set,
+                        TypeSymbol.Object,
+                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                    )
+                        .State
+                    if state == ClrNullabilityState.Oblivious {
+                        return true
+                    }
+                }
+            }
+            idx++
         }
         return false
     }

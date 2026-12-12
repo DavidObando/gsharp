@@ -2518,6 +2518,217 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-5 Regressions (PR #6474 threads 4895344339..4895344512)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q23_CustomAttributeDiscovery_TruncatedTypeSpecParent_FailsClosedWithoutThrowing() {
+        let pePath = WriteImage(BuildTruncatedTypeSpecAttributeParentImage(), "TruncTypeSpecAttrQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("TruncTypeSpecAttrQ23_5144")!!
+
+        let broken = TypeOf(module, "N5144TruncSpec.BrokenAttrType")
+        // Must NOT throw BadImageFormatException during attribute discovery; must fail closed (false).
+        Assert.False(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, broken))
+        Assert.False(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, broken, out _))
+        // Compare mode must also complete cleanly without throwing.
+        let _ = MetadataModelComparison.CompareFixture(resolver, set)
+    }
+
+    @Fact
+    func Q23_CustomAttributeDiscovery_GenericAttributeWithMissingTypeSpecArg_FailsClosedMatchingReflection() {
+        let pePath = WriteImage(BuildGenericAttrMissingArgBeforeHandlerImage(), "GenAttrMissArgQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("GenAttrMissArgQ23_5144")!!
+
+        let handler = TypeOf(module, "N5144GenAttr.GuardedHandler")
+        // `[GenericAttr<OmittedDep.Arg>]` placed before valid `[InterpolatedStringHandler]`:
+        // the TypeSpec generic definition resolves locally, but its type argument is missing -> must fail closed (false)!
+        Assert.False(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, handler))
+        Assert.False(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, handler, out _))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q29_VerifyOverride_EnforcesGenericParameterNullabilityConstraints_NotNullAndClassNullable() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144GenNull {",
+                    "    public class Base {",
+                    "        public virtual void Unconstrained<T>(T x) { }",
+                    "        public virtual void NullableClass<T>(T x) where T : class? { }",
+                    "        public virtual void NonNullClass<T>(T x) where T : class { }",
+                    "        public virtual void AlreadyNotNull<T>(T x) where T : notnull { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedNotNull<T>(T x) where T : notnull { }",
+                    "        public void TightenedNonNullClass<T>(T x) where T : class { }",
+                    "        public void MatchingNullableClass<T>(T x) where T : class? { }",
+                    "        public void MatchingNotNull<T>(T x) where T : notnull { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "GenNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("GenNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144GenNull.Base")
+        let candidates = TypeOf(module, "N5144GenNull.Candidates")
+
+        // Unconstrained `M<T>()` tightened to `where T : notnull` -> ConstraintMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Unconstrained"),
+                candidates,
+                MethodNamed(candidates, "TightenedNotNull")
+            )
+                .FailureKind
+        )
+
+        // `where T : class?` tightened to `where T : class` -> ConstraintMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "NullableClass"),
+                candidates,
+                MethodNamed(candidates, "TightenedNonNullClass")
+            )
+                .FailureKind
+        )
+
+        // Valid matches: `class?` -> `class?`, `class` -> `class`, `class` -> `class?`, `notnull` -> `notnull`.
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "NullableClass"),
+                candidates,
+                MethodNamed(candidates, "MatchingNullableClass")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "NonNullClass"),
+                candidates,
+                MethodNamed(candidates, "TightenedNonNullClass")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "NonNullClass"),
+                candidates,
+                MethodNamed(candidates, "MatchingNullableClass")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "AlreadyNotNull"),
+                candidates,
+                MethodNamed(candidates, "MatchingNotNull")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_MultiArityAttributedTaskLike_SelectsFirstTypeArgument() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144MultiTask {",
+                    "    public struct MultiBuilder<T> {",
+                    "        public static MultiBuilder<T> Create() => default;",
+                    "        public TaskLike<T, string> Task => default;",
+                    "        public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine { }",
+                    "        public void SetStateMachine(IAsyncStateMachine sm) { }",
+                    "        public void SetResult(T value) { }",
+                    "        public void SetException(Exception ex) { }",
+                    "        public void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "        public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(MultiBuilder<>))]",
+                    "    public struct TaskLike<TResult, TTag> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "MultiTaskQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("MultiTaskQ23_5144")!!
+
+        let taskLikeIntStr = set.GetConstructed(
+            TypeOf(module, "N5144MultiTask.TaskLike`2"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, taskLikeIntStr, out var shape))
+        Assert.Equal(AsyncMethodBuilderKind.Custom, shape.Kind)
+        Assert.Same(TypeSymbol.Int32, shape.ResultType)
+        Assert.Equal(
+            "MultiTaskQ23_5144!N5144MultiTask.MultiBuilder`1<System.Int32>",
+            MetadataTypeKeys.Of(shape.BuilderType)
+        )
+        Assert.True(shape.IsValid)
+    }
+
+    @Fact
+    func Q23_ResolveDeconstructMethods_InterfaceDeclarationOrderDoesNotResurrectHiddenBaseMethod() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144IfaceOrder {",
+                    "    public interface IBase {",
+                    "        void Deconstruct(out int a, out int b);",
+                    "        void Deconstruct(out int a, out int b, out string c);",
+                    "    }",
+                    "    public interface IMore : IBase {",
+                    "        new void Deconstruct(ref int a, out int b);",
+                    "    }",
+                    "    // Lists IBase BEFORE IMore: IMore : IBase must still hide IBase.Deconstruct(out int, out int)!",
+                    "    public interface ICombined : IBase, IMore { }",
+                    "}"
+                }
+            ),
+            assemblyName: "IfaceOrderQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("IfaceOrderQ23_5144")!!
+
+        let iCombined = TypeOf(module, "N5144IfaceOrder.ICombined")
+        // IMore.Deconstruct(ref int, out int) hides IBase.Deconstruct(out int, out int) regardless of base-list order!
+        Assert.Empty(MetadataPatternShapes.ResolveDeconstructMethods(set, iCombined, expectedArity: 2))
+        // Unhidden arity-3 base Deconstruct remains visible.
+        Assert.Single(MetadataPatternShapes.ResolveDeconstructMethods(set, iCombined, expectedArity: 3))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -4084,6 +4295,211 @@ open class Issue5144OverrideAndPatternTests {
             )
             // Place the missing-assembly unrelated attribute FIRST, then the valid [InterpolatedStringHandler] attribute.
             metadata.AddCustomAttribute(guarded, unrelatedCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00}))
+            metadata.AddCustomAttribute(
+                guarded,
+                validHandlerCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildTruncatedTypeSpecAttributeParentImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("TruncTypeSpecAttrQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("TruncTypeSpecAttrQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let emptyCtorSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            // Truncated GenericInst TypeSpec blob: 0x15 (GENERICINST) with missing kind/handle/args!
+            let truncatedSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob([]uint8{0x15}))
+            let badCtor = metadata.AddMemberReference(truncatedSpec, metadata.GetOrAddString(".ctor"), emptyCtorSig)
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let broken = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144TruncSpec"),
+                metadata.GetOrAddString("BrokenAttrType"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddCustomAttribute(broken, badCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00}))
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildGenericAttrMissingArgBeforeHandlerImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("GenAttrMissArgQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("GenAttrMissArgQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let omittedDep = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("OmittedGenAttrDep5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let attributeRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Attribute")
+            )
+            let missingArgRef = metadata.AddTypeReference(
+                omittedDep,
+                metadata.GetOrAddString("OmittedDep"),
+                metadata.GetOrAddString("Arg")
+            )
+            let validHandlerAttrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("InterpolatedStringHandlerAttribute")
+            )
+            let emptyCtorSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Define `GenericAttr<T> : System.Attribute` locally so its generic definition resolves cleanly.
+            let genAttrDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144GenAttr"),
+                metadata.GetOrAddString("GenericAttr`1"),
+                attributeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddGenericParameter(
+                genAttrDef,
+                GenericParameterAttributes.None,
+                metadata.GetOrAddString("T"),
+                0
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                emptyCtorSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TypeSpec: `GenericAttr<OmittedDep.Arg>`
+            let specBlob = BlobBuilder()
+            let inst = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
+                genAttrDef,
+                1,
+                isValueType: false
+            )
+            inst.AddArgument().Type(missingArgRef, isValueType: false)
+            let genAttrMissingArgSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(specBlob))
+            let genAttrCtor = metadata.AddMemberReference(
+                genAttrMissingArgSpec,
+                metadata.GetOrAddString(".ctor"),
+                emptyCtorSig
+            )
+            let validHandlerCtor = metadata.AddMemberReference(
+                validHandlerAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                emptyCtorSig
+            )
+
+            let guarded = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144GenAttr"),
+                metadata.GetOrAddString("GuardedHandler"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(2)
+            )
+            // Place `[GenericAttr<OmittedDep.Arg>]` BEFORE valid `[InterpolatedStringHandler]`.
+            metadata.AddCustomAttribute(guarded, genAttrCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00}))
             metadata.AddCustomAttribute(
                 guarded,
                 validHandlerCtor,

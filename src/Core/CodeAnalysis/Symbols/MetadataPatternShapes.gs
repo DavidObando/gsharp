@@ -1135,7 +1135,8 @@ internal shared class MetadataPatternShapes {
             // 4. Custom task-like via [AsyncMethodBuilder(typeof(...))] on the return type (including ValueTask / ValueTask<T>).
             if TryReadAsyncMethodBuilderAttribute(set, retDef.Module, retDef.Handle, out var attrBuilder, context) &&
                 attrBuilder != nil {
-                let resultType = if retArgs.Length == 1 {
+                // Match AsyncMethodBuilderInfo.ExtractResultType: use the first generic argument when nonempty.
+                let resultType = if retArgs.Length > 0 {
                     retArgs[0]
                 } else {
                     cast[TypeSymbol](TypeSymbol.Void)
@@ -1311,12 +1312,25 @@ internal shared class MetadataPatternShapes {
         let reader = module.Reader
         for handle in reader.GetCustomAttributes(entity) {
             let attribute = reader.GetCustomAttribute(handle)
-            // Resolve every visited attribute's declaring type in table order BEFORE filtering by name,
-            // matching reflection's GetCustomAttributesData() fail-closed behavior on omitted attribute assemblies.
-            if !AttributeDeclaringTypeResolves(set, module, attribute.Constructor) {
+            // Resolve every visited attribute's declaring type (including full TypeSpec generic arguments) in table
+            // order BEFORE filtering by name, failing closed on metadata/resolution errors (matching reflection).
+            if !TryResolveAttributeDeclaringType(set, module, attribute.Constructor, out var resolvedType) ||
+                resolvedType == nil {
                 return false
             }
-            if MetadataAttributes.IsAttribute(reader, attribute, expectedNamespace, expectedName) {
+            let stripped = MetadataModifiers.Strip(resolvedType)
+            var attrDef MetadataTypeSymbol? = nil
+            if stripped is MetadataTypeSymbol defSym {
+                attrDef = defSym
+            } else if stripped is ConstructedMetadataTypeSymbol constructed {
+                attrDef = constructed.Definition
+            }
+            if attrDef != nil && attrDef.EnclosingType == nil && string.Equals(
+                attrDef.Name,
+                expectedName,
+                StringComparison.Ordinal
+            ) &&
+                string.Equals(attrDef.Namespace, expectedNamespace, StringComparison.Ordinal) {
                 found = attribute
                 return true
             }
@@ -1324,20 +1338,66 @@ internal shared class MetadataPatternShapes {
         return false
     }
 
-    private func AttributeDeclaringTypeResolves(
+    private func TryResolveAttributeDeclaringType(
         set ReferenceImageSet,
         module MetadataModule,
-        constructor EntityHandle
+        constructor EntityHandle,
+        out resolvedType TypeSymbol?
     ) bool {
-        if constructor.Kind == HandleKind.MethodDefinition {
-            return true
+        resolvedType = nil
+        try {
+            if constructor.Kind == HandleKind.MethodDefinition {
+                let declaringHandle = module
+                    .Reader
+                    .GetMethodDefinition(cast[MethodDefinitionHandle](constructor))
+                    .GetDeclaringType()
+                if declaringHandle.IsNil {
+                    return false
+                }
+                resolvedType = module.GetTypeSymbol(declaringHandle)
+                return true
+            }
+            if constructor.Kind == HandleKind.MemberReference {
+                let parent = module.Reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
+                switch parent.Kind {
+                    case HandleKind.TypeDefinition {
+                        resolvedType = module.GetTypeSymbol(cast[TypeDefinitionHandle](parent))
+                        return true
+                    }
+                    case HandleKind.TypeReference {
+                        let resolved = set.ResolveTypeReference(module, cast[TypeReferenceHandle](parent))
+                        if resolved.Missing != nil || resolved.Module is not{} targetModule {
+                            return false
+                        }
+                        resolvedType = targetModule.GetTypeSymbol(resolved.Handle)
+                        return true
+                    }
+                    case HandleKind.TypeSpecification {
+                        // Decode the full TypeSpec (including all generic arguments and modifiers) matching MLC.
+                        let decoded = module.Decoder.Decode(
+                            parent,
+                            MetadataGenericContext(ImmutableArray[TypeSymbol].Empty, ImmutableArray[TypeSymbol].Empty)
+                        )
+                        if MetadataTypeKeys.ContainsMissing(decoded) {
+                            return false
+                        }
+                        let stripped = MetadataModifiers.Strip(decoded)
+                        if stripped is MetadataTypeSymbol || stripped is ConstructedMetadataTypeSymbol {
+                            resolvedType = stripped
+                            return true
+                        }
+                        return false
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+            return false
+        } catch (ex Exception) when ex is BadImageFormatException || ex is ArgumentException {
+            resolvedType = nil
+            return false
         }
-        if constructor.Kind == HandleKind.MemberReference {
-            let parent = module.Reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
-            let resolved = set.ResolveTypeEntity(module, parent)
-            return resolved != nil && resolved.Missing == nil && resolved.Module != nil
-        }
-        return false
     }
 
     private func IsGenericMethodSignatureShadowed(
@@ -1541,6 +1601,9 @@ internal shared class MetadataPatternShapes {
             for existing in levels {
                 visitedIfaces.Add(existing.Owner)
             }
+            let inheritedEntries = List[
+                (Owner TypeSymbol, Definition MetadataTypeSymbol, TypeArguments ImmutableArray[TypeSymbol])
+            ]()
             for iface in MetadataAssignability.GetAllInterfaces(set, type, context) {
                 var alreadySeen = false
                 for prev in visitedIfaces {
@@ -1555,11 +1618,69 @@ internal shared class MetadataPatternShapes {
                 if TryUnwrapDefinitionAndArgs(set, iface, out var ifaceDef, out var ifaceArgs, context) &&
                     ifaceDef != nil {
                     visitedIfaces.Add(iface)
-                    levels.Add((iface, ifaceDef, ifaceArgs))
+                    inheritedEntries.Add((iface, ifaceDef, ifaceArgs))
                 }
+            }
+            // Order inherited interfaces derived-before-base so a more-derived interface always hides its base
+            // methods regardless of the order in which a combined interface lists its base interfaces.
+            let remaining = [inheritedEntries.Count]bool
+            for var i = 0; i < inheritedEntries.Count; i++ {
+                remaining[i] = true
+            }
+            for var placed = 0; placed < inheritedEntries.Count; placed++ {
+                var chosen = -1
+                for var i = 0; i < inheritedEntries.Count; i++ {
+                    if !remaining[i] {
+                        continue
+                    }
+                    var hasMoreDerived = false
+                    for var j = 0; j < inheritedEntries.Count; j++ {
+                        if i == j || !remaining[j] {
+                            continue
+                        }
+                        if InterfaceTransitivelyExtends(
+                            set,
+                            inheritedEntries[j].Owner,
+                            inheritedEntries[i].Owner,
+                            context
+                        ) {
+                            hasMoreDerived = true
+                            break
+                        }
+                    }
+                    if !hasMoreDerived {
+                        chosen = i
+                        break
+                    }
+                }
+                if chosen < 0 {
+                    // Cycle-safe deterministic fallback: pick the first remaining entry.
+                    for var i = 0; i < inheritedEntries.Count; i++ {
+                        if remaining[i] {
+                            chosen = i
+                            break
+                        }
+                    }
+                }
+                remaining[chosen] = false
+                levels.Add(inheritedEntries[chosen])
             }
         }
         return levels
+    }
+
+    private func InterfaceTransitivelyExtends(
+        set ReferenceImageSet,
+        derivedInterface TypeSymbol,
+        ancestorInterface TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        for inherited in MetadataAssignability.GetAllInterfaces(set, derivedInterface, context) {
+            if MetadataAssignability.AreStructurallyEqual(set, inherited, ancestorInterface, context) {
+                return true
+            }
+        }
+        return false
     }
 
     private func IsShadowedByExistingSignature(
