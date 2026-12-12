@@ -223,7 +223,8 @@ internal partial class DeclarationBinder {
                             expression: "baseClassSymbol"
                         ),
                         boundArguments,
-                        location
+                        location,
+                        argumentSyntax
                     )
                 }
                 ReportInitializerDiagnostics(clrInit ?? gsharpInit)
@@ -945,7 +946,8 @@ internal partial class DeclarationBinder {
         derivedNameForDiag string,
         baseClassSymbol StructSymbol?,
         boundArguments ImmutableArray[BoundExpression].Builder,
-        location TextLocation
+        location TextLocation,
+        argSyntax((int32) -> ExpressionSyntax?)? = nil
     ) BaseConstructorInitializer? {
         if baseClassSymbol == nil {
             Diagnostics.ReportNoMatchingBaseConstructor(location, derivedNameForDiag, boundArguments.Count)
@@ -962,7 +964,13 @@ internal partial class DeclarationBinder {
         // carry its own explicit-constructor table — consult the open
         // definition's via EffectiveExplicitConstructors.
         if !baseClassSymbol.EffectiveExplicitConstructors.IsDefaultOrEmpty {
-            return ResolveGSharpExplicitBaseConstructor(argLocation, baseClassSymbol, boundArguments, location)
+            return ResolveGSharpExplicitBaseConstructor(
+                argLocation,
+                baseClassSymbol,
+                boundArguments,
+                location,
+                argSyntax
+            )
         }
         let baseParams = baseClassSymbol.PrimaryConstructorParameters
         var requiredCount = baseParams.Length
@@ -977,11 +985,14 @@ internal partial class DeclarationBinder {
             location,
             getCurrentFunction(),
             baseParams,
-            (k int32) -> if k < boundArguments.Count {
-                boundArguments[k].Syntax as ExpressionSyntax
-            } else {
-                default(ExpressionSyntax?)
-            },
+            (k int32) -> argSyntax?(k) ??
+                (
+                if k < boundArguments.Count {
+                    boundArguments[k].Syntax as ExpressionSyntax
+                } else {
+                    default(ExpressionSyntax?)
+                }
+            ),
             boundArguments.Count
         )
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](baseParams.Length)
@@ -1062,7 +1073,8 @@ internal partial class DeclarationBinder {
         argLocation(int32) -> TextLocation,
         baseClassSymbol StructSymbol,
         boundArguments ImmutableArray[BoundExpression].Builder,
-        location TextLocation
+        location TextLocation,
+        argSyntax((int32) -> ExpressionSyntax?)? = nil
     ) BaseConstructorInitializer? {
         let candidates = ImmutableArray.CreateBuilder[ConstructorSymbol]()
         var anyArgIsError = false
@@ -1165,11 +1177,14 @@ internal partial class DeclarationBinder {
             location,
             getCurrentFunction(),
             best.Parameters,
-            (k int32) -> if k < boundArguments.Count {
-                boundArguments[k].Syntax as ExpressionSyntax
-            } else {
-                default(ExpressionSyntax?)
-            },
+            (k int32) -> argSyntax?(k) ??
+                (
+                if k < boundArguments.Count {
+                    boundArguments[k].Syntax as ExpressionSyntax
+                } else {
+                    default(ExpressionSyntax?)
+                }
+            ),
             boundArguments.Count
         )
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](best.Parameters.Length)
@@ -1638,6 +1653,11 @@ internal partial class DeclarationBinder {
                     } else {
                         location
                     }
+                    let argumentSyntax((int32) -> ExpressionSyntax?)? = if hasExplicitBaseInitializer {
+                        (i int32) -> ctorSyntax.BaseArguments[i]
+                    } else {
+                        default(((int32) -> ExpressionSyntax?)?)
+                    }
                     init = ResolveGSharpBaseConstructor(
                         argumentLocation,
                         structSymbol.Name,
@@ -1647,7 +1667,8 @@ internal partial class DeclarationBinder {
                             expression: "baseClassSymbol"
                         ),
                         boundArguments,
-                        location
+                        location,
+                        argumentSyntax
                     )
                 }
                 ReportInitializerDiagnostics(init)

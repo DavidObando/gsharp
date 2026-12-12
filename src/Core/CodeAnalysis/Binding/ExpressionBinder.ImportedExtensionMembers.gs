@@ -551,7 +551,8 @@ internal partial class ExpressionBinder {
             targetLocation,
             indexCount: resolved.Indexer.IndexParameterCount,
             isExpanded: resolved.IsExpanded,
-            out var indexRefKinds
+            out var indexRefKinds,
+            receiverSyntax: target.Syntax as ExpressionSyntax
         )
         let callArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + convertedIndices.Length)
         callArgs.Add(preparedReceiver)
@@ -662,7 +663,8 @@ internal partial class ExpressionBinder {
                     diagnosticLocation,
                     indexCount: resolved.Indexer.IndexParameterCount,
                     isExpanded: resolved.IsExpanded,
-                    out var refIdxKinds
+                    out var refIdxKinds,
+                    receiverSyntax: target.Syntax as ExpressionSyntax
                 )
                 let refCallArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + refIdxArgs.Length)
                 refCallArgs.Add(refRecv)
@@ -754,7 +756,8 @@ internal partial class ExpressionBinder {
             diagnosticLocation,
             indexCount: resolved.Indexer.IndexParameterCount,
             isExpanded: resolved.IsExpanded,
-            out var indexRefKinds
+            out var indexRefKinds,
+            receiverSyntax: target.Syntax as ExpressionSyntax
         )
         if !TryCaptureExtensionIndexerArguments(
             convertedIndices,
@@ -986,7 +989,13 @@ internal partial class ExpressionBinder {
                     syntax.Target.Target.Location,
                     indexCount: resolved.Indexer.IndexParameterCount,
                     isExpanded: resolved.IsExpanded,
-                    out var refIdxKinds
+                    out var refIdxKinds,
+                    receiverSyntax: syntax.Target.Target,
+                    indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                        indexSyntaxes[k]
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
                 )
                 let refCallArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + refIndices.Length)
                 refCallArgs.Add(refRecv)
@@ -1046,7 +1055,13 @@ internal partial class ExpressionBinder {
                     syntax.Target.Target.Location,
                     indexCount: resolved.Indexer.IndexParameterCount,
                     isExpanded: resolved.IsExpanded,
-                    out var roIdxKinds
+                    out var roIdxKinds,
+                    receiverSyntax: syntax.Target.Target,
+                    indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                        indexSyntaxes[k]
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
                 )
                 let roCallArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + roIdxArgs.Length)
                 roCallArgs.Add(roIdxRecv)
@@ -1116,7 +1131,13 @@ internal partial class ExpressionBinder {
             syntax.Target.Target.Location,
             indexCount: resolved.Indexer.IndexParameterCount,
             isExpanded: resolved.IsExpanded,
-            out var indexRefKinds
+            out var indexRefKinds,
+            receiverSyntax: syntax.Target.Target,
+            indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                indexSyntaxes[k]
+            } else {
+                default(ExpressionSyntax?)
+            }
         )
         if !TryCaptureExtensionIndexerArguments(
             convertedIndices,
@@ -6054,7 +6075,9 @@ internal partial class ExpressionBinder {
         location TextLocation,
         indexCount int32,
         isExpanded bool,
-        out refKinds ImmutableArray[RefKind]
+        out refKinds ImmutableArray[RefKind],
+        receiverSyntax ExpressionSyntax? = nil,
+        indexSyntaxAt((int32) -> ExpressionSyntax?)? = nil
     ) ImmutableArray[BoundExpression] {
         let parameters = closedAccessor.GetParameters()
         let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedAccessor, symbolicTypeArgs)
@@ -6117,6 +6140,8 @@ internal partial class ExpressionBinder {
                 }
             } else {
                 // Fill omitted optional index parameter with its metadata default value.
+                let effectiveReceiverSyntax SyntaxNode? = cast[SyntaxNode?](receiverSyntax) ??
+                    ResolveEnclosingIndexTarget(boundIndices)
                 let defExpr = ConversionClassifier.CreateOptionalDefaultArgument(
                     paramInfo,
                     closedAccessor,
@@ -6128,11 +6153,12 @@ internal partial class ExpressionBinder {
                         getCurrentFunction(),
                         parameters,
                         (idx int32) -> if idx > 0 && idx - 1 < boundIndices.Length {
-                            boundIndices[idx - 1].Syntax as ExpressionSyntax
+                            indexSyntaxAt?(idx - 1) ?? boundIndices[idx - 1].Syntax as ExpressionSyntax
                         } else {
                             default(ExpressionSyntax?)
                         },
-                        boundIndices.Length + 1
+                        boundIndices.Length + 1,
+                        receiverSyntax: effectiveReceiverSyntax
                     )
                 )
                 if rk == RefKind.In {
@@ -6191,6 +6217,21 @@ internal partial class ExpressionBinder {
         }
         refKinds = refKindsBuilder.MoveToImmutable()
         return argsBuilder.MoveToImmutable()
+    }
+
+    private func ResolveEnclosingIndexTarget(boundIndices ImmutableArray[BoundExpression]) SyntaxNode? {
+        if boundIndices.IsDefaultOrEmpty {
+            return nil
+        }
+        var node SyntaxNode? = boundIndices[0].Syntax?.Parent
+        while node is ParenthesizedExpressionSyntax or NamedArgumentExpressionSyntax or RefArgumentExpressionSyntax {
+            node = node?.Parent
+        }
+        return switch node {
+            case indexExpr is IndexExpressionSyntax: cast[SyntaxNode?](indexExpr.Target)
+            case indexAssign is IndexAssignmentExpressionSyntax: cast[SyntaxNode?](indexAssign.TargetIdentifier)
+            default: default(SyntaxNode?)
+        }
     }
 
     private func TryCaptureExtensionIndexerArguments(

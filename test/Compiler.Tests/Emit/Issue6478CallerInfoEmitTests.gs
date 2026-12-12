@@ -5,11 +5,13 @@
 package GSharp.Compiler.Tests.Emit
 
 import System
+import System.Diagnostics
 import System.Globalization
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.Loader
+import System.Text
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
@@ -131,6 +133,21 @@ class Issue6478CallerInfoEmitTests {
                 Assert.Equal(
                     "GsCaller|GsProp|4 + 5|16:GsCaller.gs|GsCaller",
                     Invoke([]string{library}, gsharpCaller, "CrossCaller.Driver")
+                )
+            }
+        )
+    }
+
+    @Fact
+    func ReviewRound2Regressions_ExtensionIndexerConvertedIndexSingleWriteGenericCtorUnsignedLineAndSpan() {
+        WithDirectory(
+            (directory string) -> {
+                let imported = EmitCSharp15(directory, "Issue6478.Round2Imported", ImportedRound2Source)
+                let caller = Path.Combine(directory, "Issue6478.Round2.dll")
+                EmitGSharp(Round2GSharpSource, caller, "Issue6478.Round2", []string{imported}, fileName: "Round2.gs")
+                Assert.Equal(
+                    "box|1 + 2|box|3 + 4|1 + 2|1 + 2|Run:0|Run:1 + 2|Run|Run|53|54|55|56|Run|1 + 2|Run|2 + 3",
+                    Invoke([]string{imported}, caller, "Round2.Driver")
                 )
             }
         )
@@ -624,6 +641,101 @@ class Driver {
 }
 `
 
+        private const ImportedRound2Source string = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace ImportedRound2 {
+    public class ExtBox {
+        public string LastWrite = "<unset>";
+    }
+
+    public static class ExtBoxExtensions {
+        extension(ExtBox b) {
+            public string this[long index, [CallerArgumentExpression("b")] string? recv = null, [CallerArgumentExpression("index")] string? expr = null] {
+                get => (recv ?? "<null>") + "|" + (expr ?? "<null>");
+                set => b.LastWrite = (recv ?? "<null>") + "|" + (expr ?? "<null>");
+            }
+        }
+    }
+
+    public class ClrConvertedIndexer {
+        public string this[long value, [CallerArgumentExpression("value")] string? expr = null] => expr ?? "<null>";
+    }
+
+    public static class ClrRound2Api {
+        public static string SpanMember([CallerMemberName] ReadOnlySpan<char> name = default) => name.ToString();
+        public static string SpanExpr(int x, [CallerArgumentExpression("x")] ReadOnlySpan<char> expr = default) => expr.ToString();
+    }
+}
+`
+
+        private const Round2GSharpSource string = `package Round2
+import System
+import System.Runtime.CompilerServices
+import ImportedRound2
+
+class UserConvertedIndexer {
+    var LastWrite string = "<unset>"
+    prop this[value int64, @CallerMemberName caller string? = nil, @CallerArgumentExpression("value") expr string? = nil] string {
+        get { return expr ?? "<null>" }
+        set { LastWrite = (caller ?? "<null>") + ":" + (expr ?? "<null>") }
+    }
+}
+
+class GenericExplicitCtor[T] {
+    var Seen string
+    init(@CallerMemberName name T = default(T)) {
+        Seen = name?.ToString() ?? "<null>"
+    }
+}
+
+class GenericPrimaryCtor[T](@CallerMemberName name T = default(T)) {
+    var Seen string = name?.ToString() ?? "<null>"
+}
+
+class Round2Api {
+    shared {
+        func LineUInt32(@CallerLineNumber line uint32 = 0) string -> line.ToString()
+        func LineUInt64(@CallerLineNumber line uint64 = 0) string -> line.ToString()
+        func LineNullableUInt32(@CallerLineNumber line uint32? = nil) string -> line?.ToString() ?? "<null>"
+        func LineNullableUInt64(@CallerLineNumber line uint64? = nil) string -> line?.ToString() ?? "<null>"
+        func SpanMember(@CallerMemberName name ReadOnlySpan[char] = default(ReadOnlySpan[char])) string -> name.ToString()
+        func SpanExpr(x int32, @CallerArgumentExpression("x") expr ReadOnlySpan[char] = default(ReadOnlySpan[char])) string -> expr.ToString()
+    }
+}
+
+class Driver {
+    shared {
+        func Run() string {
+            let box = ExtBox()
+            let r1 = box[1 + 2]
+            box[3 + 4] = "w"
+            let r2 = box.LastWrite
+            let userIdx = UserConvertedIndexer()
+            let r3 = userIdx[1 + 2]
+            let clrIdx = ClrConvertedIndexer()
+            let r4 = clrIdx[1 + 2]
+            userIdx[0] = "v"
+            let r5 = userIdx.LastWrite
+            userIdx[1 + 2] = "v2"
+            let r6 = userIdx.LastWrite
+            let r7 = GenericExplicitCtor[string]().Seen
+            let r8 = GenericPrimaryCtor[string]().Seen
+            let r9 = Round2Api.LineUInt32()
+            let r10 = Round2Api.LineUInt64()
+            let r11 = Round2Api.LineNullableUInt32()
+            let r12 = Round2Api.LineNullableUInt64()
+            let r13 = Round2Api.SpanMember()
+            let r14 = Round2Api.SpanExpr(1 + 2)
+            let r15 = ClrRound2Api.SpanMember()
+            let r16 = ClrRound2Api.SpanExpr(2 + 3)
+            return "$r1|$r2|$r3|$r4|$r5|$r6|$r7|$r8|$r9|$r10|$r11|$r12|$r13|$r14|$r15|$r16"
+        }
+    }
+}
+`
+
         private func WithDirectory(action(string) -> void) {
             let directory = Path.Combine(AppContext.BaseDirectory, "Issue6478", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
@@ -655,6 +767,68 @@ class Driver {
             IlVerifier.Verify(outputPath, additionalReferences: references)
         }
 
+        private func EmitCSharp15(directory string, assemblyName string, source string) string {
+            let srcPath = Path.Combine(directory, assemblyName + ".cs")
+            let libPath = Path.Combine(directory, assemblyName + ".dll")
+            let rspPath = Path.Combine(directory, assemblyName + ".rsp")
+            File.WriteAllText(srcPath, source)
+            let rsp = StringBuilder()
+            rsp.AppendLine("/nologo")
+            rsp.AppendLine("/target:library")
+            rsp.AppendLine("/langversion:15")
+            rsp.AppendLine("/nullable:enable")
+            rsp.AppendLine("/deterministic")
+            rsp.AppendLine("/out:\"" + libPath + "\"")
+            for path in(
+                (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
+                    Array.Empty[string]()
+            ).Where(File.Exists) {
+                rsp.AppendLine("/r:\"" + path + "\"")
+            }
+            rsp.AppendLine("\"" + srcPath + "\"")
+            File.WriteAllText(rspPath, rsp.ToString())
+            let listPsi = ProcessStartInfo("dotnet", "--list-sdks"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            var cscDll string? = nil
+            {
+                using let listProc = Process.Start(listPsi)!!
+                let listOutput = listProc.StandardOutput.ReadToEnd()
+                Assert.True(listProc.WaitForExit(15000))
+                for rawLine in listOutput.Split('\n') {
+                    let line = rawLine.Trim()
+                    let bracket = line.IndexOf('[')
+                    let close = line.LastIndexOf(']')
+                    if bracket <= 0 || close <= bracket {
+                        continue
+                    }
+                    let version = line.Substring(0, bracket).Trim()
+                    let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                    let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                    if File.Exists(candidate) {
+                        cscDll = candidate
+                        if version.StartsWith("11.", StringComparison.Ordinal) {
+                            break
+                        }
+                    }
+                }
+            }
+            Assert.False(string.IsNullOrEmpty(cscDll), "Could not locate SDK csc.dll for C# 15 fixture")
+            let psi = ProcessStartInfo("dotnet", "\"" + cscDll!!+ "\" @\"" + rspPath + "\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = directory
+            }
+            using let proc = Process.Start(psi)!!
+            let output = proc.StandardOutput.ReadToEnd() + proc.StandardError.ReadToEnd()
+            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+            Assert.True(proc.ExitCode == 0 && File.Exists(libPath), output)
+            return libPath
+        }
+
         private func EmitCSharp(source string, outputPath string, reference string?) string {
             var references = (
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
@@ -670,7 +844,7 @@ class Driver {
                 Path.GetFileNameWithoutExtension(outputPath),
                 []Microsoft
                     .CodeAnalysis
-                    .SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest))},
+                    .SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Preview))},
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )

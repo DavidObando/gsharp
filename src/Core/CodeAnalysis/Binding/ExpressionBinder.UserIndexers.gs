@@ -419,7 +419,8 @@ internal partial class ExpressionBinder {
         writtenArgumentCount int32? = nil,
         receiverTypeOverride TypeSymbol? = nil,
         constrainedReceiverTypeParameter TypeParameterSymbol? = nil,
-        constrainedInterfaceType TypeSymbol? = nil
+        constrainedInterfaceType TypeSymbol? = nil,
+        indexSyntaxAt((int32) -> ExpressionSyntax?)? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -451,11 +452,14 @@ internal partial class ExpressionBinder {
                 targetLocation,
                 getCurrentFunction(),
                 indexer.Parameters,
-                (k int32) -> if k < arguments.Count {
-                    arguments[k].Syntax as ExpressionSyntax
-                } else {
-                    default(ExpressionSyntax?)
-                },
+                (k int32) -> indexSyntaxAt?(k) ??
+                    (
+                    if k < arguments.Count {
+                        arguments[k].Syntax as ExpressionSyntax
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                ),
                 argumentCount
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
@@ -1057,7 +1061,12 @@ internal partial class ExpressionBinder {
                 indexer,
                 substitution,
                 (i int32, _ TypeSymbol) -> capturedArguments[i],
-                location
+                location,
+                indexSyntaxAt: (k int32) -> if k < indexSyntaxes.Count {
+                    indexSyntaxes[k]
+                } else {
+                    default(ExpressionSyntax?)
+                }
             )
             if indexSyntaxes.Count > 0 {
                 ApplySubExpressionNarrowingEffects(indexSyntaxes[0], read)
@@ -1541,14 +1550,24 @@ internal partial class ExpressionBinder {
     private func TrailingIndexerDefaults(
         indexer PropertySymbol,
         writtenCount int32,
-        substitution Dictionary[TypeParameterSymbol, TypeSymbol]?
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        location TextLocation = default(TextLocation),
+        indexSyntaxAt((int32) -> ExpressionSyntax?)? = nil
     ) ImmutableArray[BoundExpression] {
+        let callerInfo = CallerInfo.ForPositionalUserCall(
+            location,
+            getCurrentFunction(),
+            indexer.Parameters,
+            indexSyntaxAt,
+            writtenCount
+        )
         let defaults = ImmutableArray.CreateBuilder[BoundExpression]()
         for var i = writtenCount; i < indexer.Parameters.Length; i++ {
             defaults.Add(
                 BindUserIndexerDefaultArgument(
                     indexer.Parameters[i],
-                    SubstituteIndexerType(indexer.Parameters[i].Type, substitution)
+                    SubstituteIndexerType(indexer.Parameters[i].Type, substitution),
+                    callerInfo
                 )
             )
         }

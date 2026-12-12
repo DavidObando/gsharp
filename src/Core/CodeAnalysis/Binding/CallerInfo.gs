@@ -29,7 +29,7 @@ internal data struct CallerInfoAttributes(
 internal data struct CallerInfoContext(
     Location TextLocation,
     EnclosingFunction FunctionSymbol?,
-    ResolveArgumentSyntax((string) -> ExpressionSyntax?)?
+    ResolveArgumentSyntax((string) -> SyntaxNode?)?
 ) : IEquatable[CallerInfoContext] {
     /// Gets whether this context carries a real call site.
     internal prop HasCallSite bool -> Location.Text != nil || EnclosingFunction != nil || ResolveArgumentSyntax != nil
@@ -146,16 +146,16 @@ internal shared class CallerInfo {
         location,
         enclosingFunction,
         if argumentSyntaxAt == nil {
-            default(((string) -> ExpressionSyntax?)?)
+            default(((string) -> SyntaxNode?)?)
         } else {
             (targetName string) -> {
                 let limit = Math.Min(suppliedCount, parameters.Length)
                 for var i = 0; i < limit; i++ {
                     if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
-                        return argumentSyntaxAt(i)
+                        return cast[SyntaxNode?](argumentSyntaxAt(i))
                     }
                 }
-                return default(ExpressionSyntax?)
+                return default(SyntaxNode?)
             }
         }
     )
@@ -218,21 +218,32 @@ internal shared class CallerInfo {
         enclosingFunction FunctionSymbol?,
         parameters[]ParameterInfo,
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
-        suppliedCount int32
+        suppliedCount int32,
+        receiverSyntax SyntaxNode? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
-        if argumentSyntaxAt == nil {
-            default(((string) -> ExpressionSyntax?)?)
+        if argumentSyntaxAt == nil && receiverSyntax == nil {
+            default(((string) -> SyntaxNode?)?)
         } else {
             (targetName string) -> {
+                if receiverSyntax != nil && parameters.Length > 0 && string.Equals(
+                    parameters[0].Name,
+                    targetName,
+                    StringComparison.Ordinal
+                ) {
+                    return receiverSyntax
+                }
+                if argumentSyntaxAt == nil {
+                    return default(SyntaxNode?)
+                }
                 let limit = Math.Min(suppliedCount, parameters.Length)
                 for var i = 0; i < limit; i++ {
                     if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
-                        return argumentSyntaxAt(i)
+                        return cast[SyntaxNode?](argumentSyntaxAt(i))
                     }
                 }
-                return default(ExpressionSyntax?)
+                return default(SyntaxNode?)
             }
         }
     )
@@ -291,36 +302,43 @@ internal shared class CallerInfo {
         }
         if attributes.HasCallerLineNumber &&
             callerInfo.Location.Text != nil &&
-            CanConvertCallerInfo(TypeSymbol.Int32, targetType) {
-            return CreateInt32Argument(callerInfo.Location.StartLine + 1, targetType)
+            TryCreateLineNumberArgument(callerInfo.Location.StartLine + 1, targetType) is {} lineArgument {
+            return lineArgument
         }
         if attributes.HasCallerFilePath &&
             callerInfo.Location.Text != nil &&
-            CanConvertCallerInfo(TypeSymbol.String, targetType) {
-            return CreateStringArgument(callerInfo.Location.FileName ?? string.Empty, targetType)
+            TryCreateStringArgument(callerInfo.Location.FileName ?? string.Empty, targetType) is {} filePathArgument {
+            return filePathArgument
         }
-        if attributes.HasCallerMemberName && CanConvertCallerInfo(TypeSymbol.String, targetType) {
-            return CreateStringArgument(GetCallerMemberName(callerInfo.EnclosingFunction), targetType)
+        if attributes.HasCallerMemberName &&
+            TryCreateStringArgument(
+            GetCallerMemberName(callerInfo.EnclosingFunction),
+            targetType
+        ) is {} memberArgument {
+            return memberArgument
         }
         if attributes.CallerArgumentExpressionParameterName is {} targetParameterName && !string.Equals(
             targetParameterName,
             omittedParameterName,
             StringComparison.Ordinal
         ) &&
-            CanConvertCallerInfo(TypeSymbol.String, targetType) &&
             callerInfo.ResolveArgumentSyntax?(targetParameterName) is {} argumentSyntax &&
-            GetArgumentExpressionText(argumentSyntax) is {} expressionText {
-            return CreateStringArgument(expressionText, targetType)
+            GetArgumentExpressionText(argumentSyntax) is {} expressionText &&
+            TryCreateStringArgument(expressionText, targetType) is {} exprArgument {
+            return exprArgument
         }
         return nil
     }
 
     /// Extracts the trimmed argument expression text per C# CallerArgumentExpression rules.
-    internal func GetArgumentExpressionText(syntax ExpressionSyntax) string? {
-        var current ExpressionSyntax = switch syntax {
+    internal func GetArgumentExpressionText(syntax SyntaxNode) string? {
+        if syntax is not ExpressionSyntax expressionSyntax {
+            return syntax.SyntaxTree.Text.ToString(syntax.Span).Trim()
+        }
+        var current ExpressionSyntax = switch expressionSyntax {
             case named is NamedArgumentExpressionSyntax: named.Expression
             case namedTuple is NamedTupleElementSyntax: namedTuple.Expression
-            default: syntax
+            default: expressionSyntax
         }
         if current is RefArgumentExpressionSyntax refArg {
             if refArg.Expression is {} inner {
@@ -352,35 +370,72 @@ internal shared class CallerInfo {
             !conversion.IsStructuralProjection
     }
 
-    private func CreateStringArgument(text string, targetType TypeSymbol) BoundExpression {
-        if targetType.StripToBareShape() == TypeSymbol.String {
-            return BoundLiteralExpression(nil, text, targetType)
+    private func TryCreateStringArgument(text string, targetType TypeSymbol) BoundExpression? {
+        if CanConvertCallerInfo(TypeSymbol.String, targetType) {
+            if targetType.StripToBareShape() == TypeSymbol.String {
+                return BoundLiteralExpression(nil, text, targetType)
+            }
+            return BoundConversionExpression(nil, targetType, BoundLiteralExpression(nil, text, TypeSymbol.String))
         }
-        return BoundConversionExpression(nil, targetType, BoundLiteralExpression(nil, text, TypeSymbol.String))
-    }
-
-    private func CreateInt32Argument(lineNumber int32, targetType TypeSymbol) BoundExpression {
-        let valueType = if targetType.TryGetValueNullableUnderlying(out var underlying) {
-            underlying
-        } else {
-            targetType
-        }
-        let converted BoundExpression = switch valueType.ClrType?.FullName {
-            case "System.Int32": BoundLiteralExpression(nil, lineNumber, valueType)
-            case "System.Int64": BoundLiteralExpression(nil, cast[int64](lineNumber), valueType)
-            case "System.Single": BoundLiteralExpression(nil, cast[float32](lineNumber), valueType)
-            case "System.Double": BoundLiteralExpression(nil, cast[float64](lineNumber), valueType)
-            case "System.Decimal": BoundLiteralExpression(nil, cast[decimal](lineNumber), valueType)
-            default: BoundConversionExpression(
+        if targetType != TypeSymbol.Error &&
+            targetType != TypeSymbol.Void &&
+            ClrOperatorResolution.TryResolveConversionForTypes(
+            TypeSymbol.String,
+            targetType,
+            allowExplicit: false,
+            out var convMethod,
+            out _
+        ) &&
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(TypeSymbol.String, targetType, convMethod) {
+            return BoundClrConversionCallExpression(
                 nil,
-                valueType,
-                BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
+                BoundLiteralExpression(nil, text, TypeSymbol.String),
+                convMethod,
+                targetType
             )
         }
-        return if object.ReferenceEquals(valueType, targetType) {
-            converted
-        } else {
-            BoundConversionExpression(nil, targetType, converted)
+        return nil
+    }
+
+    private func TryCreateLineNumberArgument(lineNumber int32, targetType TypeSymbol) BoundExpression? {
+        if CanConvertCallerInfo(TypeSymbol.Int32, targetType) {
+            let valueType = if targetType.TryGetValueNullableUnderlying(out var underlying) {
+                underlying
+            } else {
+                targetType
+            }
+            let converted BoundExpression = switch valueType.ClrType?.FullName {
+                case "System.Int32": BoundLiteralExpression(nil, lineNumber, valueType)
+                case "System.Int64": BoundLiteralExpression(nil, cast[int64](lineNumber), valueType)
+                case "System.Single": BoundLiteralExpression(nil, cast[float32](lineNumber), valueType)
+                case "System.Double": BoundLiteralExpression(nil, cast[float64](lineNumber), valueType)
+                case "System.Decimal": BoundLiteralExpression(nil, cast[decimal](lineNumber), valueType)
+                default: BoundConversionExpression(
+                    nil,
+                    valueType,
+                    BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
+                )
+            }
+            return if object.ReferenceEquals(valueType, targetType) {
+                converted
+            } else {
+                BoundConversionExpression(nil, targetType, converted)
+            }
         }
+        let intLiteral = BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
+        if targetType != TypeSymbol.Error && targetType != TypeSymbol.Void && ExpressionBinder.TryAdaptConstantInteger(
+            intLiteral,
+            targetType,
+            out var adaptedValue,
+            out var integerType
+        ) {
+            let adapted = BoundLiteralExpression(nil, adaptedValue, integerType)
+            return if object.ReferenceEquals(integerType, targetType) {
+                cast[BoundExpression](adapted)
+            } else {
+                cast[BoundExpression](BoundConversionExpression(nil, targetType, adapted))
+            }
+        }
+        return nil
     }
 }
