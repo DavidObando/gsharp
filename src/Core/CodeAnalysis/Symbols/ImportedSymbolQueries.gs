@@ -182,6 +182,7 @@ shared class ImportedSymbolQueries {
     /// @returns `true` when [`symbol`](paramref) is an imported member symbol.
     func IsImportedMember(symbol Symbol?) bool -> switch symbol {
         case MetadataMethodSymbol _: true
+        case ConstructedMetadataMethodSymbol _: true
         case MetadataPropertySymbol _: true
         case MetadataFieldSymbol _: true
         case MetadataEventSymbol _: true
@@ -195,14 +196,17 @@ shared class ImportedSymbolQueries {
     /// Tells whether [`symbol`](paramref) is an imported method symbol (handle-backed or legacy).
     /// @param symbol The symbol to inspect.
     /// @returns `true` when [`symbol`](paramref) is an imported method symbol.
-    func IsImportedMethod(symbol Symbol?) bool -> symbol is MetadataMethodSymbol or ImportedFunctionSymbol
+    func IsImportedMethod(symbol Symbol?) bool -> symbol is MetadataMethodSymbol or
+        ConstructedMetadataMethodSymbol or
+        ImportedFunctionSymbol
 
-    /// Gets the return type of an imported method symbol, or `null` when [`symbol`](paramref) is
-    /// not an imported method.
+    /// Gets the nullability-applied return type of an imported method symbol, or `null` when
+    /// [`symbol`](paramref) is not an imported method.
     /// @param symbol The symbol to inspect.
     /// @returns The return type symbol, or `null`.
     func GetImportedMethodReturnType(symbol Symbol?) TypeSymbol? -> switch symbol {
-        case method is MetadataMethodSymbol: method.Signature.ReturnType
+        case constructed is ConstructedMetadataMethodSymbol: constructed.ReturnType
+        case method is MetadataMethodSymbol: MetadataNullability.ApplyMethodReturnType(method)
         case function is ImportedFunctionSymbol: function.Type
         default: default(TypeSymbol?)
     }
@@ -211,6 +215,8 @@ shared class ImportedSymbolQueries {
     /// @param symbol The symbol to inspect.
     /// @returns `true` for a static imported method.
     func IsStaticImportedMethod(symbol Symbol?) bool -> switch symbol {
+        case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
+        0
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0
         case function is ImportedFunctionSymbol: function.Method.IsStatic
         default: false
@@ -220,6 +226,8 @@ shared class ImportedSymbolQueries {
     /// @param symbol The symbol to inspect.
     /// @returns `true` for a source or imported extension method.
     func IsExtensionMember(symbol Symbol?) bool -> switch symbol {
+        case constructed is ConstructedMetadataMethodSymbol: (constructed.Definition.Flags & MethodAttributes.Static) !=
+        0 && constructed.Definition.IsExtension
         case method is MetadataMethodSymbol: (method.Flags & MethodAttributes.Static) != 0 && method.IsExtension
         case function is ImportedFunctionSymbol: HasExtensionAttribute(function.Method)
         case function is FunctionSymbol: function.IsExtension
@@ -235,7 +243,7 @@ shared class ImportedSymbolQueries {
         if member == nil || !IsExtensionMember(member) {
             return false
         }
-        if member is MetadataMethodSymbol or ImportedFunctionSymbol {
+        if member is MetadataMethodSymbol or ConstructedMetadataMethodSymbol or ImportedFunctionSymbol {
             let unwrapped = UnwrapTopLevelNullability(receiver)
             let ownerFullName = GetMemberDeclaringTypeFullName(member)
             let receiverFullName = GetTypeMetadataFullName(unwrapped)
@@ -256,8 +264,19 @@ shared class ImportedSymbolQueries {
         if object.ReferenceEquals(left, right) {
             return left != nil
         }
-        if left is MetadataMethodSymbol leftMeta && right is MetadataMethodSymbol rightMeta {
-            return object.ReferenceEquals(leftMeta.Owner, rightMeta.Owner) && leftMeta.Handle == rightMeta.Handle
+        let leftMethodDef MetadataMethodSymbol? = switch left {
+            case m is MetadataMethodSymbol: m
+            case cm is ConstructedMetadataMethodSymbol: cm.Definition
+            default: default(MetadataMethodSymbol?)
+        }
+        let rightMethodDef MetadataMethodSymbol? = switch right {
+            case m is MetadataMethodSymbol: m
+            case cm is ConstructedMetadataMethodSymbol: cm.Definition
+            default: default(MetadataMethodSymbol?)
+        }
+        if leftMethodDef != nil && rightMethodDef != nil {
+            return object.ReferenceEquals(leftMethodDef.Owner, rightMethodDef.Owner) &&
+                leftMethodDef.Handle == rightMethodDef.Handle
         }
         if left is ImportedFunctionSymbol leftImp && right is ImportedFunctionSymbol rightImp {
             return leftImp.Method.MetadataToken == rightImp.Method.MetadataToken &&
@@ -387,7 +406,12 @@ shared class ImportedSymbolQueries {
                 return true
             }
             case rectangular is RectangularArrayTypeSymbol {
-                spelled = spellArgument(rectangular.ElementType) + "[]"
+                let rankSuffix = if rectangular.Rank > 1 {
+                    "[${String(',', rectangular.Rank - 1)}]"
+                } else {
+                    "[]"
+                }
+                spelled = spellArgument(rectangular.ElementType) + rankSuffix
                 return true
             }
             case metadataType is MetadataTypeSymbol {
@@ -410,16 +434,12 @@ shared class ImportedSymbolQueries {
                 return true
             }
             case constructed is ConstructedMetadataTypeSymbol {
-                let baseName = StripGenericArity(constructed.Definition.FullName)
-                let args = string.Join(", ", constructed.TypeArguments.Select(spellArgument))
-                spelled = "global::$baseName<$args>"
+                spelled = FormatNestedCSharpGeneric(constructed.Definition, constructed.TypeArguments, spellArgument)
                 return true
             }
             case imported is ImportedTypeSymbol {
                 if !imported.TypeArguments.IsDefaultOrEmpty && imported.OpenDefinition is {} openDef {
-                    let baseName = StripGenericArity(openDef.FullName ?? openDef.Name)
-                    let args = string.Join(", ", imported.TypeArguments.Select(spellArgument))
-                    spelled = "global::$baseName<$args>"
+                    spelled = FormatNestedLegacyCSharpGeneric(openDef, imported.TypeArguments, spellArgument)
                     return true
                 }
                 if imported.ClrType is {} importedClr {
@@ -481,6 +501,9 @@ shared class ImportedSymbolQueries {
     func TryGetMemberMetadata(symbol Symbol?, @NotNullWhen(true) out metadata ImportedMemberMetadata?) bool {
         metadata = nil
         switch symbol {
+            case constructed is ConstructedMetadataMethodSymbol {
+                return TryGetMemberMetadata(constructed.Definition, out metadata)
+            }
             case method is MetadataMethodSymbol {
                 let _ = TryGetTypeMetadata(method.Owner, out var ownerMeta)
                 metadata = ImportedMemberMetadata(
@@ -717,6 +740,7 @@ shared class ImportedSymbolQueries {
     }
 
     private func GetMemberDeclaringTypeFullName(member Symbol) string? -> switch member {
+        case constructed is ConstructedMetadataMethodSymbol: constructed.Definition.Owner.FullName
         case method is MetadataMethodSymbol: method.Owner.FullName
         case function is ImportedFunctionSymbol: function.Method.DeclaringType?.FullName
         default: default(string?)
@@ -759,6 +783,12 @@ shared class ImportedSymbolQueries {
         }
         if clrType.IsArray {
             let element = clrType.GetElementType()
+            let rank = clrType.GetArrayRank()
+            let suffix = if rank > 1 {
+                "[${String(',', rank - 1)}]"
+            } else {
+                "[]"
+            }
             return (
                 if element != nil {
                     SpellLegacyClrType(element, fallbackType, recordAnonymous)
@@ -766,7 +796,7 @@ shared class ImportedSymbolQueries {
                     fallbackType
                 }
             ) +
-                "[]"
+                suffix
         }
         if clrType.IsPointer {
             let element = clrType.GetElementType()
@@ -781,12 +811,12 @@ shared class ImportedSymbolQueries {
         }
         if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
             let definition = clrType.GetGenericTypeDefinition()
-            let baseName = StripGenericArity(definition.FullName ?? definition.Name)
-            let args = string.Join(
-                ", ",
-                clrType.GetGenericArguments().Select((a Type) -> SpellLegacyClrType(a, fallbackType, recordAnonymous))
+            let clrArgs = clrType.GetGenericArguments()
+            return FormatNestedLegacyClrCSharpGeneric(
+                definition,
+                clrArgs,
+                (a Type) -> SpellLegacyClrType(a, fallbackType, recordAnonymous)
             )
-            return "global::$baseName<$args>"
         }
         let fullName = clrType.FullName
         if string.IsNullOrEmpty(fullName) {
@@ -797,6 +827,147 @@ shared class ImportedSymbolQueries {
             }
         }
         return "global::" + StripGenericArity(fullName)
+    }
+
+    private func FormatNestedCSharpGeneric(
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        spellArgument(TypeSymbol) -> string
+    ) string {
+        let chain = List[MetadataTypeSymbol]()
+        for var current MetadataTypeSymbol? = definition; current != nil; current = current!!.EnclosingType {
+            chain.Insert(0, current)
+        }
+        let sb = System.Text.StringBuilder("global::")
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            sb.Append(outermost.Namespace).Append('.')
+        }
+        var consumed = 0
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                sb.Append('.')
+            }
+            let level = chain[i]
+            sb.Append(StripSingleArity(level.Name))
+            let enclosingArity = level.EnclosingType?.GenericParameters.Length ?? 0
+            let ownArity = level.GenericParameters.Length - enclosingArity
+            if ownArity > 0 && consumed + ownArity <= typeArguments.Length {
+                sb.Append('<')
+                for var a = 0; a < ownArity; a++ {
+                    if a > 0 {
+                        sb.Append(", ")
+                    }
+                    sb.Append(spellArgument(typeArguments[consumed + a]))
+                }
+                sb.Append('>')
+                consumed += ownArity
+            }
+        }
+        return sb.ToString()
+    }
+
+    private func FormatNestedLegacyCSharpGeneric(
+        definition Type,
+        typeArguments ImmutableArray[TypeSymbol],
+        spellArgument(TypeSymbol) -> string
+    ) string {
+        let chain = List[Type]()
+        for var current Type? = definition; current != nil; current = current!!.DeclaringType {
+            chain.Insert(0, current)
+        }
+        let sb = System.Text.StringBuilder("global::")
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            sb.Append(outermost.Namespace).Append('.')
+        }
+        var consumed = 0
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                sb.Append('.')
+            }
+            let level = chain[i]
+            sb.Append(StripSingleArity(level.Name))
+            let totalArity = if level.IsGenericType {
+                level.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let enclosingArity = if level.DeclaringType is {IsGenericType: true} enc {
+                enc.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let ownArity = totalArity - enclosingArity
+            if ownArity > 0 && consumed + ownArity <= typeArguments.Length {
+                sb.Append('<')
+                for var a = 0; a < ownArity; a++ {
+                    if a > 0 {
+                        sb.Append(", ")
+                    }
+                    sb.Append(spellArgument(typeArguments[consumed + a]))
+                }
+                sb.Append('>')
+                consumed += ownArity
+            }
+        }
+        return sb.ToString()
+    }
+
+    private func FormatNestedLegacyClrCSharpGeneric(
+        definition Type,
+        typeArguments[]Type,
+        spellArgument(Type) -> string
+    ) string {
+        let chain = List[Type]()
+        for var current Type? = definition; current != nil; current = current!!.DeclaringType {
+            chain.Insert(0, current)
+        }
+        let sb = System.Text.StringBuilder("global::")
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            sb.Append(outermost.Namespace).Append('.')
+        }
+        var consumed = 0
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                sb.Append('.')
+            }
+            let level = chain[i]
+            sb.Append(StripSingleArity(level.Name))
+            let totalArity = if level.IsGenericType {
+                level.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let enclosingArity = if level.DeclaringType is {IsGenericType: true} enc {
+                enc.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let ownArity = totalArity - enclosingArity
+            if ownArity > 0 && consumed + ownArity <= typeArguments.Length {
+                sb.Append('<')
+                for var a = 0; a < ownArity; a++ {
+                    if a > 0 {
+                        sb.Append(", ")
+                    }
+                    sb.Append(spellArgument(typeArguments[consumed + a]))
+                }
+                sb.Append('>')
+                consumed += ownArity
+            }
+        }
+        return sb.ToString()
+    }
+
+    private func StripSingleArity(name string) string {
+        let tick = name.IndexOf('`')
+        return if tick >= 0 {
+            name.Substring(0, tick)
+        } else {
+            name
+        }
     }
 
     private func StripGenericArity(metadataName string) string {

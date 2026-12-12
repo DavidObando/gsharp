@@ -126,6 +126,9 @@ partial class SemanticModel {
             default {
                 if receiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
                     AddMetadataMembers(receiver, name, result)
+                } else if receiver is MetadataArrayTypeSymbol metadataArray &&
+                    TryGetMetadataArrayView(metadataArray) is {} arrayDef {
+                    AddMetadataMembers(arrayDef, name, result)
                 } else if receiver.ClrType is {} clrType {
                     AddClrMembers(receiver, clrType, name, result)
                 } else if BuiltInView(receiver) is {} view && view.ClrType is {} viewClrType {
@@ -1595,6 +1598,90 @@ partial class SemanticModel {
         result.Add(member)
     }
 
+    private func TryGetMetadataArrayView(metadataArray MetadataArrayTypeSymbol) MetadataTypeSymbol? {
+        let set ReferenceImageSet? = metadataArray.OwnerImageSet ??
+            TryGetMetadataImageSet(metadataArray.ElementType) ??
+            compilation.References?.ImageSet
+        if set == nil {
+            return nil
+        }
+        return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array))
+    }
+
+    private func TryGetMetadataImageSet(type TypeSymbol) ReferenceImageSet? {
+        var current = MetadataMemberLookup.StripModifiers(UnwrapNullability(type))
+        while true {
+            switch current {
+                case def is MetadataTypeSymbol {
+                    return def.Module.Set
+                }
+                case constructed is ConstructedMetadataTypeSymbol {
+                    return constructed.Definition.Module.Set
+                }
+                case arr is MetadataArrayTypeSymbol {
+                    if arr.OwnerImageSet != nil {
+                        return arr.OwnerImageSet
+                    }
+                    current = MetadataMemberLookup.StripModifiers(UnwrapNullability(arr.ElementType))
+                }
+                case rect is RectangularArrayTypeSymbol {
+                    current = MetadataMemberLookup.StripModifiers(UnwrapNullability(rect.ElementType))
+                }
+                default {
+                    return nil
+                }
+            }
+        }
+    }
+
+    private class MetadataConstructedTypeComparer : IEqualityComparer[
+        (MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+    ] {
+        shared {
+            let Instance MetadataConstructedTypeComparer = MetadataConstructedTypeComparer()
+        }
+
+        func Equals(
+            left(MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+            right(MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+        ) bool {
+            if !object.ReferenceEquals(left.Item1, right.Item1) {
+                return false
+            }
+            let leftLen = if left.Item2.IsDefault {
+                0
+            } else {
+                left.Item2.Length
+            }
+            let rightLen = if right.Item2.IsDefault {
+                0
+            } else {
+                right.Item2.Length
+            }
+            if leftLen != rightLen {
+                return false
+            }
+            for var i = 0; i < leftLen; i++ {
+                if !object.Equals(left.Item2[i], right.Item2[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func GetHashCode(key(MetadataTypeSymbol, ImmutableArray[TypeSymbol])) int32 {
+            var hash = HashCode()
+            hash.Add(key.Item1, ReferenceEqualityComparer.Instance)
+            if !key.Item2.IsDefault {
+                hash.Add(key.Item2.Length)
+                for arg in key.Item2 {
+                    hash.Add(arg)
+                }
+            }
+            return hash.ToHashCode()
+        }
+    }
+
     private func AddMetadataMembers(
         receiver TypeSymbol,
         name string?,
@@ -1611,20 +1698,33 @@ partial class SemanticModel {
         }
         let set = definition.Module.Set
         if definition.Kinds.IsInterface {
-            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            let visited = HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](
+                MetadataConstructedTypeComparer.Instance
+            )
             let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
             queue.Enqueue((definition, typeArguments))
             while queue.Count > 0 {
                 let (currentDef, currentArgs) = queue.Dequeue()
-                if !visited.Add(currentDef) {
+                if !visited.Add((currentDef, currentArgs)) {
                     continue
                 }
-                AddMetadataMembersOf(set, currentDef, currentArgs, includeStatic, name, result)
                 let currentType TypeSymbol = if currentArgs.IsEmpty {
                     currentDef
                 } else {
                     ConstructedMetadataTypeSymbol(currentDef, currentArgs)
                 }
+                AddMetadataMembersOf(
+                    set,
+                    currentDef,
+                    currentArgs,
+                    currentType,
+                    includeStatic,
+                    name,
+                    seenVirtualMethodSlots: nil,
+                    seenPropertyNames: nil,
+                    seenEventNames: nil,
+                    result
+                )
                 for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(set, currentType) {
                     let stripped = MetadataMemberLookup.StripModifiers(baseIface)
                     if stripped is MetadataTypeSymbol baseDef {
@@ -1636,19 +1736,34 @@ partial class SemanticModel {
             }
             return
         }
-        // Walk the class/struct hierarchy: own static + instance members, then inherited instance members.
+        // Walk the class/struct hierarchy: own static + instance members, then inherited instance
+        // members with overridden virtual slots and hidden properties/events suppressed.
         var currentDef MetadataTypeSymbol? = definition
         var currentArgs = typeArguments
         var isOwnType = true
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        let seenVirtualMethodSlots = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let seenPropertyNames = HashSet[string](StringComparer.Ordinal)
+        let seenEventNames = HashSet[string](StringComparer.Ordinal)
         while currentDef != nil && visited.Add(currentDef) {
-            AddMetadataMembersOf(set, currentDef, currentArgs, includeStatic && isOwnType, name, result)
-            isOwnType = false
             let currentType TypeSymbol = if currentArgs.IsEmpty {
                 currentDef
             } else {
                 ConstructedMetadataTypeSymbol(currentDef, currentArgs)
             }
+            AddMetadataMembersOf(
+                set,
+                currentDef,
+                currentArgs,
+                currentType,
+                includeStatic && isOwnType,
+                name,
+                seenVirtualMethodSlots,
+                seenPropertyNames,
+                seenEventNames,
+                result
+            )
+            isOwnType = false
             let baseType = MetadataTypeSubstitution.GetSubstitutedBaseType(set, currentType)
             if baseType == nil {
                 break
@@ -1673,10 +1788,15 @@ partial class SemanticModel {
         set ReferenceImageSet,
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol],
+        declaringType TypeSymbol,
         includeStatic bool,
         name string?,
+        seenVirtualMethodSlots HashSet[MetadataMethodSymbol]?,
+        seenPropertyNames HashSet[string]?,
+        seenEventNames HashSet[string]?,
         result ImmutableArray[Symbol].Builder
     ) {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let module = definition.Module
         for property in definition.Properties {
             if !property.Signature.Parameters.IsEmpty {
@@ -1707,12 +1827,12 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
-            let sig = if typeArguments.IsEmpty {
-                property.Signature
-            } else {
-                MetadataTypeSubstitution.SubstitutePropertySignature(set, property, typeArguments)
+            if !isStatic && seenPropertyNames != nil && !seenPropertyNames.Add(property.Name) {
+                continue
             }
-            var propType = MetadataMemberLookup.StripModifiers(sig.ReturnType)
+            var propType = MetadataMemberLookup.StripModifiers(
+                MetadataNullability.ApplyPropertyType(property, typeArguments)
+            )
             if propType is ByRefTypeSymbol byRef {
                 propType = byRef.PointeeType
             }
@@ -1730,7 +1850,7 @@ partial class SemanticModel {
                 metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
             )
             symbol.MetadataMember = property
-            symbol.AnchorContainingType(definition)
+            symbol.AnchorContainingType(declaringType)
             result.Add(symbol)
         }
         for field in definition.Fields {
@@ -1745,11 +1865,7 @@ partial class SemanticModel {
                 continue
             }
             let fieldType = MetadataMemberLookup.StripModifiers(
-                if typeArguments.IsEmpty {
-                    field.FieldType
-                } else {
-                    MetadataTypeSubstitution.SubstituteFieldType(set, field, typeArguments)
-                }
+                MetadataNullability.ApplyFieldType(field, typeArguments)
             )
             let isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
             let symbol = FieldSymbol(
@@ -1764,7 +1880,7 @@ partial class SemanticModel {
             if isConst {
                 symbol.SetConstantValue(constantValue)
             }
-            symbol.AnchorContainingType(definition)
+            symbol.AnchorContainingType(declaringType)
             result.Add(symbol)
         }
         for method in definition.Methods {
@@ -1779,7 +1895,14 @@ partial class SemanticModel {
             if name != nil && !string.Equals(method.Name, name, StringComparison.Ordinal) {
                 continue
             }
-            result.Add(method)
+            if !isStatic &&
+                seenVirtualMethodSlots != nil &&
+                (method.Flags & MethodAttributes.Virtual) != 0 &&
+                !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method)) {
+                continue
+            }
+            let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(method, typeArguments)
+            result.Add(ConstructedMetadataMethodSymbol(method, declaringType, returnType, parameters))
         }
         for ev in definition.Events {
             if name != nil && !string.Equals(ev.Name, name, StringComparison.Ordinal) {
@@ -1797,12 +1920,11 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
+            if !isStatic && seenEventNames != nil && !seenEventNames.Add(ev.Name) {
+                continue
+            }
             let handlerType = MetadataMemberLookup.StripModifiers(
-                if typeArguments.IsEmpty {
-                    ev.HandlerType
-                } else {
-                    MetadataTypeSubstitution.SubstituteEventHandlerType(set, ev, typeArguments)
-                }
+                MetadataNullability.ApplyEventHandlerType(ev, typeArguments)
             )
             let symbol = EventSymbol(
                 ev.Name,
@@ -1814,7 +1936,7 @@ partial class SemanticModel {
                 isStatic: isStatic
             )
             symbol.MetadataMember = ev
-            symbol.AnchorContainingType(definition)
+            symbol.AnchorContainingType(declaringType)
             result.Add(symbol)
         }
     }

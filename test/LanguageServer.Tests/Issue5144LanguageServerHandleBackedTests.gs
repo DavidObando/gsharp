@@ -122,6 +122,17 @@ func Use() {
                 "func (System.Text.StringBuilder) Clear() System.Text.StringBuilder",
                 SymbolDisplay.ToImportedDisplayString(clearMethod, SymbolDisplayFormat.Hover, compilation)
             )
+            // StringBuilder overrides Object.ToString(): hierarchy walk must not return duplicate ToString().
+            let toStringMethods = members.Where(
+                (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) && m.Name == "ToString"
+            )
+                .ToList()
+            Assert.Equal(2, toStringMethods.Count)
+            Assert.Single(
+                toStringMethods,
+                (m Symbol) -> SymbolDisplay.ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation) ==
+                "func (System.Text.StringBuilder) ToString() string"
+            )
             let clearMeta = BoundSemantics.GetImportedMemberMetadata(clearMethod)
             Assert.NotNull(clearMeta)
             Assert.Equal(ImportedMemberKind.Method, clearMeta!!.Kind)

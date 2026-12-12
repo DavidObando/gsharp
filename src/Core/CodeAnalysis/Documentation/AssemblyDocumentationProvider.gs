@@ -103,6 +103,9 @@ class AssemblyDocumentationProvider {
                 case modified is MetadataModifiedTypeSymbol {
                     return ResolveSymbol(modified.Unmodified)
                 }
+                case constructedMethod is ConstructedMetadataMethodSymbol {
+                    return ResolveSymbol(constructedMethod.Definition)
+                }
                 case method is MetadataMethodSymbol {
                     let provider = ForModule(method.Owner.Module)
                     if provider == nil {

@@ -72,6 +72,12 @@ open class Issue5144GeneratorHostHandleBackedTests {
         public class Inner { }
     }
 
+    public class GenericOuter<T>
+    {
+        public class GenericInner<U> { }
+        public class PlainNested { }
+    }
+
     public class CopyableBase
     {
         protected CopyableBase(CopyableBase original) { }
@@ -102,6 +108,8 @@ open class Issue5144GeneratorHostHandleBackedTests {
         let listDefMeta = ResolveMetadataType(set, "System.Collections.Generic.List`1")
         let widgetMeta = ResolveMetadataType(set, "Demo.Widget")
         let nestedMeta = ResolveMetadataType(set, "Demo.Outer+Inner")
+        let genericNestedInnerDef = ResolveMetadataType(set, "Demo.GenericOuter`1+GenericInner`1")
+        let genericNestedPlainDef = ResolveMetadataType(set, "Demo.GenericOuter`1+PlainNested")
         let colorMeta = ResolveMetadataType(set, "Demo.Color")
         let copyableMeta = ResolveMetadataType(set, "Demo.CopyableBase")
         let plainMeta = ResolveMetadataType(set, "Demo.PlainBase")
@@ -111,6 +119,16 @@ open class Issue5144GeneratorHostHandleBackedTests {
         Assert.Null(constructedList.ClrType)
         let widgetArray = set.GetArray(widgetMeta)
         Assert.Null(widgetArray.ClrType)
+        let widgetRect2 = RectangularArrayTypeSymbol.Get(widgetMeta, 2)
+        let widgetRect3 = RectangularArrayTypeSymbol.Get(widgetMeta, 3)
+        let constructedNestedGeneric = ConstructedMetadataTypeSymbol(
+            genericNestedInnerDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String)
+        )
+        let constructedNestedPlain = ConstructedMetadataTypeSymbol(
+            genericNestedPlainDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
         let constructedGenericCopyable = ConstructedMetadataTypeSymbol(
             genericCopyableDef,
             ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
@@ -124,6 +142,10 @@ open class Issue5144GeneratorHostHandleBackedTests {
         Assert.Equal("global::Demo.Outer.Inner", speller.Spell(nestedMeta))
         Assert.Equal("global::System.Collections.Generic.List<global::Demo.Widget>", speller.Spell(constructedList))
         Assert.Equal("global::Demo.Widget[]", speller.Spell(widgetArray))
+        Assert.Equal("global::Demo.Widget[,]", speller.Spell(widgetRect2))
+        Assert.Equal("global::Demo.Widget[,,]", speller.Spell(widgetRect3))
+        Assert.Equal("global::Demo.GenericOuter<int>.GenericInner<string>", speller.Spell(constructedNestedGeneric))
+        Assert.Equal("global::Demo.GenericOuter<int>.PlainNested", speller.Spell(constructedNestedPlain))
         Assert.Equal("global::Demo.Widget?", speller.Spell(NullableTypeSymbol.Get(widgetMeta)))
         Assert.Empty(speller.Fallbacks)
 

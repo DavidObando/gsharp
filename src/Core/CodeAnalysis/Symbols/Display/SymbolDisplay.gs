@@ -85,6 +85,7 @@ shared class SymbolDisplay {
                 ConstructedMetadataTypeSymbol or
                 MetadataModifiedTypeSymbol or
                 MetadataMethodSymbol or
+                ConstructedMetadataMethodSymbol or
                 MetadataPropertySymbol or
                 MetadataFieldSymbol or
                 MetadataEventSymbol or
@@ -100,7 +101,17 @@ shared class SymbolDisplay {
             }
             case property is PropertySymbol {
                 if property.MetadataMember is {} metaProp {
-                    return ToDisplayString(metaProp, format, compilation)
+                    let builder = PartBuilder()
+                    AppendMetadataProperty(
+                        builder,
+                        format,
+                        property.ContainingType ?? metaProp.Owner,
+                        property.Name,
+                        property.Type,
+                        property.HasGetter,
+                        property.HasSetter
+                    )
+                    return PartsToString(builder.ToImmutable())
                 }
                 if property.ImportedMember is {} clrProp {
                     return ToDisplayString(clrProp, format)
@@ -109,7 +120,15 @@ shared class SymbolDisplay {
             }
             case field is FieldSymbol {
                 if field.MetadataMember is {} metaField {
-                    return ToDisplayString(metaField, format, compilation)
+                    let builder = PartBuilder()
+                    AppendMetadataField(
+                        builder,
+                        format,
+                        field.ContainingType ?? metaField.Owner,
+                        field.Name,
+                        field.Type
+                    )
+                    return PartsToString(builder.ToImmutable())
                 }
                 if field.ImportedMember is {} clrField {
                     return ToDisplayString(clrField, format)
@@ -118,7 +137,15 @@ shared class SymbolDisplay {
             }
             case clrEvent is EventSymbol {
                 if clrEvent.MetadataMember is {} metaEvent {
-                    return ToDisplayString(metaEvent, format, compilation)
+                    let builder = PartBuilder()
+                    AppendMetadataEvent(
+                        builder,
+                        format,
+                        clrEvent.ContainingType ?? metaEvent.Owner,
+                        clrEvent.Name,
+                        clrEvent.Type
+                    )
+                    return PartsToString(builder.ToImmutable())
                 }
                 if clrEvent.ImportedMember is {} clrEvt {
                     return ToDisplayString(clrEvt, format)
@@ -127,7 +154,26 @@ shared class SymbolDisplay {
             }
             case function is FunctionSymbol {
                 if function.MetadataMember is {} metaMethod {
-                    return ToDisplayString(metaMethod, format, compilation)
+                    let builder = PartBuilder()
+                    let paramBuilder = ImmutableArray.CreateBuilder[MetadataParameter](function.Parameters.Length)
+                    for var i = 0; i < function.Parameters.Length; i++ {
+                        let p = function.Parameters[i]
+                        let paramType TypeSymbol = if p.RefKind != RefKind.None {
+                            ByRefTypeSymbol.Get(p.Type)
+                        } else {
+                            p.Type
+                        }
+                        paramBuilder.Add(MetadataParameter(p.Name, i, paramType, ParameterAttributes.None))
+                    }
+                    AppendMetadataMethod(
+                        builder,
+                        format,
+                        metaMethod,
+                        function.ContainingType ?? metaMethod.Owner,
+                        function.Type,
+                        paramBuilder.MoveToImmutable()
+                    )
+                    return PartsToString(builder.ToImmutable())
                 }
                 if function.ImportedMember is {} clrMethod {
                     return ToDisplayString(clrMethod, format)
@@ -258,17 +304,48 @@ shared class SymbolDisplay {
             case modifiedMetadata is MetadataModifiedTypeSymbol {
                 return ToDisplayParts(modifiedMetadata.Unmodified, format, compilation)
             }
+            case constructedMethod is ConstructedMetadataMethodSymbol {
+                AppendMetadataMethod(
+                    builder,
+                    format,
+                    constructedMethod.Definition,
+                    constructedMethod.DeclaringType,
+                    constructedMethod.ReturnType,
+                    constructedMethod.Parameters
+                )
+            }
             case metadataMethod is MetadataMethodSymbol {
-                AppendMetadataMethod(builder, format, metadataMethod)
+                let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(metadataMethod)
+                AppendMetadataMethod(builder, format, metadataMethod, metadataMethod.Owner, returnType, parameters)
             }
             case metadataProperty is MetadataPropertySymbol {
-                AppendMetadataProperty(builder, format, metadataProperty)
+                AppendMetadataProperty(
+                    builder,
+                    format,
+                    metadataProperty.Owner,
+                    metadataProperty.Name,
+                    MetadataNullability.ApplyPropertyType(metadataProperty),
+                    !metadataProperty.Getter.IsNil,
+                    !metadataProperty.Setter.IsNil
+                )
             }
             case metadataField is MetadataFieldSymbol {
-                AppendMetadataField(builder, format, metadataField)
+                AppendMetadataField(
+                    builder,
+                    format,
+                    metadataField.Owner,
+                    metadataField.Name,
+                    MetadataNullability.ApplyFieldType(metadataField)
+                )
             }
             case metadataEvent is MetadataEventSymbol {
-                AppendMetadataEvent(builder, format, metadataEvent)
+                AppendMetadataEvent(
+                    builder,
+                    format,
+                    metadataEvent.Owner,
+                    metadataEvent.Name,
+                    MetadataNullability.ApplyEventHandlerType(metadataEvent)
+                )
             }
             case import_ is ImportSymbol {
                 AppendImport(builder, import_)
@@ -672,20 +749,24 @@ shared class SymbolDisplay {
     private func AppendMetadataProperty(
         builder PartBuilder,
         format SymbolDisplayFormat,
-        property MetadataPropertySymbol
+        declaringType TypeSymbol,
+        name string,
+        propertyType TypeSymbol,
+        hasGetter bool,
+        hasSetter bool
     ) {
-        builder.Add(SymbolDisplayPartKind.PropertyName, FormatMetadataMemberName(property.Owner, property.Name, format))
+        builder.Add(SymbolDisplayPartKind.PropertyName, FormatMetadataMemberName(declaringType, name, format))
         builder.Space()
-        builder.Type(FormatType(property.Signature.ReturnType, format.QualifyNames))
+        builder.Type(FormatType(propertyType, format.QualifyNames))
         if format.IncludePropertyAccessors {
             builder.Space()
             builder.Punctuation("{")
-            if !property.Getter.IsNil {
+            if hasGetter {
                 builder.Space()
                 builder.Keyword("get")
                 builder.Punctuation(";")
             }
-            if !property.Setter.IsNil {
+            if hasSetter {
                 builder.Space()
                 builder.Keyword("set")
                 builder.Punctuation(";")
@@ -695,21 +776,40 @@ shared class SymbolDisplay {
         }
     }
 
-    private func AppendMetadataField(builder PartBuilder, format SymbolDisplayFormat, field MetadataFieldSymbol) {
-        builder.Add(SymbolDisplayPartKind.FieldName, FormatMetadataMemberName(field.Owner, field.Name, format))
+    private func AppendMetadataField(
+        builder PartBuilder,
+        format SymbolDisplayFormat,
+        declaringType TypeSymbol,
+        name string,
+        fieldType TypeSymbol
+    ) {
+        builder.Add(SymbolDisplayPartKind.FieldName, FormatMetadataMemberName(declaringType, name, format))
         builder.Space()
-        builder.Type(FormatType(field.FieldType, format.QualifyNames))
+        builder.Type(FormatType(fieldType, format.QualifyNames))
     }
 
-    private func AppendMetadataEvent(builder PartBuilder, format SymbolDisplayFormat, ev MetadataEventSymbol) {
+    private func AppendMetadataEvent(
+        builder PartBuilder,
+        format SymbolDisplayFormat,
+        declaringType TypeSymbol,
+        name string,
+        handlerType TypeSymbol
+    ) {
         builder.Keyword("event")
         builder.Space()
-        builder.Add(SymbolDisplayPartKind.Identifier, FormatMetadataMemberName(ev.Owner, ev.Name, format))
+        builder.Add(SymbolDisplayPartKind.Identifier, FormatMetadataMemberName(declaringType, name, format))
         builder.Space()
-        builder.Type(FormatType(ev.HandlerType, format.QualifyNames))
+        builder.Type(FormatType(handlerType, format.QualifyNames))
     }
 
-    private func AppendMetadataMethod(builder PartBuilder, format SymbolDisplayFormat, method MetadataMethodSymbol) {
+    private func AppendMetadataMethod(
+        builder PartBuilder,
+        format SymbolDisplayFormat,
+        method MetadataMethodSymbol,
+        declaringType TypeSymbol,
+        returnType TypeSymbol,
+        parameters ImmutableArray[MetadataParameter]
+    ) {
         let reader = method.Owner.Module.Reader
         let isAsync = format.IncludeModifiers && MetadataAttributes.HasAttribute(
             reader,
@@ -725,14 +825,12 @@ shared class SymbolDisplay {
         builder.Space()
         if format.QualifyNames {
             builder.Punctuation("(")
-            builder.Type(FormatMetadataTypeName(method.Owner, ImmutableArray[TypeSymbol].Empty, qualifyNames: true))
+            builder.Type(FormatType(declaringType, qualifyNames: true))
             builder.Punctuation(")")
             builder.Space()
         }
         builder.Add(SymbolDisplayPartKind.MethodName, method.Name)
         builder.Punctuation("(")
-        let signature = method.Signature
-        let parameters = signature.Parameters
         var logicalCount = parameters.Length
         if logicalCount > 0 && MetadataAttributes.HasAttribute(
             reader,
@@ -763,7 +861,7 @@ shared class SymbolDisplay {
             )
         }
         builder.Punctuation(")")
-        let rawReturn = MetadataMemberLookup.StripModifiers(signature.ReturnType)
+        let rawReturn = MetadataMemberLookup.StripModifiers(returnType)
         let displayReturn = if isAsync {
             UnwrapMetadataTaskReturnType(rawReturn)
         } else {
@@ -776,14 +874,20 @@ shared class SymbolDisplay {
     }
 
     private func UnwrapMetadataTaskReturnType(returnType TypeSymbol) TypeSymbol {
-        if returnType is ConstructedMetadataTypeSymbol constructed && constructed.TypeArguments.Length == 1 {
+        var core = returnType
+        if core.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            core = nullableUnderlying
+        } else if core.TryGetPlatformUnderlying(out var platformUnderlying) {
+            core = platformUnderlying
+        }
+        if core is ConstructedMetadataTypeSymbol constructed && constructed.TypeArguments.Length == 1 {
             let fullName = constructed.Definition.FullName
             if fullName == "System.Threading.Tasks.Task`1" || fullName == "System.Threading.Tasks.ValueTask`1" {
                 return constructed.TypeArguments[0]
             }
             return returnType
         }
-        if returnType is MetadataTypeSymbol def &&
+        if core is MetadataTypeSymbol def &&
             (def.FullName == "System.Threading.Tasks.Task" || def.FullName == "System.Threading.Tasks.ValueTask") {
             return TypeSymbol.Void
         }
@@ -791,12 +895,11 @@ shared class SymbolDisplay {
     }
 
     private func FormatMetadataMemberName(
-        declaringType MetadataTypeSymbol,
+        declaringType TypeSymbol,
         name string,
         format SymbolDisplayFormat
-    ) string -> if format
-        .QualifyNames {
-        "${FormatMetadataTypeName(declaringType, ImmutableArray[TypeSymbol].Empty, qualifyNames: true)}.$name"
+    ) string -> if format.QualifyNames {
+        "${FormatType(declaringType, qualifyNames: true)}.$name"
     } else {
         name
     }
@@ -1391,6 +1494,16 @@ shared class SymbolDisplay {
     ) bool {
         element = nil
         prefix = string.Empty
+        let stripped = MetadataMemberLookup.StripModifiers(type)
+        if stripped is MetadataArrayTypeSymbol metadataArray {
+            element = metadataArray.ElementType
+            prefix = if metadataArray.IsVector {
+                "[]"
+            } else {
+                "[*]"
+            }
+            return true
+        }
         if type.ClrType is not{IsArray: true} arrayClr || arrayClr.GetElementType() is not{} elementClr {
             return false
         }
@@ -1468,6 +1581,12 @@ shared class SymbolDisplay {
             }
             case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported {
                 return imported.TypeArguments.Any(ContainsPlatformType)
+            }
+            case metadataArray is MetadataArrayTypeSymbol {
+                return ContainsPlatformType(metadataArray.ElementType)
+            }
+            case constructedMetadata is ConstructedMetadataTypeSymbol {
+                return constructedMetadata.TypeArguments.Any(ContainsPlatformType)
             }
             default {
                 return false

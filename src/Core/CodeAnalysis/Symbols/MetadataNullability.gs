@@ -133,6 +133,279 @@ internal shared class MetadataNullability {
         return MetadataNullablePosition(applied, state, false)
     }
 
+    /// Substitutes [`openStructure`](paramref) through [`typeMap`](paramref) while applying the
+    /// declaration's `[Nullable]` / `[NullableContext]` bytes through (cref:NullabilityImportRule)
+    /// across both top-level and nested positions (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyPositionSubstituted(
+        set ReferenceImageSet,
+        openStructure TypeSymbol,
+        flags ImmutableArray[uint8],
+        typeMap MetadataTypeMap,
+        liftNullDefault bool = false,
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        var flagIndex = 0
+        var applied = ApplyPositionSubstitutedCore(set, openStructure, flags, &flagIndex, typeMap, context)
+        if liftNullDefault {
+            applied = NullabilityImportRule.ApplyNullDefaultLift(applied)
+        }
+        return applied
+    }
+
+    /// Reads the nullability-applied return type of [`method`](paramref), optionally specialized
+    /// for [`declaringTypeArguments`](paramref) (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyMethodReturnType(
+        method MetadataMethodSymbol,
+        declaringTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let definition = reader.GetMethodDefinition(method.Handle)
+        let holders = ContextHolders(module, method.Handle, definition.GetDeclaringType())
+        var returnRow = default(EntityHandle)
+        for handle in definition.GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == 0 {
+                returnRow = handle
+                break
+            }
+        }
+        let flags = ReadFlags(module, returnRow, holders)
+        let typeMap = if declaringTypeArguments.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(method.Owner, declaringTypeArguments)
+        }
+        return ApplyPositionSubstituted(module.Set, method.Signature.ReturnType, flags, typeMap, false, context)
+    }
+
+    /// Reads the nullability-applied return type and parameters of [`method`](paramref), optionally
+    /// specialized for [`declaringTypeArguments`](paramref) (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyMethodSignature(
+        method MetadataMethodSymbol,
+        declaringTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        context CompilationImportContext? = nil
+    )(ReturnType TypeSymbol, Parameters ImmutableArray[MetadataParameter]) {
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let definition = reader.GetMethodDefinition(method.Handle)
+        let holders = ContextHolders(module, method.Handle, definition.GetDeclaringType())
+        var returnRow = default(EntityHandle)
+        for handle in definition.GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == 0 {
+                returnRow = handle
+                break
+            }
+        }
+        let typeMap = if declaringTypeArguments.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(method.Owner, declaringTypeArguments)
+        }
+        let signature = method.Signature
+        let returnType = ApplyPositionSubstituted(
+            module.Set,
+            signature.ReturnType,
+            ReadFlags(module, returnRow, holders),
+            typeMap,
+            false,
+            context
+        )
+        let paramBuilder = ImmutableArray.CreateBuilder[MetadataParameter](signature.Parameters.Length)
+        for parameter in signature.Parameters {
+            let paramType = ApplyPositionSubstituted(
+                module.Set,
+                parameter.Type,
+                ReadFlags(module, parameter.Handle, holders),
+                typeMap,
+                parameter.IsNullDefault,
+                context
+            )
+            paramBuilder.Add(
+                MetadataParameter(
+                    parameter.Name,
+                    parameter.Ordinal,
+                    paramType,
+                    parameter.Attributes,
+                    module,
+                    parameter.Handle
+                )
+            )
+        }
+        return (returnType, paramBuilder.MoveToImmutable())
+    }
+
+    /// Reads the nullability-applied property type of [`property`](paramref), optionally specialized
+    /// for [`declaringTypeArguments`](paramref) (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyPropertyType(
+        property MetadataPropertySymbol,
+        declaringTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        let module = property.Owner.Module
+        let holders = ContextHolders(module, default(EntityHandle), property.Owner.Handle)
+        let flags = ReadFlags(module, property.Handle, holders)
+        let typeMap = if declaringTypeArguments.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(property.Owner, declaringTypeArguments)
+        }
+        return ApplyPositionSubstituted(module.Set, property.Signature.ReturnType, flags, typeMap, false, context)
+    }
+
+    /// Reads the nullability-applied field type of [`field`](paramref), optionally specialized
+    /// for [`declaringTypeArguments`](paramref) (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyFieldType(
+        field MetadataFieldSymbol,
+        declaringTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        let module = field.Owner.Module
+        let holders = ContextHolders(module, default(EntityHandle), field.Owner.Handle)
+        let flags = ReadFlags(module, field.Handle, holders)
+        let typeMap = if declaringTypeArguments.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(field.Owner, declaringTypeArguments)
+        }
+        return ApplyPositionSubstituted(module.Set, field.FieldType, flags, typeMap, false, context)
+    }
+
+    /// Reads the nullability-applied handler type of [`ev`](paramref), optionally specialized
+    /// for [`declaringTypeArguments`](paramref) (ADR-0193, ADR-0209 PR 6b).
+    internal func ApplyEventHandlerType(
+        ev MetadataEventSymbol,
+        declaringTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        let module = ev.Owner.Module
+        let holders = ContextHolders(module, default(EntityHandle), ev.Owner.Handle)
+        let flags = ReadFlags(module, ev.Handle, holders)
+        let typeMap = if declaringTypeArguments.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(ev.Owner, declaringTypeArguments)
+        }
+        return ApplyPositionSubstituted(module.Set, ev.HandlerType, flags, typeMap, false, context)
+    }
+
+    @NullabilityFunnel
+    private func ApplyPositionSubstitutedCore(
+        set ReferenceImageSet,
+        structure TypeSymbol,
+        flags ImmutableArray[uint8],
+        ref flagIndex int32,
+        typeMap MetadataTypeMap,
+        context CompilationImportContext?
+    ) TypeSymbol {
+        let core = MetadataModifiers.Strip(structure)
+        if core is ByRefTypeSymbol byRef {
+            let appliedPointee = ApplyPositionSubstitutedCore(
+                set,
+                byRef.PointeeType,
+                flags,
+                &flagIndex,
+                typeMap,
+                context
+            )
+            return ByRefTypeSymbol.Get(appliedPointee)
+        }
+        if core is TypeParameterSymbol tp {
+            let resolved = typeMap.Resolve(tp)
+            if tp.HasValueTypeConstraint || tp.HasUnmanagedConstraint {
+                return resolved
+            }
+            let state = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
+            return if object.ReferenceEquals(resolved, tp) {
+                NullabilityImportRule.ApplyConcrete(tp, state)
+            } else {
+                NullabilityImportRule.ApplyOpenSlot(resolved, state)
+            }
+        }
+        if core.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let appliedUnderlying = ApplyPositionSubstitutedCore(
+                set,
+                nullableUnderlying,
+                flags,
+                &flagIndex,
+                typeMap,
+                context
+            )
+            return NullabilityImportRule.RestorePeeledNullable(appliedUnderlying)
+        }
+        if core is MetadataArrayTypeSymbol arr {
+            let arrayState = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
+            let appliedElem = ApplyPositionSubstitutedCore(set, arr.ElementType, flags, &flagIndex, typeMap, context)
+            let rebuilt TypeSymbol = if set.IsConsumerIndependent(appliedElem) {
+                if arr.IsVector {
+                    set.GetArray(appliedElem)
+                } else {
+                    set.GetNonVectorArray(appliedElem)
+                }
+            } else {
+                MetadataArrayTypeSymbol(appliedElem, arr.IsVector, ownerImageSet: nil, isCompilationOwned: true)
+            }
+            return NullabilityImportRule.ApplyConcrete(rebuilt, arrayState)
+        }
+        if core is RectangularArrayTypeSymbol rect {
+            let arrayState = ClrNullability.ClassifyPosition(flags, flagIndex)
+            flagIndex++
+            let appliedElem = ApplyPositionSubstitutedCore(set, rect.ElementType, flags, &flagIndex, typeMap, context)
+            return NullabilityImportRule.ApplyConcrete(
+                RectangularArrayTypeSymbol.Get(appliedElem, rect.Rank),
+                arrayState
+            )
+        }
+        if core is ConstructedMetadataTypeSymbol constructed {
+            let isValue = constructed.Definition.Kinds.IsValueType
+            let outerState = if isValue {
+                ClrNullabilityState.NotAnnotated
+            } else {
+                let s = ClrNullability.ClassifyPosition(flags, flagIndex)
+                flagIndex++
+                s
+            }
+            let appliedArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+            for arg in constructed.TypeArguments {
+                appliedArgs.Add(ApplyPositionSubstitutedCore(set, arg, flags, &flagIndex, typeMap, context))
+            }
+            let builtArgs = appliedArgs.MoveToImmutable()
+            let rebuilt TypeSymbol = if MetadataTypeSubstitution.TryConstruct(
+                set,
+                constructed.Definition,
+                builtArgs,
+                out var constructedResult,
+                context
+            ) &&
+                constructedResult != nil {
+                constructedResult
+            } else {
+                ConstructedMetadataTypeSymbol(constructed.Definition, builtArgs)
+            }
+            return if isValue {
+                rebuilt
+            } else {
+                NullabilityImportRule.ApplyConcrete(rebuilt, outerState)
+            }
+        }
+        if core is PointerTypeSymbol ptr {
+            let appliedPointee = MetadataTypeSubstitution.Substitute(set, ptr.PointeeType, typeMap, context)
+            return PointerTypeSymbol.Get(appliedPointee)
+        }
+        if object.ReferenceEquals(core, TypeSymbol.Void) ||
+            (core is MetadataTypeSymbol voidDef && voidDef.Module.IsCoreLibrary && voidDef.FullName == "System.Void") {
+            return core
+        }
+        if NullabilityImportRule.ClassifyArgument(core) == TypeArgumentKind.Value {
+            return core
+        }
+        let state = ClrNullability.ClassifyPosition(flags, flagIndex)
+        flagIndex++
+        return NullabilityImportRule.ApplyConcrete(core, state)
+    }
+
     /// Tells whether a position type has exactly one position of its own: a built-in, a non-generic definition, a type
     /// parameter, or a `Nullable<T>` over such a value type. Anything with type arguments, an element type, tuple
     /// elements or a pointer is read by a later stage.

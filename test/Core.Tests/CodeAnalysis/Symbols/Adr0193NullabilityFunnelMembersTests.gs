@@ -100,6 +100,7 @@ class Adr0193NullabilityFunnelMembersTests {
             "MemberLookup.TryGetSymbolicDeclaringContextCore(ImportedTypeSymbol, Type, Type&, ImmutableArray`1&, Int32, HashSet`1, Boolean)",
             "MetadataMemberComparison.PositionMark(Type, ICustomAttributeProvider, MemberInfo, Boolean)",
             "MetadataNullability.ApplyPosition(ReferenceImageSet, TypeSymbol, ImmutableArray`1, Boolean)",
+            "MetadataNullability.ApplyPositionSubstitutedCore(ReferenceImageSet, TypeSymbol, ImmutableArray`1, Int32&, MetadataTypeMap, CompilationImportContext)",
             "MetadataNullability.ReadFlags(MetadataModule, EntityHandle, IEnumerable`1)",
             "NullabilityAnnotatedTypeSymbol.DecodeSymbolicPositions()",
             "NullabilityAnnotatedTypeSymbol.GetTypeArgumentSymbol(Int32)",
