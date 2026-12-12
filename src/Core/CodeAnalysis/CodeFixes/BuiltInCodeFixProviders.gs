@@ -17,6 +17,7 @@ internal shared class BuiltInCodeFixProviders {
         LogicalWordCodeFixProvider(),
         NullConditionalAccessCodeFixProvider(),
         NullableValueCodeFixProvider(),
+        ParameterNullabilityInvarianceCodeFixProvider(),
         NumericConversionCodeFixProvider()
     )
 }
