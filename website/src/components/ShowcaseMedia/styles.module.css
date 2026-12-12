@@ -1,0 +1,73 @@
+.media {
+  margin: 1.5rem 0 2rem;
+}
+
+.media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border: 1px solid var(--gs-border);
+  border-radius: 0.55rem;
+}
+
+.media figcaption {
+  margin-top: 0.75rem;
+  color: var(--gs-muted);
+  font-size: 0.82rem;
+}
+
+.media figcaption a {
+  text-decoration: underline;
+}
+
+.diagram {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 2rem;
+  padding: 1.5rem;
+  border: 1px solid var(--gs-border);
+  border-radius: 0.55rem;
+  background: var(--gs-surface-alt);
+}
+
+.step {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 1rem 0.5rem;
+  border: 1px solid var(--gs-border);
+  border-radius: 0.3rem;
+  background: var(--gs-surface);
+  color: var(--gs-text);
+  text-align: center;
+  font-weight: 600;
+}
+
+.step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  right: -1.25rem;
+  top: calc(50% - 0.25rem);
+  width: 0.5rem;
+  height: 0.5rem;
+  border-top: 2px solid var(--ifm-color-primary);
+  border-right: 2px solid var(--ifm-color-primary);
+  transform: rotate(45deg);
+}
+
+@media (max-width: 600px) {
+  .diagram {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    padding: 1rem;
+  }
+
+  .step:not(:last-child)::after {
+    right: calc(50% - 0.25rem);
+    top: auto;
+    bottom: -1rem;
+    transform: rotate(135deg);
+  }
+}
