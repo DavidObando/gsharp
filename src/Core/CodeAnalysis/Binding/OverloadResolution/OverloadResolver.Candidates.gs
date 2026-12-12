@@ -188,14 +188,15 @@ internal partial class OverloadResolver {
         receiverType TypeSymbol?,
         receiverPrepended bool
     ) bool {
-        var hasDeferred = false
+        var hasBranchy = false
         for argument in arguments {
-            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) {
-                hasDeferred = true
+            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) ||
+                ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out _) {
+                hasBranchy = true
                 break
             }
         }
-        if !hasDeferred {
+        if !hasBranchy {
             return false
         }
         let receiverSubstitution = if receiverType != nil && !receiverPrepended {
@@ -205,12 +206,7 @@ internal partial class OverloadResolver {
         }
         let arityMatching = List[FunctionSymbol]()
         for candidate in candidates {
-            let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
-                0
-            } else {
-                1
-            }
-            if candidate.Parameters.Length - parameterOffset == arguments.Length {
+            if IsApplicableUserCallable(candidate, arguments.Length, argumentNames) {
                 arityMatching.Add(candidate)
             }
         }
@@ -219,7 +215,8 @@ internal partial class OverloadResolver {
         }
         let diagMark = Diagnostics.Count
         for var i = 0; i < arguments.Length; i++ {
-            if !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax) {
+            let isDeferred = ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax)
+            if !isDeferred && !ExpressionBinder.TryGetUnifiedBranchySyntax(arguments[i], out branchySyntax) {
                 continue
             }
             var commonTarget TypeSymbol? = nil
@@ -231,7 +228,17 @@ internal partial class OverloadResolver {
                     1
                 }
                 let paramLen = candidate.Parameters.Length - parameterOffset
-                let slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
+                let isVariadic = paramLen > 0 && candidate.Parameters[candidate.Parameters.Length - 1].IsVariadic
+                let fixedParamCount = if isVariadic {
+                    paramLen - 1
+                } else {
+                    paramLen
+                }
+                var slot = MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen)
+                let isVariadicTail = isVariadic && slot >= fixedParamCount
+                if isVariadicTail {
+                    slot = fixedParamCount
+                }
                 if slot < 0 || slot >= paramLen {
                     targetsDisagree = true
                     break
@@ -239,6 +246,19 @@ internal partial class OverloadResolver {
                 var paramType = candidate.Parameters[slot + parameterOffset].Type
                 if receiverSubstitution != nil {
                     paramType = GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(paramType, receiverSubstitution)
+                }
+                if isVariadicTail {
+                    let singleVariadicIndex = GetSingleVariadicArgumentIndex(candidate, argumentNames, arguments.Length)
+                    let isPassThrough = singleVariadicIndex == i &&
+                        IsVariadicCarrierPassThrough(conversions, arguments[i], paramType)
+                    if !isPassThrough {
+                        let elementType = VariadicCarriers.GetElementType(paramType)
+                        if elementType == TypeSymbol.Error {
+                            targetsDisagree = true
+                            break
+                        }
+                        paramType = elementType
+                    }
                 }
                 if paramType == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(paramType) {
                     targetsDisagree = true
@@ -256,7 +276,12 @@ internal partial class OverloadResolver {
             } else {
                 nil
             }
-            let syntaxToBind = branchySyntax
+            if !isDeferred && targetForRebind == nil {
+                continue
+            }
+            if branchySyntax is not{} syntaxToBind {
+                continue
+            }
             let rebind() -> BoundExpression = () -> if targetForRebind != nil {
                 bindExpressionWithTargetType(syntaxToBind, targetForRebind)
             } else {
@@ -2093,7 +2118,10 @@ internal partial class OverloadResolver {
                 if HasUnsatisfiableNullableReferenceArgument(applicable, argumentCount, boundArguments) ||
                     boundArguments.Any(
                     (argument BoundExpression) -> argument != nil &&
-                        ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+                        (
+                        ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) ||
+                            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out _)
+                    )
                 ) {
                     applicable = List[FunctionSymbol]()
                 }

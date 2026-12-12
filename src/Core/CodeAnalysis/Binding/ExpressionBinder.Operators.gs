@@ -893,7 +893,19 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else {
-            whenTrue = bindWhenTrue(nil)
+            var chainedTrue = syntax.WhenTrue
+            while chainedTrue is ParenthesizedExpressionSyntax parenthesizedTrue {
+                chainedTrue = parenthesizedTrue.Expression
+            }
+            let prevDeferForChainedTrue = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedTrue) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                whenTrue = bindWhenTrue(nil)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDeferForChainedTrue
+            }
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
             RestoreExpressionNarrowingFrames(afterCondition)
@@ -1106,7 +1118,15 @@ internal partial class ExpressionBinder {
         // definitely assigns on that arm.
         let (patternWhenTrue, patternWhenFalse) = PatternVariables.Classify(condition)
         let bindWhenTrue() -> BoundExpression = () -> {
-            return BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         let bindWhenFalse() -> BoundExpression = () -> {
             return if elseSyntax == nil {
@@ -1366,7 +1386,15 @@ internal partial class ExpressionBinder {
             }
         }
         if elseSyntax is BlockExpressionSyntax block {
-            return BindBlockExpressionValue(block, canBeVoid, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindBlockExpressionValue(block, canBeVoid, targetType)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         // Should not happen from well-formed parse trees.
         return BoundErrorExpression(nil)
@@ -1592,7 +1620,7 @@ internal partial class ExpressionBinder {
             targetType
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
         }
         if boundExpression is BoundErrorExpression error {
             error.KeepStatements(boundStatements)

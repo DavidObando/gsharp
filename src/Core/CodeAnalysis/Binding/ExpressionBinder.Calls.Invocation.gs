@@ -4649,6 +4649,23 @@ internal partial class ExpressionBinder {
                 ce.Location.Text
             )
             let staticReceiverType = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver ?? receiver?.Type
+            let staticDeferredCandidates = ClrTypeUtilities
+                .SafeGetMethods(
+                classSymbol.ClassType,
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
+            )
+                .Where((m MethodInfo) -> string.Equals(m.Name, methodName, StringComparison.Ordinal))
+                .ToList()
+            if TryReportDeferredBranchyClrCallFailure(
+                staticDeferredCandidates,
+                arguments,
+                ce,
+                argumentNames,
+                staticReceiverType,
+                typeArgSymbols
+            ) {
+                return BoundErrorExpression(nil)
+            }
             Diagnostics.ReportUnableToFindFunction(
                 ce.Location,
                 methodName,
@@ -6396,26 +6413,77 @@ internal partial class ExpressionBinder {
         if !hasBranchy {
             return false
         }
-        let arityMatching = List[(Method MethodInfo, Mapping[]?int32)]()
+        let arityMatching = List[(Method MethodInfo, Mapping[]?int32, IsExpanded bool, ParamsIndex int32)]()
         let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
         for candidate in candidates {
             let parameters = candidate.GetParameters()
-            if parameters.Length != arguments.Length {
-                continue
+            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+                parameters[parameters.Length - 1]
+            )
+            if parameters.Length == arguments.Length {
+                var mapping[]?int32 = nil
+                if !hasNamedArguments || ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    arguments.Length,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: false,
+                    out mapping
+                ) {
+                    arityMatching.Add(
+                        (
+                            candidate,
+                            mapping,
+                            false,
+                            if hasParams {
+                                parameters.Length - 1
+                            } else {
+                                -1
+                            }
+                        )
+                    )
+                    continue
+                }
             }
-            var mapping[]?int32 = nil
-            if hasNamedArguments && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
-                candidate,
-                arguments.Length,
-                cast[IReadOnlyList[string]](argumentNames),
-                isExpanded: false,
-                out mapping
-            ) {
-                continue
+            if hasParams && arguments.Length >= parameters.Length - 1 {
+                var expandedMapping[]?int32 = nil
+                if !hasNamedArguments || ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    arguments.Length,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: true,
+                    out expandedMapping
+                ) {
+                    arityMatching.Add((candidate, expandedMapping, true, parameters.Length - 1))
+                }
             }
-            arityMatching.Add((candidate, mapping))
         }
         if arityMatching.Count == 0 {
+            return false
+        }
+        let IsArrayOrSliceBranchy = func (argument BoundExpression) bool {
+            if argument.Type is SliceTypeSymbol or ArrayTypeSymbol || argument.Type.ClrType?.IsArray == true {
+                return true
+            }
+            let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
+            if argument is BoundErrorExpression deferred && !deferred.DeferredBranches.IsDefaultOrEmpty {
+                for branch in deferred.DeferredBranches {
+                    CollectUnifiedBranchyLeaves(branch, stripTopLevelNullable: false, leaves)
+                }
+            } else {
+                CollectUnifiedBranchyLeaves(argument, stripTopLevelNullable: false, leaves)
+            }
+            if leaves.Count == 0 {
+                return false
+            }
+            for entry in leaves {
+                let leafType = entry.Branch.Type
+                if leafType == TypeSymbol.Null || leafType == TypeSymbol.Never {
+                    continue
+                }
+                if leafType is SliceTypeSymbol or ArrayTypeSymbol || leafType.ClrType?.IsArray == true {
+                    return true
+                }
+            }
             return false
         }
         let diagMark = Diagnostics.Count
@@ -6429,11 +6497,21 @@ internal partial class ExpressionBinder {
             if !isDeferred && !TryGetUnifiedBranchySyntax(arguments[i], out branchySyntax) {
                 continue
             }
+            let argIsArrayShaped = IsArrayOrSliceBranchy(arguments[i])
             var commonTarget TypeSymbol? = nil
             var targetsDisagree = false
             for entry in arityMatching {
-                let paramIndex = entry.Mapping?[i] ?? i
                 let parameters = entry.Method.GetParameters()
+                var paramIndex = entry.Mapping?[i] ?? i
+                var useParamsElement = false
+                if entry.ParamsIndex >= 0 {
+                    if entry.IsExpanded && paramIndex >= entry.ParamsIndex {
+                        paramIndex = entry.ParamsIndex
+                        useParamsElement = true
+                    } else if !entry.IsExpanded && paramIndex == entry.ParamsIndex && !argIsArrayShaped {
+                        useParamsElement = true
+                    }
+                }
                 if paramIndex < 0 || paramIndex >= parameters.Length {
                     targetsDisagree = true
                     break
@@ -6451,6 +6529,14 @@ internal partial class ExpressionBinder {
                         ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                     }
                 )
+                if useParamsElement {
+                    let elements = candidateTarget.GetElementPositions()
+                    if elements.IsDefaultOrEmpty {
+                        targetsDisagree = true
+                        break
+                    }
+                    candidateTarget = elements[0]
+                }
                 if parameters[paramIndex].ParameterType.IsByRef &&
                     parameters[paramIndex].IsIn &&
                     !parameters[paramIndex].IsOut &&

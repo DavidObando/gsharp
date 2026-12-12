@@ -550,7 +550,11 @@ internal partial class OverloadResolver {
             ),
             conversions
         ) {
-            var inner ExpressionSyntax? = argumentSyntax
+            var inner ExpressionSyntax? = if argumentSyntax != nil {
+                UnwrapNamedArgumentValue(argumentSyntax)
+            } else {
+                argument.Syntax as ExpressionSyntax
+            }
             while inner is ParenthesizedExpressionSyntax parenthesized {
                 inner = parenthesized.Expression
             }

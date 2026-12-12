@@ -814,11 +814,12 @@ internal partial class ExpressionBinder {
                 for iface in structSymbol.Interfaces {
                     yield iface
                 }
-            } else if type is ImportedTypeSymbol importedType {
+            } else if MemberLookup.GetImportedTypeSymbol(type) != nil {
                 // Issue #6480: walk the imported CLR class base chain (stopping
                 // before System.Object/ValueType/Enum/Delegate) so sibling
-                // imported classes sharing a concrete base class unify to it.
-                for importedAncestor in EnumerateImportedBaseClassCandidates(importedType) {
+                // imported classes sharing a concrete base class unify to it,
+                // preserving generic type arguments and declared nullability.
+                for importedAncestor in EnumerateImportedBaseClassCandidates(type) {
                     yield importedAncestor
                 }
             }

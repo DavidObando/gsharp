@@ -621,6 +621,209 @@ let _ = Bad(false)`
         Assert.DoesNotContain("GS0159", diagnostics)
     }
 
+    @Fact
+    func ImportedClr_ParamsAdd_IncompatibleIfBranches_ReportsElementTargetNotArray() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let singleSource = `package Probe
+import Goo
+
+func Bad(flag bool) ParamsBag {
+    return ParamsBag{
+        if flag { ImpA{TextA: "a"} } else { 42 },
+    }
+}
+
+let _ = Bad(false)`
+        let (singleExit, singleDiagnostics) = CompileExpectingFailure(singleSource, fixture.AssemblyPath)
+        Assert.NotEqual(0, singleExit)
+        Assert.True(singleDiagnostics.Contains("GS0155"), "unexpected single diagnostics:\n" + singleDiagnostics)
+        Assert.Contains("to 'Goo.IBlob'", singleDiagnostics)
+        Assert.DoesNotContain("[]Goo.IBlob", singleDiagnostics)
+        Assert.DoesNotContain("GS0159", singleDiagnostics)
+
+        let multiSource = `package Probe
+import Goo
+
+func Bad(flag bool) string {
+    return ParamsConsumer.Take(
+        ImpA{TextA: "ok"},
+        if flag { ImpA{TextA: "a"} } else { 42 }
+    )
+}
+
+let _ = Bad(false)`
+        let (multiExit, multiDiagnostics) = CompileExpectingFailure(multiSource, fixture.AssemblyPath)
+        Assert.NotEqual(0, multiExit)
+        Assert.True(multiDiagnostics.Contains("GS0155"), "unexpected multi diagnostics:\n" + multiDiagnostics)
+        Assert.Contains("to 'Goo.IBlob'", multiDiagnostics)
+        Assert.DoesNotContain("GS0159", multiDiagnostics)
+    }
+
+    @Fact
+    func SourceVariadic_IncompatibleIfBranches_ReportsElementTargetNotGS0267() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+class VariadicHost {
+    func F(n int32, items ...IBlob) { }
+    func F(n string, items ...IBlob) { }
+}
+
+func Bad(flag bool) {
+    let host = VariadicHost{}
+    host.F(1, ImpA{TextA: "ok"}, if flag { ImpA{TextA: "a"} } else { 42 })
+}
+
+Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("to 'Goo.IBlob'", diagnostics)
+        Assert.DoesNotContain("GS0267", diagnostics)
+        Assert.DoesNotContain("GS0266", diagnostics)
+    }
+
+    @Fact
+    func ImportedClr_NestedTrueArmTernaryAndIf_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func PickTernary(c1 bool, c2 bool) List[IBlob] {
+    return List[IBlob]{
+        c1 ? (c2 ? ImpA{TextA: "a"} : ImpB{TextB: "b"}) : ImpC{TextC: "c"},
+    }
+}
+
+func PickIf(c1 bool, c2 bool) List[IBlob] {
+    return List[IBlob]{
+        if c1 { if c2 { ImpA{TextA: "ia"} } else { ImpB{TextB: "ib"} } } else { ImpC{TextC: "ic"} },
+    }
+}
+
+Console.WriteLine(PickTernary(true, true)[0].Kind() + "," + PickTernary(true, false)[0].Kind() + "," + PickTernary(false, true)[0].Kind())
+Console.WriteLine(PickIf(true, true)[0].Kind() + "," + PickIf(true, false)[0].Kind() + "," + PickIf(false, true)[0].Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"A(a),B(b),C(c)", "A(ia),B(ib),C(ic)"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ImportedClr_AnnotatedGenericReturns_UnifyToAnnotatedBase() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Pick(flag bool) string {
+    let chosen = if flag { AnnotatedFactory.MakeA() } else { AnnotatedFactory.MakeB() }
+    return chosen.Item ?? "<nil>"
+}
+
+Console.WriteLine(Pick(true))
+Console.WriteLine(Pick(false))`
+        Assert.Equal(
+            "ann-a${Environment.NewLine}<nil>${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_QualifiedConversionCall_PreservesExplicitBaseConversion() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Pick(flag bool) string {
+    return ObjectOrBlobConsumer.Take(
+        flag ? Goo.SharedBase(SharedSubA{LabelA: "a"}) : Goo.SharedBase(SharedSubB{LabelB: "b"})
+    )
+}
+
+Console.WriteLine(Pick(true))
+Console.WriteLine(Pick(false))`
+        Assert.Equal(
+            "obj:SharedSubA${Environment.NewLine}obj:SharedSubB${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_InterpolatedStringBranch_MatchesFormattableStringOverload() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Run(flag bool, formatted FormattableString) string {
+    return FormatConsumer.Take(if flag { "v=${1}" } else { formatted }, 1)
+}
+
+let pre FormattableString = "p=${2}"
+Console.WriteLine(Run(true, pre))
+Console.WriteLine(Run(false, pre))`
+        Assert.Equal(
+            "fmt:v=1:1${Environment.NewLine}fmt:p=2:1${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func SourceFunctionPointer_NamedUnifiedBranchyArgument_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Describe(value IBlob) string {
+    return "fp:" + value.Kind()
+}
+
+func Run(flag bool) string {
+    unsafe {
+        let fp *func(IBlob) string = &Describe
+        return fp(value: if flag { SharedSubA{LabelA: "fa"} } else { SharedSubB{LabelB: "fb"} })
+    }
+}
+
+Console.WriteLine(Run(true))
+Console.WriteLine(Run(false))`
+        // ILVerify does not yet implement ImportCalli for managed function pointers,
+        // so verify compilation and native CoreCLR execution directly.
+        Assert.Equal(
+            "fp:SA(fa)${Environment.NewLine}fp:SB(fb)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath, verifyIl: false)
+        )
+    }
+
+    @Fact
+    func SourceOverloadedAdd_UnifiedBaseIncompatibleWithBoth_ReportsGS0267_NotGS0266() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+class SourceBag {
+    func Add(item IBlob) { }
+    func Add(raw string) { }
+}
+
+func Bad(flag bool) SourceBag {
+    return SourceBag{
+        if flag { SharedSubA{LabelA: "a"} } else { SharedNonBlob{Note: "nope"} },
+    }
+}
+
+let _ = Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.True(diagnostics.Contains("GS0267"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.DoesNotContain("GS0266", diagnostics)
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -740,11 +943,38 @@ namespace Goo {
     public static class ByteConsumer {
         public static string Take(byte value) => "clr-b:" + value;
     }
+
+    public class ParamsBag {
+        private readonly List<string> _items = new();
+        public void Add(params IBlob[] items) {
+            foreach (var item in items) _items.Add(item.Kind());
+        }
+    }
+
+    public static class AnnotatedFactory {
+        public static GenericSubA<string?> MakeA() => new() { Item = "ann-a" };
+        public static GenericSubB<string?> MakeB() => new() { Item = null };
+    }
+
+    public static class ObjectOrBlobConsumer {
+        public static string Take(IBlob value) => "blob:" + value.Kind();
+        public static string Take(object value) => "obj:" + value.GetType().Name;
+    }
+
+    public static class FormatConsumer {
+        public static string Take(System.FormattableString value, int n) => "fmt:" + value.ToString() + ":" + n;
+        public static string Take(object value, string s) => "obj:" + value + ":" + s;
+    }
 }
 `
 
-        private func CompileAndRun(source string, extraReference string? = nil) string {
-            let (exit, output, diagnostics) = Compile(source, run: true, extraReference: extraReference)
+        private func CompileAndRun(source string, extraReference string? = nil, verifyIl bool = true) string {
+            let (exit, output, diagnostics) = Compile(
+                source,
+                run: true,
+                extraReference: extraReference,
+                verifyIl: verifyIl
+            )
             Assert.True(exit == 0, "compile/run failed ($exit): $diagnostics")
             return output
         }
@@ -757,7 +987,7 @@ namespace Goo {
             return (exit, diagnostics)
         }
 
-        private func Compile(source string, run bool, extraReference string? = nil)(
+        private func Compile(source string, run bool, extraReference string? = nil, verifyIl bool = true)(
             Exit int32,
             Output string,
             Diagnostics string
@@ -792,10 +1022,12 @@ namespace Goo {
                 if compileExit != 0 || !run {
                     return (compileExit, string.Empty, diagnostics)
                 }
-                if extraReference != nil {
-                    IlVerifier.Verify(outPath, additionalReferences: []string{extraReference})
-                } else {
-                    IlVerifier.Verify(outPath)
+                if verifyIl {
+                    if extraReference != nil {
+                        IlVerifier.Verify(outPath, additionalReferences: []string{extraReference})
+                    } else {
+                        IlVerifier.Verify(outPath)
+                    }
                 }
                 let runtimeConfigPath = Path.ChangeExtension(outPath, "runtimeconfig.json")
                 File.WriteAllText(runtimeConfigPath, `{

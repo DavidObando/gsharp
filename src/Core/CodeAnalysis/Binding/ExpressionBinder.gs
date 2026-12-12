@@ -6354,6 +6354,7 @@ internal partial class ExpressionBinder {
         ) {
             switch expression {
                 case conv is BoundConversionExpression when conv.Syntax is not CallExpressionSyntax &&
+                    conv.Syntax is not AccessorExpressionSyntax &&
                     conv.Syntax is not AsExpressionSyntax {
                     CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
                 }
@@ -6426,6 +6427,9 @@ internal partial class ExpressionBinder {
                 } else {
                     ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+            }
+            if branch.Syntax is InterpolatedStringExpressionSyntax && IsFormattableStringTargetType(targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.InterpolatedStringToFormattable
             }
             if IsImplicitConstantNarrowingArgument(branch, targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.ConstantNarrowing
