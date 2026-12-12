@@ -64,18 +64,14 @@ internal class MetadataSymbolEmitter {
 
     internal prop ImageSet ReferenceImageSet -> this.imageSet
 
+    internal prop SystemRuntimeAssemblyRefHandle AssemblyReferenceHandle -> this.cache.SymbolSystemRuntimeAssemblyRef
+
     private prop CurrentRemapScope RemapScope -> this.remaps?.CurrentScope ?? default(RemapScope)
 
     /// Resolves or creates an `AssemblyRef` row directly from [`identity`](paramref).
-    internal func GetAssemblyReference(identity AssemblyIdentity) AssemblyReferenceHandle {
-        if this.cache.SymbolAssemblyRefs.TryGetValue(identity, out var existing) {
-            return existing
-        }
-        let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(this.metadata, identity)
-        this.cache.SymbolAssemblyRefs[identity] = handle
-        this.onAssemblyRefAdded?.Invoke(identity, handle)
-        return handle
-    }
+    internal func GetAssemblyReference(
+        identity AssemblyIdentity
+    ) AssemblyReferenceHandle -> this.GetAssemblyReferenceCore(identity, isSystemRuntimeRemap: false)
 
     /// Resolves or creates the `System.Runtime` facade `AssemblyRef` row from the reference set
     /// without probing the host runtime (ADR-0209 §7d D2, decision Q5).
@@ -84,8 +80,25 @@ internal class MetadataSymbolEmitter {
             return this.cache.SymbolSystemRuntimeAssemblyRef
         }
         let identity = ResolveSystemRuntimeIdentity(this.imageSet, fallbackVersion)
-        let handle = this.GetAssemblyReference(identity)
-        this.cache.SymbolSystemRuntimeAssemblyRef = handle
+        return this.GetAssemblyReferenceCore(identity, isSystemRuntimeRemap: true)
+    }
+
+    private func GetAssemblyReferenceCore(
+        identity AssemblyIdentity,
+        isSystemRuntimeRemap bool
+    ) AssemblyReferenceHandle {
+        if this.cache.SymbolAssemblyRefs.TryGetValue(identity, out var existing) {
+            if isSystemRuntimeRemap && this.cache.SymbolSystemRuntimeAssemblyRef.IsNil {
+                this.cache.SymbolSystemRuntimeAssemblyRef = existing
+            }
+            return existing
+        }
+        let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(this.metadata, identity)
+        this.cache.SymbolAssemblyRefs[identity] = handle
+        if isSystemRuntimeRemap {
+            this.cache.SymbolSystemRuntimeAssemblyRef = handle
+        }
+        this.onAssemblyRefAdded?.Invoke(identity, handle)
         return handle
     }
 
@@ -656,16 +669,28 @@ internal class MetadataSymbolEmitter {
         } else {
             this.EncodeType(retEnc.Type(isByRef: false), returnCore, applyRemaps)
         }
-        for paramType in fnPtr.ParameterTypes {
+        let hasVarArgsSentinel = fnPtr.Header.CallingConvention == SignatureCallingConvention.VarArgs &&
+            fnPtr.RequiredParameterCount < fnPtr.ParameterTypes.Length
+        var varArgsEncoder = default(ParametersEncoder)
+        for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
+            if hasVarArgsSentinel && i == fnPtr.RequiredParameterCount {
+                varArgsEncoder = paramsEnc.StartVarArgs()
+            }
+            let paramEncoder = if hasVarArgsSentinel && i >= fnPtr.RequiredParameterCount {
+                varArgsEncoder.AddParameter()
+            } else {
+                paramsEnc.AddParameter()
+            }
+            let paramType = fnPtr.ParameterTypes[i]
             if this.legacyModifierParity {
                 let paramCore = MetadataModifiers.Strip(paramType)
                 if paramCore is ByRefTypeSymbol byRefParam {
-                    this.EncodeType(paramsEnc.AddParameter().Type(isByRef: true), byRefParam.PointeeType, applyRemaps)
+                    this.EncodeType(paramEncoder.Type(isByRef: true), byRefParam.PointeeType, applyRemaps)
                 } else {
-                    this.EncodeType(paramsEnc.AddParameter().Type(isByRef: false), paramCore, applyRemaps)
+                    this.EncodeType(paramEncoder.Type(isByRef: false), paramCore, applyRemaps)
                 }
             } else {
-                this.EncodeParameterType(paramsEnc.AddParameter(), paramType, applyRemaps)
+                this.EncodeParameterType(paramEncoder, paramType, applyRemaps)
             }
         }
     }

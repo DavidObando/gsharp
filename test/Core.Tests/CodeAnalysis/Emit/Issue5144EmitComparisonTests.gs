@@ -834,6 +834,413 @@ open class Issue5144EmitComparisonTests {
     }
 
     // -------------------------------------------------------------------------
+    // 8. Review-finding regressions (PR #6477)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func EncodeType_VarArgsFunctionPointerWithOptionalParameters_EmitsSentinel0x41() {
+        let varArgImage = BuildPeImage(
+            "VarArgsFnPtr5144",
+            Version(1, 0, 0, 0),
+            (mb MetadataBuilder, _ EntityHandle, objRef EntityHandle) -> {
+                mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("V"),
+                    mb.GetOrAddString("Callbacks"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+
+                // Field 1: VARARG fnptr (int32, ..., string, bool) -> void  =>  1B 05 03 01 08 41 0E 02
+                let sig1 = BlobBuilder()
+                let fp1 = BlobEncoder(sig1).FieldSignature().FunctionPointer(
+                    SignatureCallingConvention.VarArgs,
+                    FunctionPointerAttributes.None,
+                    0
+                )
+                fp1.Parameters(3, out var ret1, out var params1)
+                ret1.Void()
+                params1.AddParameter().Type().Int32()
+                let opt1 = params1.StartVarArgs()
+                opt1.AddParameter().Type().String()
+                opt1.AddParameter().Type().Boolean()
+                mb.AddFieldDefinition(FieldAttributes.Public, mb.GetOrAddString("WithOptional"), mb.GetOrAddBlob(sig1))
+
+                // Field 2: VARARG fnptr (int32, string) -> void (no optional args => no 0x41 sentinel)  =>  1B 05 02 01 08 0E
+                let sig2 = BlobBuilder()
+                let fp2 = BlobEncoder(sig2).FieldSignature().FunctionPointer(
+                    SignatureCallingConvention.VarArgs,
+                    FunctionPointerAttributes.None,
+                    0
+                )
+                fp2.Parameters(2, out var ret2, out var params2)
+                ret2.Void()
+                params2.AddParameter().Type().Int32()
+                params2.AddParameter().Type().String()
+                mb.AddFieldDefinition(FieldAttributes.Public, mb.GetOrAddString("RequiredOnly"), mb.GetOrAddBlob(sig2))
+
+                // Field 3: VARARG fnptr (..., int32) -> void (0 required, 1 optional)  =>  1B 05 01 01 41 08
+                let sig3 = BlobBuilder()
+                let fp3 = BlobEncoder(sig3).FieldSignature().FunctionPointer(
+                    SignatureCallingConvention.VarArgs,
+                    FunctionPointerAttributes.None,
+                    0
+                )
+                fp3.Parameters(1, out var ret3, out var params3)
+                ret3.Void()
+                let opt3 = params3.StartVarArgs()
+                opt3.AddParameter().Type().Int32()
+                mb.AddFieldDefinition(FieldAttributes.Public, mb.GetOrAddString("ZeroRequired"), mb.GetOrAddBlob(sig3))
+            }
+        )
+        let set = ReferenceImageSet(ImmutableArray.Create(ReferenceImage(varArgImage, nil, true)))
+        let holder = set.GetTypeSymbol(set.TryResolveName("V.Callbacks")!!)!!
+
+        let withOpt = holder.GetFields("WithOptional").Single()
+        let withOptFn = Assert.IsType[MetadataFunctionPointerTypeSymbol](withOpt.FieldType)
+        Assert.Equal(SignatureCallingConvention.VarArgs, withOptFn.Header.CallingConvention)
+        Assert.Equal(1, withOptFn.RequiredParameterCount)
+        Assert.Equal(3, withOptFn.ParameterTypes.Length)
+        Assert.Equal("1B05030108410E02", EncodeTypeHex(set, withOpt.FieldType))
+
+        let reqOnly = holder.GetFields("RequiredOnly").Single()
+        let reqOnlyFn = Assert.IsType[MetadataFunctionPointerTypeSymbol](reqOnly.FieldType)
+        Assert.Equal(2, reqOnlyFn.RequiredParameterCount)
+        Assert.Equal("1B050201080E", EncodeTypeHex(set, reqOnly.FieldType))
+
+        let zeroReq = holder.GetFields("ZeroRequired").Single()
+        let zeroReqFn = Assert.IsType[MetadataFunctionPointerTypeSymbol](zeroReq.FieldType)
+        Assert.Equal(0, zeroReqFn.RequiredParameterCount)
+        Assert.Equal("1B0501014108", EncodeTypeHex(set, zeroReq.FieldType))
+    }
+
+    @Fact
+    func Compare_Net8SystemRuntimeOnNet10Host_NormalizesOnlyPermittedD2VersionAndKeepsOtherFieldsStrict() {
+        let netPkt = ImmutableArray.Create(
+            uint8(0xb0),
+            uint8(0x3f),
+            uint8(0x5f),
+            uint8(0x7f),
+            uint8(0x11),
+            uint8(0xd5),
+            uint8(0x0a),
+            uint8(0x3a)
+        )
+        let otherPkt = ImmutableArray.Create(
+            uint8(0x01),
+            uint8(0x02),
+            uint8(0x03),
+            uint8(0x04),
+            uint8(0x05),
+            uint8(0x06),
+            uint8(0x07),
+            uint8(0x08)
+        )
+        let v8 = Version(8, 0, 0, 0)
+        let v10 = Version(10, 0, 0, 0)
+
+        // Permitted D2 difference: remapped System.Runtime host v10 vs target v8 with identical name, culture, PKT.
+        let hostEntry = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v10, "", netPkt),
+            isSystemRuntimeRemap: true
+        )
+        let targetEntry = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v8, "", netPkt),
+            isSystemRuntimeRemap: true
+        )
+        Assert.True(
+            MetadataSymbolEmitComparison.AssemblyRefRowsEqual(
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){hostEntry},
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){targetEntry},
+                0,
+                v8
+            )
+        )
+
+        // All other identity fields and non-remapped rows must remain strictly checked.
+        let wrongPkt = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v8, "", otherPkt),
+            isSystemRuntimeRemap: true
+        )
+        Assert.False(
+            MetadataSymbolEmitComparison.AssemblyRefRowsEqual(
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){hostEntry},
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){wrongPkt},
+                0,
+                v8
+            )
+        )
+        let wrongCulture = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v8, "en-US", netPkt),
+            isSystemRuntimeRemap: true
+        )
+        Assert.False(
+            MetadataSymbolEmitComparison.AssemblyRefRowsEqual(
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){hostEntry},
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){wrongCulture},
+                0,
+                v8
+            )
+        )
+        let wrongVersion = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", Version(0, 0, 0, 0), "", netPkt),
+            isSystemRuntimeRemap: true
+        )
+        Assert.False(
+            MetadataSymbolEmitComparison.AssemblyRefRowsEqual(
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){hostEntry},
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){wrongVersion},
+                0,
+                v8
+            )
+        )
+        let nonRemappedHost = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v10, "", netPkt),
+            isSystemRuntimeRemap: false
+        )
+        let nonRemappedTarget = MetadataSymbolEmitComparison.AssemblyRefEntry(
+            1,
+            AssemblyIdentity("System.Runtime", v8, "", netPkt),
+            isSystemRuntimeRemap: false
+        )
+        Assert.False(
+            MetadataSymbolEmitComparison.AssemblyRefRowsEqual(
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){nonRemappedHost},
+                List[MetadataSymbolEmitComparison.AssemblyRefEntry](){nonRemappedTarget},
+                0,
+                v8
+            )
+        )
+
+        // End-to-end compare against a net8.0 System.Runtime PE (carrying the real .NET public key
+        // so its PublicKeyToken is b03f5f7f11d50a3a) loaded on the net10.0 host:
+        // System.Private.CoreLib!System.Object remaps to System.Runtime (host v10 vs target v8)
+        // and must produce zero false Q25.typeref disagreements.
+        var realPublicKey[]uint8
+        {
+            using let defaultRes = DefaultHandleResolver()
+            let rtMod = defaultRes.ImageSet!!.FindModule("System.Runtime")!!
+            realPublicKey = rtMod.Reader.GetBlobBytes(rtMod.Reader.GetAssemblyDefinition().PublicKey)
+        }
+        let tempDir = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144EmitComparisonTests).Assembly.Location)!!,
+            "d2-mismatch-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let sysRuntimePath = Path.Combine(tempDir, "System.Runtime.dll")
+            File.WriteAllBytes(sysRuntimePath, BuildSystemRuntimeImage(v8, realPublicKey))
+            using let resolver = HandleResolver([]string{sysRuntimePath})
+            let set = resolver.ImageSet!!
+            let rtIdentity = set.FindModule("System.Runtime")!!.Identity
+            Assert.Equal(v8, rtIdentity.Version)
+            Assert.Equal(netPkt.ToArray(), rtIdentity.PublicKeyToken.ToArray())
+            let disagreements = MetadataSymbolEmitComparison.Compare(resolver, set)
+            let typeRefDisagreements = disagreements.Where((d ModelDisagreement) -> d.Question == "Q25.typeref")
+                .ToList()
+            Assert.Empty(typeRefDisagreements)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func CompareFixture_SingleConventionUnmanagedFunctionPointers_PreserveLegacyCallingConvention() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144SingleConvFnPtr {",
+                    "    public unsafe class NativeHooks {",
+                    "        public delegate* unmanaged[Cdecl]<int, void> CdeclHook;",
+                    "        public delegate* unmanaged[Stdcall]<int, void> StdcallHook;",
+                    "        public delegate* unmanaged[Cdecl]<int, string> CdeclMethod(delegate* unmanaged[Cdecl]<int, void> cb) => null;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "SingleConvFnPtr5144",
+            allowUnsafe: true
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("SingleConvFnPtr5144")!!
+        let hooks = TypeOf(module, "N5144SingleConvFnPtr.NativeHooks")
+
+        // Single-convention Cdecl encodes as FNPTR (1B) CDecl (01) paramCount=1 (01) VOID (01) I4 (08).
+        Assert.Equal("1B01010108", EncodeTypeHex(set, hooks.GetFields("CdeclHook").Single().FieldType))
+        // Single-convention Stdcall encodes as FNPTR (1B) StdCall (02) paramCount=1 (01) VOID (01) I4 (08).
+        Assert.Equal("1B02010108", EncodeTypeHex(set, hooks.GetFields("StdcallHook").Single().FieldType))
+
+        // CompareFixture must report zero disagreements on single-convention unmanaged function pointers.
+        let disagreements = MetadataSymbolEmitComparison.CompareFixture(resolver, set)
+        Assert.Empty(disagreements)
+    }
+
+    @Fact
+    func ProductionSymbolEmitters_UseLegacyModifierParityOrder_WhileFaithfulModePreservesBlobOrder() {
+        let modImage = BuildPeImage(
+            "ProdModParity5144",
+            Version(1, 0, 0, 0),
+            (mb MetadataBuilder, _ EntityHandle, objRef EntityHandle) -> {
+                let modA = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("P"),
+                    mb.GetOrAddString("ModA"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let modB = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("P"),
+                    mb.GetOrAddString("ModB"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let modC = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("P"),
+                    mb.GetOrAddString("ModC"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let _ = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("P"),
+                    mb.GetOrAddString("Holder"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let sig = BlobBuilder()
+                BlobEncoder(sig).MethodSignature(isInstanceMethod: false).Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> {
+                        let p = ps.AddParameter()
+                        p
+                            .CustomModifiers()
+                            .AddModifier(modA, isOptional: true)
+                            .AddModifier(modB, isOptional: false)
+                            .AddModifier(modC, isOptional: true)
+                        p.Type().Int32()
+                    }
+                )
+                mb.AddMethodDefinition(
+                    MethodAttributes.Public | MethodAttributes.Static,
+                    MethodImplAttributes.IL,
+                    mb.GetOrAddString("Take"),
+                    mb.GetOrAddBlob(sig),
+                    -1,
+                    MetadataTokens.ParameterHandle(1)
+                )
+            }
+        )
+        let tempDir = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144EmitComparisonTests).Assembly.Location)!!,
+            "prod-mod-parity-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let modPath = Path.Combine(tempDir, "ProdModParity5144.dll")
+            File.WriteAllBytes(modPath, modImage)
+            using let resolver = HandleResolver([]string{modPath})
+            let set = resolver.ImageSet!!
+            let holder = set.GetTypeSymbol(set.TryResolveName("P.Holder")!!)!!
+            let takeMethod = holder.GetMethods("Take").Single()
+
+            let tree = SyntaxTree.Parse(SourceText.From("package main\nfunc main() { }\n"))
+            using let comp = Compilation(resolver, ownsReferences: false, tree)
+            let bound = comp.BoundProgram
+
+            // 1. Production ImportedMemberRefFactory.GetSymbolEmitter() must use legacy parity (B/C/A).
+            let rme = ReflectionMetadataEmitter(bound, resolver, "ProdParityTest", metadataOnly: false)
+            let factoryEmitter = rme.memberRefs.GetSymbolEmitter()
+            let factorySig = BlobBuilder()
+            factoryEmitter.EncodeMethodSignature(factorySig, takeMethod)
+            // Compute expected legacy-parity blob against the same MetadataBuilder/TypeRefs so coded tokens match.
+            let expectedLegacy = MetadataSymbolEmitter(
+                rme.emitCtx.Metadata,
+                rme.emitCtx.MetadataRows,
+                rme.cache,
+                set,
+                legacyModifierParity: true
+            )
+            let expectedLegacySig = BlobBuilder()
+            expectedLegacy.EncodeMethodSignature(expectedLegacySig, takeMethod)
+            Assert.Equal(expectedLegacySig.ToArray(), factorySig.ToArray())
+
+            let faithful = MetadataSymbolEmitter(
+                rme.emitCtx.Metadata,
+                rme.emitCtx.MetadataRows,
+                rme.cache,
+                set,
+                legacyModifierParity: false
+            )
+            let faithfulSig = BlobBuilder()
+            faithful.EncodeMethodSignature(faithfulSig, takeMethod)
+            Assert.NotEqual(faithfulSig.ToArray(), factorySig.ToArray())
+
+            // 2. Production WellKnownReferences (localSymbolEmitter path) must also use legacy parity (B/C/A).
+            let wkCtx = EmitContext(bound, resolver, "WellKnownModParity", metadataOnly: false)
+            let wkCache = MetadataTokenCache()
+            let wk = WellKnownReferences(
+                wkCtx,
+                (t Type) -> {
+                    let sym = set.GetTypeSymbol(set.TryResolveName(t.FullName!!)!!)!!
+                    return MetadataSymbolEmitter(
+                        wkCtx.Metadata,
+                        wkCtx.MetadataRows,
+                        wkCache,
+                        set,
+                        legacyModifierParity: true
+                    ).GetTypeReference(sym)
+                },
+                (_ MethodInfo) -> default(MemberReferenceHandle),
+                wkCache
+            )
+            Assert.True(wk.TryResolveWellKnownMethodRef("P.Holder", "Take", true, 1, out var wkHandle))
+            // Re-resolving with an explicit legacy-parity emitter sharing wkCache's TypeRefs
+            // (with SymbolMethodRefs cleared so the signature blob is freshly encoded) must hit the
+            // exact same MetadataRowInterner MemberRef row, whereas faithful order produces a distinct row.
+            wkCache.SymbolMethodRefs.Clear()
+            let wkLegacyRef = MetadataSymbolEmitter(
+                wkCtx.Metadata,
+                wkCtx.MetadataRows,
+                wkCache,
+                set,
+                legacyModifierParity: true
+            ).GetMethodReference(takeMethod)
+            Assert.Equal(wkLegacyRef, wkHandle)
+            wkCache.SymbolMethodRefs.Clear()
+            let wkFaithfulRef = MetadataSymbolEmitter(
+                wkCtx.Metadata,
+                wkCtx.MetadataRows,
+                wkCache,
+                set,
+                legacyModifierParity: false
+            ).GetMethodReference(takeMethod)
+            Assert.NotEqual(wkFaithfulRef, wkHandle)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -926,6 +1333,53 @@ open class Issue5144EmitComparisonTests {
         )
         let objectRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Object"))
         populate(mb, runtimeRef, objectRef)
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    private func BuildSystemRuntimeImage(version Version, publicKey[]uint8)[]uint8 {
+        let mb = MetadataBuilder()
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString("System.Runtime.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString("System.Runtime"),
+            version,
+            default(StringHandle),
+            if publicKey.Length > 0 {
+                mb.GetOrAddBlob(publicKey)
+            } else {
+                default(BlobHandle)
+            },
+            if publicKey.Length > 0 {
+                AssemblyFlags.PublicKey
+            } else {
+                default(AssemblyFlags)
+            },
+            AssemblyHashAlgorithm.Sha1
+        )
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("Object"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
         let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
         let peBlob = BlobBuilder()
         peBuilder.Serialize(peBlob)

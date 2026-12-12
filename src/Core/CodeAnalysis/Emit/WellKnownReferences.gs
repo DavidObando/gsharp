@@ -2161,7 +2161,8 @@ internal class WellKnownReferences {
             this.emitCtx.Metadata,
             this.emitCtx.MetadataRows,
             this.tokenCache ?? MetadataTokenCache(),
-            imageSet
+            imageSet,
+            legacyModifierParity: true
         )
         this.localSymbolEmitter = emitter
         return emitter

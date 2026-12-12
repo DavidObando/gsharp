@@ -790,12 +790,12 @@ internal class ReflectionMetadataEmitter {
         }
     }
 
-    private init(
+    internal init(
         program BoundProgram?,
         references ReferenceResolver?,
         assemblyName string?,
         metadataOnly bool,
-        embeddedResources IReadOnlyList[(Name string, Data[]uint8, IsPublic bool)]?
+        embeddedResources IReadOnlyList[(Name string, Data[]uint8, IsPublic bool)]? = nil
     ) {
         this.emitCtx = EmitContext(program!!, references, assemblyName, metadataOnly)
         this.utf8Data = Utf8LiteralData(program!!, metadataOnly)

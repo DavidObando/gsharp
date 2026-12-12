@@ -89,7 +89,8 @@ internal class ImportedMemberRefFactory {
             this.cache,
             imageSet,
             this.remaps,
-            this.outer.userTokens
+            this.outer.userTokens,
+            legacyModifierParity: true
         )
         this.symbolEmitter = created
         return created

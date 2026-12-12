@@ -68,7 +68,8 @@ internal shared class MetadataSymbolEmitComparison {
         }
         let probes = BuildEmitProbes(resolver, set)
         let primaryCore = set.WellKnown.Get(SpecialType.Object).Module
-        CompareWellKnownTypeRefs(resolver, set, result)
+        let targetSystemRuntimeVersion = set.FindModule("System.Runtime")?.Identity.Version
+        CompareWellKnownTypeRefs(resolver, set, targetSystemRuntimeVersion, result)
         for var m = 0; m < set.SearchedCount; m++ {
             let module = set.Modules[m]
             if !MetadataModelComparison.Includes(resolver, module, skipHostFallback) {
@@ -83,7 +84,16 @@ internal shared class MetadataSymbolEmitComparison {
                 }
                 let subject = module.Identity.Name + "!" + fullName
                 let isSecondaryCoreLib = UsesSecondaryCoreLibrary(primaryCore, symbol)
-                CompareTypeAndMembers(set, probes, subject, symbol, clrType, isSecondaryCoreLib, result)
+                CompareTypeAndMembers(
+                    set,
+                    probes,
+                    targetSystemRuntimeVersion,
+                    subject,
+                    symbol,
+                    clrType,
+                    isSecondaryCoreLib,
+                    result
+                )
             }
         }
         return result
@@ -92,6 +102,7 @@ internal shared class MetadataSymbolEmitComparison {
     private func CompareWellKnownTypeRefs(
         resolver ReferenceResolver,
         set ReferenceImageSet,
+        targetSystemRuntimeVersion Version?,
         result List[ModelDisagreement]
     ) {
         for fullName in set.WellKnown.FullNames {
@@ -111,13 +122,20 @@ internal shared class MetadataSymbolEmitComparison {
             let actualArena = SymbolEmitArena(set)
             let expectedHandle = expectedArena.GetTypeReference(clrType)
             let actualHandle = actualArena.Emitter.GetTypeReference(symbol)
-            let expectedSummary = FormatHandleAndRows(
-                expectedHandle,
+            if expectedHandle != actualHandle ||
+                !AssemblyRefRowsEqual(
                 expectedArena.AssemblyRefs,
-                expectedArena.TypeRefs
-            )
-            let actualSummary = FormatHandleAndRows(actualHandle, actualArena.AssemblyRefs, actualArena.TypeRefs)
-            if expectedSummary != actualSummary {
+                actualArena.AssemblyRefs,
+                0,
+                targetSystemRuntimeVersion
+            ) ||
+                !RowsEqualFrom(expectedArena.TypeRefs, actualArena.TypeRefs, 0) {
+                let expectedSummary = FormatHandleAndRows(
+                    expectedHandle,
+                    expectedArena.AssemblyRefs,
+                    expectedArena.TypeRefs
+                )
+                let actualSummary = FormatHandleAndRows(actualHandle, actualArena.AssemblyRefs, actualArena.TypeRefs)
                 result.Add(ModelDisagreement("Q25.well-known-typeref", fullName, expectedSummary, actualSummary))
             }
         }
@@ -126,6 +144,7 @@ internal shared class MetadataSymbolEmitComparison {
     private func CompareTypeAndMembers(
         set ReferenceImageSet,
         probes EmitProbes?,
+        targetSystemRuntimeVersion Version?,
         subject string,
         symbol MetadataTypeSymbol,
         clrType Type,
@@ -139,9 +158,11 @@ internal shared class MetadataSymbolEmitComparison {
         let typeActual = SymbolEmitArena(set)
         let expTypeRef = typeExpected.GetTypeReference(clrType)
         let actTypeRef = typeActual.Emitter.GetTypeReference(symbol)
-        let expTypeRefText = FormatHandleAndRows(expTypeRef, typeExpected.AssemblyRefs, typeExpected.TypeRefs)
-        let actTypeRefText = FormatHandleAndRows(actTypeRef, typeActual.AssemblyRefs, typeActual.TypeRefs)
-        if expTypeRefText != actTypeRefText {
+        if expTypeRef != actTypeRef ||
+            !AssemblyRefRowsEqual(typeExpected.AssemblyRefs, typeActual.AssemblyRefs, 0, targetSystemRuntimeVersion) ||
+            !RowsEqualFrom(typeExpected.TypeRefs, typeActual.TypeRefs, 0) {
+            let expTypeRefText = FormatHandleAndRows(expTypeRef, typeExpected.AssemblyRefs, typeExpected.TypeRefs)
+            let actTypeRefText = FormatHandleAndRows(actTypeRef, typeActual.AssemblyRefs, typeActual.TypeRefs)
             result.Add(ModelDisagreement("Q25.typeref", subject, expTypeRefText, actTypeRefText))
             return
         }
@@ -160,6 +181,7 @@ internal shared class MetadataSymbolEmitComparison {
         if !CompareTypeSpecInArena(
             typeExpected,
             typeActual,
+            targetSystemRuntimeVersion,
             "Q7.typespec.szarray",
             subject + "[]",
             set.GetArray(symbol),
@@ -171,6 +193,7 @@ internal shared class MetadataSymbolEmitComparison {
         if !CompareTypeSpecInArena(
             typeExpected,
             typeActual,
+            targetSystemRuntimeVersion,
             "Q7.typespec.nonvector1",
             subject + "[*]",
             set.GetNonVectorArray(symbol),
@@ -182,6 +205,7 @@ internal shared class MetadataSymbolEmitComparison {
         if !CompareTypeSpecInArena(
             typeExpected,
             typeActual,
+            targetSystemRuntimeVersion,
             "Q7.typespec.array2",
             subject + "[,]",
             RectangularArrayTypeSymbol.Get(symbol, 2),
@@ -193,6 +217,7 @@ internal shared class MetadataSymbolEmitComparison {
         if !CompareTypeSpecInArena(
             typeExpected,
             typeActual,
+            targetSystemRuntimeVersion,
             "Q7.typespec.pointer",
             subject + "*",
             PointerTypeSymbol.Get(symbol),
@@ -208,6 +233,7 @@ internal shared class MetadataSymbolEmitComparison {
                 if !CompareTypeSpecInArena(
                     typeExpected,
                     typeActual,
+                    targetSystemRuntimeVersion,
                     "Q7.typespec.base",
                     subject + ":base",
                     baseSymbol,
@@ -220,7 +246,17 @@ internal shared class MetadataSymbolEmitComparison {
         }
 
         // 4. Q7/Q8: MemberRefs for declared methods (including .ctor), MethodSpecs, and fields.
-        CompareDeclaredMembers(set, probes, typeExpected, typeActual, subject, symbol, clrType, result)
+        CompareDeclaredMembers(
+            set,
+            probes,
+            targetSystemRuntimeVersion,
+            typeExpected,
+            typeActual,
+            subject,
+            symbol,
+            clrType,
+            result
+        )
     }
 
     private func CompareNullableFlags(
@@ -261,6 +297,7 @@ internal shared class MetadataSymbolEmitComparison {
     private func CompareTypeSpecInArena(
         expectedArena ReflectionEmitArena,
         actualArena SymbolEmitArena,
+        targetSystemRuntimeVersion Version?,
         question string,
         subject string,
         symbol TypeSymbol,
@@ -280,12 +317,61 @@ internal shared class MetadataSymbolEmitComparison {
         }
         let actualBlob = actualArena.EncodeTypeSpecBlob(symbol)
         if !expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan()) ||
-            !RowsEqualFrom(expectedArena.AssemblyRefs, actualArena.AssemblyRefs, expAsmBefore) ||
+            !AssemblyRefRowsEqual(
+            expectedArena.AssemblyRefs,
+            actualArena.AssemblyRefs,
+            expAsmBefore,
+            targetSystemRuntimeVersion
+        ) ||
             !RowsEqualFrom(expectedArena.TypeRefs, actualArena.TypeRefs, expTrBefore) {
             let expectedText = FormatBlobAndRows(expectedBlob, expectedArena.AssemblyRefs, expectedArena.TypeRefs)
             let actualText = FormatBlobAndRows(actualBlob, actualArena.AssemblyRefs, actualArena.TypeRefs)
             result.Add(ModelDisagreement(question, subject, expectedText, actualText))
             return false
+        }
+        return true
+    }
+
+    internal func AssemblyRefRowsEqual(
+        expected List[AssemblyRefEntry],
+        actual List[AssemblyRefEntry],
+        start int32,
+        targetSystemRuntimeVersion Version?
+    ) bool {
+        if expected.Count != actual.Count {
+            return false
+        }
+        for var i = start; i < expected.Count; i++ {
+            let exp = expected[i]
+            let act = actual[i]
+            if exp.RowNumber != act.RowNumber {
+                return false
+            }
+            if !string.Equals(exp.Identity.Name, act.Identity.Name, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(
+                exp.Identity.CultureName,
+                act.Identity.CultureName,
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                !exp.Identity.PublicKeyToken.AsSpan().SequenceEqual(act.Identity.PublicKeyToken.AsSpan()) {
+                return false
+            }
+            if exp.Identity.Version != act.Identity.Version {
+                // ADR-0209 §7d D2 (decision Q5): when a System.Private.CoreLib base type remaps to
+                // System.Runtime, reflection uses the host System.Runtime version while the handle
+                // emitter reads System.Runtime's version from the target reference set. All other
+                // identity fields (name, culture, public key token) and non-remapped rows stay strict.
+                let permittedD2 = exp.IsSystemRuntimeRemap && act.IsSystemRuntimeRemap && string.Equals(
+                    exp.Identity.Name,
+                    "System.Runtime",
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
+                    targetSystemRuntimeVersion != nil &&
+                    act.Identity.Version == targetSystemRuntimeVersion
+                if !permittedD2 {
+                    return false
+                }
+            }
         }
         return true
     }
@@ -305,6 +391,7 @@ internal shared class MetadataSymbolEmitComparison {
     private func CompareDeclaredMembers(
         set ReferenceImageSet,
         probes EmitProbes?,
+        targetSystemRuntimeVersion Version?,
         methodExpected ReflectionEmitArena,
         methodActual SymbolEmitArena,
         subject string,
@@ -354,7 +441,12 @@ internal shared class MetadataSymbolEmitComparison {
             if expectedParent != actualParent || clrMethod.Name != method.Name || !expectedBlob.AsSpan().SequenceEqual(
                 actualBlob.AsSpan()
             ) ||
-                !RowsEqualFrom(methodExpected.AssemblyRefs, methodActual.AssemblyRefs, expAsmBefore) ||
+                !AssemblyRefRowsEqual(
+                methodExpected.AssemblyRefs,
+                methodActual.AssemblyRefs,
+                expAsmBefore,
+                targetSystemRuntimeVersion
+            ) ||
                 !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, expTrBefore) {
                 let expText = FormatMemberAndRows(
                     expectedParent,
@@ -385,7 +477,12 @@ internal shared class MetadataSymbolEmitComparison {
                     let expSpec = methodExpected.EncodeMethodSpecBlob(probeClr)
                     let actSpec = methodActual.EncodeMethodSpecBlob(probeSymbols)
                     if !expSpec.AsSpan().SequenceEqual(actSpec.AsSpan()) ||
-                        !RowsEqualFrom(methodExpected.AssemblyRefs, methodActual.AssemblyRefs, specAsmBefore) ||
+                        !AssemblyRefRowsEqual(
+                        methodExpected.AssemblyRefs,
+                        methodActual.AssemblyRefs,
+                        specAsmBefore,
+                        targetSystemRuntimeVersion
+                    ) ||
                         !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, specTrBefore) {
                         let expSpecText = FormatBlobAndRows(
                             expSpec,
@@ -411,6 +508,7 @@ internal shared class MetadataSymbolEmitComparison {
                 if !CompareTypeSpecInArena(
                     methodExpected,
                     methodActual,
+                    targetSystemRuntimeVersion,
                     "Q7.typespec.generic",
                     subject + "<>",
                     constructedSymbol,
@@ -456,7 +554,12 @@ internal shared class MetadataSymbolEmitComparison {
                     let actParentBlob = methodActual.EncodeTypeSpecBlob(constructedSymbol)
                     if expParent != actParent || !expParentBlob.AsSpan().SequenceEqual(actParentBlob.AsSpan()) ||
                         !expBlob.AsSpan().SequenceEqual(actBlob.AsSpan()) ||
-                        !RowsEqualFrom(methodExpected.AssemblyRefs, methodActual.AssemblyRefs, genAsmBefore) ||
+                        !AssemblyRefRowsEqual(
+                        methodExpected.AssemblyRefs,
+                        methodActual.AssemblyRefs,
+                        genAsmBefore,
+                        targetSystemRuntimeVersion
+                    ) ||
                         !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, genTrBefore) {
                         let expCombined = FormatBlobAndRows(
                             expParentBlob,
@@ -525,7 +628,12 @@ internal shared class MetadataSymbolEmitComparison {
             if expectedParent != actualParent || clrField.Name != field.Name || !expectedBlob.AsSpan().SequenceEqual(
                 actualBlob.AsSpan()
             ) ||
-                !RowsEqualFrom(methodExpected.AssemblyRefs, methodActual.AssemblyRefs, fieldAsmBefore) ||
+                !AssemblyRefRowsEqual(
+                methodExpected.AssemblyRefs,
+                methodActual.AssemblyRefs,
+                fieldAsmBefore,
+                targetSystemRuntimeVersion
+            ) ||
                 !RowsEqualFrom(methodExpected.TypeRefs, methodActual.TypeRefs, fieldTrBefore) {
                 let expText = FormatMemberAndRows(
                     expectedParent,
@@ -655,19 +763,40 @@ internal shared class MetadataSymbolEmitComparison {
         Convert.ToHexString(bytes.AsSpan())
     }
 
+    internal class AssemblyRefEntry {
+        internal init(rowNumber int32, identity AssemblyIdentity, isSystemRuntimeRemap bool) {
+            RowNumber = rowNumber
+            Identity = identity
+            IsSystemRuntimeRemap = isSystemRuntimeRemap
+        }
+
+        internal prop RowNumber int32
+        internal prop Identity AssemblyIdentity
+        internal prop IsSystemRuntimeRemap bool
+
+        internal func Format() string -> "#${RowNumber}:${Identity.ToString()}"
+    }
+
+    private func FormatAssemblyRefs(assemblyRefs List[AssemblyRefEntry]) string -> string.Join(
+        ";",
+        assemblyRefs.Select((entry AssemblyRefEntry) -> entry.Format())
+    )
+
     private func FormatHandleAndRows(
         handle EntityHandle,
-        assemblyRefs List[string],
+        assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
     ) string -> FormatHandle(handle) +
         "|asm=[" +
-        string.Join(";", assemblyRefs) + "]|tr=[" + string.Join(";", typeRefs) + "]"
+        FormatAssemblyRefs(assemblyRefs) +
+        "]|tr=[" +
+        string.Join(";", typeRefs) + "]"
 
     private func FormatBlobAndRows(
         blob[]uint8,
-        assemblyRefs List[string],
+        assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
-    ) string -> Convert.ToHexString(blob) + "|asm=[" + string.Join(";", assemblyRefs) + "]|tr=[" + string.Join(
+    ) string -> Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
         ";",
         typeRefs
     ) +
@@ -677,19 +806,19 @@ internal shared class MetadataSymbolEmitComparison {
         parent EntityHandle,
         name string,
         blob[]uint8,
-        assemblyRefs List[string],
+        assemblyRefs List[AssemblyRefEntry],
         typeRefs List[string]
     ) string -> FormatHandle(parent) +
         ":" +
         name +
         ":" +
-        Convert.ToHexString(blob) + "|asm=[" + string.Join(";", assemblyRefs) + "]|tr=[" + string.Join(";", typeRefs) +
+        Convert.ToHexString(blob) + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
+        ";",
+        typeRefs
+    ) +
         "]"
 
     private func FormatHandle(handle EntityHandle) string -> "${handle.Kind}#${MetadataTokens.GetRowNumber(handle)}"
-
-    private func FormatAssemblyRefRow(identity AssemblyIdentity, handle AssemblyReferenceHandle) string ->
-    "#${MetadataTokens.GetRowNumber(handle)}:${identity.ToString()}"
 
     private func FormatTypeRefRow(
         resolutionScope EntityHandle,
@@ -725,7 +854,7 @@ internal shared class MetadataSymbolEmitComparison {
     }
 
     private class SymbolEmitArena {
-        internal let AssemblyRefs List[string] = List[string]()
+        internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
         internal let TypeRefs List[string] = List[string]()
         internal let Emitter MetadataSymbolEmitter
 
@@ -740,7 +869,11 @@ internal shared class MetadataSymbolEmitComparison {
                 set,
                 legacyModifierParity: true,
                 onAssemblyRefAdded: (identity AssemblyIdentity, handle AssemblyReferenceHandle) -> AssemblyRefs.Add(
-                    FormatAssemblyRefRow(identity, handle)
+                    AssemblyRefEntry(
+                        MetadataTokens.GetRowNumber(handle),
+                        identity,
+                        !cache.SymbolSystemRuntimeAssemblyRef.IsNil && handle == cache.SymbolSystemRuntimeAssemblyRef
+                    )
                 ),
                 onTypeRefAdded: (resolutionScope EntityHandle, ns string, name string, handle TypeReferenceHandle) ->
                 TypeRefs.Add(
@@ -799,7 +932,7 @@ internal shared class MetadataSymbolEmitComparison {
         )
         private var systemRuntimeRef AssemblyReferenceHandle
 
-        internal let AssemblyRefs List[string] = List[string]()
+        internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
         internal let TypeRefs List[string] = List[string]()
         internal var LastTypeSpecBlob[]uint8 = Array.Empty[uint8]()
 
@@ -814,7 +947,7 @@ internal shared class MetadataSymbolEmitComparison {
             let identity = IdentityFromAssemblyName(assembly.GetName())
             let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(metadata, identity)
             assemblyRefCache[assembly] = handle
-            AssemblyRefs.Add(FormatAssemblyRefRow(identity, handle))
+            AssemblyRefs.Add(AssemblyRefEntry(MetadataTokens.GetRowNumber(handle), identity, false))
             return handle
         }
 
@@ -845,7 +978,7 @@ internal shared class MetadataSymbolEmitComparison {
             let identity = IdentityFromAssemblyName(sysRuntimeName)
             let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(metadata, identity)
             systemRuntimeRef = handle
-            AssemblyRefs.Add(FormatAssemblyRefRow(identity, handle))
+            AssemblyRefs.Add(AssemblyRefEntry(MetadataTokens.GetRowNumber(handle), identity, true))
             return handle
         }
 
@@ -997,14 +1130,26 @@ internal shared class MetadataSymbolEmitComparison {
 
         private func EncodeClrType(encoder SignatureTypeEncoder, type Type?) {
             if type is {IsFunctionPointer: true} fnPtr {
-                let convention = if fnPtr.IsUnmanagedFunctionPointer {
-                    SignatureCallingConvention.Unmanaged
-                } else {
-                    SignatureCallingConvention.Default
-                }
+                // Reuse the production FunctionPointerTypeSymbol + SignatureEncoder calling-convention
+                // projection so single-convention pointers (`delegate* unmanaged[Cdecl]<...>`) preserve
+                // legacy calling-convention codes (`CDecl` 0x01, `StdCall` 0x02, ...) instead of `Unmanaged` (0x09).
+                let projected = FunctionPointerTypeSymbol.FromClrSignature(
+                    fnPtr,
+                    (position Type) -> TypeSymbol.FromClrTypeWithoutNullability(
+                        position,
+                        NullabilityFreeReason.TypeStructure
+                    )
+                )
+                let convention = SignatureEncoder.FunctionPointerCallingConvention(projected)
                 let sig = encoder.FunctionPointer(convention, FunctionPointerAttributes.None, 0)
                 let paramTypes = fnPtr.GetFunctionPointerParameterTypes()
                 sig.Parameters(paramTypes.Length, out var retEnc, out var paramsEnc)
+                if projected.IsUnmanagedExtended && !projected.UnmanagedConventionClrTypes.IsDefaultOrEmpty {
+                    var modifiers = retEnc.CustomModifiers()
+                    for callConvType in projected.UnmanagedConventionClrTypes {
+                        modifiers = modifiers.AddModifier(GetTypeReference(callConvType), isOptional: true)
+                    }
+                }
                 let retType = fnPtr.GetFunctionPointerReturnType()
                 if retType.UnderlyingSystemType.FullName == "System.Void" {
                     retEnc.Void()
