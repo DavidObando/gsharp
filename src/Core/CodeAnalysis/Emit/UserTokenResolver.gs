@@ -61,6 +61,7 @@ internal class UserTokenResolver {
     private let remaps GenericRemapState
     private let signatures SignatureEncoder
     private let memberRefs ImportedMemberRefFactory
+    private var metadataResolver MetadataUserTokenResolver?
 
     // Issue #2793: user-declared generic metadata is encoding-sensitive to
     // BOTH active remap channels — the class/state-machine remap
@@ -151,6 +152,71 @@ internal class UserTokenResolver {
         this.signatures = outer.signatures ?? throw ArgumentNullException("outer")
         this.memberRefs = outer.memberRefs ?? throw ArgumentNullException("outer")
     }
+
+    /// Returns the lazily initialized handle-backed token resolver when a
+    /// (cref:MetadataSymbolEmitter) is available, or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetMetadataResolver() MetadataUserTokenResolver? {
+        if this.metadataResolver != nil {
+            return this.metadataResolver
+        }
+        if this.memberRefs.TryGetSymbolEmitter() is not{} symbolEmitter {
+            return nil
+        }
+        let created = MetadataUserTokenResolver(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            symbolEmitter,
+            this
+        )
+        this.metadataResolver = created
+        return created
+    }
+
+    /// Returns the handle-backed token resolver, throwing when no (cref:ReferenceImageSet) is loaded.
+    internal func GetMetadataResolver() MetadataUserTokenResolver -> this.TryGetMetadataResolver() ??
+        throw InvalidOperationException(
+        "Handle-backed token resolution requires a ReferenceImageSet on EmitContext.References."
+    )
+
+    /// Symbol-keyed type token resolution (`TypeDef` / `TypeRef` / `TypeSpec`) without `System.Type` (ADR-0209 PR 5).
+    internal func ResolveImportedTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver().ResolveTypeToken(
+        type
+    )
+
+    /// Symbol-keyed exact identity type token resolution preserving `FNPTR` `TypeSpec` rows (ADR-0209 PR 5).
+    internal func ResolveImportedExactTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver()
+        .ResolveExactTypeToken(type)
+
+    /// Symbol-keyed method token resolution (`MemberRef` or `MethodSpec`) without `MethodInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedMethodToken(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil,
+        methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+    ) EntityHandle -> this
+        .GetMetadataResolver().ResolveMethodToken(method, containingType, methodTypeArguments)
+
+    /// Symbol-keyed constructor token resolution (`MemberRef`) without `ConstructorInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedConstructorToken(
+        ctor MetadataMethodSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetMetadataResolver().ResolveConstructorToken(ctor, containingType)
+
+    /// Symbol-keyed field token resolution (`MemberRef`) without `FieldInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedFieldToken(
+        field MetadataFieldSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetMetadataResolver().ResolveFieldToken(field, containingType)
+
+    /// Symbol-keyed property accessor token resolution (`MemberRef`) without `PropertyInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedPropertyAccessorToken(
+        property MetadataPropertySymbol,
+        isSetter bool,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle? -> this
+        .GetMetadataResolver().ResolvePropertyAccessorToken(property, isSetter, containingType)
 
     /// Issue #2118, extended by #4223: promotes a zero-capture local
     /// function/lambda that references one or more ENCLOSING method/class type
@@ -2751,6 +2817,15 @@ internal class UserTokenResolver {
                 slots = b.ToImmutable()
                 return true
             }
+            if type is ConstructedMetadataTypeSymbol constructed &&
+                constructed.Definition.Namespace == "System" &&
+                (
+                constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
+                    constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
+            ) {
+                slots = constructed.TypeArguments
+                return !slots.IsEmpty
+            }
             // A delegate that arrived in CLR form (`Func[...]` / `Action[...]`).
             // Its CLR generic arguments are already laid out as
             // [parameter types..., return type] for `Func` and
@@ -2799,6 +2874,7 @@ internal class UserTokenResolver {
                     i.EnclosingTypeArguments.AddRange(i.TypeArguments)
                 }
                 case it is ImportedTypeSymbol: it.TypeArguments
+                case cmd is ConstructedMetadataTypeSymbol: cmd.TypeArguments
                 default: default(ImmutableArray[TypeSymbol])
             }
             if !args.IsDefaultOrEmpty {

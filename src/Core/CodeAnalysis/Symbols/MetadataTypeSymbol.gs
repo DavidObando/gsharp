@@ -340,6 +340,13 @@ internal class MetadataTypeSymbol : TypeSymbol {
         MetadataAttributes.IsByRefLikeName
     )
 
+    /// Reads the positive element count of `[InlineArrayAttribute(int)]` when present (ADR-0209 Q16, Q30).
+    internal func TryGetInlineArrayLength(out length int32) bool -> MetadataAttributes.TryReadInlineArrayLength(
+        Module.Reader,
+        Handle,
+        out length
+    )
+
     /// Gets whether the type carries `[IsReadOnlyAttribute]` (ADR-0209 Q16).
     internal prop IsReadOnly bool -> MetadataAttributes.HasAttribute(
         Module.Reader,

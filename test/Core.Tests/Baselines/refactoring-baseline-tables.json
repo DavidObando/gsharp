@@ -310,19 +310,19 @@
       "rows=17 sha256=944C3B978D7A9DE1"
     ],
     "FieldDef": [
-      "rows=35 sha256=1F7A0897B74DD9D3"
+      "rows=36 sha256=089A5B43B43F43A0"
     ],
     "MemberRef": [
       "rows=56 sha256=11706CF8B9E6FC25"
     ],
     "MethodBodies": [
-      "rows=14 sha256=CF57F46B654D474E"
+      "rows=14 sha256=95F4FB46A8BC9A00"
     ],
     "MethodDef": [
       "rows=14 sha256=3FA3FCFBC56A0B2E"
     ],
     "TypeDef": [
-      "rows=7 sha256=326B9235AC7085FB"
+      "rows=7 sha256=1EC6DA21DD9D3B41"
     ],
     "TypeRef": [
       "rows=33 sha256=D0EFFC8553650A93"

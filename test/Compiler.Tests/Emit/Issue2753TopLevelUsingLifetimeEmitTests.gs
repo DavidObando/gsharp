@@ -253,17 +253,15 @@ inner.Ping()`
                 .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                 .Single((method MethodDefinition) -> metadata.GetString(method.Name) == "MoveNext")
             let body = pe.GetMethodBody(moveNext.RelativeVirtualAddress)
+            // Issue #6476: synchronous finally blocks (including `using let` disposal) stay
+            // native `Finally` regions guarded across suspension inside MoveNext's outer catch.
             let cleanupRegions = body
                 .ExceptionRegions
-                .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Catch)
+                .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally)
                 .ToArray()
             Assert.Contains(
                 cleanupRegions,
-                (outer ExceptionRegion) -> cleanupRegions.Any(
-                    (middle ExceptionRegion) -> Contains(outer, middle) && cleanupRegions.Any(
-                        (inner ExceptionRegion) -> Contains(middle, inner)
-                    )
-                )
+                (outer ExceptionRegion) -> cleanupRegions.Any((inner ExceptionRegion) -> Contains(outer, inner))
             )
         } finally {
             Directory.Delete(Path.GetDirectoryName(assemblyPath)!!, recursive: true)

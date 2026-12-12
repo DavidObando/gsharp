@@ -46,7 +46,13 @@ internal shared class MetadataMemberComparison {
                 if type == nil {
                     continue
                 }
-                Add(result, module, fullName, TypeMembers(type, module), SymbolMembers(symbol))
+                Add(
+                    result,
+                    module,
+                    fullName,
+                    TypeMembers(type, module),
+                    SymbolMembers(symbol, skipRuntimeHiddenVtblGaps: type.IsRuntimeProvidedType())
+                )
                 CompareMemberMetadata(result, module, fullName, type, symbol)
                 if !type.IsNested && type.IsAbstract && type.IsSealed && !type.IsGenericTypeDefinition {
                     CompareExtensionBlocks(result, module, fullName, resolver, set, type, symbol)
@@ -146,9 +152,12 @@ internal shared class MetadataMemberComparison {
     }
 
     // The order is by kind and then by table row, on both sides.
-    internal func SymbolMembers(symbol MetadataTypeSymbol) List[string] {
+    internal func SymbolMembers(symbol MetadataTypeSymbol, skipRuntimeHiddenVtblGaps bool = false) List[string] {
         let lines = List[string]()
         for method in symbol.Methods {
+            if skipRuntimeHiddenVtblGaps && IsRuntimeHiddenComVtblGap(method) {
+                continue
+            }
             lines.Add(DescribeMethod(method))
         }
         for field in symbol.Fields {
@@ -162,6 +171,14 @@ internal shared class MetadataMemberComparison {
         }
         return lines
     }
+
+    // CoreCLR runtime reflection omits COM vtable-gap placeholder methods (`_VtblGap*`) from `GetMethods()`.
+    private func IsRuntimeHiddenComVtblGap(method MetadataMethodSymbol) bool ->
+    (method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)) ==
+    (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) && method.Name.StartsWith(
+        "_VtblGap",
+        StringComparison.Ordinal
+    )
 
     internal func TypeMembers(type Type, module MetadataModule) List[string]? {
         let lines = List[string]()
@@ -440,7 +457,7 @@ internal shared class MetadataMemberComparison {
         var text = ""
         try {
             let returnType = if method is MethodInfo info {
-                MetadataTypeKeys.Of(info.ReturnType) + Modifiers(info.ReturnParameter)
+                MetadataTypeKeys.OfSignature(info.ReturnType) + Modifiers(info.ReturnParameter)
             } else {
                 "System.Void"
             }
@@ -452,7 +469,7 @@ internal shared class MetadataMemberComparison {
                     (p ParameterInfo) -> Parameter(
                         p.Name ?? "",
                         cast[int32](p.Attributes),
-                        MetadataTypeKeys.Of(p.ParameterType) + Modifiers(p)
+                        MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
                     )
                 )
                     .ToList()
@@ -481,7 +498,7 @@ internal shared class MetadataMemberComparison {
     internal func DescribeField(field FieldInfo) string {
         var text = ""
         try {
-            text = MetadataTypeKeys.Of(field.FieldType) + MetadataModifiers.Format(
+            text = MetadataTypeKeys.OfSignature(field.FieldType) + MetadataModifiers.Format(
                 field.GetRequiredCustomModifiers(),
                 field.GetOptionalCustomModifiers()
             )
@@ -505,7 +522,7 @@ internal shared class MetadataMemberComparison {
         try {
             indexParameters = IndexParameters(property, declaredParameterCount)
             text = MethodSignature(
-                MetadataTypeKeys.Of(property.PropertyType) + MetadataModifiers.Format(
+                MetadataTypeKeys.OfSignature(property.PropertyType) + MetadataModifiers.Format(
                     property.GetRequiredCustomModifiers(),
                     property.GetOptionalCustomModifiers()
                 ),
@@ -513,7 +530,7 @@ internal shared class MetadataMemberComparison {
                     (p ParameterInfo) -> Parameter(
                         p.Name ?? "",
                         cast[int32](p.Attributes),
-                        MetadataTypeKeys.Of(p.ParameterType) + Modifiers(p)
+                        MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
                     )
                 )
                     .ToList()
@@ -556,7 +573,7 @@ internal shared class MetadataMemberComparison {
         var handlerType Type? = nil
         try {
             handlerType = event_.EventHandlerType
-            text = MetadataTypeKeys.Of(handlerType)
+            text = MetadataTypeKeys.OfSignature(handlerType)
         } catch (ex Exception) when IsLoadFailure(ex) {
             text = "signature-missing"
         }
@@ -623,14 +640,27 @@ internal shared class MetadataMemberComparison {
     // here by `IsValueTypeSafe` instead. A position that the handle model defers is deferred here too, by the
     // reflection-type form of the same eligibility rule.
     private func SignatureMarks(method MethodBase) string {
+        // Probe enclosing attribute tables first so a load failure on an unrelated custom attribute
+        // (swallowed by `ClrNullability.SafeGetCustomAttributesData`) propagates to `n:n/a` instead of
+        // silently skipping a `[NullableContext]` on the method or declaring type.
+        let _ = method.GetCustomAttributesData()
+        var enclosingType Type? = method.DeclaringType
+        while enclosingType != nil {
+            let _ = enclosingType.GetCustomAttributesData()
+            enclosingType = enclosingType.DeclaringType
+        }
         let returnText = if method is MethodInfo info {
+            let _ = info.ReturnParameter.GetCustomAttributesData()
             PositionMark(info.ReturnType, info.ReturnParameter, info)
         } else {
             ""
         }
         return "r" + returnText + string.Concat(
             method.GetParameters().Select(
-                (p ParameterInfo) -> ";" + PositionMark(p.ParameterType, p, p.Member, IsOptionalNullDefaultOracle(p))
+                (p ParameterInfo) -> {
+                    let _ = p.GetCustomAttributesData()
+                    return ";" + PositionMark(p.ParameterType, p, p.Member, IsOptionalNullDefaultOracle(p))
+                }
             )
         )
     }
@@ -661,7 +691,8 @@ internal shared class MetadataMemberComparison {
             )
         } catch (exception Exception) when exception is FormatException ||
             exception is InvalidOperationException ||
-            exception is NotSupportedException {
+            exception is NotSupportedException ||
+            exception is ArgumentException {
             return false
         }
     }
@@ -694,6 +725,12 @@ internal shared class MetadataMemberComparison {
         liftNullDefault bool = false
     ) string {
         let core = PeelByRef(type)
+        if core.IsRuntimeProvidedType() &&
+            core.IsGenericTypeDefinition &&
+            core.FullName == "System.Nullable`1" &&
+            MetadataTypeKeys.IsCoreLibrary(core.Assembly) {
+            return MetadataNullability.Mark(ImportedReferenceNullability.Nullable)
+        }
         if !MetadataNullability.IsSinglePosition(core) {
             return "~"
         }
@@ -725,32 +762,41 @@ internal shared class MetadataMemberComparison {
             let reflectionMethods = List[MethodBase]()
             reflectionMethods.AddRange(type.GetMethods(AllDeclared))
             reflectionMethods.AddRange(type.GetConstructors(AllDeclared))
-            let orderedMethods = reflectionMethods.OrderBy((m MethodBase) -> m.MetadataToken).ToList()
-            let symbolMethods = symbol.Methods
-            let methodCount = Math.Min(orderedMethods.Count, symbolMethods.Length)
-            for var i = 0; i < methodCount; i++ {
-                CompareMethodMetadata(result, subjectPrefix, orderedMethods[i], symbolMethods[i])
+            let symbolMethodsByRow = Dictionary[int32, MetadataMethodSymbol](symbol.Methods.Length)
+            for sm in symbol.Methods {
+                symbolMethodsByRow[Row(sm.Handle)] = sm
             }
-            let orderedFields = type.GetFields(AllDeclared).OrderBy((f FieldInfo) -> f.MetadataToken).ToList()
-            let symbolFields = symbol.Fields
-            let fieldCount = Math.Min(orderedFields.Count, symbolFields.Length)
-            for var i = 0; i < fieldCount; i++ {
-                CompareFieldMetadata(result, subjectPrefix, orderedFields[i], symbolFields[i])
+            for rm in reflectionMethods.OrderBy((m MethodBase) -> m.MetadataToken) {
+                if symbolMethodsByRow.TryGetValue(Row(rm.MetadataToken), out var sm) {
+                    CompareMethodMetadata(result, subjectPrefix, rm, sm)
+                }
             }
-            let orderedProperties = type
-                .GetProperties(AllDeclared)
-                .OrderBy((p PropertyInfo) -> p.MetadataToken)
-                .ToList()
-            let symbolProperties = symbol.Properties
-            let propertyCount = Math.Min(orderedProperties.Count, symbolProperties.Length)
-            for var i = 0; i < propertyCount; i++ {
-                ComparePropertyMetadata(result, subjectPrefix, module, orderedProperties[i], symbolProperties[i])
+            let symbolFieldsByRow = Dictionary[int32, MetadataFieldSymbol](symbol.Fields.Length)
+            for sf in symbol.Fields {
+                symbolFieldsByRow[Row(sf.Handle)] = sf
             }
-            let orderedEvents = type.GetEvents(AllDeclared).OrderBy((e EventInfo) -> e.MetadataToken).ToList()
-            let symbolEvents = symbol.Events
-            let eventCount = Math.Min(orderedEvents.Count, symbolEvents.Length)
-            for var i = 0; i < eventCount; i++ {
-                CompareEventMetadata(result, subjectPrefix, orderedEvents[i], symbolEvents[i])
+            for rf in type.GetFields(AllDeclared).OrderBy((f FieldInfo) -> f.MetadataToken) {
+                if symbolFieldsByRow.TryGetValue(Row(rf.MetadataToken), out var sf) {
+                    CompareFieldMetadata(result, subjectPrefix, rf, sf)
+                }
+            }
+            let symbolPropertiesByRow = Dictionary[int32, MetadataPropertySymbol](symbol.Properties.Length)
+            for sp in symbol.Properties {
+                symbolPropertiesByRow[Row(sp.Handle)] = sp
+            }
+            for rp in type.GetProperties(AllDeclared).OrderBy((p PropertyInfo) -> p.MetadataToken) {
+                if symbolPropertiesByRow.TryGetValue(Row(rp.MetadataToken), out var sp) {
+                    ComparePropertyMetadata(result, subjectPrefix, module, rp, sp)
+                }
+            }
+            let symbolEventsByRow = Dictionary[int32, MetadataEventSymbol](symbol.Events.Length)
+            for se in symbol.Events {
+                symbolEventsByRow[Row(se.Handle)] = se
+            }
+            for re in type.GetEvents(AllDeclared).OrderBy((e EventInfo) -> e.MetadataToken) {
+                if symbolEventsByRow.TryGetValue(Row(re.MetadataToken), out var se) {
+                    CompareEventMetadata(result, subjectPrefix, re, se)
+                }
             }
         } catch (ex Exception) when IsLoadFailure(ex) {
             return
@@ -877,7 +923,8 @@ internal shared class MetadataMemberComparison {
                 }
             } catch (ex Exception) when IsLoadFailure(ex) ||
                 ex is InvalidOperationException ||
-                ex is FormatException { }
+                ex is FormatException ||
+                ex is ArgumentException { }
         }
     }
 
@@ -952,16 +999,19 @@ internal shared class MetadataMemberComparison {
             let hasParamRow = HasParamRow(parameter)
             let attrs = parameter.GetCustomAttributesData()
             let expectedParams = HasAttribute(attrs, "System.ParamArrayAttribute")
-            let expectedHasDefault = hasParamRow && parameter.HasDefaultValue
+            var expectedHasDefault = false
             let expectedIsNullDefault = IsOptionalNullDefaultOracle(parameter)
             let actualDefault = symbol.DefaultInfo
             var expectedDefaultText = "dbnull"
             if hasParamRow {
                 try {
+                    expectedHasDefault = parameter.HasDefaultValue
                     expectedDefaultText = MetadataAttributes.FormatConstant(parameter.RawDefaultValue)
                 } catch (ex Exception) when ex is FormatException ||
                     ex is InvalidOperationException ||
-                    ex is NotSupportedException {
+                    ex is NotSupportedException ||
+                    ex is ArgumentException {
+                    expectedHasDefault = (parameter.Attributes & ParameterAttributes.HasDefault) != 0
                     expectedDefaultText = "unreadable"
                 }
             }

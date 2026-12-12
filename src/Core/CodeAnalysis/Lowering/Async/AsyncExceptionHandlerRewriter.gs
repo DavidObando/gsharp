@@ -141,22 +141,19 @@ shared class AsyncExceptionHandlerRewriter {
                 }
             }
             let finallyHasAwait = rewrittenFinally != nil && HasAwait(rewrittenFinally)
-            // The finally must be lifted out of the protected region in either
-            // of two cases:
-            //   1) The finally itself contains an await (the CLR forbids await
-            //      inside a finally handler).
-            //   2) The try body contains an await. Without lifting, the IL
-            //      `leave` emitted for async suspension would execute the
-            //      finally on every yield, which is semantically wrong (the
-            //      finally should run only when the try completes normally,
-            //      exceptionally, or via early exit — not on async suspension).
+            // Lift finally out of the protected region in two cases:
+            //   1) The finally contains an await (CLR forbids await in finally).
+            //   2) The try contains an await and the caller does not guard native
+            //      finally blocks across suspension.
+            // A sync finally paired with an awaited catch stays a native CLR finally
+            // wrapping both the inner try/catch and the lifted catch handlers so
+            // first-pass outer `when` filters still run before finally (#6476).
             let tryBodyHasAwait = HasAwait(rewrittenTry)
             // The finally to lift, or null when this try keeps its finally in
             // place. Holding the block rather than a bool keeps the
             // non-nullness that RewriteFinallyWithAwait requires visible.
-            let finallyToLift BoundStatement? = if finallyHasAwait ||
-                (anyCatchHasAwait && rewrittenFinally != nil && preserveFinallyAcrossSuspension) ||
-                (tryBodyHasAwait && !preserveFinallyAcrossSuspension) {
+            let finallyToLift BoundStatement? = if rewrittenFinally != nil &&
+                (finallyHasAwait || (tryBodyHasAwait && !preserveFinallyAcrossSuspension)) {
                 rewrittenFinally
             } else {
                 default(BoundStatement?)
@@ -287,8 +284,17 @@ shared class AsyncExceptionHandlerRewriter {
                     newClauses.Add(rawClause)
                 }
             }
-            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock)
-            statements.Add(tryStmt)
+            // When a sync finally is present, wrap both the inner try/catch and
+            // the lifted catch handlers inside a native try/finally. This runs
+            // finally after the lifted catch without synthesizing a catch-all,
+            // preserving first-pass outer `when` filter dispatch (#6476).
+            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock: nil)
+            let targetStatements = if finallyBlock != nil {
+                ImmutableArray.CreateBuilder[BoundStatement]()
+            } else {
+                statements
+            }
+            targetStatements.Add(tryStmt)
             // After the try: for each lifted clause emit
             //   if (capture_i == null) goto endLabel;
             //   T e = capture_i;
@@ -313,19 +319,29 @@ shared class AsyncExceptionHandlerRewriter {
                     ),
                     nullLit
                 )
-                statements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
+                targetStatements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
                 // Rebind the original catch variable: T e = capture_i;
                 let rebind = BoundVariableDeclaration(nil, caughtVariable, BoundVariableExpression(nil, captureLocal))
-                statements.Add(rebind)
+                targetStatements.Add(rebind)
                 // Emit the handler body
                 if body is BoundBlockStatement block {
                     for stmt in block.Statements {
-                        statements.Add(stmt)
+                        targetStatements.Add(stmt)
                     }
                 } else {
-                    statements.Add(body)
+                    targetStatements.Add(body)
                 }
-                statements.Add(BoundLabelStatement(nil, endLabel))
+                targetStatements.Add(BoundLabelStatement(nil, endLabel))
+            }
+            if finallyBlock != nil {
+                statements.Add(
+                    BoundTryStatement(
+                        nil,
+                        BoundBlockStatement(nil, targetStatements.ToImmutable()),
+                        ImmutableArray[BoundCatchClause].Empty,
+                        finallyBlock
+                    )
+                )
             }
         }
 
@@ -408,9 +424,9 @@ shared class AsyncExceptionHandlerRewriter {
                     let liftedBody = LiftRethrows(caught, clause)
                     let funneledLiftedBody = funneler.FunnelWithLabels(liftedBody, LabelCollector.Collect(liftedBody))
                     liftedCatchHandlers.Add((caught, funneledLiftedBody, captureLocal))
-                } else if preserveFinallyAcrossSuspension {
-                    // Wrap synchronous catch bodies so an exception or rethrow raised inside a
-                    // synchronous catch is captured into pendingExLocal before the lifted finally runs.
+                } else {
+                    // Guard synchronous catch bodies so rethrow, throw, or callee exceptions
+                    // are captured into pendingExLocal before the lifted finally runs (#6476).
                     let syncClause = EnsureCatchVariable(rawClause)
                     let syncCaught = Invariant.Required(
                         syncClause.Variable,
@@ -445,12 +461,6 @@ shared class AsyncExceptionHandlerRewriter {
                             BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](guardedSyncBody))
                         )
                     )
-                } else {
-                    let funneledCatchBody = funneler.FunnelWithLabels(
-                        rawClause.Body,
-                        LabelCollector.Collect(rawClause.Body)
-                    )
-                    innerClauses.Add(rawClause.WithBody(funneledCatchBody))
                 }
             }
             if funneler.HasCapturedExits {
