@@ -9106,6 +9106,10 @@ internal shared class ClrOverloadResolution {
                 argSymbol
             }
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
+            let argIsOpenValueTuple = argSymbol != nil &&
+                argSymbol.ClrType == nil &&
+                !NullableLifting.IsAnyValueTypeNullable(argSymbol) &&
+                argSymbol.StripTopLevelPlatform() is TupleTypeSymbol
             let argIsUserReferenceType = unwrappedArgSymbol is StructSymbol &&
                 unwrappedArgSymbol.IsClass == true &&
                 unwrappedArgSymbol.ClrType == nil
@@ -9119,7 +9123,8 @@ internal shared class ClrOverloadResolution {
                     GenericParameterAttributes.DefaultConstructorConstraint
                 )
             ) != 0 &&
-                !argIsUserValueType {
+                !argIsUserValueType &&
+                !argIsOpenValueTuple {
                 try {
                     argIsValueType = arg.IsValueType
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -9133,7 +9138,7 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType || argIsUserValueType {
+                if argIsValueType || argIsUserValueType || argIsOpenValueTuple {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -9155,11 +9160,13 @@ internal shared class ClrOverloadResolution {
                 // `where T : struct` — arg must be a non-nullable value type.
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
-                if !argIsUserValueType && argValueTypeLoadFailed {
+                if !argIsUserValueType && !argIsOpenValueTuple && argValueTypeLoadFailed {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if !argIsUserValueType && (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                if !argIsUserValueType &&
+                    !argIsOpenValueTuple &&
+                    (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
                     return false
                 }
                 if HasDeclaredUnmanagedConstraint(param) &&
@@ -9177,7 +9184,7 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy?.Record(arg)
                     return false
                 }
-                if argIsValueType && !argIsUserValueType {
+                if argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
                     try {
                         let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                         if ctor != nil &&
@@ -9190,7 +9197,7 @@ internal shared class ClrOverloadResolution {
                             return false
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                } else if !argIsValueType && !argIsUserValueType {
+                } else if !argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
                     let unwrappedArgSymbol = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(
                         out var refNullableArg
                     ) {
@@ -9479,7 +9486,7 @@ internal shared class ClrOverloadResolution {
                 // struct/enum, but `Enum` (or any other concrete base) is only
                 // satisfied by an actual enum or a type parameter that itself
                 // carries that same base bound.
-                if argIsUserValueType && !constraint!!.IsInterface {
+                if (argIsUserValueType || argIsOpenValueTuple) && !constraint!!.IsInterface {
                     if argSymbol is {} constrainedValueTypeSymbol &&
                         ValueTypeErasedSymbolSatisfiesBaseConstraint(constrainedValueTypeSymbol, constraint) {
                         continue
@@ -10323,8 +10330,7 @@ internal shared class ClrOverloadResolution {
     /// @returns `true` when the symbol is a user struct or enum.
     private func IsUserValueTypeSymbol(symbol TypeSymbol) bool -> symbol is StructSymbol &&
         symbol.IsClass == false ||
-        symbol is EnumSymbol ||
-        symbol is TupleTypeSymbol
+        symbol is EnumSymbol
 
     /// Issue #1601: recognizes a type-argument symbol that has no reference-context
     /// CLR type but is guaranteed to be a non-nullable value type — either a
