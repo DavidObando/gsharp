@@ -67,6 +67,24 @@ Every sample in this README compiles and runs with the current compiler.
   work), a language server with VS Code and Visual Studio extensions, a REPL,
   code analyzers, and a C#→G# migration tool.
 
+## Built with G#
+
+G# is used in desktop apps, libraries, frameworks, and its own compiler:
+
+| Project | What it does |
+| --- | --- |
+| [Oahu](https://github.com/DavidObando/Oahu) | Audiobook manager with desktop and command-line interfaces; migrated from C# with `cs2gs`. |
+| [Waikiki](https://github.com/DavidObando/Waikiki) | Turns local audiobooks and music into playlists for Yoto players. |
+| [Gloop](https://github.com/obselate/gloop) | Keyboard-first file manager for Linux and Wayland. |
+| [Goo](https://github.com/obselate/goo) | Declarative .NET UI framework rendered with Vulkan, with widget and animation libraries. |
+| [sharptui](https://github.com/obselate/sharptui) | Retained-tree terminal UI framework. |
+| [Cider](https://github.com/DavidObando/Cider) · [Hyperplane](https://github.com/DavidObando/Hyperplane) | Typed decision-model libraries for .NET. |
+| [Vortex](https://github.com/Aneesh495/vortex) | Distributed event log and stream-processing platform. |
+| [G# itself](https://github.com/DavidObando/gsharp) | The compiler, language server, formatter, and migration tool are written in G#. |
+
+These are independent projects, not endorsements or compatibility guarantees.
+[Read their stories and explore more G# projects](https://davidobando.github.io/gsharp/showcase/).
+
 ## Getting started
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). Then:
