@@ -292,6 +292,11 @@ export const project: Hub = {
       title: 'Inspect the evidence',
       items: [
         {
+          title: 'Built with G#',
+          description: 'Read project stories from applications, libraries, and the G# toolchain.',
+          to: '/showcase',
+        },
+        {
           title: 'Design decisions',
           description: 'The reasoning behind language choices, collected in one ADR index.',
           to: '/docs/design-decisions',
