@@ -143,6 +143,10 @@ internal class ClrInterfaceClosure {
             a = UnwrapNonModifierAnnotations(set, modA.Unmodified)
             b = UnwrapNonModifierAnnotations(set, modB.Unmodified)
         }
+        if TryGetValueNullableUnderlyingPreservingModifiers(set, a, out var valA) &&
+            TryGetValueNullableUnderlyingPreservingModifiers(set, b, out var valB) {
+            return HaveEqualEmittedModifiers(set, valA!!, valB!!, context)
+        }
         if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
             if conA.TypeArguments.Length != conB.TypeArguments.Length {
                 return false
@@ -187,9 +191,23 @@ internal class ClrInterfaceClosure {
             }
             return true
         }
-        if MetadataAssignability.TryGetValueNullableUnderlying(set, a, out var valA) &&
-            MetadataAssignability.TryGetValueNullableUnderlying(set, b, out var valB) {
-            return HaveEqualEmittedModifiers(set, valA!!, valB!!, context)
+        if a is FunctionPointerTypeSymbol srcFpA && b is FunctionPointerTypeSymbol srcFpB {
+            if srcFpA.ParameterTypes.Length != srcFpB.ParameterTypes.Length ||
+                !HaveEqualEmittedModifiers(set, srcFpA.ReturnType, srcFpB.ReturnType, context) {
+                return false
+            }
+            for var i = 0; i < srcFpA.ParameterTypes.Length; i++ {
+                if !HaveEqualEmittedModifiers(set, srcFpA.ParameterTypes[i], srcFpB.ParameterTypes[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is FunctionPointerTypeSymbol srcFpL && b is MetadataFunctionPointerTypeSymbol metaFpR {
+            return HaveEqualSourceAndMetadataFunctionPointerModifiers(set, srcFpL, metaFpR, context)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaFpL && b is FunctionPointerTypeSymbol srcFpR {
+            return HaveEqualSourceAndMetadataFunctionPointerModifiers(set, srcFpR, metaFpL, context)
         }
         if a is StructSymbol structA && b is StructSymbol structB {
             return HaveEqualModifierArrays(
@@ -244,6 +262,79 @@ internal class ClrInterfaceClosure {
         return true
     }
 
+    private func HaveEqualSourceAndMetadataFunctionPointerModifiers(
+        set ReferenceImageSet,
+        srcFp FunctionPointerTypeSymbol,
+        metaFp MetadataFunctionPointerTypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        if srcFp.ParameterTypes.Length != metaFp.ParameterTypes.Length {
+            return false
+        }
+        let metaRetWithoutCallConv = if metaFp.Header.CallingConvention ==
+        System.Reflection.Metadata.SignatureCallingConvention.Unmanaged {
+            StripCallingConventionReturnModifiers(metaFp.ReturnType)
+        } else {
+            metaFp.ReturnType
+        }
+        if !HaveEqualEmittedModifiers(set, srcFp.ReturnType, metaRetWithoutCallConv, context) {
+            return false
+        }
+        for var i = 0; i < srcFp.ParameterTypes.Length; i++ {
+            if !HaveEqualEmittedModifiers(set, srcFp.ParameterTypes[i], metaFp.ParameterTypes[i], context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func StripCallingConventionReturnModifiers(returnType TypeSymbol) TypeSymbol {
+        if returnType is not MetadataModifiedTypeSymbol modified {
+            return returnType
+        }
+        let kept = System.Collections.Immutable.ImmutableArray.CreateBuilder[MetadataCustomModifier]()
+        for mod in modified.Modifiers {
+            if mod.IsRequired || !MetadataModifiers.IsCallingConvention(mod.Type) {
+                kept.Add(mod)
+            }
+        }
+        if kept.Count == 0 {
+            return modified.Unmodified
+        }
+        if kept.Count == modified.Modifiers.Length {
+            return modified
+        }
+        return MetadataModifiedTypeSymbol(
+            modified.Unmodified,
+            kept.ToImmutable(),
+            modified.OwnerImageSet,
+            modified.IsCompilationOwned
+        )
+    }
+
+    private func TryGetValueNullableUnderlyingPreservingModifiers(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        out underlying TypeSymbol?
+    ) bool {
+        let unwrapped = UnwrapNonModifierAnnotations(set, type)
+        if unwrapped.TryGetStatedNullableUnderlying(out var inner) && MetadataAssignability.IsNonNullableValueType(
+            set,
+            inner
+        ) {
+            underlying = inner
+            return true
+        }
+        if unwrapped is ConstructedMetadataTypeSymbol constructed &&
+            constructed.TypeArguments.Length == 1 &&
+            set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
+            underlying = constructed.TypeArguments[0]
+            return true
+        }
+        underlying = nil
+        return false
+    }
+
     private func UnwrapNonModifierAnnotations(set ReferenceImageSet, type TypeSymbol) TypeSymbol {
         var current = type
         while true {
@@ -289,7 +380,7 @@ internal class ClrInterfaceClosure {
                 modified.IsCompilationOwned
             )
         }
-        if MetadataAssignability.TryGetValueNullableUnderlying(set, current, out var valUnderlying) {
+        if TryGetValueNullableUnderlyingPreservingModifiers(set, current, out var valUnderlying) {
             return NullableTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, valUnderlying!!, context))
         }
         // Project all source-level composite shapes (FunctionTypeSymbol, TupleTypeSymbol, MapTypeSymbol,

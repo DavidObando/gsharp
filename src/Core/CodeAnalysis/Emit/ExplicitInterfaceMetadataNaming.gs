@@ -530,6 +530,30 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return nil
     }
 
+    /// Metadata-aware classification of stated nullable wrappers (`T?`): handles value types
+    /// represented as handle-backed `MetadataTypeSymbol` / `ConstructedMetadataTypeSymbol` (e.g.
+    /// `System.DateTime?`, whose `ClrType` is `null`) without falling back to `ClrType?.IsValueType`.
+    private func TryClassifyStatedNullable(
+        type TypeSymbol,
+        ownerSet ReferenceImageSet?,
+        out underlying TypeSymbol?,
+        out isValueNullable bool
+    ) bool {
+        if !type.TryGetStatedNullableUnderlying(out var inner) {
+            underlying = nil
+            isValueNullable = false
+            return false
+        }
+        underlying = inner
+        let effectiveSet = ownerSet ?? TryFindOwnerImageSet(inner)
+        isValueNullable = if effectiveSet != nil {
+            MetadataAssignability.IsNonNullableValueType(effectiveSet, inner)
+        } else {
+            type.TryGetValueNullableUnderlying(out _)
+        }
+        return true
+    }
+
     private func FormatClrArrayFullName(array TypeSymbol, ownerSet ReferenceImageSet?) string {
         let suffixes = System.Collections.Generic.List[string]()
         var current = array
@@ -546,8 +570,11 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 current = modified.Unmodified
                 continue
             }
-            if current.TryGetReferenceNullableUnderlying(out var refUnderlying) {
-                current = refUnderlying
+            if TryClassifyStatedNullable(current, ownerSet, out var statedInner, out var isValNullable) {
+                if isValNullable {
+                    break
+                }
+                current = statedInner!!
                 continue
             }
             if current is MetadataArrayTypeSymbol mdArr {
@@ -605,16 +632,17 @@ internal shared class ExplicitInterfaceMetadataNaming {
         if type is MetadataModifiedTypeSymbol modified {
             return FormatClrElementFullName(modified.Unmodified, ownerSet)
         }
-        if type.TryGetValueNullableUnderlying(out var valUnderlying) {
-            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying, ownerSet)
+        if TryClassifyStatedNullable(type, ownerSet, out var statedInner, out var isValNullable) {
+            if !isValNullable {
+                return FormatClrElementFullName(statedInner!!, ownerSet)
+            }
+            let effectiveSet = ownerSet ?? TryFindOwnerImageSet(statedInner!!)
+            let (innerName, innerAsm) = FormatClrElementParts(statedInner!!, effectiveSet)
             return if string.IsNullOrEmpty(innerAsm) {
                 "System.Nullable`1[[" + innerName + "]]"
             } else {
                 "System.Nullable`1[[" + innerName + ", " + innerAsm + "]]"
             }
-        }
-        if type.TryGetReferenceNullableUnderlying(out var refUnderlying) {
-            return FormatClrElementFullName(refUnderlying, ownerSet)
         }
         if TryGetBuiltInClrFullName(type, out var builtInFullName) {
             return builtInFullName
@@ -654,11 +682,16 @@ internal shared class ExplicitInterfaceMetadataNaming {
         if type is MetadataModifiedTypeSymbol modified {
             return FormatClrElementParts(modified.Unmodified, ownerSet)
         }
-        // Preserve symbolic value-type Nullable<V> BEFORE inspecting ClrType (which erases int32? to Int32).
-        if type.TryGetValueNullableUnderlying(out var valUnderlying) {
-            let (innerName, innerAsm) = FormatClrElementParts(valUnderlying, ownerSet)
-            let nullableAsm = if ownerSet != nil && ownerSet.GetTypeSymbol(
-                ownerSet.WellKnown.Get(SpecialType.Nullable)
+        // Preserve symbolic value-type Nullable<V> BEFORE inspecting ClrType (which erases int32? to
+        // Int32 and is null on handle-backed MetadataTypeSymbol structs such as System.DateTime?).
+        if TryClassifyStatedNullable(type, ownerSet, out var statedInner, out var isValNullable) {
+            if !isValNullable {
+                return FormatClrElementParts(statedInner!!, ownerSet)
+            }
+            let effectiveSet = ownerSet ?? TryFindOwnerImageSet(statedInner!!)
+            let (innerName, innerAsm) = FormatClrElementParts(statedInner!!, effectiveSet)
+            let nullableAsm = if effectiveSet != nil && effectiveSet.GetTypeSymbol(
+                effectiveSet.WellKnown.Get(SpecialType.Nullable)
             ) is {} nullableDef {
                 nullableDef.Module.Identity.ToString()
             } else {
@@ -670,9 +703,6 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 "System.Nullable`1[[" + innerName + ", " + innerAsm + "]]"
             }
             return (nullableName, nullableAsm)
-        }
-        if type.TryGetReferenceNullableUnderlying(out var refUnderlying) {
-            return FormatClrElementParts(refUnderlying, ownerSet)
         }
         // Resolve built-in primitives against the owning target ReferenceImageSet rather than host ClrType.
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)

@@ -1603,6 +1603,105 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         let contextlessClosure = ClrInterfaceClosure.BuildFromSymbols(set, ImmutableArray.Create[TypeSymbol](iListBox))
         Assert.Equal(4, contextlessClosure.SymbolEntries.Count)
         Assert.Same(iListBox, contextlessClosure.SymbolEntries[0])
+
+        // Source/source (`FunctionPointerTypeSymbol`) and source/metadata function-pointer pairs
+        // differing by custom modifiers must also stay distinct without an emitter.
+        let srcFpVol2 = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed2,
+                    ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            TypeSymbol.Void
+        )
+        let srcFpVol3 = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed3,
+                    ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            TypeSymbol.Void
+        )
+        let srcFpConst2 = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    fixed2,
+                    ImmutableArray.Create(MetadataCustomModifier(isConst, false)),
+                    set,
+                    isCompilationOwned: true
+                )
+            ),
+            TypeSymbol.Void
+        )
+        let srcFpIfaceVol2 = importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](srcFpVol2))
+        let srcFpIfaceVol3 = importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](srcFpVol3))
+        let srcFpIfaceConst2 = importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](srcFpConst2))
+        let srcFpDeclared = ImmutableArray.Create[TypeSymbol](srcFpIfaceVol2, srcFpIfaceVol3, srcFpIfaceConst2)
+        let srcFpWithEmitter = ClrInterfaceClosure.BuildFromSymbols(set, srcFpDeclared, emitter, importCtx)
+        let srcFpWithoutEmitter = ClrInterfaceClosure.BuildFromSymbols(set, srcFpDeclared, nil, importCtx)
+        Assert.Equal(3, srcFpWithEmitter.SymbolEntries.Count)
+        Assert.Equal(srcFpWithEmitter.SymbolEntries.Count, srcFpWithoutEmitter.SymbolEntries.Count)
+
+        let srcFpPlain = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            TypeSymbol.Void
+        )
+        let metaFpMod = MetadataFunctionPointerTypeSymbol(
+            defaultHeader,
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create[TypeSymbol](
+                MetadataModifiedTypeSymbol(
+                    TypeSymbol.Int32,
+                    ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                    set,
+                    isCompilationOwned: false
+                )
+            ),
+            set,
+            isCompilationOwned: false
+        )
+        let mixedFpDeclared = ImmutableArray.Create[TypeSymbol](
+            importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](srcFpPlain)),
+            importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](metaFpMod))
+        )
+        let mixedFpWithEmitter = ClrInterfaceClosure.BuildFromSymbols(set, mixedFpDeclared, emitter, importCtx)
+        let mixedFpWithoutEmitter = ClrInterfaceClosure.BuildFromSymbols(set, mixedFpDeclared, nil, importCtx)
+        Assert.Equal(3, mixedFpWithEmitter.SymbolEntries.Count)
+        Assert.Equal(mixedFpWithEmitter.SymbolEntries.Count, mixedFpWithoutEmitter.SymbolEntries.Count)
+
+        // Nullable<V> whose underlying value type carries distinct custom modifiers (`Nullable<int modopt(IsVolatile)>`
+        // vs `Nullable<int modopt(IsConst)>`) must stay distinct both with and without symbolEmitter.
+        let nullableVol = NullableTypeSymbol.Get(
+            MetadataModifiedTypeSymbol(
+                TypeSymbol.Int32,
+                ImmutableArray.Create(MetadataCustomModifier(isVolatile, false)),
+                set,
+                isCompilationOwned: false
+            )
+        )
+        let nullableConst = NullableTypeSymbol.Get(
+            MetadataModifiedTypeSymbol(
+                TypeSymbol.Int32,
+                ImmutableArray.Create(MetadataCustomModifier(isConst, false)),
+                set,
+                isCompilationOwned: false
+            )
+        )
+        let nullModDeclared = ImmutableArray.Create[TypeSymbol](
+            importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](nullableVol)),
+            importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](nullableConst))
+        )
+        let nullModWithEmitter = ClrInterfaceClosure.BuildFromSymbols(set, nullModDeclared, emitter, importCtx)
+        let nullModWithoutEmitter = ClrInterfaceClosure.BuildFromSymbols(set, nullModDeclared, nil, importCtx)
+        Assert.Equal(3, nullModWithEmitter.SymbolEntries.Count)
+        Assert.Equal(nullModWithEmitter.SymbolEntries.Count, nullModWithoutEmitter.SymbolEntries.Count)
     }
 
     @Fact
@@ -1772,6 +1871,61 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         )
         Assert.Equal(expDecodedEnumTuple, actDecodedEnumTuple)
         Assert.Contains("System.Tuple`1[[System.Int32, System.Runtime", actDecodedEnumTuple)
+
+        // Handle-backed value-type struct nullable (`System.DateTime?`, whose MetadataTypeSymbol has
+        // ClrType == null) must preserve `System.Nullable`1[[System.DateTime, System.Runtime, ...]]`
+        // in both `IEnumerable<DateTime?[]>` and `IEnumerable<List<DateTime?>>`, matching reflection.
+        Assert.True(resolver.TryResolveType("System.DateTime", out var clrDateTime))
+        let clrNullableDateTime = clrNullableDef.MakeGenericType(clrDateTime)
+        let clrDateTimeNullArr = clrNullableDateTime.MakeArrayType()
+        let clrListDateTimeNull = clrListDef.MakeGenericType(clrNullableDateTime)
+
+        let refEnumDateTimeNullArr = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrDateTimeNullArr),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrDateTimeNullArr, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let refEnumListDateTimeNull = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrListDateTimeNull),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrListDateTimeNull, NullabilityFreeReason.TypeStructure)
+            )
+        )
+
+        let mdDateTime = set.GetTypeSymbol(set.TryResolveName("System.DateTime")!!)!!
+        let mdDateTimeNull = NullableTypeSymbol.Get(mdDateTime)
+        let mdEnumDateTimeNullArr = set.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](set.GetArray(mdDateTimeNull))
+        )
+        let mdEnumListDateTimeNull = set.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](
+                set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](mdDateTimeNull))
+            )
+        )
+
+        let actDateTimeNullArr = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", mdEnumDateTimeNullArr)
+        let expDateTimeNullArr = ExplicitInterfaceMetadataNaming.GetMetadataName(
+            "GetEnumerator",
+            refEnumDateTimeNullArr
+        )
+        Assert.Equal(expDateTimeNullArr, actDateTimeNullArr)
+        Assert.Contains("System.Nullable`1[[System.DateTime, System.Runtime", actDateTimeNullArr)
+
+        let actListDateTimeNull = ExplicitInterfaceMetadataNaming.GetMetadataName(
+            "GetEnumerator",
+            mdEnumListDateTimeNull
+        )
+        let expListDateTimeNull = ExplicitInterfaceMetadataNaming.GetMetadataName(
+            "GetEnumerator",
+            refEnumListDateTimeNull
+        )
+        Assert.Equal(expListDateTimeNull, actListDateTimeNull)
+        Assert.Contains("System.Nullable`1[[System.DateTime, System.Runtime", actListDateTimeNull)
     }
 
     @Fact
