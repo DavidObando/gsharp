@@ -195,7 +195,7 @@ class Issue6478CallerInfoEmitTests {
                 let caller = Path.Combine(directory, "Issue6478.Round7.dll")
                 EmitGSharp(Round7GSharpSource, caller, "Issue6478.Round7", []string{imported}, fileName: "Round7.gs")
                 Assert.Equal(
-                    "DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:24:Round7.gs|DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:34:Round7.gs|Run|cap:Run|cap:Run|Run|Run|cap:Run|cap:Run|DEF:-1:NOFILE|Run:67:Round7.gs|DEF:-1:NOFILE|Run:69:Round7.gs",
+                    "DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:24:Round7.gs|DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:34:Round7.gs|Run|cap:Run|cap:Run|Run|Run|cap:Run|cap:Run|cap:Run|cap:Run|cap:Run|cap:Run|DEF:-1:NOFILE|Run:71:Round7.gs|DEF:-1:NOFILE|Run:73:Round7.gs",
                     Invoke([]string{imported}, caller, "Round7.Driver")
                 )
             }
@@ -1014,6 +1014,10 @@ class Driver {
             }
             let parenCap = (localCap)()
             let parenRef = (localRef)(ref rx)
+            let nullParenCap = (localCap)?() ?? "<nil>"
+            let nullInvokeCap = localCap?.Invoke() ?? "<nil>"
+            let nullParenRef = (localRef)?(ref rx) ?? "<nil>"
+            let nullInvokeRef = localRef?.Invoke(ref rx) ?? "<nil>"
             let anonImpl = object : GsBaseWithDefaults { }
             let anonExpl = object : GsBaseWithDefaults() { }
             let clrAnonImpl = object : ClrBaseWithDefaults { }
@@ -1021,6 +1025,7 @@ class Driver {
             return "$b1|$b2|$b3|$b4|$b5|$b6|" +
                 localPlain() + "|" + localCap() + "|" + localRef(ref rx) + "|" + grpA() + "|" + grpB() + "|" +
                 parenCap + "|" + parenRef + "|" +
+                nullParenCap + "|" + nullInvokeCap + "|" + nullParenRef + "|" + nullInvokeRef + "|" +
                 anonImpl.Seen + "|" + anonExpl.Seen + "|" + clrAnonImpl.Seen + "|" + clrAnonExpl.Seen
         }
     }

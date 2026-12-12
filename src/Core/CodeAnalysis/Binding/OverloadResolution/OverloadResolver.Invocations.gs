@@ -1268,6 +1268,7 @@ internal partial class OverloadResolver {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: callableType)
+        StatementBinder.CopyCallableMetadata(callee, capture)
         let captureRef = BoundVariableExpression(nil, capture)
         let invocation = BindIndirectCallExpression(
             syntax,

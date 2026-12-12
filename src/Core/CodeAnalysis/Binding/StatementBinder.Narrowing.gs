@@ -14111,6 +14111,11 @@ internal partial class StatementBinder {
         internal func GetCallableParameterNames(initializer BoundExpression) ImmutableArray[string] ->
         BuildCallableParameterNameTree(initializer)?.Names ?? default(ImmutableArray[string])
 
+        internal func CopyCallableMetadata(source BoundExpression, target VariableSymbol) {
+            target.CallableParameterNameTree = BuildCallableParameterNameTree(source)
+            target.LocalFunctionCallerInfo = GetLocalFunctionCallerInfo(source)
+        }
+
         internal func GetLocalFunctionCallerInfo(expression BoundExpression) ImmutableArray[CallerInfoAttributes] {
             var current = expression
             while true {

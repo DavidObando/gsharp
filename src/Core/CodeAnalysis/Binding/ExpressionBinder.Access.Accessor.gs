@@ -1588,6 +1588,7 @@ internal partial class ExpressionBinder {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: underlying)
+        StatementBinder.CopyCallableMetadata(receiver, capture)
         // Bind the access using the capture as the receiver. We push a temp
         // scope so the capture is in scope for any nested name lookup that
         // happens during access binding (defensive — current accessor paths

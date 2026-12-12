@@ -1509,6 +1509,7 @@ internal partial class ExpressionBinder {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: delegateType)
+        StatementBinder.CopyCallableMetadata(delegateLoad, capture)
         let invoke = BindInvocation(BoundVariableExpression(nil, capture))
         return BuildNullConditionalDelegateInvocation(syntax, delegateLoad, capture, invoke)
     }
