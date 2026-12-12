@@ -1145,6 +1145,35 @@ Console.WriteLine(Run(false))`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func NullCoalesce_NaturalBranchyOperands_PreserveWideningBeforeBoxingToObject() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo", deterministic: true)
+        let source = `package Issue6480.NullCoalesceNaturalTyping
+import System
+import Goo
+
+func RhsBranchy(x int32?, y int64, flag bool) object {
+    return x ?? (flag ? y : y)
+}
+
+func LhsBranchy(x int32?, y int64, flag bool) object {
+    return (flag ? x : x) ?? y
+}
+
+func ContextualRhs(a ImpA?, flag bool) IBlob {
+    return a ?? (flag ? SharedSubA{LabelA: "sa"} : SharedSubB{LabelB: "sb"})
+}
+
+Console.WriteLine(RhsBranchy(1, 2, true).GetType().Name)
+Console.WriteLine(RhsBranchy(nil, 2, true).GetType().Name)
+Console.WriteLine(LhsBranchy(1, 2, true).GetType().Name)
+Console.WriteLine(ContextualRhs(nil, true).Kind())
+Console.WriteLine(ContextualRhs(nil, false).Kind())`
+        let expected = string.Join(Environment.NewLine, []string{"Int64", "Int64", "Int64", "SA(sa)", "SB(sb)"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;

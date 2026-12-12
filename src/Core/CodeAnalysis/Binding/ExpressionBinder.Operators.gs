@@ -2151,9 +2151,7 @@ internal partial class ExpressionBinder {
             applyShortCircuitOperandEffects(syntax.Right, boundRight, rightAliases)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             ReportDuplicatePatternVariables(PatternVariables.Classify(boundRight).WhenFalse, leftWhenFalse)
-        } else if isCoalesce &&
-            coalesceTargetType != nil &&
-            (IsTargetDependentExpressionSyntax(syntax.Right) || rightIsBranchy) {
+        } else if isCoalesce && coalesceTargetType != nil && IsTargetDependentExpressionSyntax(syntax.Right) {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
@@ -2165,14 +2163,36 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
+            let rightDiagMark = Diagnostics.Count
+            let rightSuppressionMark = Diagnostics.SuppressionCount
             let prevRightDefer = binderCtx.DeferTargetlessConditional
-            if deferTargetlessCoalesce && rightIsBranchy {
+            if rightIsBranchy && (deferTargetlessCoalesce || coalesceTargetType != nil) {
                 this.binderCtx.DeferTargetlessConditional = true
             }
             try {
                 boundRight = BindExpression(syntax.Right)
             } finally {
                 this.binderCtx.DeferTargetlessConditional = prevRightDefer
+            }
+            if rightIsBranchy && coalesceTargetType != nil {
+                let isDeferredRight = IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+                let shouldRebindRight = isDeferredRight ||
+                    (
+                    boundRight.Type != TypeSymbol.Error && !conversions.ClassifyArgumentConversion(
+                        boundRight,
+                        coalesceTargetType
+                    )
+                        .IsImplicit &&
+                        !conversions.CanApplyUserDefinedImplicitArgumentConversion(boundRight, coalesceTargetType) &&
+                        CanRebindUnifiedBranchyArgumentTo(boundRight, coalesceTargetType, conversions)
+                )
+                if shouldRebindRight {
+                    Diagnostics.TruncateTo(rightDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
+                    RestoreExpressionNarrowingFrames(beforeRight)
+                    RestoreNarrowingBindSnapshot(preRightSnapshot)
+                    boundRight = BindExpression(syntax.Right, coalesceTargetType)
+                }
             }
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
