@@ -88,7 +88,15 @@ internal class MetadataCustomAttributeEncoder {
         }
         let ctorSig = BlobBuilder()
         this.EncodeAttributeConstructorSignature(ctorSig, paramTypes.MoveToImmutable())
-        let parent = this.symbolEmitter.GetTypeHandleForMember(effectiveParent)
+        // Legacy CustomAttributeEncoder.EmitImportedCustomAttribute (CustomAttributeEncoder.gs:761)
+        // resolves the attribute type via getTypeReference(resolved), emitting a definition-only
+        // TypeRef parent even for constructed generic attributes. Keep that parent in legacyParity
+        // mode; faithful mode handles constructed generics via GetMethodReference above (TypeSpec).
+        let parent EntityHandle = if this.legacyParity {
+            this.symbolEmitter.GetTypeReference(ctor.Owner)
+        } else {
+            this.symbolEmitter.GetTypeHandleForMember(effectiveParent)
+        }
         return this.metadataRows.AddMemberReference(
             parent,
             this.metadata.GetOrAddString(".ctor"),
@@ -993,6 +1001,10 @@ internal class MetadataCustomAttributeEncoder {
                     boxedType = nil
                     return false
                 }
+                if !this.legacyParity && !arrType.IsSZArray {
+                    boxedType = nil
+                    return false
+                }
                 if elemType.IsEnum {
                     if this.TryResolveRuntimeEnumSymbol(elemType, out var elemEnum) {
                         boxedType = this.importContext.GetArray(elemEnum!!)
@@ -1262,7 +1274,6 @@ internal class MetadataCustomAttributeEncoder {
         metadataName = nil
         let candidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
         let seenPropertySignatures = List[(Name string, Type TypeSymbol)]()
-        let seenFieldNames = HashSet[string](StringComparer.Ordinal)
         var current TypeSymbol? = UnwrapAttributeType(attributeType)
         let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
         while current != nil {
@@ -1344,10 +1355,9 @@ internal class MetadataCustomAttributeEncoder {
                     (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
                     continue
                 }
-                // Record public instance field hiding BEFORE filtering initonly/literal fields.
-                if seenFieldNames.Add(field.Name) &&
-                    (field.Flags & FieldAttributes.InitOnly) == 0 &&
-                    (field.Flags & FieldAttributes.Literal) == 0 {
+                // Reflection Type.GetMembers does NOT hide base fields by name (MetadataMemberLookup.gs:1219),
+                // so a derived `readonly` field X must not suppress an inherited writable field X.
+                if (field.Flags & FieldAttributes.InitOnly) == 0 && (field.Flags & FieldAttributes.Literal) == 0 {
                     let resolvedFieldType = if typeMap.IsEmpty {
                         field.FieldType
                     } else {

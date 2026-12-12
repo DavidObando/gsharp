@@ -49,7 +49,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
         }
         let interfaceName string? = if target is ConstructedMetadataTypeSymbol constructedMeta {
-            FormatTypeArgument(constructedMeta)
+            FormatTypeArgument(constructedMeta, constructedMeta.Definition.Module.Set)
         } else if target is MetadataTypeSymbol metadataType {
             metadataType.FullName
         } else if target is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
@@ -96,12 +96,13 @@ internal shared class ExplicitInterfaceMetadataNaming {
         definition TypeSymbol,
         enclosingArgs ImmutableArray[TypeSymbol],
         ownArgs ImmutableArray[TypeSymbol],
-        includePackage bool
+        includePackage bool,
+        ownerSet ReferenceImageSet? = nil
     ) string {
         let ownSegment = if !ownArgs.IsDefaultOrEmpty {
             let ownParts = [ownArgs.Length]string
             for var i = 0; i < ownArgs.Length; i++ {
-                ownParts[i] = FormatTypeArgument(ownArgs[i])
+                ownParts[i] = FormatTypeArgument(ownArgs[i], ownerSet)
             }
             "${definition.Name}[${string.Join(", ", ownParts)}]"
         } else {
@@ -118,7 +119,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             if !enclosingArgs.IsDefaultOrEmpty {
                 let argParts = [enclosingArgs.Length]string
                 for var i = 0; i < enclosingArgs.Length; i++ {
-                    argParts[i] = FormatTypeArgument(enclosingArgs[i])
+                    argParts[i] = FormatTypeArgument(enclosingArgs[i], ownerSet)
                 }
                 body = "${ownSegment}[${string.Join(", ", argParts)}]"
             } else {
@@ -138,7 +139,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 if arity > 0 && !enclosingArgs.IsDefaultOrEmpty && offset + arity <= enclosingArgs.Length {
                     let argParts = [arity]string
                     for var j = 0; j < arity; j++ {
-                        argParts[j] = FormatTypeArgument(enclosingArgs[offset + j])
+                        argParts[j] = FormatTypeArgument(enclosingArgs[offset + j], ownerSet)
                     }
                     parts[i] = "${containerDef.Name}[${string.Join(", ", argParts)}]"
                     offset += arity
@@ -178,38 +179,38 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         switch type {
             case slice is SliceTypeSymbol {
-                return "[]${FormatTypeArgument(slice.ElementType)}"
+                return "[]${FormatTypeArgument(slice.ElementType, ownerSet)}"
             }
             case array is ArrayTypeSymbol {
-                return "[${array.Length}]${FormatTypeArgument(array.ElementType)}"
+                return "[${array.Length}]${FormatTypeArgument(array.ElementType, ownerSet)}"
             }
             case rect is RectangularArrayTypeSymbol {
-                return "[${System.String(',', rect.Rank - 1)}]${FormatTypeArgument(rect.ElementType)}"
+                return "[${System.String(',', rect.Rank - 1)}]${FormatTypeArgument(rect.ElementType, ownerSet)}"
             }
             case byRef is ByRefTypeSymbol {
-                return "${FormatTypeArgument(byRef.PointeeType)}&"
+                return "${FormatTypeArgument(byRef.PointeeType, ownerSet)}&"
             }
             case ptr is PointerTypeSymbol {
-                return "*${FormatTypeArgument(ptr.PointeeType)}"
+                return "*${FormatTypeArgument(ptr.PointeeType, ownerSet)}"
             }
             case tuple is TupleTypeSymbol {
                 let elemParts = [tuple.ElementTypes.Length]string
                 for var i = 0; i < tuple.ElementTypes.Length; i++ {
-                    elemParts[i] = FormatTypeArgument(tuple.ElementTypes[i])
+                    elemParts[i] = FormatTypeArgument(tuple.ElementTypes[i], ownerSet)
                 }
                 return "(${string.Join(", ", elemParts)})"
             }
             case mapType is MapTypeSymbol {
-                return "map[${FormatTypeArgument(mapType.KeyType)}, ${FormatTypeArgument(mapType.ValueType)}]"
+                return "map[${FormatTypeArgument(mapType.KeyType, ownerSet)}, ${FormatTypeArgument(mapType.ValueType, ownerSet)}]"
             }
             case seq is SequenceTypeSymbol {
-                return "sequence[${FormatTypeArgument(seq.ElementType)}]"
+                return "sequence[${FormatTypeArgument(seq.ElementType, ownerSet)}]"
             }
             case aseq is AsyncSequenceTypeSymbol {
-                return "async sequence[${FormatTypeArgument(aseq.ElementType)}]"
+                return "async sequence[${FormatTypeArgument(aseq.ElementType, ownerSet)}]"
             }
             case ch is ChannelTypeSymbol {
-                return ChannelTypeSymbol.FormatName(FormatTypeArgument(ch.ElementType), ch.Direction)
+                return ChannelTypeSymbol.FormatName(FormatTypeArgument(ch.ElementType, ownerSet), ch.Direction)
             }
             case fn is FunctionTypeSymbol {
                 let hasVariadicFlags = !fn.IsVariadic.IsDefaultOrEmpty
@@ -217,17 +218,17 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 for var i = 0; i < fn.ParameterTypes.Length; i++ {
                     if hasVariadicFlags && fn.IsVariadic[i] {
                         let variadicParam = if fn.ParameterTypes[i] is SliceTypeSymbol slice {
-                            FormatTypeArgument(slice.ElementType)
+                            FormatTypeArgument(slice.ElementType, ownerSet)
                         } else {
-                            FormatTypeArgument(fn.ParameterTypes[i])
+                            FormatTypeArgument(fn.ParameterTypes[i], ownerSet)
                         }
                         paramParts[i] = "...$variadicParam"
                     } else {
-                        paramParts[i] = FormatTypeArgument(fn.ParameterTypes[i])
+                        paramParts[i] = FormatTypeArgument(fn.ParameterTypes[i], ownerSet)
                     }
                 }
                 let retPart = if fn.ReturnType != nil && !object.ReferenceEquals(fn.ReturnType, TypeSymbol.Void) {
-                    FormatTypeArgument(fn.ReturnType)
+                    FormatTypeArgument(fn.ReturnType, ownerSet)
                 } else {
                     "void"
                 }
@@ -236,17 +237,17 @@ internal shared class ExplicitInterfaceMetadataNaming {
             case fnPtr is FunctionPointerTypeSymbol {
                 let paramParts = [fnPtr.ParameterTypes.Length]string
                 for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-                    paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i])
+                    paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i], ownerSet)
                 }
                 if fnPtr.IsManaged {
                     return if !object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) {
-                        "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType)}"
+                        "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType, ownerSet)}"
                     } else {
                         "*func(${string.Join(", ", paramParts)})"
                     }
                 }
                 let retPart = if !object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) {
-                    FormatTypeArgument(fnPtr.ReturnType)
+                    FormatTypeArgument(fnPtr.ReturnType, ownerSet)
                 } else {
                     "void"
                 }
@@ -271,7 +272,8 @@ internal shared class ExplicitInterfaceMetadataNaming {
                     s.Definition ?? s,
                     s.EnclosingTypeArguments,
                     s.TypeArguments,
-                    includePackage: true
+                    includePackage: true,
+                    ownerSet: ownerSet
                 )
             }
             case i is InterfaceSymbol {
@@ -279,7 +281,8 @@ internal shared class ExplicitInterfaceMetadataNaming {
                     i.Definition ?? i,
                     i.EnclosingTypeArguments,
                     i.TypeArguments,
-                    includePackage: true
+                    includePackage: true,
+                    ownerSet: ownerSet
                 )
             }
             case e is EnumSymbol {
@@ -287,7 +290,8 @@ internal shared class ExplicitInterfaceMetadataNaming {
                     e.Definition ?? e,
                     e.EnclosingTypeArguments,
                     ImmutableArray[TypeSymbol].Empty,
-                    includePackage: true
+                    includePackage: true,
+                    ownerSet: ownerSet
                 )
             }
             case d is DelegateTypeSymbol {
@@ -295,13 +299,14 @@ internal shared class ExplicitInterfaceMetadataNaming {
                     d.Definition ?? d,
                     ImmutableArray[TypeSymbol].Empty,
                     d.TypeArguments,
-                    includePackage: true
+                    includePackage: true,
+                    ownerSet: ownerSet
                 )
             }
             case imp is ImportedTypeSymbol when !imp.TypeArguments.IsDefaultOrEmpty {
                 let argParts = [imp.TypeArguments.Length]string
                 for var i = 0; i < imp.TypeArguments.Length; i++ {
-                    argParts[i] = FormatTypeArgument(imp.TypeArguments[i])
+                    argParts[i] = FormatTypeArgument(imp.TypeArguments[i], ownerSet)
                 }
                 let baseName = imp.OpenDefinition?.FullName ?? imp.ClrType?.FullName ?? imp.Name
                 return "$baseName[${string.Join(", ", argParts)}]"
@@ -380,9 +385,9 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return nil
     }
 
-    private func FormatClrArrayFullName(array MetadataArrayTypeSymbol, ownerSet ReferenceImageSet?) string {
+    private func FormatClrArrayFullName(array TypeSymbol, ownerSet ReferenceImageSet?) string {
         let suffixes = System.Collections.Generic.List[string]()
-        var current TypeSymbol = array
+        var current = array
         while true {
             if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                 current = annotatedBase
@@ -670,29 +675,45 @@ internal shared class ExplicitInterfaceMetadataNaming {
         return args.Length != 8 || TryCollectMetadataTupleElements(args[7], elementTypes, allowSingleElementRest: true)
     }
 
+    private func FormatMetadataFunctionPointerSlot(slot TypeSymbol, ownerSet ReferenceImageSet?) string {
+        var current = slot
+        while current is MetadataModifiedTypeSymbol mod {
+            current = mod.Unmodified
+        }
+        if current is ByRefTypeSymbol byRef {
+            // Legacy TypeSymbol.FromClrType wraps CLR IsByRef types as ImportedTypeSymbol(clrType),
+            // whose ExplicitInterfaceMetadataNaming spelling is ClrType.FullName (e.g. `System.Int32&`).
+            let effectiveSet = ownerSet ?? TryFindOwnerImageSet(byRef)
+            return FormatClrArrayFullName(byRef, effectiveSet)
+        }
+        return FormatTypeArgument(slot, ownerSet)
+    }
+
     private func FormatMetadataFunctionPointer(
         fnPtr MetadataFunctionPointerTypeSymbol,
         ownerSet ReferenceImageSet?
     ) string {
         let paramParts = [fnPtr.ParameterTypes.Length]string
         for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-            paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i], ownerSet)
+            paramParts[i] = FormatMetadataFunctionPointerSlot(fnPtr.ParameterTypes[i], ownerSet)
         }
-        let retIsVoid = object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) ||
+        var unwrappedReturn = fnPtr.ReturnType
+        while unwrappedReturn is MetadataModifiedTypeSymbol mod {
+            unwrappedReturn = mod.Unmodified
+        }
+        let retIsVoid = object.ReferenceEquals(unwrappedReturn, TypeSymbol.Void) ||
             (
-            fnPtr.ReturnType is MetadataTypeSymbol retMd &&
-                retMd.Module.IsCoreLibrary &&
-                retMd.FullName == "System.Void"
+            unwrappedReturn is MetadataTypeSymbol retMd && retMd.Module.IsCoreLibrary && retMd.FullName == "System.Void"
         )
         if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Default {
             return if !retIsVoid {
-                "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType, ownerSet)}"
+                "*func(${string.Join(", ", paramParts)}) ${FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet)}"
             } else {
                 "*func(${string.Join(", ", paramParts)})"
             }
         }
         let retPart = if !retIsVoid {
-            FormatTypeArgument(fnPtr.ReturnType, ownerSet)
+            FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet)
         } else {
             "void"
         }

@@ -121,6 +121,14 @@ internal class ClrInterfaceClosure {
         if MetadataAssignability.TryGetValueNullableUnderlying(set, current, out var valUnderlying) {
             return NullableTypeSymbol.Get(NormalizeForEmittedMetadataIdentity(set, valUnderlying!!, context))
         }
+        // Project all source-level composite shapes (FunctionTypeSymbol, TupleTypeSymbol, MapTypeSymbol,
+        // SequenceTypeSymbol, AsyncSequenceTypeSymbol, ChannelTypeSymbol) onto their emitted metadata
+        // representation before recursively normalizing type arguments.
+        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, current, out var projected, context) &&
+            projected != nil &&
+            !object.ReferenceEquals(projected, current) {
+            return NormalizeForEmittedMetadataIdentity(set, projected, context)
+        }
         if current is ArrayTypeSymbol fixedArr {
             return context.GetArray(NormalizeForEmittedMetadataIdentity(set, fixedArr.ElementType, context))
         }
@@ -157,6 +165,65 @@ internal class ClrInterfaceClosure {
                 builder.Add(NormalizeForEmittedMetadataIdentity(set, arg, context))
             }
             return context.GetConstructed(constructed.Definition, builder.MoveToImmutable())
+        }
+        if current is MetadataFunctionPointerTypeSymbol mdFnPtr {
+            let builder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[TypeSymbol](mdFnPtr.ParameterTypes.Length)
+            for p in mdFnPtr.ParameterTypes {
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, p, context))
+            }
+            let normRet = NormalizeForEmittedMetadataIdentity(set, mdFnPtr.ReturnType, context)
+            return MetadataFunctionPointerTypeSymbol(
+                mdFnPtr.Header,
+                mdFnPtr.RequiredParameterCount,
+                normRet,
+                builder.MoveToImmutable(),
+                mdFnPtr.OwnerImageSet,
+                mdFnPtr.IsCompilationOwned
+            )
+        }
+        if current is FunctionPointerTypeSymbol fnPtr {
+            let builder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[TypeSymbol](fnPtr.ParameterTypes.Length)
+            for p in fnPtr.ParameterTypes {
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, p, context))
+            }
+            let normParams = builder.MoveToImmutable()
+            let normRet = NormalizeForEmittedMetadataIdentity(set, fnPtr.ReturnType, context)
+            return if fnPtr.IsManaged {
+                FunctionPointerTypeSymbol.GetManaged(normParams, normRet)
+            } else if fnPtr.IsUnmanagedExtended {
+                FunctionPointerTypeSymbol.GetUnmanagedExtended(
+                    fnPtr.UnmanagedConventions,
+                    fnPtr.UnmanagedConventionClrTypes,
+                    normParams,
+                    normRet
+                )
+            } else {
+                FunctionPointerTypeSymbol.Get(fnPtr.CallingConvention, normParams, normRet)
+            }
+        }
+        if current is FunctionTypeSymbol fn {
+            let builder = System
+                .Collections
+                .Immutable
+                .ImmutableArray
+                .CreateBuilder[TypeSymbol](fn.ParameterTypes.Length)
+            for p in fn.ParameterTypes {
+                builder.Add(NormalizeForEmittedMetadataIdentity(set, p, context))
+            }
+            let normRet = if fn.ReturnType != nil {
+                NormalizeForEmittedMetadataIdentity(set, fn.ReturnType, context)
+            } else {
+                default(TypeSymbol?)
+            }
+            return FunctionTypeSymbol.Get(builder.MoveToImmutable(), fn.IsVariadic, normRet)
         }
         if current is TupleTypeSymbol tuple {
             let builder = System

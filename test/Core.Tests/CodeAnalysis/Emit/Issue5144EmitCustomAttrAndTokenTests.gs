@@ -1039,6 +1039,39 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             []object? {[]int32{1, 2}}
         )
         Assert.False(attrHandle.IsNil)
+        Assert.Equal(HandleKind.TypeReference, ReadMemberRefParentKind(mb, ctorRef))
+
+        // Faithful mode emits a TypeSpec parent on constructed generic attribute constructors.
+        let faithfulMb = MetadataBuilder()
+        let faithfulRows = MetadataRowInterner(faithfulMb)
+        let faithfulCache = MetadataTokenCache()
+        let faithfulEmitter = MetadataSymbolEmitter(
+            faithfulMb,
+            faithfulRows,
+            faithfulCache,
+            set,
+            legacyModifierParity: true
+        )
+        let faithfulEnumRef = faithfulEmitter.GetTypeReference(set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Enum))!!)
+        faithfulCache.EnumTypeDefs[sourceEnum] = faithfulMb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Sealed,
+            faithfulMb.GetOrAddString("DemoPkg"),
+            faithfulMb.GetOrAddString("SourceKind"),
+            faithfulEnumRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let faithfulEncoder = MetadataCustomAttributeEncoder(
+            faithfulMb,
+            faithfulRows,
+            faithfulEmitter,
+            "DemoApp",
+            legacyParity: false,
+            importContext: importCtx
+        )
+        let faithfulCtorRef = faithfulEncoder.GetAttributeConstructorReference(ctor, constructedAttr)
+        Assert.False(faithfulCtorRef.IsNil)
+        Assert.Equal(HandleKind.TypeSpecification, ReadMemberRefParentKind(faithfulMb, faithfulCtorRef))
 
         // Named field & property lookup + encoding over T[] = SourceKind[].
         Assert.True(
@@ -1259,6 +1292,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         )
         Assert.True(derivedYProp)
         Assert.Same(TypeSymbol.String, derivedYType)
+        // Derived `public readonly int F` does NOT hide BaseAttribute's writable `public int F`
+        // (matching CLR reflection Type.GetMembers, which retains inherited fields by name).
+        Assert.True(
+            encoder.TryResolveImportedNamedMember(derivedAttr, "F", out var derivedFType, out var derivedFProp, out _)
+        )
+        Assert.False(derivedFProp)
+        Assert.Same(TypeSymbol.Int32, derivedFType)
     }
 
     @Fact
@@ -1277,6 +1317,11 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal("2001011D08", Convert.ToHexString(legacyCtorSig.ToArray()))
         Assert.Equal("1D08", TagHex(legacyEncoder, nonVecInt))
         Assert.Equal("020000000300000004000000", FixedArgHex(legacyEncoder, nonVecInt, []int32{3, 4}))
+
+        // Raw boxed rank-1 nonzero-lower-bound array (`int[*]`): accepted in legacyParity, rejected in faithful mode.
+        let boxedNonVec = Array.CreateInstance(typeof(int32), []int32{0}, []int32{1})
+        Assert.False(boxedNonVec.GetType().IsSZArray)
+        Assert.Equal("1D0800000000", FixedArgHex(legacyEncoder, TypeSymbol.Object, boxedNonVec))
 
         // Faithful mode rejects non-vector rank-1 arrays (only genuine SZARRAY vectors are valid in ECMA-335 II.23.3).
         Assert.False(faithfulEncoder.IsValidAttributeMemberType(nonVecInt))
@@ -1298,10 +1343,16 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 faithfulEncoder.WriteFixedArg(b, nonVecInt, []int32{3, 4})
             }
         )
+        Assert.Throws[NotSupportedException](
+            () -> {
+                let b = BlobBuilder()
+                faithfulEncoder.WriteFixedArg(b, TypeSymbol.Object, boxedNonVec)
+            }
+        )
     }
 
     // -------------------------------------------------------------------------
-    // 10. PR #6481 Round-3 legacy-parity regressions (Findings 1–4)
+    // 10. PR #6481 Round-3 & Round-4 legacy-parity regressions
     // -------------------------------------------------------------------------
 
     @Fact
@@ -1332,6 +1383,20 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             MetadataTypeKeys.Of(withEmitter.SymbolEntries[1]),
             MetadataTypeKeys.Of(withoutEmitter.SymbolEntries[1])
         )
+
+        // FunctionTypeSymbol wrapping fixed arrays (`IEnumerable<func([2]int32)>` vs `IEnumerable<func([3]int32)>`)
+        // must also project and deduplicate identically with and without symbolEmitter.
+        let fn2 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](fixed2), TypeSymbol.Void)
+        let fn3 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](fixed3), TypeSymbol.Void)
+        let fnIface2 = importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](fn2))
+        let fnIface3 = importCtx.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](fn3))
+        let fnDeclared = ImmutableArray.Create[TypeSymbol](fnIface2, fnIface3)
+        let fnWithEmitter = ClrInterfaceClosure.BuildFromSymbols(set, fnDeclared, emitter, importCtx)
+        let fnWithoutEmitter = ClrInterfaceClosure.BuildFromSymbols(set, fnDeclared, nil, importCtx)
+        Assert.Equal(2, fnWithEmitter.SymbolEntries.Count)
+        Assert.Equal(fnWithEmitter.SymbolEntries.Count, fnWithoutEmitter.SymbolEntries.Count)
+        Assert.Same(fnIface2, fnWithEmitter.SymbolEntries[0])
+        Assert.Same(fnIface2, fnWithoutEmitter.SymbolEntries[0])
     }
 
     @Fact
@@ -1346,6 +1411,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
 
         let clrListIntArr = clrListDef.MakeGenericType(clrInt).MakeArrayType()
         let clrListNullableIntArr = clrListDef.MakeGenericType(clrNullableDef.MakeGenericType(clrInt)).MakeArrayType()
+        let clrNullableJaggedRect = clrNullableDef.MakeGenericType(clrInt).MakeArrayType().MakeArrayType(2)
 
         let refEnumListIntArr = ImportedTypeSymbol.GetConstructed(
             clrEnumDef.MakeGenericType(clrListIntArr),
@@ -1359,6 +1425,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             clrEnumDef,
             ImmutableArray.Create[TypeSymbol](
                 TypeSymbol.FromClrTypeWithoutNullability(clrListNullableIntArr, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let refEnumNullableJaggedRect = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrNullableJaggedRect),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrNullableJaggedRect, NullabilityFreeReason.TypeStructure)
             )
         )
 
@@ -1392,6 +1465,63 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         )
         Assert.Equal(expListNullableName, actListNullableName)
         Assert.Contains("System.Nullable`1[[System.Int32, System.Runtime", actListNullableName)
+
+        // Rectangular array wrapping a vector of Nullable<int32> (`IEnumerable<int?[][,]>`) must
+        // forward ownerSet through RectangularArrayTypeSymbol so inner Nullable<int32> uses System.Runtime.
+        let mdNullableJaggedRect = RectangularArrayTypeSymbol.Get(
+            set.GetArray(NullableTypeSymbol.Get(TypeSymbol.Int32)),
+            2
+        )
+        let mdEnumNullableJaggedRect = set.GetConstructed(
+            enumDef,
+            ImmutableArray.Create[TypeSymbol](mdNullableJaggedRect)
+        )
+        let actRectName = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", mdEnumNullableJaggedRect)
+        let expRectName = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refEnumNullableJaggedRect)
+        Assert.Equal(expRectName, actRectName)
+        Assert.Contains("System.Nullable`1[[System.Int32, System.Runtime", actRectName)
+        Assert.DoesNotContain("System.Private.CoreLib", actRectName)
+    }
+
+    @Fact
+    func ExplicitInterfaceMetadataNaming_ByRefFunctionPointerArrayArgs_MatchReflectionClrSlotSpelling() {
+        let pe = BuildByRefFunctionPointerFieldPe()
+        using let resolver = DefaultHandleResolver()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, pe)
+
+        let holderDef = set.GetTypeSymbol(set.TryResolveNameInAssembly("FnPtrRefLib5144", "F5144.Holder")!!)!!
+        let mdParamRefIface = holderDef.GetFields("ParamRefIface")[0].FieldType
+        let mdReturnRefIface = holderDef.GetFields("ReturnRefIface")[0].FieldType
+
+        let alc = AssemblyLoadContext("Issue5144ByRefFnPtrAlc", isCollectible: true)
+        try {
+            using let stream = MemoryStream(pe)
+            let loadedAsm = alc.LoadFromStream(stream)
+            let runtimeHolder = loadedAsm.GetType("F5144.Holder")!!
+            let clrParamRefIface = runtimeHolder.GetField("ParamRefIface")!!.GetModifiedFieldType()
+            let clrReturnRefIface = runtimeHolder.GetField("ReturnRefIface")!!.GetModifiedFieldType()
+
+            let refParamSym = TypeSymbol.FromClrTypeWithoutNullability(
+                clrParamRefIface,
+                NullabilityFreeReason.TypeStructure
+            )
+            let refReturnSym = TypeSymbol.FromClrTypeWithoutNullability(
+                clrReturnRefIface,
+                NullabilityFreeReason.TypeStructure
+            )
+
+            let actParam = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", mdParamRefIface)
+            let expParam = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refParamSym)
+            Assert.Equal(expParam, actParam)
+            Assert.Contains("System.Int32&", actParam)
+
+            let actReturn = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", mdReturnRefIface)
+            let expReturn = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", refReturnSym)
+            Assert.Equal(expReturn, actReturn)
+            Assert.Contains("System.Int32&", actReturn)
+        } finally {
+            alc.Unload()
+        }
     }
 
     @Fact
@@ -1877,7 +2007,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 (_ ParametersEncoder) -> { }
             )
 
-            // BaseAttribute: public int X { get; set; }, public string Y { set; }, public int Z { get; set; }
+            // BaseAttribute: public int X { get; set; }, public string Y { set; },
+            //                public int Z { get; set; }, public int F;
+            let baseFieldF = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("F"),
+                mb.GetOrAddBlob(BuildFieldSig((e SignatureTypeEncoder) -> e.Int32()))
+            )
             let baseGetX = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
                 MethodImplAttributes.IL,
@@ -1923,7 +2059,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 mb.GetOrAddString("H5144"),
                 mb.GetOrAddString("BaseAttribute"),
                 attrRef,
-                MetadataTokens.FieldDefinitionHandle(1),
+                baseFieldF,
                 baseGetX
             )
             let basePropX = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("X"), mb.GetOrAddBlob(intPropSig))
@@ -1937,9 +2073,15 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             mb.AddMethodSemantics(basePropZ, MethodSemanticsAttributes.Setter, baseSetZ)
 
             // DerivedAttribute : BaseAttribute {
-            //   public new int X { get; }     // same type -> hides BaseAttribute.X
-            //   public new string Z { get; }  // different type -> does NOT hide BaseAttribute.Z
+            //   public new int X { get; }       // same type -> hides BaseAttribute.X
+            //   public new string Z { get; }    // different type -> does NOT hide BaseAttribute.Z
+            //   public readonly int F;          // fields do NOT hide base fields in reflection GetMembers
             // }
+            let derivedFieldF = mb.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.InitOnly,
+                mb.GetOrAddString("F"),
+                mb.GetOrAddBlob(BuildFieldSig((e SignatureTypeEncoder) -> e.Int32()))
+            )
             let derivedGetX = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
                 MethodImplAttributes.IL,
@@ -1961,7 +2103,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 mb.GetOrAddString("H5144"),
                 mb.GetOrAddString("DerivedAttribute"),
                 baseAttr,
-                MetadataTokens.FieldDefinitionHandle(1),
+                derivedFieldF,
                 derivedGetX
             )
             let derivedPropX = mb.AddProperty(
@@ -1979,6 +2121,98 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             mb.AddMethodSemantics(derivedPropZ, MethodSemanticsAttributes.Getter, derivedGetZ)
         }
     )
+
+    private func BuildByRefFunctionPointerFieldPe()[]uint8 -> BuildPeImageWithIdentity(
+        "FnPtrRefLib5144",
+        Version(1, 0, 0, 0),
+        string.Empty,
+        ImmutableArray[uint8].Empty,
+        (mb MetadataBuilder, coreLibRef EntityHandle, objectRef EntityHandle) -> {
+            let enumRef = mb.AddTypeReference(
+                coreLibRef,
+                mb.GetOrAddString("System.Collections.Generic"),
+                mb.GetOrAddString("IEnumerable`1")
+            )
+            // Field 1: IEnumerable<delegate*<ref int, void>[]>
+            let paramRefSig = BlobBuilder()
+            let paramRefInst = BlobEncoder(paramRefSig).FieldSignature().GenericInstantiation(
+                enumRef,
+                1,
+                isValueType: false
+            )
+            paramRefInst
+                .AddArgument()
+                .SZArray()
+                .FunctionPointer()
+                .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type(isByRef: true).Int32()
+            )
+            let f1 = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("ParamRefIface"),
+                mb.GetOrAddBlob(paramRefSig)
+            )
+            // Field 2: IEnumerable<delegate*<int, ref int>[]>
+            let returnRefSig = BlobBuilder()
+            let returnRefInst = BlobEncoder(returnRefSig).FieldSignature().GenericInstantiation(
+                enumRef,
+                1,
+                isValueType: false
+            )
+            returnRefInst
+                .AddArgument()
+                .SZArray()
+                .FunctionPointer()
+                .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
+            )
+            let _ = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("ReturnRefIface"),
+                mb.GetOrAddBlob(returnRefSig)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("F5144"),
+                mb.GetOrAddString("Holder"),
+                objectRef,
+                f1,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+        }
+    )
+
+    private func ReadMemberRefParentKind(mb MetadataBuilder, handle MemberReferenceHandle) HandleKind {
+        if mb.GetRowCount(TableIndex.Module) == 0 {
+            mb.AddModule(
+                0,
+                mb.GetOrAddString("Probe5144.dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+        }
+        if mb.GetRowCount(TableIndex.Assembly) == 0 {
+            mb.AddAssembly(
+                mb.GetOrAddString("Probe5144"),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+        }
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = pe.Serialize(peBlob)
+        using let reader = PEReader(ImmutableArray.Create(peBlob.ToArray()))
+        let mdReader = reader.GetMetadataReader()
+        return mdReader.GetMemberReference(handle).Parent.Kind
+    }
 
     private func BuildFieldSig(encode(SignatureTypeEncoder) -> void) BlobBuilder {
         let bb = BlobBuilder()
