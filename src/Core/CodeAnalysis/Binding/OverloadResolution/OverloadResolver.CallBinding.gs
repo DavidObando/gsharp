@@ -2260,7 +2260,8 @@ internal partial class OverloadResolver {
                     syntax,
                     boundArguments.ToImmutable(),
                     variable.CallableParameterNames,
-                    out convertedArgs
+                    out convertedArgs,
+                    variable.LocalFunctionCallerInfo
                 ) {
                     return BoundErrorExpression(nil)
                 }
@@ -2303,7 +2304,8 @@ internal partial class OverloadResolver {
                     boundArguments.ToImmutable(),
                     out convertedNamedArgs,
                     out namedRefKinds,
-                    namedDelegateVar.CallableParameterNames
+                    namedDelegateVar.CallableParameterNames,
+                    namedDelegateVar.LocalFunctionCallerInfo
                 ) {
                     return BoundErrorExpression(nil)
                 }

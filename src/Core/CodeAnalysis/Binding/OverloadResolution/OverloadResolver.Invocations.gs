@@ -206,7 +206,8 @@ internal partial class OverloadResolver {
                     boundArguments,
                     out var namedArgs,
                     out var namedRefKinds,
-                    variable.CallableParameterNames
+                    variable.CallableParameterNames,
+                    variable.LocalFunctionCallerInfo
                 ) {
                     result = BoundErrorExpression(nil)
                     return true
@@ -218,7 +219,8 @@ internal partial class OverloadResolver {
                 syntax,
                 boundArguments,
                 variable.CallableParameterNames,
-                out var convertedArgs
+                out var convertedArgs,
+                variable.LocalFunctionCallerInfo
             ) {
                 result = BoundErrorExpression(nil)
                 return true
@@ -342,7 +344,8 @@ internal partial class OverloadResolver {
         syntax CallExpressionSyntax,
         boundArguments ImmutableArray[BoundExpression],
         parameterNames ImmutableArray[string],
-        out convertedArgs ImmutableArray[BoundExpression]
+        out convertedArgs ImmutableArray[BoundExpression],
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) bool {
         convertedArgs = default(ImmutableArray[BoundExpression])
         let isVariadic = functionType.HasVariadic
@@ -464,6 +467,12 @@ internal partial class OverloadResolver {
             }
         }
         if !parameters.IsDefaultOrEmpty {
+            let localCallerInfo = if !localFunctionCallerInfo.IsDefaultOrEmpty &&
+                localFunctionCallerInfo.Length == parameters.Length {
+                CallerInfo.ForUserCall(syntax.Location, getCurrentFunction(), parameters, parameterSyntax)
+            } else {
+                default(CallerInfoContext)
+            }
             let filled = permutedArgs.ToBuilder()
             if isVariadic && filled.Count == functionType.Arity && filled[fixedCount] == nil {
                 filled.RemoveAt(fixedCount)
@@ -481,7 +490,7 @@ internal partial class OverloadResolver {
                     )
                     return false
                 }
-                let argument = CreateOptionalUserDefaultArgument(parameters[i])
+                let argument = CreateOptionalUserDefaultArgument(parameters[i], callerInfo: localCallerInfo)
                 if i < filled.Count {
                     filled[i] = argument
                 } else {
@@ -566,7 +575,8 @@ internal partial class OverloadResolver {
         boundArguments ImmutableArray[BoundExpression],
         out convertedArgs ImmutableArray[BoundExpression],
         out argumentRefKinds ImmutableArray[RefKind],
-        callableParameterNames ImmutableArray[string] = default(ImmutableArray[string])
+        callableParameterNames ImmutableArray[string] = default(ImmutableArray[string]),
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) bool {
         using let _ = Diagnostics.PushCallDiagnosticContext(
             DiagnosticBag.CallDiagnosticContext(
@@ -582,7 +592,19 @@ internal partial class OverloadResolver {
         let useCallableParameterNames = delegateType.Declaration == nil &&
             !callableParameterNames.IsDefaultOrEmpty &&
             callableParameterNames.Length == rawParameters.Length
-        let parameters = WithCallableParameterNames(rawParameters, callableParameterNames, useCallableParameterNames)
+        let useLocalCallerInfo = delegateType.Declaration == nil &&
+            !localFunctionCallerInfo.IsDefaultOrEmpty &&
+            localFunctionCallerInfo.Length == rawParameters.Length
+        let parameters = WithCallableParameterNames(
+            rawParameters,
+            callableParameterNames,
+            useCallableParameterNames,
+            if useLocalCallerInfo {
+                localFunctionCallerInfo
+            } else {
+                default(ImmutableArray[CallerInfoAttributes])
+            }
+        )
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if useCallableParameterNames {
             callableParameterNames[parameterIndex]
         } else if delegateType.Declaration == nil {
@@ -857,21 +879,38 @@ internal partial class OverloadResolver {
     private func WithCallableParameterNames(
         rawParameters ImmutableArray[ParameterSymbol],
         callableParameterNames ImmutableArray[string],
-        useCallableParameterNames bool
+        useCallableParameterNames bool,
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) ImmutableArray[ParameterSymbol] {
-        if !useCallableParameterNames {
+        let applyLocalCallerInfo = !localFunctionCallerInfo.IsDefaultOrEmpty &&
+            localFunctionCallerInfo.Length == rawParameters.Length
+        if !useCallableParameterNames && !applyLocalCallerInfo {
             return rawParameters
         }
         let renamed = ImmutableArray.CreateBuilder[ParameterSymbol](rawParameters.Length)
         for var i = 0; i < rawParameters.Length; i++ {
             let raw = rawParameters[i]
-            let customName = callableParameterNames[i]
-            if !string.IsNullOrEmpty(customName) && !string.Equals(customName, raw.Name, StringComparison.Ordinal) {
-                let cloned = ParameterSymbol(raw, raw.Type, raw.DeclaringSyntax, customName)
+            let customName = if useCallableParameterNames {
+                callableParameterNames[i]
+            } else {
+                raw.Name
+            }
+            let hasCallerInfo = applyLocalCallerInfo && localFunctionCallerInfo[i].HasAny
+            if (!string.IsNullOrEmpty(customName) && !string.Equals(customName, raw.Name, StringComparison.Ordinal)) ||
+                hasCallerInfo {
+                let effectiveName = if string.IsNullOrEmpty(customName) {
+                    raw.Name
+                } else {
+                    customName
+                }
+                let cloned = ParameterSymbol(raw, raw.Type, raw.DeclaringSyntax, effectiveName)
                 if raw.HasExplicitDefaultValue {
                     cloned.SetExplicitDefaultValue(raw.ExplicitDefaultValue)
                 }
                 cloned.SetAttributes(raw.Attributes)
+                if hasCallerInfo {
+                    cloned.SetCallerInfo(localFunctionCallerInfo[i])
+                }
                 renamed.Add(cloned)
             } else {
                 renamed.Add(raw)

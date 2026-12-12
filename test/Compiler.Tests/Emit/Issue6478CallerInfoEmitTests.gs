@@ -183,6 +183,25 @@ class Issue6478CallerInfoEmitTests {
         )
     }
 
+    @Fact
+    func ReviewRound7Regressions_ImplicitBaseCtorDefaultsAndLocalFunctionConsistency() {
+        WithDirectory(
+            (directory string) -> {
+                let imported = EmitCSharp(
+                    ImportedRound7Source,
+                    Path.Combine(directory, "Issue6478.Round7Imported.dll"),
+                    nil
+                )
+                let caller = Path.Combine(directory, "Issue6478.Round7.dll")
+                EmitGSharp(Round7GSharpSource, caller, "Issue6478.Round7", []string{imported}, fileName: "Round7.gs")
+                Assert.Equal(
+                    "DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:24:Round7.gs|DEF:-1:NOFILE|DEF:-1:NOFILE|.ctor:34:Round7.gs|Run|cap:Run|cap:Run|Run|Run",
+                    Invoke([]string{imported}, caller, "Round7.Driver")
+                )
+            }
+        )
+    }
+
     shared {
         private const ImportedObservableObjectSource string = `#nullable enable
 using System;
@@ -909,6 +928,91 @@ class Driver {
             let nh Holder? = Holder()
             let trivia = nh?./*x*/Child[1] ?? "<null>"
             return "$pRes|$o1|$o2|$rNonRef|$rDeclared|$trivia"
+        }
+    }
+}
+`
+
+        private const ImportedRound7Source string = `#nullable enable
+using System.Runtime.CompilerServices;
+
+namespace ImportedRound7 {
+    public class ClrBaseWithDefaults {
+        public string Seen { get; }
+        public ClrBaseWithDefaults(
+            [CallerMemberName] string? name = "DEF",
+            [CallerLineNumber] int line = -1,
+            [CallerFilePath] string? file = "NOFILE") {
+            Seen = $"{name ?? "<null>"}:{line}:{file ?? "<null>"}";
+        }
+    }
+}
+`
+
+        private const Round7GSharpSource string = `package Round7
+import System
+import System.Runtime.CompilerServices
+import ImportedRound7
+
+open class GsBaseWithDefaults {
+    var Seen string
+    init(
+        @CallerMemberName name string? = "DEF",
+        @CallerLineNumber line int32 = -1,
+        @CallerFilePath file string? = "NOFILE"
+    ) {
+        Seen = (name ?? "<null>") + ":$line:" + (file ?? "<null>")
+    }
+}
+
+class GsDerivedSynth : GsBaseWithDefaults { }
+
+class GsDerivedImplicit : GsBaseWithDefaults {
+    init() { }
+}
+
+class GsDerivedExplicit : GsBaseWithDefaults {
+    init() : base() { }
+}
+
+class ClrDerivedSynth : ClrBaseWithDefaults { }
+
+class ClrDerivedImplicit : ClrBaseWithDefaults {
+    init() { }
+}
+
+class ClrDerivedExplicit : ClrBaseWithDefaults {
+    init() : base() { }
+}
+
+class Driver {
+    shared {
+        func Run() string {
+            let b1 = GsDerivedSynth().Seen
+            let b2 = GsDerivedImplicit().Seen
+            let b3 = GsDerivedExplicit().Seen
+            let b4 = ClrDerivedSynth().Seen
+            let b5 = ClrDerivedImplicit().Seen
+            let b6 = ClrDerivedExplicit().Seen
+            let prefix = "cap:"
+            let localPlain = func(@CallerMemberName n string? = nil) string {
+                return n ?? "<null>"
+            }
+            let localCap = func(@CallerMemberName n string? = nil) string {
+                return prefix + (n ?? "<null>")
+            }
+            var rx = 1
+            let localRef = func(ref x int32, @CallerMemberName n string? = nil) string {
+                return prefix + (n ?? "<null>")
+            }
+            let grpA = func(@CallerMemberName n string? = nil) string {
+                return n ?? "<null>"
+            }
+            let grpB = func(@CallerMemberName n string? = nil) string {
+                let _ = grpA("x")
+                return n ?? "<null>"
+            }
+            return "$b1|$b2|$b3|$b4|$b5|$b6|" + localPlain() + "|" + localCap() + "|" + localRef(ref rx) + "|" + grpA() + "|" + grpB()
         }
     }
 }

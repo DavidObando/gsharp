@@ -117,7 +117,8 @@ internal partial class DeclarationBinder {
                 clrBase,
                 importedBaseType,
                 arguments,
-                location
+                location,
+                substituteCallerInfo: false
             )
         } else if baseClassSymbol != nil &&
             (
@@ -129,7 +130,8 @@ internal partial class DeclarationBinder {
                 structSymbol.Name,
                 baseClassSymbol,
                 arguments,
-                location
+                location,
+                substituteCallerInfo: false
             )
         } else {
             return
@@ -250,7 +252,8 @@ internal partial class DeclarationBinder {
         importedBaseType TypeSymbol?,
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
-        argSyntax((int32) -> ExpressionSyntax)? = nil
+        argSyntax((int32) -> ExpressionSyntax)? = nil,
+        substituteCallerInfo bool = true
     ) BaseConstructorInitializer? {
         let visibleConstructors = List[ConstructorInfo]()
         let includeInternal = binderCtx.CanAccessInternalMembers(clrBase.Assembly)
@@ -543,13 +546,17 @@ internal partial class DeclarationBinder {
                 packed.Add(element)
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
-            let baseCtorCallerInfo = CallerInfo.ForPositionalClrCall(
-                location,
-                getCurrentFunction(),
-                ctorParams,
-                argSyntax,
-                boundArguments.Count
-            )
+            let baseCtorCallerInfo = if substituteCallerInfo {
+                CallerInfo.ForPositionalClrCall(
+                    location,
+                    getCurrentFunction(),
+                    ctorParams,
+                    argSyntax,
+                    boundArguments.Count
+                )
+            } else {
+                default(CallerInfoContext)
+            }
             let expandedBuilder = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
             for var i = 0; i < paramsIndex; i++ {
                 expandedBuilder.Add(
@@ -577,22 +584,30 @@ internal partial class DeclarationBinder {
             orderedArgs = ConversionClassifier.AppendOmittedOptionalArguments(
                 boundArguments.ToImmutable(),
                 ctorParams,
-                callerInfo: CallerInfo.ForPositionalClrCall(
-                    location,
-                    getCurrentFunction(),
-                    ctorParams,
-                    argSyntax,
-                    boundArguments.Count
-                )
+                callerInfo: if substituteCallerInfo {
+                    CallerInfo.ForPositionalClrCall(
+                        location,
+                        getCurrentFunction(),
+                        ctorParams,
+                        argSyntax,
+                        boundArguments.Count
+                    )
+                } else {
+                    default(CallerInfoContext)
+                }
             )
         }
-        let baseCtorCallerInfoForLoop = CallerInfo.ForPositionalClrCall(
-            location,
-            getCurrentFunction(),
-            ctorParams,
-            argSyntax,
-            suppliedArgumentCount
-        )
+        let baseCtorCallerInfoForLoop = if substituteCallerInfo {
+            CallerInfo.ForPositionalClrCall(
+                location,
+                getCurrentFunction(),
+                ctorParams,
+                argSyntax,
+                suppliedArgumentCount
+            )
+        } else {
+            default(CallerInfoContext)
+        }
         let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](ctorParams.Length)
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
         for var i = 0; i < ctorParams.Length; i++ {
@@ -947,7 +962,8 @@ internal partial class DeclarationBinder {
         baseClassSymbol StructSymbol?,
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
-        argSyntax((int32) -> ExpressionSyntax?)? = nil
+        argSyntax((int32) -> ExpressionSyntax?)? = nil,
+        substituteCallerInfo bool = true
     ) BaseConstructorInitializer? {
         if baseClassSymbol == nil {
             Diagnostics.ReportNoMatchingBaseConstructor(location, derivedNameForDiag, boundArguments.Count)
@@ -969,7 +985,8 @@ internal partial class DeclarationBinder {
                 baseClassSymbol,
                 boundArguments,
                 location,
-                argSyntax
+                argSyntax,
+                substituteCallerInfo
             )
         }
         let baseParams = baseClassSymbol.PrimaryConstructorParameters
@@ -981,20 +998,24 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
             return nil
         }
-        let primaryBaseCallerInfo = CallerInfo.ForPositionalUserCall(
-            location,
-            getCurrentFunction(),
-            baseParams,
-            (k int32) -> argSyntax?(k) ??
-                (
-                if k < boundArguments.Count {
-                    boundArguments[k].Syntax as ExpressionSyntax
-                } else {
-                    default(ExpressionSyntax?)
-                }
-            ),
-            boundArguments.Count
-        )
+        let primaryBaseCallerInfo = if substituteCallerInfo {
+            CallerInfo.ForPositionalUserCall(
+                location,
+                getCurrentFunction(),
+                baseParams,
+                (k int32) -> argSyntax?(k) ??
+                    (
+                    if k < boundArguments.Count {
+                        boundArguments[k].Syntax as ExpressionSyntax
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                ),
+                boundArguments.Count
+            )
+        } else {
+            default(CallerInfoContext)
+        }
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](baseParams.Length)
         for var i = 0; i < baseParams.Length; i++ {
             let parameter = baseParams[i]
@@ -1074,7 +1095,8 @@ internal partial class DeclarationBinder {
         baseClassSymbol StructSymbol,
         boundArguments ImmutableArray[BoundExpression].Builder,
         location TextLocation,
-        argSyntax((int32) -> ExpressionSyntax?)? = nil
+        argSyntax((int32) -> ExpressionSyntax?)? = nil,
+        substituteCallerInfo bool = true
     ) BaseConstructorInitializer? {
         let candidates = ImmutableArray.CreateBuilder[ConstructorSymbol]()
         var anyArgIsError = false
@@ -1173,20 +1195,24 @@ internal partial class DeclarationBinder {
             return nil
         }
         let bestParamTypes = baseClassSymbol.GetConstructorParameterTypesForConstruction(best)
-        let explicitBaseCallerInfo = CallerInfo.ForPositionalUserCall(
-            location,
-            getCurrentFunction(),
-            best.Parameters,
-            (k int32) -> argSyntax?(k) ??
-                (
-                if k < boundArguments.Count {
-                    boundArguments[k].Syntax as ExpressionSyntax
-                } else {
-                    default(ExpressionSyntax?)
-                }
-            ),
-            boundArguments.Count
-        )
+        let explicitBaseCallerInfo = if substituteCallerInfo {
+            CallerInfo.ForPositionalUserCall(
+                location,
+                getCurrentFunction(),
+                best.Parameters,
+                (k int32) -> argSyntax?(k) ??
+                    (
+                    if k < boundArguments.Count {
+                        boundArguments[k].Syntax as ExpressionSyntax
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                ),
+                boundArguments.Count
+            )
+        } else {
+            default(CallerInfoContext)
+        }
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](best.Parameters.Length)
         for var i = 0; i < best.Parameters.Length; i++ {
             if i >= boundArguments.Count {
@@ -1645,7 +1671,8 @@ internal partial class DeclarationBinder {
                         importedBaseType,
                         boundArguments,
                         location,
-                        argumentSyntax
+                        argumentSyntax,
+                        substituteCallerInfo: hasExplicitBaseInitializer
                     )
                 } else {
                     let argumentLocation(int32) -> TextLocation = (i int32) -> if hasExplicitBaseInitializer {
@@ -1668,7 +1695,8 @@ internal partial class DeclarationBinder {
                         ),
                         boundArguments,
                         location,
-                        argumentSyntax
+                        argumentSyntax,
+                        substituteCallerInfo: hasExplicitBaseInitializer
                     )
                 }
                 ReportInitializerDiagnostics(init)
