@@ -165,6 +165,27 @@ unsafe func scratch() {
 
 Use `unmanaged` constraints and `sizeof(T)` for generic pointer code. Pointer member access supports `p->Field` as sugar for `(*p).Field`.
 
+## Array and container nullability invariance
+
+In C#, `string[]` converts to `string?[]` without a nullable warning even though writing `null` through the `string?[]` alias corrupts the underlying `string[]`. G# intentionally rejects `[]T` → `[]T?`, `[N]T` → `[N]T?`, `List[T]` → `List[T?]`, and `map[K, V]` → `map[K, V?]` (and the reverse directions) with `GS0154`/`GS0155`.
+
+For read-only consumption, take a covariant read-only view (`IReadOnlyList[T?]` or `IEnumerable[T?]`):
+
+```gsharp
+import System.Collections.Generic
+
+// Rejected (GS0154): []string does not convert to []string?
+// func Count(items []string?) int32 -> items.Length
+
+// Accepted: IReadOnlyList[out T] and IEnumerable[out T] are covariant.
+func Count(items IReadOnlyList[string?]) int32 -> items.Count
+
+let arr = []string{"a", "b"}
+let n = Count(arr)
+```
+
+When the target must be mutable, declare the source with matching element nullability (`[]string?`) or copy the elements into a new container.
+
 ## Anonymous and partial types
 
 C# anonymous types translate to `object { ... }` literals. Field-only literals infer member types; `data object` adds value semantics and `with` copy/update. Rich anonymous objects can implement an interface or extend a base class, but rich object fields need explicit types.

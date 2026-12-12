@@ -232,6 +232,54 @@ func main() {
         )
     }
 
+    @Fact
+    func ParameterNullabilityInvarianceQuickFix_OfferedOnRepro6479AndClearsError() {
+        const source = `package Repro
+
+import System
+
+class R {
+    shared {
+        func Count(items []string?) int32 {
+            return items.Length
+        }
+    }
+}
+
+func Main() {
+    let arr = []string{"a", "b"}
+    let _ = R.Count(arr)
+}
+`
+        let content = LanguageServerTestHelpers.Content(source)
+        let uri = DocumentUri.From("file:///repro6479.gs")!!
+        let callPos = LanguageServerTestHelpers.PositionOf(source, "R.Count(arr)")
+        let argPos = Position(callPos.Line, callPos.Character + 8)
+        let actions = CodeActionComputer.ComputeCodeActions(uri, content, Range(argPos, argPos)).ToList()
+        let quickFix = Assert.Single(
+            actions,
+            (a CommandOrCodeAction) -> a.CodeAction.Title == "Change parameter 'items' to 'IReadOnlyList[string?]'"
+        )
+        Assert.Equal(CodeActionKind.QuickFix, quickFix.CodeAction.Kind)
+        let edits = quickFix.CodeAction.Edit!!.Changes!![uri].ToList()
+        Assert.NotEmpty(edits)
+        var rewritten = source
+        for edit in edits.OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
+            .ThenByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Character) {
+            rewritten = ApplyEdit(rewritten, edit)
+        }
+        let rebound = Compilation(SyntaxTree.Parse(rewritten))
+        Assert.Empty(
+            rebound
+                .BoundProgram
+                .Diagnostics
+                .Where(
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Severity ==
+                GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error
+            )
+        )
+    }
+
     shared {
         private func ApplyEdit(source string, edit GSharp.LanguageServer.Protocol.TextEdit) string {
             // Convert the LSP-range back to an offset pair and splice in the replacement text.

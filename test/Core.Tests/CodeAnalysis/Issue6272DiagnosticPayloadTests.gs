@@ -472,7 +472,7 @@ func Test() int32 {
         Assert.Equal("Src.Items()", text.ToString(diagnostic.Location.Span))
         Assert.Equal(source.IndexOf("Src.Items())\n}", StringComparison.Ordinal), diagnostic.Location.Span.Start)
         Assert.Equal(
-            "Parameter 'items' requires a value of type 'System.Collections.Generic.List[string]' but was given a value of type 'System.Collections.Generic.List[string?]'.",
+            "Parameter 'items' requires a value of type 'System.Collections.Generic.List[string]' but was given a value of type 'System.Collections.Generic.List[string?]'. 'List' is invariant in its type argument's nullability, and inner values of 'System.Collections.Generic.List[string?]' may be 'nil'. Declare the source as 'System.Collections.Generic.List[string]', copy into a new 'System.Collections.Generic.List[string]', or accept 'System.Collections.Generic.List[string?]'.",
             diagnostic.Message
         )
         Assert.Equal("items", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
@@ -520,7 +520,7 @@ func Check() {
         Assert.Equal("Src.MaybeStrict()", text.ToString(diagnostic.Location.Span))
         Assert.Equal(source.IndexOf("Src.MaybeStrict()", StringComparison.Ordinal), diagnostic.Location.Span.Start)
         Assert.Equal(
-            "Parameter 'b' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Repro6307.StrictRows?'.",
+            "Parameter 'b' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Repro6307.StrictRows?'. 'List' is invariant in its type argument's nullability (writing 'nil' through 'System.Collections.Generic.List[string?]?' would store null in 'Repro6307.StrictRows?'). Use 'IReadOnlyList[string?]?' or 'IEnumerable[string?]?' for read-only access, use a source with matching element nullability, or copy the elements.",
             diagnostic.Message
         )
         Assert.Equal("b", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
@@ -598,7 +598,7 @@ func Check(flag bool) {
 
         Assert.Equal("GS0155", diagnostics[1].Id)
         Assert.Equal(
-            "Cannot convert type 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]' to 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]'.",
+            "Cannot convert type 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]' to 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]'. 'Dictionary' is invariant in its type argument's nullability, and inner values of 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]' may be 'nil'. Declare the source as 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]', copy into a new 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]', or accept 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]'.",
             diagnostics[1].Message
         )
 

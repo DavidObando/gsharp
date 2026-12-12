@@ -573,13 +573,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             actualType: actualType,
             context: context
         )
+        let explanation = NullabilityInvarianceDiagnostics.TryBuildExplanation(actualType, expectedType) ?? string.Empty
         ReportCallResolutionWithProperties(
             location,
             DiagnosticDescriptors.WrongArgumentType,
             properties,
             name,
             SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
-            SymbolDisplay.FormatTypeWithInnerNullability(actualType)
+            SymbolDisplay.FormatTypeWithInnerNullability(actualType),
+            explanation
         )
     }
 
@@ -620,7 +622,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             properties,
             name,
             SymbolDisplay.FormatTypeWithInnerNullability(parameterType),
-            reason
+            reason,
+            string.Empty
         )
     }
 
@@ -648,7 +651,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             properties,
             name,
             SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
-            actualDescription
+            actualDescription,
+            string.Empty
         )
     }
 
@@ -698,7 +702,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         fromType,
         toType,
         SymbolDisplay.FormatTypeWithInnerNullability(fromType),
-        SymbolDisplay.FormatTypeWithInnerNullability(toType)
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
+        NullabilityInvarianceDiagnostics.TryBuildExplanation(fromType, toType) ?? string.Empty
     )
 
     /// Reports why a requested structural projection is unsafe or incomplete.
