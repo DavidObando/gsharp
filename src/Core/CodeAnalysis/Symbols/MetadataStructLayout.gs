@@ -1968,7 +1968,9 @@ internal shared class MetadataStructLayout {
         return false
     }
 
-    // Hardware/ABI-dependent SIMD intrinsic vectors (variable width or target-specific vector alignment).
+    // Hardware/ABI-dependent intrinsic structs: SIMD vectors (variable width or target-specific vector alignment)
+    // and 128-bit numeric intrinsics (`Int128`, `UInt128`, `Decimal128`, which use 16-byte alignment on 64-bit Unix
+    // vs 8-byte alignment on Windows/32-bit, so pointerSize alone cannot determine their alignment).
     private func IsUnsupportedIntrinsicLayoutStruct(definition MetadataTypeSymbol) bool {
         let isCoreOrVectors = definition.Module.IsCoreLibrary || string.Equals(
             definition.Module.Identity.Name,
@@ -1979,6 +1981,9 @@ internal shared class MetadataStructLayout {
             return false
         }
         return switch definition.FullName {
+            case "System.Int128": true
+            case "System.UInt128": true
+            case "System.Numerics.Decimal128": true
             case "System.Numerics.Vector`1": true
             case "System.Runtime.Intrinsics.Vector64`1": true
             case "System.Runtime.Intrinsics.Vector128`1": true

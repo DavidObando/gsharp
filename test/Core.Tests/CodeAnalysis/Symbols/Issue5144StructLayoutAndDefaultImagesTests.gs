@@ -1425,6 +1425,58 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func Int128AndUInt128_AndEnclosingDiyFp128Shape_FailClosed() {
+        // Reproduces System.Number+DiyFp128TrigReduceArg: System.Int128 / System.UInt128 have OS/ABI-dependent
+        // alignment (16-byte aligned on 64-bit Unix -> size 64 vs 8-byte aligned on Windows x64 -> size 56).
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144Int128 {",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct DiyFp128Shape { public uint Sign; public int Exponent; public ulong Hi; public ulong Lo; }",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct DiyFp128TrigReduceArgShape { public DiyFp128Shape Value; public UInt128 Coefficient; public int Exponent; public uint Sign; public bool UseDecimal; }",
+                "    [StructLayout(LayoutKind.Sequential)]",
+                "    public struct BytePlusInt128 { public byte Tag; public Int128 Value; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "Int128Shape5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        for name in[]string{"System.Int128", "System.UInt128"} {
+            let resolved = set.TryResolveVisibleName(name, requireCoreLibrary: true)
+            Assert.NotNull(resolved)
+            let sym = set.GetTypeSymbol(resolved!!)!!
+            Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(sym, out _, pointerSize: 8), name)
+            Assert.False(
+                MetadataStructLayout.TryComputeLayout(sym, out _, pointerSize: 8, allowManagedReferences: true),
+                name
+            )
+            // Blittability and unmanaged classification remain true (only ABI-dependent layout fails closed).
+            Assert.True(MetadataStructLayout.IsBlittable(sym), name)
+            Assert.True(MetadataStructLayout.IsUnmanaged(sym), name)
+        }
+
+        let mod = set.FindModule("Int128Shape5144")!!
+        let trigArg = TypeOf(mod, "N5144Int128.DiyFp128TrigReduceArgShape")
+        let byteInt128 = TypeOf(mod, "N5144Int128.BytePlusInt128")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(trigArg, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(trigArg, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(byteInt128, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(byteInt128, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+        Assert.True(MetadataStructLayout.IsBlittable(byteInt128))
+        Assert.True(MetadataStructLayout.IsUnmanaged(trigArg))
+    }
+
+    @Fact
     func LargeInlineArray_4097ElementsWithLeadingNonRefBytes_InExplicitWrapper_SucceedsViaCommonPeriod() {
         let csharpSource = string.Join(
             "\n",
