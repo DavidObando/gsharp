@@ -1010,6 +1010,84 @@ Console.WriteLine(Build(false, ImpA{TextA: "a"})[0].Kind())`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func ImportedClr_OptionalNonWideningAdd_BlocksExplicitObjectInterfaceAdd() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+
+class Local { }
+
+func Bad(flag bool) OptionalErasedBag[Local] {
+    return OptionalErasedBag[Local]{
+        if flag { ImpA{TextA: "a"} } else { 42 },
+    }
+}
+
+let _ = Bad(false)`
+        let (exit, diagnostics) = CompileExpectingFailure(source, fixture.AssemblyPath)
+        Assert.NotEqual(0, exit)
+        Assert.DoesNotContain("GS0634", diagnostics)
+        Assert.True(diagnostics.Contains("GS0155"), "unexpected diagnostics:\n" + diagnostics)
+        Assert.Contains("to 'Goo.IBlob'", diagnostics)
+        Assert.DoesNotContain("GS0159", diagnostics)
+    }
+
+    @Fact
+    func ImportedClr_CheckedAndUncheckedUnifiedBranchy_PreservesOverflowContext() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+class SourceBag {
+    var Items List[string] = List[string]()
+    func Add(item IBlob) { Items.Add(item.Kind()) }
+    func Summary() string { return string.Join(",", Items) }
+}
+
+func RunChecked(flag bool, n int32) string {
+    try {
+        let col = OverloadedColumn{
+            Tag: "chk",
+            checked(flag ? SharedSubA{LabelA: (n + 1).ToString()} : SharedSubB{LabelB: "b"}),
+        }
+        return col.Summary()
+    } catch (OverflowException) {
+        return "overflow"
+    }
+}
+
+func RunUncheckedInsideChecked(flag bool, n int32) string {
+    checked {
+        let col = OverloadedColumn{
+            Tag: "unchk",
+            unchecked(flag ? SharedSubA{LabelA: (n + 1).ToString()} : SharedSubB{LabelB: "b"}),
+        }
+        return col.Summary()
+    }
+}
+
+func RunSourceChecked(flag bool, n int32) string {
+    try {
+        let bag = SourceBag{
+            checked(flag ? SharedSubA{LabelA: (n + 1).ToString()} : SharedSubB{LabelB: "b"}),
+        }
+        return bag.Summary()
+    } catch (OverflowException) {
+        return "src-overflow"
+    }
+}
+
+Console.WriteLine(RunChecked(true, int32.MaxValue))
+Console.WriteLine(RunUncheckedInsideChecked(true, int32.MaxValue))
+Console.WriteLine(RunSourceChecked(true, int32.MaxValue))`
+        let expected = string.Join(Environment.NewLine, []string{"overflow", "unchk:SA(-2147483648)", "src-overflow"}) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -1155,6 +1233,16 @@ namespace Goo {
     public class OptionalAddBag {
         private readonly List<string> _items = new();
         public void Add(IBlob child, int index = 0) => _items.Add(child.Kind() + "@" + index);
+    }
+
+    public interface IErasedBag {
+        void Add(object item);
+    }
+
+    public class OptionalErasedBag<T> : IErasedBag {
+        private readonly List<string> _items = new();
+        public void Add(IBlob child, int index = 0) => _items.Add(child.Kind() + "@" + index);
+        void IErasedBag.Add(object item) => _items.Add("obj:" + item);
     }
 }
 `

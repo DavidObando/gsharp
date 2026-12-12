@@ -6019,8 +6019,14 @@ internal partial class ExpressionBinder {
         /// the `return`/typed-`let` paths).
         internal func IsTargetTypedBranchyArgumentSyntax(syntax SyntaxNode) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesized {
-                syntax = parenthesized.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesized {
+                    syntax = parenthesized.Expression
+                } else if syntax is CheckedExpressionSyntax checkedExpr {
+                    syntax = checkedExpr.Expression
+                } else {
+                    break
+                }
             }
             return syntax is IfExpressionSyntax ||
                 syntax is IfLetExpressionSyntax ||
@@ -6106,8 +6112,14 @@ internal partial class ExpressionBinder {
         /// the supplied parameter type without binding it speculatively.
         internal func CanTargetDependentBlockArgument(syntax ExpressionSyntax, targetType TypeSymbol) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesized {
-                syntax = parenthesized.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesized {
+                    syntax = parenthesized.Expression
+                } else if syntax is CheckedExpressionSyntax checkedExpr {
+                    syntax = checkedExpr.Expression
+                } else {
+                    break
+                }
             }
             if !(syntax is BlockExpressionSyntax{Expression: {} tail}) {
                 return CanTargetDependentExpression(syntax, targetType)
@@ -6117,8 +6129,14 @@ internal partial class ExpressionBinder {
 
         private func CanTargetDependentExpression(syntax ExpressionSyntax, targetType TypeSymbol) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesizedTail {
-                syntax = parenthesizedTail.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesizedTail {
+                    syntax = parenthesizedTail.Expression
+                } else if syntax is CheckedExpressionSyntax checkedTail {
+                    syntax = checkedTail.Expression
+                } else {
+                    break
+                }
             }
             switch syntax {
                 case BlockExpressionSyntax{Expression: {} nestedTail} {

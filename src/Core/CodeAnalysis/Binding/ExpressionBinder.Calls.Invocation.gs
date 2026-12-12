@@ -5434,28 +5434,38 @@ internal partial class ExpressionBinder {
                     if IsNonGenericInterfaceMember(own) {
                         continue
                     }
-                    let ownParams = own.GetParameters()
-                    if ownParams.Length != arguments.Length {
-                        continue
-                    }
-                    var ownMapping[]?int32 = nil
-                    if hasNamedForFilter && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    if !TryMatchClrCandidateArity(
                         own,
                         arguments.Length,
-                        cast[IReadOnlyList[string]](argumentNames),
-                        isExpanded: false,
-                        out ownMapping
+                        argumentNames,
+                        hasNamedForFilter,
+                        out var ownMapping,
+                        out var ownIsExpanded,
+                        out var ownParamsIndex
                     ) {
                         continue
                     }
-                    let ownSlot = ownMapping?[argIndex] ?? argIndex
+                    let ownParams = own.GetParameters()
+                    var ownSlot = ownMapping?[argIndex] ?? argIndex
+                    var useOwnParamsElement = false
+                    if ownParamsIndex >= 0 && ownIsExpanded && ownSlot >= ownParamsIndex {
+                        ownSlot = ownParamsIndex
+                        useOwnParamsElement = true
+                    }
                     if ownSlot < 0 || ownSlot >= ownParams.Length {
                         continue
                     }
-                    let ownTarget = if effectiveReceiverType != nil {
+                    var ownTarget = if effectiveReceiverType != nil {
                         MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, own, ownSlot)
                     } else {
                         ClrNullability.GetParameterTypeSymbol(ownParams[ownSlot])
+                    }
+                    if useOwnParamsElement {
+                        let ownElements = ownTarget.GetElementPositions()
+                        if ownElements.IsDefaultOrEmpty {
+                            continue
+                        }
+                        ownTarget = ownElements[0]
                     }
                     if conversions.ClassifyArgumentConversion(argument, ownTarget).IsImplicit ||
                         IsImplicitConstantNarrowingArgument(argument, ownTarget) ||
@@ -5469,29 +5479,35 @@ internal partial class ExpressionBinder {
                 if !IsNonGenericInterfaceMember(candidate) {
                     return false
                 }
-                let parameters = candidate.GetParameters()
-                if parameters.Length != arguments.Length {
-                    return false
-                }
-                var mapping[]?int32 = nil
-                if hasNamedForFilter && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                if !TryMatchClrCandidateArity(
                     candidate,
                     arguments.Length,
-                    cast[IReadOnlyList[string]](argumentNames),
-                    isExpanded: false,
-                    out mapping
+                    argumentNames,
+                    hasNamedForFilter,
+                    out var mapping,
+                    out var isExpanded,
+                    out var paramsIndex
                 ) {
                     return false
                 }
+                let parameters = candidate.GetParameters()
                 for var i = 0; i < arguments.Length; i++ {
                     if !IsBranchyGuardArgument(arguments[i]) || NonWideningSymbolicallyAccepts(i, arguments[i]) {
                         continue
                     }
-                    let slot = mapping?[i] ?? i
+                    var slot = mapping?[i] ?? i
+                    var isParamsElement = false
+                    if paramsIndex >= 0 && isExpanded && slot >= paramsIndex {
+                        slot = paramsIndex
+                        isParamsElement = true
+                    }
                     if slot < 0 || slot >= parameters.Length {
                         continue
                     }
                     var paramClr = parameters[slot].ParameterType
+                    if isParamsElement && paramClr.IsArray {
+                        paramClr = paramClr.GetElementType() ?? paramClr
+                    }
                     if paramClr.IsByRef {
                         paramClr = paramClr.GetElementType() ?? paramClr
                     }
@@ -5501,14 +5517,23 @@ internal partial class ExpressionBinder {
                 }
                 return false
             }
-            var hasNonWideningSameArity = false
+            var hasNonWideningCallable = false
             for candidate in candidates {
-                if !IsNonGenericInterfaceMember(candidate) && candidate.GetParameters().Length == arguments.Length {
-                    hasNonWideningSameArity = true
+                if !IsNonGenericInterfaceMember(candidate) &&
+                    TryMatchClrCandidateArity(
+                    candidate,
+                    arguments.Length,
+                    argumentNames,
+                    hasNamedForFilter,
+                    out _,
+                    out _,
+                    out _
+                ) {
+                    hasNonWideningCallable = true
                     break
                 }
             }
-            if hasNonWideningSameArity {
+            if hasNonWideningCallable {
                 candidates.RemoveAll((candidate MethodInfo) -> WidensBranchySlotToObject(candidate))
             }
         }
@@ -6416,69 +6441,16 @@ internal partial class ExpressionBinder {
         let arityMatching = List[(Method MethodInfo, Mapping[]?int32, IsExpanded bool, ParamsIndex int32)]()
         let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
         for candidate in candidates {
-            let parameters = candidate.GetParameters()
-            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
-                parameters[parameters.Length - 1]
-            )
-            if arguments.Length <= parameters.Length {
-                var mapping[]?int32 = nil
-                var normalApplies = false
-                if hasNamedArguments {
-                    normalApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
-                        candidate,
-                        arguments.Length,
-                        cast[IReadOnlyList[string]](argumentNames),
-                        isExpanded: false,
-                        out mapping
-                    )
-                } else {
-                    normalApplies = true
-                    for var j = arguments.Length; j < parameters.Length; j++ {
-                        if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
-                            normalApplies = false
-                            break
-                        }
-                    }
-                }
-                if normalApplies {
-                    arityMatching.Add(
-                        (
-                            candidate,
-                            mapping,
-                            false,
-                            if hasParams {
-                                parameters.Length - 1
-                            } else {
-                                -1
-                            }
-                        )
-                    )
-                    continue
-                }
-            }
-            if hasParams {
-                var expandedMapping[]?int32 = nil
-                var expandedApplies = false
-                if hasNamedArguments {
-                    expandedApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
-                        candidate,
-                        arguments.Length,
-                        cast[IReadOnlyList[string]](argumentNames),
-                        isExpanded: true,
-                        out expandedMapping
-                    )
-                } else {
-                    expandedApplies = true
-                    for var j = arguments.Length; j < parameters.Length - 1; j++ {
-                        if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
-                            expandedApplies = false
-                            break
-                        }
-                    }
-                }
-                if expandedApplies {
-                    arityMatching.Add((candidate, expandedMapping, true, parameters.Length - 1))
-                }
+            if TryMatchClrCandidateArity(
+                candidate,
+                arguments.Length,
+                argumentNames,
+                hasNamedArguments,
+                out var mapping,
+                out var isExpanded,
+                out var paramsIndex
+            ) {
+                arityMatching.Add((candidate, mapping, isExpanded, paramsIndex))
             }
         }
         if arityMatching.Count == 0 {
@@ -6601,6 +6573,77 @@ internal partial class ExpressionBinder {
             }
         }
         return HasErrorDiagnosticSince(diagMark)
+    }
+
+    private func TryMatchClrCandidateArity(
+        candidate MethodInfo,
+        argumentCount int32,
+        argumentNames ImmutableArray[string],
+        hasNamedArguments bool,
+        out mapping[]?int32,
+        out isExpanded bool,
+        out paramsIndex int32
+    ) bool {
+        mapping = nil
+        isExpanded = false
+        let parameters = candidate.GetParameters()
+        let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+            parameters[parameters.Length - 1]
+        )
+        paramsIndex = if hasParams {
+            parameters.Length - 1
+        } else {
+            -1
+        }
+        if argumentCount <= parameters.Length {
+            var normalApplies = false
+            if hasNamedArguments {
+                normalApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    argumentCount,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: false,
+                    out mapping
+                )
+            } else {
+                normalApplies = true
+                for var j = argumentCount; j < parameters.Length; j++ {
+                    if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                        normalApplies = false
+                        break
+                    }
+                }
+            }
+            if normalApplies {
+                return true
+            }
+        }
+        if hasParams {
+            mapping = nil
+            var expandedApplies = false
+            if hasNamedArguments {
+                expandedApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    argumentCount,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: true,
+                    out mapping
+                )
+            } else {
+                expandedApplies = true
+                for var j = argumentCount; j < parameters.Length - 1; j++ {
+                    if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                        expandedApplies = false
+                        break
+                    }
+                }
+            }
+            if expandedApplies {
+                isExpanded = true
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #4422: before an imported call falls back to "cannot find
