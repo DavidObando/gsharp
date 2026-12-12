@@ -1016,6 +1016,9 @@ open partial class Parser {
 
     private func CanStartStructLiteralContentElement(offset int32) bool {
         let token = Peek(offset)
+        if token.Kind.GetUnaryOperatorPrecedence() > 0 {
+            return true
+        }
         switch token.Kind {
             case SyntaxKind.IdentifierToken {
                 // Contextual statement-only block headers cannot start a content expression.
@@ -1050,16 +1053,12 @@ open partial class Parser {
             SyntaxKind.DefaultKeyword,
             SyntaxKind.FuncKeyword,
             SyntaxKind.AsyncKeyword,
+            SyntaxKind.AwaitKeyword,
             SyntaxKind.MapKeyword,
             SyntaxKind.ChanKeyword,
             SyntaxKind.ThrowKeyword,
             SyntaxKind.AtToken,
-            SyntaxKind.PlusToken,
-            SyntaxKind.MinusToken,
-            SyntaxKind.BangToken,
-            SyntaxKind.TildeToken,
-            SyntaxKind.StarToken,
-            SyntaxKind.AmpersandToken,
+            SyntaxKind.DotDotToken,
             SyntaxKind.HatToken,
             SyntaxKind.PlusPlusToken,
             SyntaxKind.MinusMinusToken {

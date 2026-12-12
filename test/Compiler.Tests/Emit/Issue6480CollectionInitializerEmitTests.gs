@@ -257,6 +257,114 @@ let p = Point{ 1, 2 }`
         Assert.DoesNotContain("GS0125", diagnostics)
     }
 
+    @Fact
+    func ImportedClr_InParameter_IfElseElement_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func Run(flag bool) string {
+    return InConsumer.Take(if flag { ImpA{TextA: "in-a"} } else { ImpB{TextB: "in-b"} })
+}
+
+Console.WriteLine(Run(true))
+Console.WriteLine(Run(false))`
+        Assert.Equal(
+            "in:A(in-a)${Environment.NewLine}in:B(in-b)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_ExplicitInterfaceTypedAdd_NotRemovedBySameArityOtherOverload() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+class Local { }
+
+func Build(flag bool) ExplicitBag[Local] {
+    return ExplicitBag[Local]{
+        if flag { ImpA{TextA: "ea"} } else { ImpB{TextB: "eb"} },
+        "raw",
+    }
+}
+
+Console.WriteLine(Build(true).Summary())
+Console.WriteLine(Build(false).Summary())`
+        Assert.Equal(
+            "A(ea),S(raw)${Environment.NewLine}B(eb),S(raw)${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
+    @Fact
+    func ImportedClr_UnifiedCommonBase_RebindsToInterfaceTarget_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Collections.Generic
+
+func Pick(flag bool) OverloadedColumn {
+    return OverloadedColumn{
+        Tag: "base",
+        if flag { SharedSubA{LabelA: "sa"} } else { SharedSubB{LabelB: "sb"} },
+    }
+}
+
+let items = List[IBlob]{
+    if true { SharedSubA{LabelA: "la"} } else { SharedSubB{LabelB: "lb"} },
+    if false { SharedSubA{LabelA: "la"} } else { SharedSubB{LabelB: "lb"} },
+}
+let viaInTrue = InConsumer.Take(if true { SharedSubA{LabelA: "ia"} } else { SharedSubB{LabelB: "ib"} })
+let viaInFalse = InConsumer.Take(if false { SharedSubA{LabelA: "ia"} } else { SharedSubB{LabelB: "ib"} })
+
+Console.WriteLine(Pick(true).Summary())
+Console.WriteLine(Pick(false).Summary())
+Console.WriteLine(items[0].Kind() + "," + items[1].Kind())
+Console.WriteLine(viaInTrue + "|" + viaInFalse)`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"base:SA(sa)", "base:SB(sb)", "SA(la),SB(lb)", "in:SA(ia)|in:SB(ib)"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func ChildFirst_NoParens_AwaitAndChannelReceive_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+import System.Threading.Tasks
+
+async func MakeChild() Task[Blob] {
+    await Task.Yield()
+    return Text{Content: "awaited"}
+}
+
+async func BuildAsync() Task[Blob] {
+    return Container{ await MakeChild() }
+}
+
+func BuildFromChannel() Blob {
+    let ch = chan[Blob](1)
+    ch <- Text{Content: "from-chan"}
+    return Container{ <-ch }
+}
+
+Console.WriteLine(BuildAsync().GetAwaiter().GetResult().Describe())
+Console.WriteLine(BuildFromChannel().Describe())`
+        Assert.Equal(
+            "Container[Text(awaited)]${Environment.NewLine}Container[Text(from-chan)]${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -314,6 +422,33 @@ namespace Goo {
         public void Add(IBlob child) => _items.Add(child.Kind());
         public void Add(string raw) => _items.Add("S(" + raw + ")");
         public string Summary() => Tag + ":" + string.Join(",", _items);
+    }
+
+    public class SharedBase { }
+
+    public class SharedSubA : SharedBase, IBlob {
+        public string LabelA { get; set; } = "";
+        public string Kind() => "SA(" + LabelA + ")";
+    }
+
+    public class SharedSubB : SharedBase, IBlob {
+        public string LabelB { get; set; } = "";
+        public string Kind() => "SB(" + LabelB + ")";
+    }
+
+    public static class InConsumer {
+        public static string Take(in IBlob value) => "in:" + value.Kind();
+    }
+
+    public interface IExplicitBag {
+        void Add(IBlob child);
+    }
+
+    public class ExplicitBag<T> : IExplicitBag {
+        private readonly List<string> _items = new();
+        void IExplicitBag.Add(IBlob child) => _items.Add(child.Kind());
+        public void Add(string raw) => _items.Add("S(" + raw + ")");
+        public string Summary() => string.Join(",", _items);
     }
 }
 `

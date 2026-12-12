@@ -4544,9 +4544,17 @@ internal partial class ExpressionBinder {
                     let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
                         NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
                     )
+                    let isInBranchyArgument = parameter.IsIn &&
+                        !parameter.IsOut &&
+                        (
+                        IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
+                            TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
+                    )
                     if !parameter.IsIn ||
                         (
-                        !isInUnionTarget && !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
+                        !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
+                            clrParameterType
+                        ) &&
                             !TypeSymbol.ContainsFunctionPointer(boundArguments[argIndex].Type)
                     ) {
                         return nil
@@ -4610,6 +4618,28 @@ internal partial class ExpressionBinder {
                         nativeTarget,
                         nativeConversions
                     )
+                }
+                if sourceType != TypeSymbol.Error && TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _) {
+                    let alreadyImplicit = (
+                        if nativeConversions != nil {
+                            nativeConversions.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                                .IsImplicit
+                        } else {
+                            Conversion.Classify(sourceType, nativeTarget).IsImplicit
+                        }
+                    ) ||
+                        IsImplicitConstantNarrowingArgument(boundArguments[argIndex], nativeTarget) ||
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget)
+                    if !alreadyImplicit {
+                        let unifiedBranchKind = ClassifyUnifiedBranchyArgumentForClr(
+                            boundArguments[argIndex],
+                            nativeTarget,
+                            nativeConversions
+                        )
+                        if unifiedBranchKind != ClrOverloadResolution.ImplicitConversionKind.None {
+                            return unifiedBranchKind
+                        }
+                    }
                 }
                 if nativeConversions != nil && NativeProtocolOperations.GetProtocol(nativeTarget) != nil {
                     return if nativeConversions.ClassifyArgumentConversion(sourceType, nativeTarget).IsImplicit {

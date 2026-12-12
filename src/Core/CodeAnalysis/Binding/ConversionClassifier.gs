@@ -2725,6 +2725,25 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
+                    } else if !parameterConversion.IsImplicit && ExpressionBinder.TryGetUnifiedBranchySyntax(
+                        argument,
+                        out var unifiedBranchySyntax
+                    ) &&
+                        ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, rejectionTargetType, this) {
+                        // Issue #6480: a branchy argument whose natural unified
+                        // type (e.g. a shared base class) does not implicitly
+                        // convert to the resolved parameter target (e.g. a
+                        // shared interface) is rebound against that target.
+                        let syntaxToRebind = unifiedBranchySyntax
+                        let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(
+                            syntaxToRebind,
+                            rejectionTargetType
+                        )
+                        rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                            rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+                        } else {
+                            rebind()
+                        }
                     } else if argument.Type != rejectionTargetType &&
                         parameterConversion.IsExplicit &&
                         TryApplyUserDefinedImplicitArgumentConversion(
@@ -4594,13 +4613,25 @@ internal class ConversionClassifier {
         parameter ParameterSymbol?
     ) BoundExpression {
         var argument = argument
-        if argument is BoundErrorExpression || expectedType == TypeSymbol.Error {
+        let isDeferredBranchy = ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+        if expectedType == TypeSymbol.Error || (argument is BoundErrorExpression && !isDeferredBranchy) {
             return argument
         }
         // An untyped `default` (ADR-0100 placeholder) takes the pointee type,
         // exactly as it takes a by-value parameter's type.
         if argument is BoundDefaultExpression{Type: var defaultType} && defaultType == TypeSymbol.Error {
             argument = BoundDefaultExpression(argument.Syntax, expectedType)
+        }
+        if !isDeferredBranchy && !ClassifyArgumentConversion(argument, expectedType).IsImplicit &&
+            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedBranchySyntax) &&
+            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, expectedType, this) {
+            let syntaxToRebind = unifiedBranchySyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, expectedType)
+            argument = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
         }
         let converted = BindConversion(location, argument, expectedType, callParameter: parameter)
         if converted is BoundErrorExpression || converted.Type == TypeSymbol.Error {

@@ -104,6 +104,34 @@ let c = Container{ []int32{1, 2} }
     }
 
     @Fact
+    func ChildFirst_NoParens_AwaitAndChannelReceiveAndRangeElements_ParsesAsStructLiteral() {
+        let tree = SyntaxTree.Parse(`
+package P
+async func F(children chan[Blob]) {
+    let a = Container{ await MakeChild() }
+    let b = Container{ <-children }
+    let c = Ranges{ ..3 }
+}
+`)
+        Assert.Empty(tree.Diagnostics)
+        let decls = Descendants(tree.Root).OfType[VariableDeclarationSyntax]().ToList()
+        Assert.Equal(3, decls.Count)
+        let a = Assert.IsType[StructLiteralExpressionSyntax](decls[0].Initializer)
+        Assert.IsType[AwaitExpressionSyntax](
+            Assert.IsType[StructLiteralContentElementSyntax](Assert.Single(a.Elements)).Expression
+        )
+        let b = Assert.IsType[StructLiteralExpressionSyntax](decls[1].Initializer)
+        let recv = Assert.IsType[UnaryExpressionSyntax](
+            Assert.IsType[StructLiteralContentElementSyntax](Assert.Single(b.Elements)).Expression
+        )
+        Assert.Equal(SyntaxKind.LeftArrowToken, recv.OperatorToken.Kind)
+        let c = Assert.IsType[StructLiteralExpressionSyntax](decls[2].Initializer)
+        Assert.IsType[RangeExpressionSyntax](
+            Assert.IsType[StructLiteralContentElementSyntax](Assert.Single(c.Elements)).Expression
+        )
+    }
+
+    @Fact
     func ControlFlowHeaders_NotMisreadAsChildFirstStructLiteral() {
         let tree = SyntaxTree.Parse(`
 package P

@@ -1656,7 +1656,10 @@ internal partial class OverloadResolver {
         if ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, paramType) {
             return true
         }
-        return conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, paramType)
+        if conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, paramType) {
+            return true
+        }
+        return ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, paramType, conversions)
     }
 
     internal func IsUserCallableApplicable(
@@ -2775,6 +2778,13 @@ internal partial class OverloadResolver {
                 continue
             }
             if conversions.CanApplyUserDefinedImplicitArgumentConversion(boundArguments[i], paramType) {
+                continue
+            }
+            if boundArguments[i] is {} branchyArg && ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                branchyArg,
+                paramType,
+                conversions
+            ) {
                 continue
             }
             return false

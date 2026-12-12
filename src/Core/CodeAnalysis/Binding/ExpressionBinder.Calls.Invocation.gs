@@ -5394,24 +5394,63 @@ internal partial class ExpressionBinder {
             .ToList()
         // Issue #6480: when a deferred branchy argument (`if`/`else`, `?:`,
         // `switch`, `??`) is passed to a class receiver (such as `List[IItem]`),
-        // never let an abstract non-generic interface widening member (such as
-        // `IList.Add(object)`) absorb an incompatible branch while the
-        // receiver's own surface exposes a same-arity non-widening member.
+        // never let an abstract non-generic interface member that widens that
+        // deferred slot to `System.Object` (such as `IList.Add(object)`) absorb
+        // an incompatible branch while the receiver's own surface exposes a
+        // same-arity non-widening member. Keep typed explicit interface members
+        // such as `IBag.Add(IItem)`.
         if clrType != nil && !clrType.IsInterface && arguments.Any(
             (argument BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(argument, out _)
         ) {
-            let IsWideningInterfaceMember = func (candidate MethodInfo) bool {
+            let IsNonGenericInterfaceMember = func (candidate MethodInfo) bool {
                 return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
+            }
+            let hasNamedForFilter = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+            let WidensDeferredBranchySlotToObject = func (candidate MethodInfo) bool {
+                if !IsNonGenericInterfaceMember(candidate) {
+                    return false
+                }
+                let parameters = candidate.GetParameters()
+                if parameters.Length != arguments.Length {
+                    return false
+                }
+                var mapping[]?int32 = nil
+                if hasNamedForFilter && !ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    arguments.Length,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: false,
+                    out mapping
+                ) {
+                    return false
+                }
+                for var i = 0; i < arguments.Length; i++ {
+                    if !IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                        continue
+                    }
+                    let slot = mapping?[i] ?? i
+                    if slot < 0 || slot >= parameters.Length {
+                        continue
+                    }
+                    var paramClr = parameters[slot].ParameterType
+                    if paramClr.IsByRef {
+                        paramClr = paramClr.GetElementType() ?? paramClr
+                    }
+                    if ClrTypeUtilities.AreSame(paramClr, typeof(object)) {
+                        return true
+                    }
+                }
+                return false
             }
             var hasNonWideningSameArity = false
             for candidate in candidates {
-                if !IsWideningInterfaceMember(candidate) && candidate.GetParameters().Length == arguments.Length {
+                if !IsNonGenericInterfaceMember(candidate) && candidate.GetParameters().Length == arguments.Length {
                     hasNonWideningSameArity = true
                     break
                 }
             }
             if hasNonWideningSameArity {
-                candidates.RemoveAll((candidate MethodInfo) -> IsWideningInterfaceMember(candidate))
+                candidates.RemoveAll((candidate MethodInfo) -> WidensDeferredBranchySlotToObject(candidate))
             }
         }
         // Issue #4036: the filter above decided WHICH candidates survive. This
@@ -6369,6 +6408,12 @@ internal partial class ExpressionBinder {
                         ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                     }
                 )
+                if parameters[paramIndex].ParameterType.IsByRef &&
+                    parameters[paramIndex].IsIn &&
+                    !parameters[paramIndex].IsOut &&
+                    candidateTarget is ByRefTypeSymbol byRefCandidateTarget {
+                    candidateTarget = byRefCandidateTarget.PointeeType
+                }
                 if candidateTarget == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(candidateTarget) {
                     targetsDisagree = true
                     break
