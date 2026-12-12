@@ -95,7 +95,8 @@ internal class CustomAttributeEncoder {
             this.emitCtx.MetadataRows,
             symbolEmitter,
             this.CompilationAssemblyName(),
-            legacyParity: true
+            legacyParity: true,
+            importContext: this.emitCtx.ImportContext
         )
         this.metadataEncoder = created
         return created

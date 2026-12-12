@@ -138,6 +138,24 @@ internal class EmitContext {
         @NotNullWhen(true) out type Type?
     ) bool -> References.TryResolvePublishedEmbeddableAttribute(fullName, ConsumerAssemblyName, out type)
 
+    private var importContext CompilationImportContext?
+
+    /// Gets the lazily initialized compilation-owned import context for consumer-dependent
+    /// handle-backed constructions and substitutions (ADR-0209 section 7c).
+    internal prop ImportContext CompilationImportContext? {
+        get {
+            if this.importContext != nil {
+                return this.importContext
+            }
+            if References.ImageSet is not{} imageSet {
+                return nil
+            }
+            let created = CompilationImportContext(imageSet, ConsumerAssemblyName)
+            this.importContext = created
+            return created
+        }
+    }
+
     /// Resolves a handle-backed imported (cref:MetadataTypeSymbol) by full metadata name directly
     /// from the compilation's (cref:ReferenceImageSet) without reflection (ADR-0209 PR 5).
     internal func TryResolveMetadataType(fullName string, @NotNullWhen(true) out symbol MetadataTypeSymbol?) bool {

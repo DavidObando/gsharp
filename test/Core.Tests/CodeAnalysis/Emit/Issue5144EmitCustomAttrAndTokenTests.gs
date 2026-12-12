@@ -22,6 +22,7 @@ import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 import System.Runtime.InteropServices
+import System.Runtime.Loader
 import System.Text
 import Xunit
 
@@ -801,6 +802,287 @@ open class Issue5144EmitCustomAttrAndTokenTests {
     }
 
     // -------------------------------------------------------------------------
+    // 8. PR #6481 review-finding regressions (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func CustomAttr_BoxedSignedUnsignedPrimitiveArrays_EmitExactElementTagsAndValues() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let (encoder, _, _) = CreateAttrEncoder(set)
+
+        // CLR array assignability treats uint32[] as int32[] (and same for sbyte/byte,
+        // short/ushort, long/ulong); exact runtime array typing must keep each pair distinct.
+        Assert.Equal("1D0401000000FF", FixedArgHex(encoder, TypeSymbol.Object, []int8{int8(-1)}))
+        Assert.Equal("1D0501000000FF", FixedArgHex(encoder, TypeSymbol.Object, []uint8{uint8(0xFF)}))
+        Assert.Equal("1D0601000000FEFF", FixedArgHex(encoder, TypeSymbol.Object, []int16{int16(-2)}))
+        Assert.Equal("1D0701000000FFFF", FixedArgHex(encoder, TypeSymbol.Object, []uint16{uint16(0xFFFF)}))
+        Assert.Equal("1D0801000000FDFFFFFF", FixedArgHex(encoder, TypeSymbol.Object, []int32{-3}))
+        Assert.Equal("1D0901000000FFFFFFFF", FixedArgHex(encoder, TypeSymbol.Object, []uint32{0xFFFFFFFFu}))
+        Assert.Equal("1D090100000001000000", FixedArgHex(encoder, TypeSymbol.Object, []uint32{1u}))
+        Assert.Equal("1D0A01000000FCFFFFFFFFFFFFFF", FixedArgHex(encoder, TypeSymbol.Object, []int64{int64(-4)}))
+        Assert.Equal(
+            "1D0B01000000FFFFFFFFFFFFFFFF",
+            FixedArgHex(encoder, TypeSymbol.Object, []uint64{uint64(0xFFFFFFFFFFFFFFFFul)})
+        )
+        Assert.Equal("1D020100000001", FixedArgHex(encoder, TypeSymbol.Object, []bool{true}))
+        Assert.Equal("1D03010000004100", FixedArgHex(encoder, TypeSymbol.Object, []char{'A'}))
+        Assert.Equal("1D0C010000000000C03F", FixedArgHex(encoder, TypeSymbol.Object, []float32{float32(1.5)}))
+        Assert.Equal("1D0D01000000000000000000F83F", FixedArgHex(encoder, TypeSymbol.Object, []float64{1.5}))
+    }
+
+    @Fact
+    func CustomAttr_BoxedTypeAndTypeSymbolArrays_EmitTypeArrayTagNotObjectArray() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let (encoder, _, _) = CreateAttrEncoder(set)
+
+        let typeArrayExpected = BlobBuilder()
+        typeArrayExpected.WriteByte(0x1D)
+        typeArrayExpected.WriteByte(0x50)
+        typeArrayExpected.WriteInt32(1)
+        typeArrayExpected.WriteSerializedString(typeof(int32).AssemblyQualifiedName)
+        Assert.Equal(
+            Convert.ToHexString(typeArrayExpected.ToArray()),
+            FixedArgHex(encoder, TypeSymbol.Object, []Type{typeof(int32)})
+        )
+
+        Assert.True(resolver.TryResolveType("System.Int32", out var clrInt))
+        let typeSymArrayExpected = BlobBuilder()
+        typeSymArrayExpected.WriteByte(0x1D)
+        typeSymArrayExpected.WriteByte(0x50)
+        typeSymArrayExpected.WriteInt32(1)
+        typeSymArrayExpected.WriteSerializedString(clrInt.AssemblyQualifiedName)
+        Assert.Equal(
+            Convert.ToHexString(typeSymArrayExpected.ToArray()),
+            FixedArgHex(encoder, TypeSymbol.Object, []TypeSymbol{TypeSymbol.Int32})
+        )
+
+        // String[] must keep 1D0E and genuine object[] must keep 1D51.
+        Assert.Equal("1D0E010000000178", FixedArgHex(encoder, TypeSymbol.Object, []string{"x"}))
+        Assert.Equal("1D51010000000807000000", FixedArgHex(encoder, TypeSymbol.Object, []object{7}))
+    }
+
+    @Fact
+    func CustomAttr_BoxedRuntimeEnum_ResolvesByDeclaringAssemblyAndMapsCoreLib() {
+        let peA = BuildSingleEnumPe("EnumShadowA5144", "Dup5144", "SharedEnum", (e SignatureTypeEncoder) -> e.Byte())
+        let peB = BuildSingleEnumPe("EnumShadowB5144", "Dup5144", "SharedEnum", (e SignatureTypeEncoder) -> e.Int64())
+
+        using let resolver = DefaultHandleResolver()
+        let baseSet = resolver.ImageSet!!
+        let builder = ImmutableArray.CreateBuilder[ReferenceImage](baseSet.Modules.Length + 2)
+        for m in baseSet.Modules {
+            builder.Add(ReferenceImage(m.Image, m.Path, m.IsSearched))
+        }
+        // Searched order places EnumShadowA5144 BEFORE EnumShadowB5144 so a name-only lookup would pick A.
+        builder.Add(ReferenceImage(peA, nil, true))
+        builder.Add(ReferenceImage(peB, nil, true))
+        let set = ReferenceImageSet(builder.MoveToImmutable())
+        let (encoder, _, _) = CreateAttrEncoder(set)
+
+        // Load EnumShadowB5144 into a collectible ALC to obtain a live runtime enum value & array from B.
+        let alc = AssemblyLoadContext("Issue5144DupEnumAlc", isCollectible: true)
+        try {
+            using let stream = MemoryStream(peB)
+            let loadedAsm = alc.LoadFromStream(stream)
+            let runtimeEnumB = loadedAsm.GetType("Dup5144.SharedEnum")!!
+            let enumValB = Enum.ToObject(runtimeEnumB, int64(0x0807060504030201))
+            let enumSymB = set.GetTypeSymbol(set.TryResolveNameInAssembly("EnumShadowB5144", "Dup5144.SharedEnum")!!)!!
+
+            let expectedScalar = BlobBuilder()
+            expectedScalar.WriteByte(0x55)
+            expectedScalar.WriteSerializedString(encoder.GetSerializedTypeName(enumSymB))
+            expectedScalar.WriteInt64(int64(0x0807060504030201))
+            Assert.Equal(
+                Convert.ToHexString(expectedScalar.ToArray()),
+                FixedArgHex(encoder, TypeSymbol.Object, enumValB)
+            )
+
+            let enumArrB = Array.CreateInstance(runtimeEnumB, 1)
+            enumArrB.SetValue(enumValB, 0)
+            let expectedArr = BlobBuilder()
+            expectedArr.WriteByte(0x1D)
+            expectedArr.WriteByte(0x55)
+            expectedArr.WriteSerializedString(encoder.GetSerializedTypeName(enumSymB))
+            expectedArr.WriteInt32(1)
+            expectedArr.WriteInt64(int64(0x0807060504030201))
+            Assert.Equal(Convert.ToHexString(expectedArr.ToArray()), FixedArgHex(encoder, TypeSymbol.Object, enumArrB))
+        } finally {
+            alc.Unload()
+        }
+
+        // Host core-library enum (System.AttributeTargets from System.Private.CoreLib) maps onto
+        // the target reference set's core library (System.Runtime).
+        let targetAttrTargets = set.GetTypeSymbol(set.TryResolveName("System.AttributeTargets")!!)!!
+        let expectedCoreEnum = BlobBuilder()
+        expectedCoreEnum.WriteByte(0x55)
+        expectedCoreEnum.WriteSerializedString(encoder.GetSerializedTypeName(targetAttrTargets))
+        expectedCoreEnum.WriteInt32(int32(AttributeTargets.Class))
+        Assert.Equal(
+            Convert.ToHexString(expectedCoreEnum.ToArray()),
+            FixedArgHex(encoder, TypeSymbol.Object, AttributeTargets.Class)
+        )
+    }
+
+    @Fact
+    func CustomAttr_GenericImportedAttributeOverSourceEnum_SubstitutesArrayCtorAndNamedMembersWithImportContext() {
+        let pe = BuildGenericArrayAttributePe()
+        using let resolver = DefaultHandleResolver()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, pe)
+
+        let srcTree = SyntaxTree.Parse(SourceText.From("package DemoPkg\nenum SourceKind { A = 1, B = 2 }\n"))
+        using let srcComp = Compilation(resolver, ownsReferences: false, srcTree)
+        let sourceEnum = srcComp.GlobalScope.Enums.Single((e EnumSymbol) -> e.Name == "SourceKind")
+        let importCtx = CompilationImportContext(set, "DemoApp")
+
+        let mb = MetadataBuilder()
+        let rows = MetadataRowInterner(mb)
+        let cache = MetadataTokenCache()
+        let emitter = MetadataSymbolEmitter(mb, rows, cache, set, legacyModifierParity: true)
+        let enumRef = emitter.GetTypeReference(set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Enum))!!)
+        let sourceEnumDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Sealed,
+            mb.GetOrAddString("DemoPkg"),
+            mb.GetOrAddString("SourceKind"),
+            enumRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        cache.EnumTypeDefs[sourceEnum] = sourceEnumDef
+
+        // Passing importCtx (or even relying on MetadataCustomAttributeEncoder's own compilation context)
+        // must substitute T[] -> SourceKind[] cleanly without hitting ReferenceImageSet's consumer-independence guard.
+        let encoder = MetadataCustomAttributeEncoder(
+            mb,
+            rows,
+            emitter,
+            "DemoApp",
+            legacyParity: true,
+            importContext: importCtx
+        )
+        let genericAttrDef = set.GetTypeSymbol(
+            set.TryResolveNameInAssembly("GenAttrLib5144", "G5144.GenericArrayAttr`1")!!
+        )!!
+        let constructedAttr = importCtx.GetConstructed(genericAttrDef, ImmutableArray.Create[TypeSymbol](sourceEnum))
+        let ctor = genericAttrDef.Constructors[0]
+
+        // Constructor MemberRef and EmitCustomAttribute with T[] fixed arg over SourceKind.
+        let ctorRef = encoder.GetAttributeConstructorReference(ctor, constructedAttr)
+        Assert.False(ctorRef.IsNil)
+        let attrHandle = encoder.EmitCustomAttribute(
+            EntityHandle.AssemblyDefinition,
+            ctor,
+            constructedAttr,
+            []object? {[]int32{1, 2}}
+        )
+        Assert.False(attrHandle.IsNil)
+
+        // Named field & property lookup + encoding over T[] = SourceKind[].
+        Assert.True(
+            encoder.TryResolveImportedNamedMember(
+                constructedAttr,
+                "ItemsField",
+                out var resolvedFieldType,
+                out var fieldIsProp,
+                out var fieldMetaName
+            )
+        )
+        Assert.False(fieldIsProp)
+        Assert.Equal("ItemsField", fieldMetaName)
+        Assert.True(
+            resolvedFieldType is MetadataArrayTypeSymbol arrF && arrF.IsVector && object.ReferenceEquals(
+                arrF.ElementType,
+                sourceEnum
+            )
+        )
+
+        Assert.True(
+            encoder.TryResolveImportedNamedMember(
+                constructedAttr,
+                "ItemsProp",
+                out var resolvedPropType,
+                out var propIsProp,
+                out var propMetaName
+            )
+        )
+        Assert.True(propIsProp)
+        Assert.Equal("ItemsProp", propMetaName)
+        Assert.True(
+            resolvedPropType is MetadataArrayTypeSymbol arrP && arrP.IsVector && object.ReferenceEquals(
+                arrP.ElementType,
+                sourceEnum
+            )
+        )
+
+        let fieldBlob = BlobBuilder()
+        encoder.WriteNamedFieldArg(
+            fieldBlob,
+            genericAttrDef.GetFields("ItemsField")[0],
+            []int32{1},
+            ImmutableArray.Create[TypeSymbol](sourceEnum)
+        )
+        let propBlob = BlobBuilder()
+        encoder.WriteNamedPropertyArg(
+            propBlob,
+            genericAttrDef.GetProperties("ItemsProp")[0],
+            []int32{2},
+            ImmutableArray.Create[TypeSymbol](sourceEnum)
+        )
+        let expectedField = BlobBuilder()
+        expectedField.WriteByte(0x53)
+        expectedField.WriteByte(0x1D)
+        expectedField.WriteByte(0x55)
+        expectedField.WriteSerializedString("DemoPkg.SourceKind, DemoApp")
+        expectedField.WriteSerializedString("ItemsField")
+        expectedField.WriteInt32(1)
+        expectedField.WriteInt32(1)
+        Assert.Equal(Convert.ToHexString(expectedField.ToArray()), Convert.ToHexString(fieldBlob.ToArray()))
+
+        let expectedProp = BlobBuilder()
+        expectedProp.WriteByte(0x54)
+        expectedProp.WriteByte(0x1D)
+        expectedProp.WriteByte(0x55)
+        expectedProp.WriteSerializedString("DemoPkg.SourceKind, DemoApp")
+        expectedProp.WriteSerializedString("ItemsProp")
+        expectedProp.WriteInt32(1)
+        expectedProp.WriteInt32(2)
+        Assert.Equal(Convert.ToHexString(expectedProp.ToArray()), Convert.ToHexString(propBlob.ToArray()))
+    }
+
+    @Fact
+    func CompareUserTokenResolver_MismatchedTypeSpecBlobWithIdenticalHandle_IsDetected() {
+        let sameSpecHandle = EntityHandle(MetadataTokens.TypeSpecificationHandle(1))
+        let szArrayBlob = []uint8{uint8(0x1D), uint8(0x12), uint8(0x05)}
+        let nonVectorArrayBlob = []uint8{uint8(0x14), uint8(0x12), uint8(0x05), uint8(0x01), uint8(0x00), uint8(0x00)}
+
+        // Identical TypeSpec handle + identical signature bytes -> equal.
+        Assert.True(
+            MetadataSymbolEmitComparison.TokenHandlesAndBlobsEqual(
+                sameSpecHandle,
+                szArrayBlob,
+                sameSpecHandle,
+                []uint8{uint8(0x1D), uint8(0x12), uint8(0x05)}
+            )
+        )
+        // Identical TypeSpec#1 row number with different signature bytes (SZARRAY vs non-vector ARRAY) -> MUST fail!
+        Assert.False(
+            MetadataSymbolEmitComparison.TokenHandlesAndBlobsEqual(
+                sameSpecHandle,
+                szArrayBlob,
+                sameSpecHandle,
+                nonVectorArrayBlob
+            )
+        )
+        // Missing recorded blob for a TypeSpec handle -> MUST fail!
+        Assert.False(
+            MetadataSymbolEmitComparison.TokenHandlesAndBlobsEqual(sameSpecHandle, szArrayBlob, sameSpecHandle, nil)
+        )
+        // Non-TypeSpec handle (TypeRef#1) compares handle equality without requiring a TypeSpec blob.
+        let typeRefHandle = EntityHandle(MetadataTokens.TypeReferenceHandle(1))
+        Assert.True(MetadataSymbolEmitComparison.TokenHandlesAndBlobsEqual(typeRefHandle, nil, typeRefHandle, nil))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -1087,6 +1369,100 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             mb.AddGenericParameter(nestedIface, GenericParameterAttributes.None, mb.GetOrAddString("A"), 0)
             mb.AddGenericParameter(nestedIface, GenericParameterAttributes.None, mb.GetOrAddString("B"), 1)
             mb.AddNestedType(nestedIface, host)
+        }
+    )
+
+    private func BuildSingleEnumPe(
+        assemblyName string,
+        ns string,
+        name string,
+        encodeUnderlying(SignatureTypeEncoder) -> void
+    )[]uint8 -> BuildPeImageWithIdentity(
+        assemblyName,
+        Version(1, 0, 0, 0),
+        string.Empty,
+        ImmutableArray[uint8].Empty,
+        (mb MetadataBuilder, coreLibRef EntityHandle, _ EntityHandle) -> {
+            let enumRef = mb.AddTypeReference(coreLibRef, mb.GetOrAddString("System"), mb.GetOrAddString("Enum"))
+            let valueField = mb.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+                mb.GetOrAddString("value__"),
+                mb.GetOrAddBlob(BuildFieldSig(encodeUnderlying))
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed,
+                mb.GetOrAddString(ns),
+                mb.GetOrAddString(name),
+                enumRef,
+                valueField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+        }
+    )
+
+    private func BuildGenericArrayAttributePe()[]uint8 -> BuildPeImageWithIdentity(
+        "GenAttrLib5144",
+        Version(1, 0, 0, 0),
+        string.Empty,
+        ImmutableArray[uint8].Empty,
+        (mb MetadataBuilder, coreLibRef EntityHandle, _ EntityHandle) -> {
+            let attrRef = mb.AddTypeReference(coreLibRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+            let itemsField = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("ItemsField"),
+                mb.GetOrAddBlob(BuildFieldSig((e SignatureTypeEncoder) -> e.SZArray().GenericTypeParameter(0)))
+            )
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
+            )
+            let ctor = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(ctorSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let setterSig = BlobBuilder()
+            BlobEncoder(setterSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
+            )
+            let setter = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("set_ItemsProp"),
+                mb.GetOrAddBlob(setterSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let attrDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("G5144"),
+                mb.GetOrAddString("GenericArrayAttr`1"),
+                attrRef,
+                itemsField,
+                ctor
+            )
+            mb.AddGenericParameter(attrDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().SZArray().GenericTypeParameter(0),
+                (_ ParametersEncoder) -> { }
+            )
+            let itemsProp = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("ItemsProp"),
+                mb.GetOrAddBlob(propSig)
+            )
+            mb.AddPropertyMap(attrDef, itemsProp)
+            mb.AddMethodSemantics(itemsProp, MethodSemanticsAttributes.Setter, setter)
         }
     )
 

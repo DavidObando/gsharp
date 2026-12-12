@@ -230,13 +230,7 @@ internal class AssemblyAttributeEmitter {
         assemblyHandle AssemblyDefinitionHandle,
         symbolEmitter MetadataSymbolEmitter
     ) {
-        let encoder = MetadataCustomAttributeEncoder(
-            this.emitCtx.Metadata,
-            this.emitCtx.MetadataRows,
-            symbolEmitter,
-            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
-            legacyParity: true
-        )
+        let encoder = this.CreateMetadataAttributeEncoder(symbolEmitter)
         let _ = encoder.EmitParameterlessAttribute(
             assemblyHandle,
             "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
@@ -250,13 +244,7 @@ internal class AssemblyAttributeEmitter {
         symbolEmitter MetadataSymbolEmitter,
         optimize bool
     ) {
-        let encoder = MetadataCustomAttributeEncoder(
-            this.emitCtx.Metadata,
-            this.emitCtx.MetadataRows,
-            symbolEmitter,
-            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
-            legacyParity: true
-        )
+        let encoder = this.CreateMetadataAttributeEncoder(symbolEmitter)
         let _ = encoder.EmitDebuggableAttribute(assemblyHandle, optimize)
     }
 
@@ -268,13 +256,7 @@ internal class AssemblyAttributeEmitter {
         attributeFullName string,
         value string
     ) {
-        let encoder = MetadataCustomAttributeEncoder(
-            this.emitCtx.Metadata,
-            this.emitCtx.MetadataRows,
-            symbolEmitter,
-            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
-            legacyParity: true
-        )
+        let encoder = this.CreateMetadataAttributeEncoder(symbolEmitter)
         let _ = encoder.EmitStringAttribute(assemblyHandle, attributeFullName, value)
     }
 
@@ -287,15 +269,20 @@ internal class AssemblyAttributeEmitter {
         firstValue string,
         secondValue string
     ) {
-        let encoder = MetadataCustomAttributeEncoder(
-            this.emitCtx.Metadata,
-            this.emitCtx.MetadataRows,
-            symbolEmitter,
-            this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
-            legacyParity: true
-        )
+        let encoder = this.CreateMetadataAttributeEncoder(symbolEmitter)
         let _ = encoder.EmitStringPairAttribute(assemblyHandle, attributeFullName, firstValue, secondValue)
     }
+
+    private func CreateMetadataAttributeEncoder(
+        symbolEmitter MetadataSymbolEmitter
+    ) MetadataCustomAttributeEncoder -> MetadataCustomAttributeEncoder(
+        this.emitCtx.Metadata,
+        this.emitCtx.MetadataRows,
+        symbolEmitter,
+        this.emitCtx.AssemblyNameOverride ?? this.emitCtx.Program.PackageName ?? "Default",
+        legacyParity: true,
+        importContext: this.emitCtx.ImportContext
+    )
 
     private func GetAttributeFullName(type TypeSymbol?) string? {
         if type is MetadataTypeSymbol md {

@@ -27,6 +27,7 @@ internal class MetadataCustomAttributeEncoder {
     private let metadataRows MetadataRowInterner
     private let symbolEmitter MetadataSymbolEmitter
     private let imageSet ReferenceImageSet
+    private let importContext CompilationImportContext
     private let compilationAssemblyName string
     private let legacyParity bool
 
@@ -37,12 +38,14 @@ internal class MetadataCustomAttributeEncoder {
     /// @param symbolEmitter The handle-backed symbol emitter owning `TypeRef`/`TypeSpec` caches.
     /// @param compilationAssemblyName The simple assembly name of the compilation being emitted.
     /// @param legacyParity When `true`, reproduces the ADR-0209 §13 legacy fallback encodings; when `false`, throws on unsupported shapes.
+    /// @param importContext Optional compilation-owned import context for consumer-dependent substitutions (such as `Attr<SourceEnum>..ctor(T[])`); created lazily when omitted.
     internal init(
         metadata MetadataBuilder,
         metadataRows MetadataRowInterner,
         symbolEmitter MetadataSymbolEmitter,
         compilationAssemblyName string = "Default",
-        legacyParity bool = true
+        legacyParity bool = true,
+        importContext CompilationImportContext? = nil
     ) {
         this.metadata = metadata ?? throw ArgumentNullException(nameof(metadata))
         this.metadataRows = metadataRows ?? throw ArgumentNullException(nameof(metadataRows))
@@ -53,6 +56,7 @@ internal class MetadataCustomAttributeEncoder {
         } else {
             compilationAssemblyName
         }
+        this.importContext = importContext ?? CompilationImportContext(this.imageSet, this.compilationAssemblyName)
         this.legacyParity = legacyParity
     }
 
@@ -69,7 +73,12 @@ internal class MetadataCustomAttributeEncoder {
             return this.symbolEmitter.GetMethodReference(ctor, effectiveParent)
         }
         let signature = if effectiveParent is ConstructedMetadataTypeSymbol constructed {
-            MetadataTypeSubstitution.SubstituteMethodSignature(this.imageSet, ctor, constructed.TypeArguments)
+            MetadataTypeSubstitution.SubstituteMethodSignature(
+                this.imageSet,
+                ctor,
+                constructed.TypeArguments,
+                context: this.importContext
+            )
         } else {
             ctor.Signature
         }
@@ -959,79 +968,96 @@ internal class MetadataCustomAttributeEncoder {
                 boxedType = TypeSymbol.String
                 return true
             }
-            case _ is []bool {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Bool)
-                return true
-            }
-            case _ is []char {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Char)
-                return true
-            }
-            case _ is []int8 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Int8)
-                return true
-            }
-            case _ is []uint8 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.UInt8)
-                return true
-            }
-            case _ is []int16 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Int16)
-                return true
-            }
-            case _ is []uint16 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.UInt16)
-                return true
-            }
-            case _ is []int32 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Int32)
-                return true
-            }
-            case _ is []uint32 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.UInt32)
-                return true
-            }
-            case _ is []int64 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Int64)
-                return true
-            }
-            case _ is []uint64 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.UInt64)
-                return true
-            }
-            case _ is []float32 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Float32)
-                return true
-            }
-            case _ is []float64 {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Float64)
-                return true
-            }
-            case _ is []string? {
-                boxedType = this.imageSet.GetArray(TypeSymbol.String)
-                return true
-            }
-            case _ is []object? {
-                boxedType = this.imageSet.GetArray(TypeSymbol.Object)
-                return true
-            }
-            case _ is []Type? {
-                if this.TryGetSystemTypeSymbol() is {} sysTypeDef {
-                    boxedType = this.imageSet.GetArray(sysTypeDef)
+            case arr is Array {
+                // Match exact runtime array element types rather than CLR `is []T` assignability:
+                // CLR treats `uint32[]` as `int32[]` (and same for sbyte/byte, short/ushort,
+                // long/ulong, and int-backed enum arrays) and treats `Type[]`/`TypeSymbol[]`/
+                // `string[]` as `object[]` via array covariance.
+                let arrType = arr.GetType()
+                if !arrType.IsArray || arrType.GetArrayRank() != 1 || arrType.GetElementType() is not{} elemType {
+                    boxedType = nil
+                    return false
+                }
+                if elemType.IsEnum {
+                    if this.TryResolveRuntimeEnumSymbol(elemType, out var elemEnum) {
+                        boxedType = this.imageSet.GetArray(elemEnum!!)
+                        return true
+                    }
+                    boxedType = nil
+                    return false
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(bool)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Bool)
                     return true
                 }
-            }
-            case _ is []TypeSymbol? {
-                if this.TryGetSystemTypeSymbol() is {} sysTypeDef {
-                    boxedType = this.imageSet.GetArray(sysTypeDef)
+                if ClrTypeUtilities.AreSame(elemType, typeof(char)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Char)
                     return true
                 }
+                if ClrTypeUtilities.AreSame(elemType, typeof(int8)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Int8)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(uint8)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.UInt8)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(int16)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Int16)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(uint16)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.UInt16)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(int32)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Int32)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(uint32)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.UInt32)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(int64)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Int64)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(uint64)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.UInt64)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(float32)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Float32)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(float64)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Float64)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(string)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.String)
+                    return true
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(Type)) || ClrTypeUtilities.AreSame(
+                    elemType,
+                    typeof(TypeSymbol)
+                ) {
+                    if this.TryGetSystemTypeSymbol() is {} sysTypeDef {
+                        boxedType = this.imageSet.GetArray(sysTypeDef)
+                        return true
+                    }
+                    boxedType = nil
+                    return false
+                }
+                if ClrTypeUtilities.AreSame(elemType, typeof(object)) {
+                    boxedType = this.imageSet.GetArray(TypeSymbol.Object)
+                    return true
+                }
+                boxedType = nil
+                return false
             }
             case enumVal is Enum {
-                if enumVal.GetType().FullName is {} enumFullName && this.imageSet.TryResolveName(
-                    enumFullName
-                ) is {} resolvedEnum &&
-                    this.imageSet.GetTypeSymbol(resolvedEnum) is {} enumSymbol {
+                if this.TryResolveRuntimeEnumSymbol(enumVal.GetType(), out var enumSymbol) {
                     boxedType = enumSymbol
                     return true
                 }
@@ -1039,6 +1065,39 @@ internal class MetadataCustomAttributeEncoder {
             default { }
         }
         boxedType = nil
+        return false
+    }
+
+    private func TryResolveRuntimeEnumSymbol(enumRuntimeType Type, out enumSymbol MetadataTypeSymbol?) bool {
+        enumSymbol = nil
+        if enumRuntimeType.FullName is not{} enumFullName {
+            return false
+        }
+        let runtimeAsm = enumRuntimeType.Assembly
+        let runtimeAsmName = runtimeAsm.GetName().Name
+        if !string.IsNullOrEmpty(runtimeAsmName) && this.imageSet.TryResolveNameInAssembly(
+            runtimeAsmName,
+            enumFullName
+        ) is {} byAssembly &&
+            this.imageSet.GetTypeSymbol(byAssembly) is {} matchedByAssembly {
+            enumSymbol = matchedByAssembly
+            return true
+        }
+        // Map host runtime core-library enums (System.Private.CoreLib / mscorlib) to the target
+        // reference set's core library (for example System.Runtime in targeting packs).
+        if MetadataTypeKeys.IsCoreLibrary(runtimeAsm) {
+            if this.imageSet.WellKnown.Get(SpecialType.Object).Module is {} targetCore &&
+                this.imageSet.TryResolveNameInAssembly(targetCore.Identity.Name, enumFullName) is {} byCore &&
+                this.imageSet.GetTypeSymbol(byCore) is {} matchedCore {
+                enumSymbol = matchedCore
+                return true
+            }
+            if this.imageSet.TryResolveNameInAssembly("System.Runtime", enumFullName) is {} byRuntime &&
+                this.imageSet.GetTypeSymbol(byRuntime) is {} matchedRuntime {
+                enumSymbol = matchedRuntime
+                return true
+            }
+        }
         return false
     }
 
@@ -1075,7 +1134,8 @@ internal class MetadataCustomAttributeEncoder {
             MetadataTypeSubstitution.Substitute(
                 this.imageSet,
                 field.FieldType,
-                MetadataTypeMap.ForType(field.Owner, declaringTypeArguments)
+                MetadataTypeMap.ForType(field.Owner, declaringTypeArguments),
+                this.importContext
             )
         }
         this.WriteNamedArg(bb, isProperty: false, field.Name, memberType, value)
@@ -1091,7 +1151,12 @@ internal class MetadataCustomAttributeEncoder {
         let memberType = if declaringTypeArguments.IsDefaultOrEmpty {
             property.Signature.ReturnType
         } else {
-            MetadataTypeSubstitution.SubstitutePropertySignature(this.imageSet, property, declaringTypeArguments)
+            MetadataTypeSubstitution.SubstitutePropertySignature(
+                this.imageSet,
+                property,
+                declaringTypeArguments,
+                this.importContext
+            )
                 .ReturnType
         }
         this.WriteNamedArg(bb, isProperty: true, property.Name, memberType, value)
@@ -1145,7 +1210,12 @@ internal class MetadataCustomAttributeEncoder {
                     let resolvedPropType = if typeMap.IsEmpty {
                         prop.Signature.ReturnType
                     } else {
-                        MetadataTypeSubstitution.Substitute(this.imageSet, prop.Signature.ReturnType, typeMap)
+                        MetadataTypeSubstitution.Substitute(
+                            this.imageSet,
+                            prop.Signature.ReturnType,
+                            typeMap,
+                            this.importContext
+                        )
                     }
                     candidates.Add((prop.Name, resolvedPropType, true))
                 }
@@ -1161,7 +1231,7 @@ internal class MetadataCustomAttributeEncoder {
                     let resolvedFieldType = if typeMap.IsEmpty {
                         field.FieldType
                     } else {
-                        MetadataTypeSubstitution.Substitute(this.imageSet, field.FieldType, typeMap)
+                        MetadataTypeSubstitution.Substitute(this.imageSet, field.FieldType, typeMap, this.importContext)
                     }
                     candidates.Add((field.Name, resolvedFieldType, false))
                 }
@@ -1172,7 +1242,7 @@ internal class MetadataCustomAttributeEncoder {
             } else if typeMap.IsEmpty {
                 nextBase
             } else {
-                MetadataTypeSubstitution.Substitute(this.imageSet, nextBase, typeMap)
+                MetadataTypeSubstitution.Substitute(this.imageSet, nextBase, typeMap, this.importContext)
             }
         }
         for candidate in candidates {
@@ -1250,7 +1320,12 @@ internal class MetadataCustomAttributeEncoder {
     ) CustomAttributeHandle {
         let effectiveParent = containingType ?? ctor.Owner
         let signature = if effectiveParent is ConstructedMetadataTypeSymbol constructed {
-            MetadataTypeSubstitution.SubstituteMethodSignature(this.imageSet, ctor, constructed.TypeArguments)
+            MetadataTypeSubstitution.SubstituteMethodSignature(
+                this.imageSet,
+                ctor,
+                constructed.TypeArguments,
+                context: this.importContext
+            )
         } else {
             ctor.Signature
         }

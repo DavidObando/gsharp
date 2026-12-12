@@ -1016,7 +1016,9 @@ internal shared class MetadataSymbolEmitComparison {
                 continue
             }
             let actComposite = actArena.TokenResolver.ResolveTypeToken(shape.Sym)
-            if expComposite != actComposite ||
+            let expBlob = expArena.TryGetTypeSpecBlob(expComposite)
+            let actBlob = actArena.TryGetTypeSpecBlob(actComposite)
+            if !TokenHandlesAndBlobsEqual(expComposite, expBlob, actComposite, actBlob) ||
                 !AssemblyRefRowsEqual(
                 expArena.AssemblyRefs,
                 actArena.AssemblyRefs,
@@ -1028,8 +1030,8 @@ internal shared class MetadataSymbolEmitComparison {
                     ModelDisagreement(
                         "Q25.user-token.composite",
                         subject + shape.Suffix,
-                        FormatHandleAndRows(expComposite, expArena.AssemblyRefs, expArena.TypeRefs),
-                        FormatHandleAndRows(actComposite, actArena.AssemblyRefs, actArena.TypeRefs)
+                        FormatTokenBlobAndRows(expComposite, expBlob, expArena.AssemblyRefs, expArena.TypeRefs),
+                        FormatTokenBlobAndRows(actComposite, actBlob, actArena.AssemblyRefs, actArena.TypeRefs)
                     )
                 )
                 return
@@ -1047,7 +1049,9 @@ internal shared class MetadataSymbolEmitComparison {
                 let trBefore = expArena.TypeRefs.Count
                 let expGen = expArena.GetTypeHandleForMember(constructedClr)
                 let actGen = actArena.TokenResolver.ResolveTypeToken(constructedSymbol)
-                if expGen != actGen ||
+                let expGenBlob = expArena.TryGetTypeSpecBlob(expGen)
+                let actGenBlob = actArena.TryGetTypeSpecBlob(actGen)
+                if !TokenHandlesAndBlobsEqual(expGen, expGenBlob, actGen, actGenBlob) ||
                     !AssemblyRefRowsEqual(
                     expArena.AssemblyRefs,
                     actArena.AssemblyRefs,
@@ -1059,14 +1063,52 @@ internal shared class MetadataSymbolEmitComparison {
                         ModelDisagreement(
                             "Q25.user-token.generic",
                             subject + "<>",
-                            FormatHandleAndRows(expGen, expArena.AssemblyRefs, expArena.TypeRefs),
-                            FormatHandleAndRows(actGen, actArena.AssemblyRefs, actArena.TypeRefs)
+                            FormatTokenBlobAndRows(expGen, expGenBlob, expArena.AssemblyRefs, expArena.TypeRefs),
+                            FormatTokenBlobAndRows(actGen, actGenBlob, actArena.AssemblyRefs, actArena.TypeRefs)
                         )
                     )
                     return
                 }
             }
         }
+    }
+
+    /// Verifies that two resolved token handles match in kind/row AND, for `TypeSpecification`
+    /// handles, carry byte-identical signature blobs.
+    internal func TokenHandlesAndBlobsEqual(
+        expectedHandle EntityHandle,
+        expectedBlob[]?uint8,
+        actualHandle EntityHandle,
+        actualBlob[]?uint8
+    ) bool {
+        if expectedHandle != actualHandle {
+            return false
+        }
+        if expectedHandle.Kind == HandleKind.TypeSpecification {
+            if expectedBlob == nil || actualBlob == nil {
+                return false
+            }
+            return expectedBlob.AsSpan().SequenceEqual(actualBlob.AsSpan())
+        }
+        return true
+    }
+
+    private func FormatTokenBlobAndRows(
+        handle EntityHandle,
+        blob[]?uint8,
+        assemblyRefs List[AssemblyRefEntry],
+        typeRefs List[string]
+    ) string {
+        let blobPart = if blob != nil {
+            ":" + Convert.ToHexString(blob)
+        } else {
+            string.Empty
+        }
+        return FormatHandle(handle) + blobPart + "|asm=[" + FormatAssemblyRefs(assemblyRefs) + "]|tr=[" + string.Join(
+            ";",
+            typeRefs
+        ) +
+            "]"
     }
 
     private func CompareInterfaceClosureAndNaming(
@@ -1507,6 +1549,10 @@ internal shared class MetadataSymbolEmitComparison {
     private class SymbolEmitArena {
         internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
         internal let TypeRefs List[string] = List[string]()
+        private let typeSpecBlobs Dictionary[TypeSpecificationHandle, []uint8] = Dictionary[
+            TypeSpecificationHandle,
+            []uint8
+        ]()
         internal let Emitter MetadataSymbolEmitter
         internal let AttrEncoder MetadataCustomAttributeEncoder
         internal let TokenResolver MetadataUserTokenResolver
@@ -1536,10 +1582,23 @@ internal shared class MetadataSymbolEmitComparison {
                         MetadataTypeNameReader.Escape(name),
                         handle
                     )
-                )
+                ),
+                onTypeSpecAdded: (blob[]uint8, handle TypeSpecificationHandle) -> {
+                    typeSpecBlobs[handle] = blob
+                }
             )
             AttrEncoder = MetadataCustomAttributeEncoder(metadata, rows, Emitter, "Default", legacyParity: true)
             TokenResolver = MetadataUserTokenResolver(metadata, rows, cache, Emitter)
+        }
+
+        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
+                cast[TypeSpecificationHandle](handle),
+                out var blob
+            ) {
+                return blob
+            }
+            return nil
         }
 
         internal func EncodeTypeSpecBlob(type TypeSymbol)[]uint8 {
@@ -1585,6 +1644,10 @@ internal shared class MetadataSymbolEmitComparison {
         private let typeSpecCache Dictionary[Type, TypeSpecificationHandle] = Dictionary[Type, TypeSpecificationHandle](
             TypeIdentityComparer.Instance
         )
+        private let typeSpecBlobs Dictionary[TypeSpecificationHandle, []uint8] = Dictionary[
+            TypeSpecificationHandle,
+            []uint8
+        ]()
         private var systemRuntimeRef AssemblyReferenceHandle
 
         internal let AssemblyRefs List[AssemblyRefEntry] = List[AssemblyRefEntry]()
@@ -1593,6 +1656,16 @@ internal shared class MetadataSymbolEmitComparison {
 
         internal init() {
             rows = MetadataRowInterner(metadata)
+        }
+
+        internal func TryGetTypeSpecBlob(handle EntityHandle)[]?uint8 {
+            if handle.Kind == HandleKind.TypeSpecification && typeSpecBlobs.TryGetValue(
+                cast[TypeSpecificationHandle](handle),
+                out var blob
+            ) {
+                return blob
+            }
+            return nil
         }
 
         internal func GetAssemblyReference(assembly Assembly) AssemblyReferenceHandle {
@@ -1670,9 +1743,11 @@ internal shared class MetadataSymbolEmitComparison {
                 }
                 let sigBlob = BlobBuilder()
                 EncodeClrType(BlobEncoder(sigBlob).TypeSpecificationSignature(), type)
-                LastTypeSpecBlob = sigBlob.ToArray()
+                let blobBytes = sigBlob.ToArray()
+                LastTypeSpecBlob = blobBytes
                 let spec = rows.AddTypeSpecification(metadata.GetOrAddBlob(sigBlob))
                 typeSpecCache[type] = spec
+                typeSpecBlobs[spec] = blobBytes
                 return spec
             }
             return GetTypeReference(type)

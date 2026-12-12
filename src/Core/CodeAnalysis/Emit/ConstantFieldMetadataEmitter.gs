@@ -157,7 +157,8 @@ internal shared class ConstantFieldMetadataEmitter {
             emitCtx.MetadataRows,
             symbolEmitter,
             emitCtx.AssemblyNameOverride ?? emitCtx.Program.PackageName ?? "Default",
-            legacyParity: true
+            legacyParity: true,
+            importContext: emitCtx.ImportContext
         )
         attrEncoder.EmitDecimalConstantAttribute(parent, value)
     }
