@@ -736,6 +736,369 @@ ref struct SourceRefOnly {
     }
 
     @Fact
+    func SourceInlineArrayStruct_MatchesEmittedPeAndLiveCoreClrLayout() {
+        const gsharpSource = `
+package P5144SourceIA
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@InlineArray(3)
+struct SourceInlineInt3 {
+    var Element int32
+}
+
+@StructLayout(LayoutKind.Sequential, Pack: 1)
+@InlineArray(3)
+struct SourceInlineLong3Pack1 {
+    var Element int64
+}
+
+@StructLayout(LayoutKind.Sequential)
+struct SourceInlineLong3Pack1AfterByte {
+    var Tag uint8
+    var Buf SourceInlineLong3Pack1
+}
+
+@InlineArray(0)
+struct SourceInlineZero {
+    var Element int32
+}
+
+@InlineArray(3)
+struct SourceInlineTwoFields {
+    var A int32
+    var B int32
+}
+`
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(gsharpSource))
+        using let compilation = GSharpCompilation(tree)
+        compilation.IsLibrary = true
+        let scope_ = compilation.GlobalScope
+        Assert.Empty(scope_.Diagnostics)
+
+        let srcInt3 = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceInlineInt3")
+        let srcLong3Pack1 = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceInlineLong3Pack1")
+        let srcAfterByte = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceInlineLong3Pack1AfterByte")
+        let srcZero = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceInlineZero")
+        let srcTwoFields = scope_.Structs.Single((s StructSymbol) -> s.Name == "SourceInlineTwoFields")
+
+        Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(srcInt3, out var srcInt3Layout, pointerSize: 8))
+        Assert.Equal(12, srcInt3Layout.Size)
+        Assert.Equal(4, srcInt3Layout.Alignment)
+        Assert.True(srcInt3Layout.IsInlineArray)
+        Assert.Equal(3, srcInt3Layout.InlineArrayLength)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeUnmanagedLayout(srcLong3Pack1, out var srcLong3Layout, pointerSize: 8)
+        )
+        Assert.Equal(24, srcLong3Layout.Size)
+        Assert.Equal(1, srcLong3Layout.Alignment)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeUnmanagedLayout(srcAfterByte, out var srcAfterLayout, pointerSize: 8)
+        )
+        Assert.Equal(25, srcAfterLayout.Size)
+        Assert.Equal(1, srcAfterLayout.Alignment)
+        Assert.Equal(1, srcAfterLayout.Fields[1].Offset)
+
+        // Malformed source @InlineArray(0) and 2-field @InlineArray(3) fail closed.
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(srcZero, out _, pointerSize: 8))
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(srcTwoFields, out _, pointerSize: 8))
+
+        // Emit valid source @InlineArray structs to PE and verify source == emitted metadata == live CoreCLR.
+        const validSource = `
+package P5144SourceIAEmit
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+@InlineArray(3)
+public struct SourceInlineInt3 {
+    public var Element int32
+}
+
+@StructLayout(LayoutKind.Sequential, Pack: 1)
+@InlineArray(3)
+public struct SourceInlineLong3Pack1 {
+    public var Element int64
+}
+
+@StructLayout(LayoutKind.Sequential)
+public struct SourceInlineLong3Pack1AfterByte {
+    public var Tag uint8
+    public var Buf SourceInlineLong3Pack1
+}
+`
+        let validTree = GSharpSyntaxTree.Parse(SourceText.From(validSource))
+        using let emitCompilation = GSharpCompilation(validTree)
+        emitCompilation.IsLibrary = true
+        using let peStream = MemoryStream()
+        let emitResult = emitCompilation.Emit(peStream, nil, nil, "SourceIAEmit5144")
+        Assert.True(emitResult.Success)
+        let peBytes = peStream.ToArray()
+
+        using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+        using let baseResolver = ReferenceResolver.Default()
+        let imgs = ImmutableArray.CreateBuilder[ReferenceImage]()
+        imgs.Add(ReferenceImage(peBytes, nil, true))
+        for m in baseResolver.ImageSet!!.Modules {
+            imgs.Add(ReferenceImage(m.Image, m.Path, false))
+        }
+        let emittedSet = ReferenceImageSet(imgs.ToImmutable())
+        let emittedMod = emittedSet.FindModule("SourceIAEmit5144")!!
+
+        let alc = AssemblyLoadContext("SourceIAEmitOracle5144", isCollectible: true)
+        try {
+            let rtAsm = alc.LoadFromStream(MemoryStream(peBytes, writable: false))
+            for name in[]string{
+                "P5144SourceIAEmit.SourceInlineInt3",
+                "P5144SourceIAEmit.SourceInlineLong3Pack1",
+                "P5144SourceIAEmit.SourceInlineLong3Pack1AfterByte"
+            } {
+                let shortName = name.Substring(name.LastIndexOf('.') + 1)
+                let srcSym = emitCompilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == shortName)
+                let metaSym = TypeOf(emittedMod, name)
+                let rtType = rtAsm.GetType(name)!!
+                Assert.True(
+                    MetadataStructLayout.TryComputeUnmanagedLayout(srcSym, out var srcL, pointerSize: nint.Size)
+                )
+                Assert.True(
+                    MetadataStructLayout.TryComputeUnmanagedLayout(metaSym, out var metaL, pointerSize: nint.Size)
+                )
+                let liveSize = RuntimeUnsafeSizeOf(rtType)
+                Assert.Equal(liveSize, srcL.Size)
+                Assert.Equal(liveSize, metaL.Size)
+                Assert.Equal(srcL.Alignment, metaL.Alignment)
+            }
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    @Fact
+    func ExplicitLayoutWithManagedReferences_RejectsMisalignedGcSlotsAndReferenceNonReferenceOverlaps() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.InteropServices;",
+                "namespace N5144ExpGc {",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct MisalignedObj { [FieldOffset(1)] public object Ref; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct OverlapObjAndInt { [FieldOffset(0)] public object Ref; [FieldOffset(0)] public int Num; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct OverlapObjAndTailByte { [FieldOffset(0)] public object Ref; [FieldOffset(4)] public byte Tail; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct NestedGcInner { [FieldOffset(0)] public int Tag; [FieldOffset(8)] public object Ref; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct NestedGcMisaligned { [FieldOffset(4)] public NestedGcInner Inner; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct NestedGcOverlapsInt { [FieldOffset(0)] public NestedGcInner Inner; [FieldOffset(8)] public int Clash; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct NestedNonRefOverlapsOuterObj { [FieldOffset(0)] public NestedGcInner Inner; [FieldOffset(0)] public object Clash; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct ValidTwoOverlappingRefs { [FieldOffset(0)] public object A; [FieldOffset(0)] public string B; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct ValidNestedDisjointInt { [FieldOffset(0)] public NestedGcInner Inner; [FieldOffset(0)] public int AliasTag; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "ExplicitGcCheck5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("ExplicitGcCheck5144")!!
+
+        // Invalid CLR explicit GC layouts must fail closed even when allowManagedReferences: true.
+        let invalidCases = []string{
+            "N5144ExpGc.MisalignedObj",
+            "N5144ExpGc.OverlapObjAndInt",
+            "N5144ExpGc.OverlapObjAndTailByte",
+            "N5144ExpGc.NestedGcMisaligned",
+            "N5144ExpGc.NestedGcOverlapsInt",
+            "N5144ExpGc.NestedNonRefOverlapsOuterObj"
+        }
+        Assert.NotEmpty(invalidCases)
+        for name in invalidCases {
+            let sym = TypeOf(module, name)
+            Assert.False(
+                MetadataStructLayout.TryComputeLayout(sym, out _, pointerSize: 8, allowManagedReferences: true),
+                name
+            )
+        }
+
+        // On 32-bit targets (pointerSize: 4), offset 4 IS pointer-aligned for a single object, while offset 1 is not.
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144ExpGc.MisalignedObj"),
+                out _,
+                pointerSize: 4,
+                allowManagedReferences: true
+            )
+        )
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144ExpGc.NestedGcMisaligned"),
+                out var nested32,
+                pointerSize: 4,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16, nested32.Size)
+
+        // Valid overlapping references at aligned offset 0 and disjoint non-ref alias still succeed.
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144ExpGc.ValidTwoOverlappingRefs"),
+                out var twoRefs,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(8, twoRefs.Size)
+        Assert.True(twoRefs.ContainsReferences)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144ExpGc.ValidNestedDisjointInt"),
+                out var disjointInt,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16, disjointInt.Size)
+        Assert.True(disjointInt.ContainsReferences)
+    }
+
+    @Fact
+    func BlittableDetector_Deep67LevelChain_DoesNotPoisonPersistentCacheForDescendants() {
+        // 67-level single-field struct chain (S0 .. S66): querying S66 first hits MaxLayoutRecursionDepth (64),
+        // but must NOT poison BlittableDetector's persistent cache for valid descendants like S10 or S2.
+        let lines = List[string]()
+        lines.Add("using System.Runtime.InteropServices;")
+        lines.Add("namespace N5144Deep67 {")
+        lines.Add("    [StructLayout(LayoutKind.Sequential)]")
+        lines.Add("    public struct S0 { public int Value; }")
+        for var i = 1; i <= 66; i++ {
+            lines.Add("    [StructLayout(LayoutKind.Sequential)]")
+            lines.Add("    public struct S${i} { public S${i - 1} Inner; }")
+        }
+        lines.Add("}")
+        using let fixture = CSharpFixture(string.Join("\n", lines), assemblyName: "DeepChain67_5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("DeepChain67_5144")!!
+
+        let top = TypeOf(module, "N5144Deep67.S66")
+        let mid = TypeOf(module, "N5144Deep67.S10")
+        let low = TypeOf(module, "N5144Deep67.S2")
+
+        let sharedDetector = BlittableDetector()
+        let freshDetector = BlittableDetector()
+
+        // Query deep top first, then descendants on the SAME detector.
+        Assert.False(sharedDetector.IsBlittable(top))
+        Assert.Equal(freshDetector.IsBlittable(mid), sharedDetector.IsBlittable(mid))
+        Assert.Equal(freshDetector.IsBlittable(low), sharedDetector.IsBlittable(low))
+        Assert.True(sharedDetector.IsBlittable(mid))
+        Assert.True(sharedDetector.IsBlittable(low))
+
+        Assert.False(sharedDetector.IsUnmanaged(top))
+        Assert.Equal(freshDetector.IsUnmanaged(mid), sharedDetector.IsUnmanaged(mid))
+        Assert.Equal(freshDetector.IsUnmanaged(low), sharedDetector.IsUnmanaged(low))
+        Assert.True(sharedDetector.IsUnmanaged(mid))
+        Assert.True(sharedDetector.IsUnmanaged(low))
+    }
+
+    @Fact
+    func MalformedInlineArrayAttributeBlobs_TruncatedTrailingOrNonZeroNamedArgs_AreRejected() {
+        let peBytes = BuildMalformedInlineArrayBlobsPe("MalformedIABlobs5144")
+        using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+        using let baseResolver = ReferenceResolver.Default()
+        let combined = ImmutableArray.CreateBuilder[ReferenceImage]()
+        combined.Add(ReferenceImage(peBytes, nil, true))
+        for m in baseResolver.ImageSet!!.Modules {
+            combined.Add(ReferenceImage(m.Image, m.Path, false))
+        }
+        let set = ReferenceImageSet(combined.ToImmutable())
+        let mod = set.FindModule("MalformedIABlobs5144")!!
+
+        // Truncated 6-byte blob (missing uint16 NumNamed), trailing garbage byte, and NumNamed == 1 must all fail closed.
+        for badName in[]string{"InlineTruncated6", "InlineTrailingBytes", "InlineNonZeroNamed"} {
+            let sym = TypeOf(mod, badName)
+            Assert.False(sym.TryGetInlineArrayLength(out _), badName)
+            Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(sym, out _, pointerSize: 8), badName)
+        }
+
+        // Exact 8-byte valid blob (prolog=1, length=3, NumNamed=0) still succeeds with size 12.
+        let validSym = TypeOf(mod, "InlineValid8")
+        Assert.True(validSym.TryGetInlineArrayLength(out var validLen))
+        Assert.Equal(3, validLen)
+        Assert.True(MetadataStructLayout.TryComputeUnmanagedLayout(validSym, out var validLayout, pointerSize: 8))
+        Assert.Equal(12, validLayout.Size)
+    }
+
+    @Fact
+    func WithRuntimeReferences_UnreadableAdjacentDependency_DoesNotSkipReadableSiblingDependencies() {
+        using let badDep = CSharpFixture(
+            "namespace N5144Sib { public struct BadVal { public int X; } }",
+            assemblyName: "SibBad5144"
+        )
+        using let goodDep = CSharpFixture(
+            "using System.Runtime.InteropServices; namespace N5144Sib { [StructLayout(LayoutKind.Sequential)] public struct GoodVal { public long Value; } }",
+            assemblyName: "SibGood5144"
+        )
+        using let consumer = CSharpFixture(
+            "namespace N5144Sib { public struct ConsumerSib { public BadVal First; public GoodVal Second; } }",
+            []MetadataReference{
+                MetadataReference.CreateFromFile(badDep.AssemblyPath),
+                MetadataReference.CreateFromFile(goodDep.AssemblyPath)
+            },
+            assemblyName: "SibConsumer5144"
+        )
+
+        let sharedDir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(sharedDir)
+        let badCopy = Path.Combine(sharedDir, "SibBad5144.dll")
+        let goodCopy = Path.Combine(sharedDir, "SibGood5144.dll")
+        let consumerCopy = Path.Combine(sharedDir, "SibConsumer5144.dll")
+        File.Copy(badDep.AssemblyPath, badCopy)
+        File.Copy(goodDep.AssemblyPath, goodCopy)
+        File.Copy(consumer.AssemblyPath, consumerCopy)
+
+        var lockedBadStream FileStream? = nil
+        var chmodApplied = false
+        try {
+            if OperatingSystem.IsWindows() {
+                lockedBadStream = FileStream(badCopy, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+            } else {
+                File.SetUnixFileMode(badCopy, UnixFileMode.None)
+                chmodApplied = true
+            }
+            using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{consumerCopy})
+            let set = resolver.ImageSet!!
+
+            Assert.NotNull(set.FindModule("SibConsumer5144"))
+            // SibBad5144 threw on read, yet later sibling SibGood5144 MUST still be probed and present!
+            let goodMod = set.FindModule("SibGood5144")
+            Assert.NotNull(goodMod)
+            Assert.False(goodMod!!.IsSearched)
+            let consumerSym = TypeOf(set.FindModule("SibConsumer5144")!!, "N5144Sib.ConsumerSib")
+            let secondField = consumerSym.Fields.Single((f MetadataFieldSymbol) -> f.Name == "Second")
+            Assert.IsType[MetadataTypeSymbol](secondField.FieldType)
+        } finally {
+            lockedBadStream?.Dispose()
+            if chmodApplied {
+                try {
+                    File.SetUnixFileMode(badCopy, UnixFileMode.UserRead | UnixFileMode.UserWrite)
+                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            try {
+                if Directory.Exists(sharedDir) {
+                    Directory.Delete(sharedDir, recursive: true)
+                }
+            } catch (IOException) { }
+        }
+    }
+
+    @Fact
     func MissingDependencyMissingOffsetCyclicAndMalformedInlineArrayStructs_FailClosedWithoutThrowing() {
         // 1. Missing dependency field type.
         using let dep = CSharpFixture(
@@ -1114,6 +1477,98 @@ func Main() {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         md.AddGenericParameter(actualInfHandle, GenericParameterAttributes.None, md.GetOrAddString("T"), 0)
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    // Builds a synthetic PE with four [InlineArray] structs exercising exact 8-byte blob validation:
+    // - InlineTruncated6: 6-byte blob missing uint16 NumNamed
+    // - InlineTrailingBytes: 9-byte blob with trailing garbage byte
+    // - InlineNonZeroNamed: 8-byte blob with NumNamed == 1 and no named args
+    // - InlineValid8: exact valid 8-byte blob (prolog=1, length=3, NumNamed=0)
+    private func BuildMalformedInlineArrayBlobsPe(assemblyName string)[]uint8 {
+        let md = MetadataBuilder()
+        md.AddModule(
+            0,
+            md.GetOrAddString(assemblyName + ".dll"),
+            md.GetOrAddGuid(Guid.NewGuid()),
+            GuidHandle(),
+            GuidHandle()
+        )
+        md.AddAssembly(
+            md.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef EntityHandle = md.AddAssemblyReference(
+            md.GetOrAddString("System.Private.CoreLib"),
+            Version(10, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            BlobHandle()
+        )
+        let valueTypeRef EntityHandle = md.AddTypeReference(
+            coreRef,
+            md.GetOrAddString("System"),
+            md.GetOrAddString("ValueType")
+        )
+        let inlineAttrRef EntityHandle = md.AddTypeReference(
+            coreRef,
+            md.GetOrAddString("System.Runtime.CompilerServices"),
+            md.GetOrAddString("InlineArrayAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+        )
+        let inlineAttrCtor EntityHandle = md.AddMemberReference(
+            inlineAttrRef,
+            md.GetOrAddString(".ctor"),
+            md.GetOrAddBlob(ctorSig)
+        )
+        md.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            StringHandle(),
+            md.GetOrAddString("<Module>"),
+            EntityHandle(),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+
+        let fieldSig = BlobBuilder()
+        BlobEncoder(fieldSig).FieldSignature().Int32()
+        let fieldSigBlob = md.GetOrAddBlob(fieldSig)
+        let seqStructAttrs = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout
+
+        let specs = [](string, []uint8){
+            ("InlineTruncated6", []uint8{0x01, 0x00, 0x03, 0x00, 0x00, 0x00}),
+            ("InlineTrailingBytes", []uint8{0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF}),
+            ("InlineNonZeroNamed", []uint8{0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00}),
+            ("InlineValid8", []uint8{0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00})
+        }
+        for (name, rawBlob) in specs {
+            let fHandle = md.AddFieldDefinition(FieldAttributes.Private, md.GetOrAddString("_e"), fieldSigBlob)
+            let tHandle EntityHandle = md.AddTypeDefinition(
+                seqStructAttrs,
+                StringHandle(),
+                md.GetOrAddString(name),
+                valueTypeRef,
+                fHandle,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let blob = BlobBuilder()
+            blob.WriteBytes(rawBlob)
+            md.AddCustomAttribute(tHandle, inlineAttrCtor, md.GetOrAddBlob(blob))
+        }
 
         let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
         let peBlob = BlobBuilder()

@@ -708,11 +708,12 @@ internal shared class MetadataAttributes {
             return false
         }
         var blob = reader.GetBlobReader(attribute.Value)
-        if blob.RemainingBytes < 6 || blob.ReadUInt16() != 1 {
+        // Exact ECMA-335 CustomAttrib payload: uint16 prolog (1), int32 length (> 0), uint16 NumNamed (0).
+        if blob.Length != 8 || blob.ReadUInt16() != 1 {
             return false
         }
         let parsed = blob.ReadInt32()
-        if parsed <= 0 {
+        if parsed <= 0 || blob.ReadUInt16() != 0 || blob.RemainingBytes != 0 {
             return false
         }
         length = parsed

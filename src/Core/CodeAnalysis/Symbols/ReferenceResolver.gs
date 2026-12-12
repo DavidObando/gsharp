@@ -4271,42 +4271,50 @@ class ReferenceResolver : IDisposable {
                         }
                         let reader = pe.GetMetadataReader()
                         for refHandle in reader.AssemblyReferences {
-                            let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
-                            if string.IsNullOrEmpty(refName) || !seenSimpleNames.Add(refName) {
-                                continue
-                            }
-                            if !runtimeContext.TryResolveProbeDecision(
-                                refName,
-                                out var probedPath,
-                                out var hostReused
-                            ) ||
-                                probedPath == nil {
-                                continue
-                            }
-                            var depBytes([]uint8)? = nil
-                            var depPath string? = nil
-                            if hostReused != nil &&
-                                TryReadHostAssemblyImage(
-                                hostReused,
-                                hostTpaSet,
-                                out var reusedBytes,
-                                out var reusedPath
-                            ) &&
-                                reusedBytes != nil {
-                                depBytes = reusedBytes
-                                depPath = reusedPath
-                            } else {
-                                let fullPath = Path.GetFullPath(probedPath)
-                                depPath = fullPath
-                                depBytes = if hostTpaSet.Contains(fullPath) {
-                                    FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
-                                } else {
-                                    runtimeContext.GetOrCaptureProbeBytes(fullPath)
+                            try {
+                                let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
+                                if string.IsNullOrEmpty(refName) || !seenSimpleNames.Add(refName) {
+                                    continue
                                 }
-                            }
-                            if depBytes != nil && seen.Add(depBytes) && HasAssemblyMetadata(depBytes) {
-                                images.Add(ReferenceImage(depBytes, depPath, false))
-                                pending.Enqueue(depBytes)
+                                if !runtimeContext.TryResolveProbeDecision(
+                                    refName,
+                                    out var probedPath,
+                                    out var hostReused
+                                ) ||
+                                    probedPath == nil {
+                                    continue
+                                }
+                                var depBytes([]uint8)? = nil
+                                var depPath string? = nil
+                                if hostReused != nil &&
+                                    TryReadHostAssemblyImage(
+                                    hostReused,
+                                    hostTpaSet,
+                                    out var reusedBytes,
+                                    out var reusedPath
+                                ) &&
+                                    reusedBytes != nil {
+                                    depBytes = reusedBytes
+                                    depPath = reusedPath
+                                } else {
+                                    let fullPath = Path.GetFullPath(probedPath)
+                                    depPath = fullPath
+                                    depBytes = if hostTpaSet.Contains(fullPath) {
+                                        FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
+                                    } else {
+                                        runtimeContext.GetOrCaptureProbeBytes(fullPath)
+                                    }
+                                }
+                                if depBytes != nil && seen.Add(depBytes) && HasAssemblyMetadata(depBytes) {
+                                    images.Add(ReferenceImage(depBytes, depPath, false))
+                                    pending.Enqueue(depBytes)
+                                }
+                            } catch (ex Exception) when ex is IOException ||
+                                ex is UnauthorizedAccessException ||
+                                ex is BadImageFormatException ||
+                                ex is NotSupportedException {
+                                // Skip one unreadable sibling dependency without aborting remaining references.
+
                             }
                         }
                     } catch (ex Exception) when ex is IOException ||

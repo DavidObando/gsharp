@@ -113,12 +113,9 @@ internal class BlittableDetector {
             return true
         }
         if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
-            let modeCache = if unmanaged {
-                unmanagedCache
-            } else {
-                cache
-            }
-            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged, memo: modeCache)
+            // Keep the handle-backed traversal memo query-local so depth-limited walks never poison
+            // this detector's persistent cache for valid descendants queried later.
+            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged)
         }
         if unmanaged && type is TypeParameterSymbol tp {
             return Binder.IsUnmanagedTypeForConstraint(tp)

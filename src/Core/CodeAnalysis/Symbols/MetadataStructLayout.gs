@@ -9,7 +9,94 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
+import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
+
+/// Compact representation of one or more uniformly strided byte intervals inside a struct layout (ADR-0209 Q30).
+internal class MetadataByteRange {
+    internal init(start int64, length int64, stride int64, count int32) {
+        Start = start
+        Length = length
+        Stride = stride
+        Count = count
+    }
+
+    internal prop Start int64
+
+    internal prop Length int64
+
+    internal prop Stride int64
+
+    internal prop Count int32
+
+    internal prop End int64 -> Start + int64(Count - 1) * Stride + Length
+
+    internal func Shift(offset int32) MetadataByteRange -> MetadataByteRange(
+        Start + int64(offset),
+        Length,
+        Stride,
+        Count
+    )
+
+    internal func IsAlignedTo(pointerSize int32) bool -> Start % int64(pointerSize) == 0 &&
+        (Count <= 1 || Stride % int64(pointerSize) == 0)
+
+    shared {
+        internal func Overlaps(left MetadataByteRange, right MetadataByteRange) bool {
+            if left.End <= right.Start || right.End <= left.Start {
+                return false
+            }
+            if left.Count == 1 {
+                return SingleOverlaps(left.Start, left.Start + left.Length, right)
+            }
+            if right.Count == 1 {
+                return SingleOverlaps(right.Start, right.Start + right.Length, left)
+            }
+            let outer = if left.Count <= right.Count {
+                left
+            } else {
+                right
+            }
+            let inner = if object.ReferenceEquals(outer, left) {
+                right
+            } else {
+                left
+            }
+            let minDelta = inner.Start - outer.Start - outer.Length + 1
+            let kStart = if minDelta <= 0 {
+                int64(0)
+            } else {
+                (minDelta + outer.Stride - 1) / outer.Stride
+            }
+            for var k = kStart; k < int64(outer.Count); k++ {
+                let s = outer.Start + k * outer.Stride
+                if s >= inner.End {
+                    break
+                }
+                if SingleOverlaps(s, s + outer.Length, inner) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func SingleOverlaps(aStart int64, aEnd int64, span MetadataByteRange) bool {
+            if aEnd <= span.Start || span.End <= aStart {
+                return false
+            }
+            if span.Count == 1 {
+                return true
+            }
+            let delta = aStart - span.Start - span.Length + 1
+            let k = if delta <= 0 {
+                int64(0)
+            } else {
+                (delta + span.Stride - 1) / span.Stride
+            }
+            return k < int64(span.Count) && span.Start + k * span.Stride < aEnd
+        }
+    }
+}
 
 /// Computed storage layout for one instance field inside a struct (ADR-0209 Q30).
 internal class MetadataFieldLayout {
@@ -43,7 +130,9 @@ internal class MetadataComputedLayout {
         containsReferences bool,
         isInlineArray bool,
         inlineArrayLength int32,
-        fields ImmutableArray[MetadataFieldLayout]
+        fields ImmutableArray[MetadataFieldLayout],
+        gcSlotRanges ImmutableArray[MetadataByteRange] = default(ImmutableArray[MetadataByteRange]),
+        nonReferenceRanges ImmutableArray[MetadataByteRange] = default(ImmutableArray[MetadataByteRange])
     ) {
         Size = size
         Alignment = alignment
@@ -54,6 +143,20 @@ internal class MetadataComputedLayout {
         IsInlineArray = isInlineArray
         InlineArrayLength = inlineArrayLength
         Fields = fields
+        GcSlotRanges = if gcSlotRanges.IsDefault {
+            ImmutableArray[MetadataByteRange].Empty
+        } else {
+            gcSlotRanges
+        }
+        NonReferenceRanges = if nonReferenceRanges.IsDefault {
+            if !containsReferences && size > 0 {
+                ImmutableArray.Create(MetadataByteRange(0, int64(size), int64(size), 1))
+            } else {
+                ImmutableArray[MetadataByteRange].Empty
+            }
+        } else {
+            nonReferenceRanges
+        }
     }
 
     internal prop Size int32
@@ -73,6 +176,10 @@ internal class MetadataComputedLayout {
     internal prop InlineArrayLength int32
 
     internal prop Fields ImmutableArray[MetadataFieldLayout]
+
+    internal prop GcSlotRanges ImmutableArray[MetadataByteRange]
+
+    internal prop NonReferenceRanges ImmutableArray[MetadataByteRange]
 }
 
 /// Pure, reflection-free symbolic struct layout calculator and handle-backed blittability classifier
@@ -267,7 +374,8 @@ internal shared class MetadataStructLayout {
         }
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: false, context: context, depth: 0)
+        var hitDepthLimit = false
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged: false, context: context, depth: 0, &hitDepthLimit)
     }
 
     /// Returns `true` when [`type`](paramref) is unmanaged per #1336 without reflection.
@@ -277,25 +385,22 @@ internal shared class MetadataStructLayout {
         }
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: true, context: context, depth: 0)
+        var hitDepthLimit = false
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged: true, context: context, depth: 0, &hitDepthLimit)
     }
 
     /// Internal entry point shared with (cref:BlittableDetector) so mixed source and handle-backed structs share one
-    /// cycle-tracking set and completed-result cache.
+    /// cycle-tracking set while keeping completed-result memoization query-local.
     internal func ClassifyHandleBackedType(
         type TypeSymbol,
         visiting HashSet[TypeSymbol],
         unmanaged bool,
-        context CompilationImportContext? = nil,
-        memo Dictionary[TypeSymbol, bool]? = nil
-    ) bool -> ClassifyBlittableCore(
-        type,
-        visiting,
-        memo ?? Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance),
-        unmanaged,
-        context,
-        depth: 0
-    )
+        context CompilationImportContext? = nil
+    ) bool {
+        let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
+        var hitDepthLimit = false
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged, context, depth: 0, &hitDepthLimit)
+    }
 
     /// Identifies aggregate value structs on handle-backed and source symbols without reading `ClrType`.
     internal func IsValueStruct(type TypeSymbol?) bool {
@@ -604,18 +709,31 @@ internal shared class MetadataStructLayout {
         return true
     }
 
-    private func MakeScalarLayout(size int32, alignment int32, containsReferences bool) MetadataComputedLayout ->
-    MetadataComputedLayout(
-        size: size,
-        alignment: alignment,
-        kind: LayoutKind.Sequential,
-        packingSize: 0,
-        explicitSize: 0,
-        containsReferences: containsReferences,
-        isInlineArray: false,
-        inlineArrayLength: 0,
-        fields: ImmutableArray[MetadataFieldLayout].Empty
-    )
+    private func MakeScalarLayout(size int32, alignment int32, containsReferences bool) MetadataComputedLayout {
+        let gcRanges = if containsReferences {
+            ImmutableArray.Create(MetadataByteRange(0, int64(size), int64(size), 1))
+        } else {
+            ImmutableArray[MetadataByteRange].Empty
+        }
+        let nonRefRanges = if containsReferences {
+            ImmutableArray[MetadataByteRange].Empty
+        } else {
+            ImmutableArray.Create(MetadataByteRange(0, int64(size), int64(size), 1))
+        }
+        return MetadataComputedLayout(
+            size: size,
+            alignment: alignment,
+            kind: LayoutKind.Sequential,
+            packingSize: 0,
+            explicitSize: 0,
+            containsReferences: containsReferences,
+            isInlineArray: false,
+            inlineArrayLength: 0,
+            fields: ImmutableArray[MetadataFieldLayout].Empty,
+            gcSlotRanges: gcRanges,
+            nonReferenceRanges: nonRefRanges
+        )
+    }
 
     private func TryComputeMetadataEnumLayout(
         enumDef MetadataTypeSymbol,
@@ -725,6 +843,14 @@ internal shared class MetadataStructLayout {
             explicitSize < 0 {
             return false
         }
+        let inlineValid = TryReadSourceInlineArrayAttribute(
+            structSym,
+            out var hasInlineArray,
+            out var inlineArrayLength
+        )
+        if hasInlineArray && (!inlineValid || kind == LayoutKind.Explicit || explicitSize != 0) {
+            return false
+        }
         if !visiting.Add(structSym) {
             return false
         }
@@ -763,11 +889,18 @@ internal shared class MetadataStructLayout {
                     }
                 }
             }
+            if hasInlineArray && fields.Count != 1 {
+                return false
+            }
             return TryComputeAggregateLayout(
                 kind,
                 pack,
                 explicitSize,
-                inlineArrayLength: 0,
+                inlineArrayLength: if hasInlineArray {
+                    inlineArrayLength
+                } else {
+                    0
+                },
                 fields,
                 pointerSize,
                 allowManagedReferences,
@@ -780,6 +913,37 @@ internal shared class MetadataStructLayout {
         } finally {
             visiting.Remove(structSym)
         }
+    }
+
+    private func TryReadSourceInlineArrayAttribute(
+        structSym StructSymbol,
+        out hasAttribute bool,
+        out length int32
+    ) bool {
+        hasAttribute = false
+        length = 0
+        if structSym.Attributes.IsDefaultOrEmpty {
+            return false
+        }
+        for attr in structSym.Attributes {
+            let attrType = attr.AttributeType
+            let isInlineArray = (
+                attrType is MetadataTypeSymbol metaAttr &&
+                    metaAttr.FullName == "System.Runtime.CompilerServices.InlineArrayAttribute"
+            ) ||
+                attrType.ClrType.IsSameAs(typeof(InlineArrayAttribute))
+            if !isInlineArray {
+                continue
+            }
+            hasAttribute = true
+            let arg = attr.GetConstructorArgument(0, "length")
+            if arg?.Value is int32 parsed && parsed > 0 {
+                length = parsed
+                return true
+            }
+            return false
+        }
+        return false
     }
 
     private func TryComputeMetadataStructLayout(
@@ -923,6 +1087,15 @@ internal shared class MetadataStructLayout {
             if total <= 0 || total > int64(int32.MaxValue) {
                 return false
             }
+            if !TryRepeatRanges(elemLayout.GcSlotRanges, elementStride, inlineArrayLength, out var repeatedGc) ||
+                !TryRepeatRanges(
+                elemLayout.NonReferenceRanges,
+                elementStride,
+                inlineArrayLength,
+                out var repeatedNonRef
+            ) {
+                return false
+            }
             let fieldLayout = ImmutableArray.Create(
                 MetadataFieldLayout(elem.Name, 0, elemLayout.Size, effectiveAlign, elem.FieldType)
             )
@@ -935,7 +1108,9 @@ internal shared class MetadataStructLayout {
                 containsReferences: elemLayout.ContainsReferences,
                 isInlineArray: true,
                 inlineArrayLength: inlineArrayLength,
-                fields: fieldLayout
+                fields: fieldLayout,
+                gcSlotRanges: repeatedGc,
+                nonReferenceRanges: repeatedNonRef
             )
             return true
         }
@@ -944,6 +1119,8 @@ internal shared class MetadataStructLayout {
         var maxAlign = 1
         var unpaddedEnd int64 = 0
         var containsRefs = false
+        var explicitGcRanges List[MetadataByteRange]? = nil
+        var explicitNonRefRanges List[MetadataByteRange]? = nil
 
         if kind == LayoutKind.Sequential {
             var currentOffset int64 = 0
@@ -984,7 +1161,10 @@ internal shared class MetadataStructLayout {
             }
             unpaddedEnd = currentOffset
         } else {
-            // Explicit layout: every instance field must carry a non-negative offset.
+            // Explicit layout: every instance field must carry a non-negative offset, and when managed
+            // references are present every GC slot must be pointer-aligned and disjoint from non-reference storage.
+            explicitGcRanges = List[MetadataByteRange]()
+            explicitNonRefRanges = List[MetadataByteRange]()
             for field in fields {
                 if field.ExplicitOffset < 0 {
                     return false
@@ -1008,6 +1188,16 @@ internal shared class MetadataStructLayout {
                 if fieldEnd > int64(int32.MaxValue) {
                     return false
                 }
+                for gcRange in fieldLayout.GcSlotRanges {
+                    let shifted = gcRange.Shift(field.ExplicitOffset)
+                    if !shifted.IsAlignedTo(pointerSize) {
+                        return false
+                    }
+                    explicitGcRanges.Add(shifted)
+                }
+                for nonRefRange in fieldLayout.NonReferenceRanges {
+                    explicitNonRefRanges.Add(nonRefRange.Shift(field.ExplicitOffset))
+                }
                 computedFields.Add(
                     MetadataFieldLayout(
                         field.Name,
@@ -1024,6 +1214,15 @@ internal shared class MetadataStructLayout {
                     maxAlign = effectiveAlign
                 }
                 containsRefs |= fieldLayout.ContainsReferences
+            }
+            if containsRefs {
+                for gcRange in explicitGcRanges {
+                    for nonRefRange in explicitNonRefRanges {
+                        if MetadataByteRange.Overlaps(gcRange, nonRefRange) {
+                            return false
+                        }
+                    }
+                }
             }
         }
 
@@ -1051,8 +1250,58 @@ internal shared class MetadataStructLayout {
             containsReferences: containsRefs,
             isInlineArray: false,
             inlineArrayLength: 0,
-            fields: computedFields.MoveToImmutable()
+            fields: computedFields.MoveToImmutable(),
+            gcSlotRanges: if containsRefs && explicitGcRanges != nil {
+                explicitGcRanges.ToImmutableArray()
+            } else {
+                ImmutableArray[MetadataByteRange].Empty
+            },
+            nonReferenceRanges: if containsRefs && explicitNonRefRanges != nil {
+                explicitNonRefRanges.ToImmutableArray()
+            } else {
+                ImmutableArray.Create(MetadataByteRange(0, int64(totalSize), int64(totalSize), 1))
+            }
         )
+        return true
+    }
+
+    private func TryRepeatRanges(
+        ranges ImmutableArray[MetadataByteRange],
+        elementStride int32,
+        repeatCount int32,
+        out repeated ImmutableArray[MetadataByteRange]
+    ) bool {
+        if ranges.IsEmpty {
+            repeated = ImmutableArray[MetadataByteRange].Empty
+            return true
+        }
+        let builder = ImmutableArray.CreateBuilder[MetadataByteRange](ranges.Length)
+        let stride64 = int64(elementStride)
+        for span in ranges {
+            if span.Count == 1 {
+                builder.Add(MetadataByteRange(span.Start, span.Length, stride64, repeatCount))
+                continue
+            }
+            if span.Start == 0 && span.Length == span.Stride && int64(span.Count) * span.Stride == stride64 {
+                let mergedCount = int64(span.Count) * int64(repeatCount)
+                if mergedCount > int64(int32.MaxValue) {
+                    repeated = ImmutableArray[MetadataByteRange].Empty
+                    return false
+                }
+                builder.Add(MetadataByteRange(0, span.Length, span.Stride, int32(mergedCount)))
+                continue
+            }
+            // Nested non-contiguous strided inline array: expand within a bounded budget, else fail closed.
+            if int64(span.Count) * int64(repeatCount) > 4096 {
+                repeated = ImmutableArray[MetadataByteRange].Empty
+                return false
+            }
+            for var i = 0; i < repeatCount; i++ {
+                let baseOffset = int64(i) * stride64
+                builder.Add(MetadataByteRange(span.Start + baseOffset, span.Length, span.Stride, span.Count))
+            }
+        }
+        repeated = builder.ToImmutable()
         return true
     }
 
@@ -1062,9 +1311,11 @@ internal shared class MetadataStructLayout {
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
-        depth int32
+        depth int32,
+        ref hitDepthLimit bool
     ) bool {
         if depth > MaxLayoutRecursionDepth {
+            hitDepthLimit = true
             return false
         }
         if rawType.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(rawType) {
@@ -1074,8 +1325,11 @@ internal shared class MetadataStructLayout {
         if memo.TryGetValue(type, out var cached) {
             return cached
         }
-        let result = ClassifyBlittableUncached(type, visiting, memo, unmanaged, context, depth)
-        if !visiting.Contains(type) {
+        var childHitDepthLimit = false
+        let result = ClassifyBlittableUncached(type, visiting, memo, unmanaged, context, depth, &childHitDepthLimit)
+        if childHitDepthLimit {
+            hitDepthLimit = true
+        } else if !visiting.Contains(type) {
             memo[type] = result
         }
         return result
@@ -1087,7 +1341,8 @@ internal shared class MetadataStructLayout {
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
-        depth int32
+        depth int32,
+        ref hitDepthLimit bool
     ) bool {
         if object.ReferenceEquals(type, TypeSymbol.Error) {
             return true
@@ -1135,7 +1390,8 @@ internal shared class MetadataStructLayout {
                         memo,
                         unmanaged: true,
                         context: context,
-                        depth: depth + 1
+                        depth: depth + 1,
+                        &hitDepthLimit
                     ) {
                         return false
                     }
@@ -1149,7 +1405,7 @@ internal shared class MetadataStructLayout {
             if structSym.IsGenericDefinition {
                 return false
             }
-            return ClassifySourceStructBlittable(structSym, visiting, memo, unmanaged, context, depth)
+            return ClassifySourceStructBlittable(structSym, visiting, memo, unmanaged, context, depth, &hitDepthLimit)
         }
         if type is MetadataTypeSymbol metadataType {
             return ClassifyMetadataTypeBlittable(
@@ -1160,7 +1416,8 @@ internal shared class MetadataStructLayout {
                 memo,
                 unmanaged,
                 context,
-                depth
+                depth,
+                &hitDepthLimit
             )
         }
         if type is ConstructedMetadataTypeSymbol constructed {
@@ -1172,7 +1429,8 @@ internal shared class MetadataStructLayout {
                 memo,
                 unmanaged,
                 context,
-                depth
+                depth,
+                &hitDepthLimit
             )
         }
         return false
@@ -1184,7 +1442,8 @@ internal shared class MetadataStructLayout {
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
-        depth int32
+        depth int32,
+        ref hitDepthLimit bool
     ) bool {
         if structSym.IsRefStruct {
             return false
@@ -1209,7 +1468,7 @@ internal shared class MetadataStructLayout {
                     continue
                 }
                 if field.Type is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1) {
+                    !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1, &hitDepthLimit) {
                     return false
                 }
             }
@@ -1219,7 +1478,15 @@ internal shared class MetadataStructLayout {
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
                         if property.Type is StructSymbol{IsClass: true} ||
-                            !ClassifyBlittableCore(property.Type, visiting, memo, unmanaged, context, depth + 1) {
+                            !ClassifyBlittableCore(
+                            property.Type,
+                            visiting,
+                            memo,
+                            unmanaged,
+                            context,
+                            depth + 1,
+                            &hitDepthLimit
+                        ) {
                             return false
                         }
                     }
@@ -1246,7 +1513,8 @@ internal shared class MetadataStructLayout {
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
         context CompilationImportContext?,
-        depth int32
+        depth int32,
+        ref hitDepthLimit bool
     ) bool {
         if !definition.Kinds.IsValueType {
             return false
@@ -1309,7 +1577,15 @@ internal shared class MetadataStructLayout {
                     MetadataTypeSubstitution.Substitute(set, rawFieldType, typeMap, effectiveContext)
                 }
                 if fieldType is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(fieldType, visiting, memo, unmanaged, effectiveContext, depth + 1) {
+                    !ClassifyBlittableCore(
+                    fieldType,
+                    visiting,
+                    memo,
+                    unmanaged,
+                    effectiveContext,
+                    depth + 1,
+                    &hitDepthLimit
+                ) {
                     return false
                 }
             }
