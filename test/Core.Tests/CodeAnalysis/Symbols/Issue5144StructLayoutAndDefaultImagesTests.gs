@@ -1304,6 +1304,76 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func InlineArrayWithMultipleSeparatedReferenceSlots_InExplicitWrapper_HasExactComplement() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.CompilerServices;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144MultiRefIA {",
+                "    [StructLayout(LayoutKind.Explicit, Size = 32)]",
+                "    public struct TwoRefElem { [FieldOffset(0)] public object A; [FieldOffset(16)] public object B; }",
+                "    [InlineArray(2)]",
+                "    public struct TwoRefArray2 { private TwoRefElem _e; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapOnly { [FieldOffset(0)] public TwoRefArray2 Arr; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithAlignedRefAliasAt16 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(16)] public object Alias; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithAlignedRefAliasAt32 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(32)] public object Alias; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithIntInGapAt8 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(8)] public int Gap; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithBadRefInGapAt8 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(8)] public object Bad; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithBadRefInGapAt24 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(24)] public object Bad; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapWithBadIntOnRefAt16 { [FieldOffset(0)] public TwoRefArray2 Arr; [FieldOffset(16)] public int Bad; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "MultiRefIA5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("MultiRefIA5144")!!
+
+        // Valid: array alone, explicit wrapper alone, valid ref aliases at 16/32, and int in non-ref gap at 8.
+        for validName in[]string{
+            "N5144MultiRefIA.TwoRefArray2",
+            "N5144MultiRefIA.WrapOnly",
+            "N5144MultiRefIA.WrapWithAlignedRefAliasAt16",
+            "N5144MultiRefIA.WrapWithAlignedRefAliasAt32",
+            "N5144MultiRefIA.WrapWithIntInGapAt8"
+        } {
+            let sym = TypeOf(module, validName)
+            Assert.True(
+                MetadataStructLayout.TryComputeLayout(
+                    sym,
+                    out var layout,
+                    pointerSize: 8,
+                    allowManagedReferences: true
+                ),
+                validName
+            )
+            Assert.Equal(64, layout.Size)
+            Assert.Equal(8, layout.Alignment)
+            Assert.True(layout.ContainsReferences)
+        }
+
+        // Invalid: outer ref in padding gap (8 or 24) and outer int overlapping ref slot (16).
+        for invalidName in[]string{
+            "N5144MultiRefIA.WrapWithBadRefInGapAt8",
+            "N5144MultiRefIA.WrapWithBadRefInGapAt24",
+            "N5144MultiRefIA.WrapWithBadIntOnRefAt16"
+        } {
+            let sym = TypeOf(module, invalidName)
+            Assert.False(
+                MetadataStructLayout.TryComputeLayout(sym, out _, pointerSize: 8, allowManagedReferences: true),
+                invalidName
+            )
+        }
+    }
+
+    @Fact
     func MissingDependencyMissingOffsetCyclicAndMalformedInlineArrayStructs_FailClosedWithoutThrowing() {
         // 1. Missing dependency field type.
         using let dep = CSharpFixture(

@@ -173,72 +173,65 @@ internal class MetadataByteRange {
             return result.ToImmutable()
         }
 
-        /// Computes the non-reference storage map across `[0, totalSize)` as the complement of GC slots,
-        /// ensuring nested padding bytes are treated as non-reference storage per CoreCLR rules.
-        internal func Complement(
+        /// Computes the exact non-reference storage map across `[0, totalSize)` as the complement of the union
+        /// of all GC slots, ensuring nested padding bytes are treated as non-reference storage per CoreCLR rules.
+        /// Fails closed (`false`) only when heterogeneous strided ranges exceed the exact expansion budget.
+        internal func TryComplement(
             gcRanges ImmutableArray[MetadataByteRange],
             totalSize int32,
-            fallbackNonRefRanges ImmutableArray[MetadataByteRange]
-        ) ImmutableArray[MetadataByteRange] {
+            out complement ImmutableArray[MetadataByteRange]
+        ) bool {
             let size64 = int64(totalSize)
             if size64 <= 0 {
-                return ImmutableArray[MetadataByteRange].Empty
+                complement = ImmutableArray[MetadataByteRange].Empty
+                return true
             }
             if gcRanges.IsEmpty {
-                return ImmutableArray.Create(MetadataByteRange(0, size64, size64, 1))
+                complement = ImmutableArray.Create(MetadataByteRange(0, size64, size64, 1))
+                return true
             }
             var allSingle = true
+            var totalExpanded int64 = 0
             for span in gcRanges {
                 if span.Count > 1 {
                     allSingle = false
-                    break
                 }
+                totalExpanded += int64(span.Count)
             }
             if allSingle {
-                let comp = ImmutableArray.CreateBuilder[MetadataByteRange](gcRanges.Length + 1)
-                var cursor int64 = 0
-                for span in gcRanges {
-                    if span.Start > cursor {
-                        let gap = span.Start - cursor
-                        comp.Add(MetadataByteRange(cursor, gap, gap, 1))
-                    }
-                    if span.End > cursor {
-                        cursor = span.End
-                    }
-                }
-                if cursor < size64 {
-                    let tail = size64 - cursor
-                    comp.Add(MetadataByteRange(cursor, tail, tail, 1))
-                }
-                return comp.ToImmutable()
+                complement = ComplementNormalizedSingles(gcRanges, size64)
+                return true
             }
-            // Fallback when strided non-contiguous inline-array GC ranges are present: combine explicit
-            // non-reference ranges with outer bounding gaps and intra-stride gaps.
-            let combined = List[MetadataByteRange](fallbackNonRefRanges.Length + gcRanges.Length + 2)
-            for span in fallbackNonRefRanges {
-                combined.Add(span)
+            // Fast exact O(K) path when all GC ranges share one uniform periodic window (e.g. a single
+            // InlineArray of a multi-slot struct, even for very large inline-array lengths).
+            if TryComplementCommonPeriod(gcRanges, size64, out complement) {
+                return true
             }
-            let bounding = List[MetadataByteRange](gcRanges.Length)
+            if totalExpanded > 4096 {
+                complement = ImmutableArray[MetadataByteRange].Empty
+                return false
+            }
+            let expanded = List[MetadataByteRange](int32(totalExpanded))
             for span in gcRanges {
-                let boundLen = span.End - span.Start
-                bounding.Add(MetadataByteRange(span.Start, boundLen, boundLen, 1))
-                if span.Count > 1 && span.Stride > span.Length {
-                    combined.Add(
-                        MetadataByteRange(
-                            span.Start + span.Length,
-                            span.Stride - span.Length,
-                            span.Stride,
-                            span.Count - 1
-                        )
-                    )
+                for var k = 0; k < span.Count; k++ {
+                    let s = span.Start + int64(k) * span.Stride
+                    expanded.Add(MetadataByteRange(s, span.Length, span.Length, 1))
                 }
             }
-            let mergedBounds = Normalize(bounding)
+            complement = ComplementNormalizedSingles(Normalize(expanded), size64)
+            return true
+        }
+
+        private func ComplementNormalizedSingles(
+            sortedDisjoint ImmutableArray[MetadataByteRange],
+            size64 int64
+        ) ImmutableArray[MetadataByteRange] {
+            let comp = ImmutableArray.CreateBuilder[MetadataByteRange](sortedDisjoint.Length + 1)
             var cursor int64 = 0
-            for span in mergedBounds {
+            for span in sortedDisjoint {
                 if span.Start > cursor {
                     let gap = span.Start - cursor
-                    combined.Add(MetadataByteRange(cursor, gap, gap, 1))
+                    comp.Add(MetadataByteRange(cursor, gap, gap, 1))
                 }
                 if span.End > cursor {
                     cursor = span.End
@@ -246,9 +239,57 @@ internal class MetadataByteRange {
             }
             if cursor < size64 {
                 let tail = size64 - cursor
-                combined.Add(MetadataByteRange(cursor, tail, tail, 1))
+                comp.Add(MetadataByteRange(cursor, tail, tail, 1))
             }
-            return Normalize(combined)
+            return comp.ToImmutable()
+        }
+
+        private func TryComplementCommonPeriod(
+            gcRanges ImmutableArray[MetadataByteRange],
+            size64 int64,
+            out complement ImmutableArray[MetadataByteRange]
+        ) bool {
+            complement = ImmutableArray[MetadataByteRange].Empty
+            let commonStride = gcRanges[0].Stride
+            let commonCount = gcRanges[0].Count
+            if commonCount <= 1 || commonStride <= 0 {
+                return false
+            }
+            var minStart = gcRanges[0].Start
+            for span in gcRanges {
+                if span.Count != commonCount || span.Stride != commonStride {
+                    return false
+                }
+                if span.Start < minStart {
+                    minStart = span.Start
+                }
+            }
+            let periodEnd = minStart + int64(commonCount) * commonStride
+            if periodEnd > size64 {
+                return false
+            }
+            let withinPeriod = List[MetadataByteRange](gcRanges.Length)
+            for span in gcRanges {
+                let relStart = span.Start - minStart
+                if relStart < 0 || relStart + span.Length > commonStride {
+                    return false
+                }
+                withinPeriod.Add(MetadataByteRange(relStart, span.Length, span.Length, 1))
+            }
+            let periodNonRef = ComplementNormalizedSingles(Normalize(withinPeriod), commonStride)
+            let combined = List[MetadataByteRange](periodNonRef.Length + 2)
+            if minStart > 0 {
+                combined.Add(MetadataByteRange(0, minStart, minStart, 1))
+            }
+            for gap in periodNonRef {
+                combined.Add(MetadataByteRange(minStart + gap.Start, gap.Length, commonStride, commonCount))
+            }
+            if periodEnd < size64 {
+                let tail = size64 - periodEnd
+                combined.Add(MetadataByteRange(periodEnd, tail, tail, 1))
+            }
+            complement = Normalize(combined)
+            return true
         }
     }
 }
@@ -1246,28 +1287,18 @@ internal shared class MetadataStructLayout {
             if total <= 0 || total > int64(int32.MaxValue) {
                 return false
             }
-            if !TryRepeatRanges(elemLayout.GcSlotRanges, elementStride, inlineArrayLength, out var repeatedGc) ||
-                !TryRepeatRanges(
-                elemLayout.NonReferenceRanges,
-                elementStride,
-                inlineArrayLength,
-                out var repeatedNonRef
-            ) {
-                return false
-            }
-            let normalizedGc = if elemLayout.ContainsReferences {
-                MetadataByteRange.Normalize(List[MetadataByteRange](repeatedGc))
-            } else {
-                ImmutableArray[MetadataByteRange].Empty
-            }
-            let normalizedNonRef = if elemLayout.ContainsReferences {
-                MetadataByteRange.Complement(
-                    normalizedGc,
-                    int32(total),
-                    MetadataByteRange.Normalize(List[MetadataByteRange](repeatedNonRef))
-                )
-            } else {
-                ImmutableArray.Create(MetadataByteRange(0, total, total, 1))
+            var normalizedGc = ImmutableArray[MetadataByteRange].Empty
+            var normalizedNonRef = ImmutableArray.Create(MetadataByteRange(0, total, total, 1))
+            if elemLayout.ContainsReferences {
+                if !MetadataByteRange.TryComplement(elemLayout.GcSlotRanges, elementStride, out var elemNonRef) {
+                    return false
+                }
+                if !TryRepeatRanges(elemLayout.GcSlotRanges, elementStride, inlineArrayLength, out var repeatedGc) ||
+                    !TryRepeatRanges(elemNonRef, elementStride, inlineArrayLength, out var repeatedNonRef) {
+                    return false
+                }
+                normalizedGc = MetadataByteRange.Normalize(List[MetadataByteRange](repeatedGc))
+                normalizedNonRef = MetadataByteRange.Normalize(List[MetadataByteRange](repeatedNonRef))
             }
             let fieldLayout = ImmutableArray.Create(
                 MetadataFieldLayout(elem.Name, 0, elemLayout.Size, effectiveAlign, elem.FieldType)
@@ -1426,6 +1457,13 @@ internal shared class MetadataStructLayout {
             return false
         }
 
+        var exportedNonRef = ImmutableArray.Create(MetadataByteRange(0, int64(totalSize), int64(totalSize), 1))
+        if containsRefs {
+            if !MetadataByteRange.TryComplement(normalizedGcRanges, totalSize, out exportedNonRef) {
+                return false
+            }
+        }
+
         layout = MetadataComputedLayout(
             size: totalSize,
             alignment: maxAlign,
@@ -1441,11 +1479,7 @@ internal shared class MetadataStructLayout {
             } else {
                 ImmutableArray[MetadataByteRange].Empty
             },
-            nonReferenceRanges: if containsRefs {
-                MetadataByteRange.Complement(normalizedGcRanges, totalSize, normalizedNonRefRanges)
-            } else {
-                ImmutableArray.Create(MetadataByteRange(0, int64(totalSize), int64(totalSize), 1))
-            }
+            nonReferenceRanges: exportedNonRef
         )
         return true
     }
