@@ -819,9 +819,20 @@ internal shared class MetadataOverrideSlots {
             canAccessBaseInternals
         let derivedAccessibility = AccessibilityFromMethodFlags(derivedFlags)
         let derivedArity = derivedMethod.GenericParameters.Parameters.Length
-        let canonicalMethodArgs = BuildCanonicalMethodTypeParameters(set, baseType, baseMethod, derivedArity, context)
+        let effectiveContext = if derivedArity > 0 {
+            CompilationImportContext(set, context?.ConsumerAssemblyName)
+        } else {
+            context
+        }
+        let canonicalMethodArgs = BuildCanonicalMethodTypeParameters(
+            set,
+            baseType,
+            baseMethod,
+            derivedArity,
+            effectiveContext
+        )
         let derivedEntry = MetadataMethodInType(derivedType, derivedMethod)
-        let derivedSig = derivedEntry.GetSubstitutedSignature(set, canonicalMethodArgs, context)
+        let derivedSig = derivedEntry.GetSubstitutedSignature(set, canonicalMethodArgs, effectiveContext)
         let derivedParamRefKinds = ExtractParameterRefKinds(set, derivedSig.Parameters)
         let derivedReturnRefKind = ExtractReturnRefKind(set, derivedSig.ReturnType)
         let baseResult = VerifyOverrideSignature(
@@ -834,7 +845,7 @@ internal shared class MetadataOverrideSlots {
             derivedParamRefKinds,
             derivedArity,
             derivedAccessibility,
-            context,
+            effectiveContext,
             canAccessBaseInternals,
             allowCovariantReturn,
             checkCustomModifiers: true,
@@ -852,7 +863,7 @@ internal shared class MetadataOverrideSlots {
                 derivedType,
                 derivedMethod,
                 canonicalMethodArgs,
-                context
+                effectiveContext
             )
         }
         return MetadataOverrideVerificationResult.Success
@@ -904,14 +915,22 @@ internal shared class MetadataOverrideSlots {
                 "Expected ${baseArity} generic parameter(s), got ${derivedGenericArity}."
             )
         }
-        let canonicalMethodArgs = if !canonicalMethodTypeParameters.IsDefault &&
-            canonicalMethodTypeParameters.Length == baseArity {
+        let hasProvidedCanonical = !canonicalMethodTypeParameters.IsDefault &&
+            canonicalMethodTypeParameters.Length == baseArity
+        // Keep ephemeral canonical method parameters and their substituted composites out of ReferenceImageSet's
+        // shared intern tables by routing generic verification through a transient CompilationImportContext.
+        let effectiveContext = if baseArity > 0 && !hasProvidedCanonical {
+            CompilationImportContext(set, context?.ConsumerAssemblyName)
+        } else {
+            context
+        }
+        let canonicalMethodArgs = if hasProvidedCanonical {
             canonicalMethodTypeParameters
         } else {
-            BuildCanonicalMethodTypeParameters(set, baseType, baseMethod, baseArity, context)
+            BuildCanonicalMethodTypeParameters(set, baseType, baseMethod, baseArity, effectiveContext)
         }
         let baseEntry = MetadataMethodInType(baseType, baseMethod)
-        let baseSig = baseEntry.GetSubstitutedSignature(set, canonicalMethodArgs, context)
+        let baseSig = baseEntry.GetSubstitutedSignature(set, canonicalMethodArgs, effectiveContext)
         // Normalize candidate generic method parameters into the same canonical space (preserving base constraints for covariance).
         let derivedMethodMap = if baseArity > 0 {
             MetadataTypeMap.Positional(ImmutableArray[TypeSymbol].Empty, canonicalMethodArgs)
@@ -921,7 +940,7 @@ internal shared class MetadataOverrideSlots {
         let normalizedDerivedReturnType = if derivedMethodMap.IsEmpty {
             derivedReturnType
         } else {
-            MetadataTypeSubstitution.Substitute(set, derivedReturnType, derivedMethodMap, context)
+            MetadataTypeSubstitution.Substitute(set, derivedReturnType, derivedMethodMap, effectiveContext)
         }
         if baseSig.ContainsMissing || MetadataTypeKeys.ContainsMissing(normalizedDerivedReturnType) {
             return MetadataOverrideVerificationResult.Fail(
@@ -949,7 +968,7 @@ internal shared class MetadataOverrideSlots {
             let normalizedDerivedParamType = if derivedMethodMap.IsEmpty {
                 derivedParam.Type
             } else {
-                MetadataTypeSubstitution.Substitute(set, derivedParam.Type, derivedMethodMap, context)
+                MetadataTypeSubstitution.Substitute(set, derivedParam.Type, derivedMethodMap, effectiveContext)
             }
             let baseRefKind = ExtractParameterRefKind(set, baseParam)
             let derivedRefKind = if !derivedParamRefKinds.IsDefault && i < derivedParamRefKinds.Length {
@@ -965,13 +984,14 @@ internal shared class MetadataOverrideSlots {
             }
             let baseCore = PeelByRef(MetadataModifiers.Strip(baseParam.Type))
             let derivedCore = PeelByRef(MetadataModifiers.Strip(normalizedDerivedParamType))
-            if !MetadataAssignability.AreStructurallyEqual(set, baseCore, derivedCore, context) {
+            if !MetadataAssignability.AreStructurallyEqual(set, baseCore, derivedCore, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.SignatureMismatch,
                     "Parameter ${i} type mismatch."
                 )
             }
-            if checkCustomModifiers && !SameModifiersDeep(set, baseParam.Type, normalizedDerivedParamType, context) {
+            if checkCustomModifiers &&
+                !SameModifiersDeep(set, baseParam.Type, normalizedDerivedParamType, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Parameter ${i} custom modifiers differ."
@@ -986,7 +1006,8 @@ internal shared class MetadataOverrideSlots {
             )
         }
         // Check outer return-position modifiers before choosing between exact equality and covariance.
-        if checkCustomModifiers && !SameCustomModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
+        if checkCustomModifiers &&
+            !SameCustomModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, effectiveContext) {
             return MetadataOverrideVerificationResult.Fail(
                 MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                 "Return type custom modifiers differ."
@@ -994,9 +1015,9 @@ internal shared class MetadataOverrideSlots {
         }
         let baseReturnCore = PeelByRef(MetadataModifiers.Strip(baseSig.ReturnType))
         let derivedReturnCore = PeelByRef(MetadataModifiers.Strip(normalizedDerivedReturnType))
-        if MetadataAssignability.AreStructurallyEqual(set, baseReturnCore, derivedReturnCore, context) {
+        if MetadataAssignability.AreStructurallyEqual(set, baseReturnCore, derivedReturnCore, effectiveContext) {
             if checkCustomModifiers &&
-                !SameModifiersDeep(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
+                !SameModifiersDeep(set, baseSig.ReturnType, normalizedDerivedReturnType, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Return type custom modifiers differ."
@@ -1006,17 +1027,17 @@ internal shared class MetadataOverrideSlots {
         }
         if allowCovariantReturn &&
             derivedReturnRefKind == RefKind.None &&
-            MetadataAssignability.IsReferenceTypeForVariance(set, baseReturnCore, context) &&
-            MetadataAssignability.IsReferenceTypeForVariance(set, derivedReturnCore, context) &&
+            MetadataAssignability.IsReferenceTypeForVariance(set, baseReturnCore, effectiveContext) &&
+            MetadataAssignability.IsReferenceTypeForVariance(set, derivedReturnCore, effectiveContext) &&
             MetadataAssignability.IsAssignableTo(
             set,
             derivedReturnCore,
             baseReturnCore,
-            context,
+            effectiveContext,
             allowNullableLift: false
         ) {
             if checkCustomModifiers &&
-                !SameCovariantReturnModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
+                !SameCovariantReturnModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Covariant return type custom modifiers differ."
@@ -1073,16 +1094,27 @@ internal shared class MetadataOverrideSlots {
                 "Expected ${ifaceArity} generic parameter(s), got ${candArity}."
             )
         }
-        let canonicalArgs = BuildCanonicalMethodTypeParameters(set, interfaceType, interfaceMethod, ifaceArity, context)
+        let effectiveContext = if ifaceArity > 0 {
+            CompilationImportContext(set, context?.ConsumerAssemblyName)
+        } else {
+            context
+        }
+        let canonicalArgs = BuildCanonicalMethodTypeParameters(
+            set,
+            interfaceType,
+            interfaceMethod,
+            ifaceArity,
+            effectiveContext
+        )
         let ifaceSig = MetadataMethodInType(interfaceType, interfaceMethod).GetSubstitutedSignature(
             set,
             canonicalArgs,
-            context
+            effectiveContext
         )
         let candSig = MetadataMethodInType(candidateType, candidateMethod).GetSubstitutedSignature(
             set,
             canonicalArgs,
-            context
+            effectiveContext
         )
         if ifaceSig.ContainsMissing || candSig.ContainsMissing {
             return MetadataOverrideVerificationResult.Fail(
@@ -1090,7 +1122,7 @@ internal shared class MetadataOverrideSlots {
                 "Signature contains an unresolvable type."
             )
         }
-        if !SignaturesMatchExact(set, ifaceSig, candSig, context) {
+        if !SignaturesMatchExact(set, ifaceSig, candSig, effectiveContext) {
             return MetadataOverrideVerificationResult.Fail(
                 MetadataOverrideVerificationFailureKind.SignatureMismatch,
                 "Candidate '${candidateMethod.Name}' does not match interface slot '${interfaceMethod.Name}'."
@@ -1121,7 +1153,7 @@ internal shared class MetadataOverrideSlots {
                 candidateType,
                 candidateMethod,
                 canonicalArgs,
-                context
+                effectiveContext
             )
         }
         return MetadataOverrideVerificationResult.Success
@@ -1210,13 +1242,18 @@ internal shared class MetadataOverrideSlots {
         let allInterfaces = MetadataAssignability.GetAllInterfaces(set, targetType, context)
         for slot in staticSlots {
             let slotArity = slot.GenericParameters.Parameters.Length
-            let canonicalArgs = BuildCanonicalMethodTypeParameters(set, interfaceType, slot, slotArity, context)
+            let slotContext = if slotArity > 0 {
+                CompilationImportContext(set, context?.ConsumerAssemblyName)
+            } else {
+                context
+            }
+            let canonicalArgs = BuildCanonicalMethodTypeParameters(set, interfaceType, slot, slotArity, slotContext)
             let slotSig = MetadataTypeSubstitution.SubstituteMethodSignature(
                 set,
                 slot,
                 ifaceArgs,
                 canonicalArgs,
-                context
+                slotContext
             )
             var resolvedBody MetadataMethodSymbol? = nil
             var foundExplicit = false
@@ -1267,9 +1304,9 @@ internal shared class MetadataOverrideSlots {
                             candidate,
                             currentArgs,
                             canonicalArgs,
-                            context
+                            slotContext
                         )
-                        if SignaturesMatchExact(set, slotSig, candSig, context) &&
+                        if SignaturesMatchExact(set, slotSig, candSig, slotContext) &&
                             (
                             slotArity == 0 || VerifyGenericOverrideConstraints(
                                 set,
@@ -1278,7 +1315,7 @@ internal shared class MetadataOverrideSlots {
                                 currentType,
                                 candidate,
                                 canonicalArgs,
-                                context
+                                slotContext
                             ).Succeeded
                         ) {
                             resolvedBody = candidate
@@ -2286,9 +2323,19 @@ internal shared class MetadataOverrideSlots {
             if idx < rawConstraints.Length {
                 let bound = MetadataModifiers.Strip(rawConstraints[idx])
                 if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType {
-                    // For dependent type-parameter bounds (`where U : T`), a constraint-row flag alone does not prove
-                    // non-nullability; follow the referenced parameter's own constraint evidence (cycle-guarded).
+                    let rowState = MetadataNullability.ApplyPosition(
+                        set,
+                        TypeSymbol.Object,
+                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                    )
+                        .State
+                    // For dependent type-parameter bounds (`where U : T`), skip explicitly nullable bounds (`where U : T?`),
+                    // and otherwise follow the referenced parameter's own constraint evidence (cycle-guarded).
                     if bound is TypeParameterSymbol depTp {
+                        if rowState == ClrNullabilityState.Annotated {
+                            idx++
+                            continue
+                        }
                         if depTp.IsMethodTypeParameter {
                             let depOrdinal = depTp.Ordinal
                             let methodParams = method.GenericParameters
@@ -2313,16 +2360,8 @@ internal shared class MetadataOverrideSlots {
                         }
                     } else if MetadataAssignability.IsNonNullableValueType(set, bound) {
                         return true
-                    } else {
-                        let state = MetadataNullability.ApplyPosition(
-                            set,
-                            TypeSymbol.Object,
-                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                        )
-                            .State
-                        if state == ClrNullabilityState.NotAnnotated {
-                            return true
-                        }
+                    } else if rowState == ClrNullabilityState.NotAnnotated {
+                        return true
                     }
                 }
             }
@@ -2374,6 +2413,25 @@ internal shared class MetadataOverrideSlots {
         return MetadataNullability.ApplyPosition(set, TypeSymbol.Object, ImmutableArray.Create(flagByte)).State
     }
 
+    private class AnnotatedConstraintNode {
+        internal init(
+            type TypeSymbol,
+            state ClrNullabilityState,
+            consumesSlot bool,
+            children ImmutableArray[AnnotatedConstraintNode]
+        ) {
+            Type = type
+            State = state
+            ConsumesSlot = consumesSlot
+            Children = children
+        }
+
+        internal prop Type TypeSymbol
+        internal prop State ClrNullabilityState
+        internal prop ConsumesSlot bool
+        internal prop Children ImmutableArray[AnnotatedConstraintNode]
+    }
+
     private func ConstraintBoundSatisfiesWithNullability(
         set ReferenceImageSet,
         baseBound TypeSymbol,
@@ -2393,126 +2451,144 @@ internal shared class MetadataOverrideSlots {
             !baseProvesNotNull {
             return false
         }
-        var baseIndex = 0
-        var derivedIndex = 0
-        return ConstraintNestedNullabilitySatisfies(
+        var baseIdx = 0
+        let baseTree = BuildAnnotatedConstraintTree(set, baseBound, baseFlags, ref baseIdx)
+        var derivedIdx = 0
+        let derivedTree = BuildAnnotatedConstraintTree(set, derivedBound, derivedFlags, ref derivedIdx)
+        return AnnotatedConstraintSatisfies(
             set,
-            baseBound,
-            baseFlags,
-            &baseIndex,
-            derivedBound,
-            derivedFlags,
-            &derivedIndex,
+            baseTree,
+            derivedTree,
             variance: GenericParameterAttributes.Covariant,
             isTopLevel: true,
             context: context
         )
     }
 
-    private func ConstraintNestedNullabilitySatisfies(
+    /// Parses `(type, nullableFlags)` into a pre-order tree matching `NullableFlagsBuilder` verbatim:
+    /// `Nullable<T>` is transparent (0 slots, recurses on `T`), closed generic structs and type parameters consume
+    /// 1 slot before any arguments, reference types/arrays consume 1 slot, and non-generic value types consume 0 slots.
+    private func BuildAnnotatedConstraintTree(
         set ReferenceImageSet,
-        baseType TypeSymbol,
-        baseFlags ImmutableArray[uint8],
-        ref baseIndex int32,
-        derivedType TypeSymbol,
-        derivedFlags ImmutableArray[uint8],
-        ref derivedIndex int32,
+        type TypeSymbol,
+        flags ImmutableArray[uint8],
+        ref index int32
+    ) AnnotatedConstraintNode {
+        let core = MetadataModifiers.Strip(type)
+        // Nullable<V> is metadata-transparent: consumes 0 slots and recurses on V.
+        if MetadataAssignability.TryGetValueNullableUnderlying(set, core, out var nullableInner) &&
+            nullableInner != nil {
+            let innerNode = BuildAnnotatedConstraintTree(set, nullableInner, flags, ref index)
+            return AnnotatedConstraintNode(core, ClrNullabilityState.Oblivious, false, ImmutableArray.Create(innerNode))
+        }
+        let consumes = ConsumesNullablePosition(set, core)
+        let state = if consumes {
+            let s = ClassifyFlagAt(set, flags, index)
+            index++
+            s
+        } else {
+            ClrNullabilityState.Oblivious
+        }
+        if core is ConstructedMetadataTypeSymbol constructed {
+            let children = ImmutableArray.CreateBuilder[AnnotatedConstraintNode](constructed.TypeArguments.Length)
+            for arg in constructed.TypeArguments {
+                children.Add(BuildAnnotatedConstraintTree(set, arg, flags, ref index))
+            }
+            return AnnotatedConstraintNode(core, state, consumes, children.MoveToImmutable())
+        }
+        if TryGetVectorElementType(core, out var vecElem) && vecElem != nil {
+            let elemNode = BuildAnnotatedConstraintTree(set, vecElem, flags, ref index)
+            return AnnotatedConstraintNode(core, state, consumes, ImmutableArray.Create(elemNode))
+        }
+        if core is MetadataArrayTypeSymbol arr {
+            let elemNode = BuildAnnotatedConstraintTree(set, arr.ElementType, flags, ref index)
+            return AnnotatedConstraintNode(core, state, consumes, ImmutableArray.Create(elemNode))
+        }
+        if core is RectangularArrayTypeSymbol rect {
+            let elemNode = BuildAnnotatedConstraintTree(set, rect.ElementType, flags, ref index)
+            return AnnotatedConstraintNode(core, state, consumes, ImmutableArray.Create(elemNode))
+        }
+        return AnnotatedConstraintNode(core, state, consumes, ImmutableArray[AnnotatedConstraintNode].Empty)
+    }
+
+    private func AnnotatedConstraintSatisfies(
+        set ReferenceImageSet,
+        baseNode AnnotatedConstraintNode,
+        derivedNode AnnotatedConstraintNode,
         variance GenericParameterAttributes,
         isTopLevel bool,
         context CompilationImportContext?
     ) bool {
-        let a = MetadataModifiers.Strip(baseType)
-        let b = MetadataModifiers.Strip(derivedType)
-        let aConsumes = ConsumesNullablePosition(set, a)
-        let bConsumes = ConsumesNullablePosition(set, b)
-        let aState = if aConsumes {
-            let s = ClassifyFlagAt(set, baseFlags, baseIndex)
-            baseIndex++
-            s
-        } else {
-            ClrNullabilityState.Oblivious
-        }
-        let bState = if bConsumes {
-            let s = ClassifyFlagAt(set, derivedFlags, derivedIndex)
-            derivedIndex++
-            s
-        } else {
-            ClrNullabilityState.Oblivious
-        }
-        if !isTopLevel &&
-            aConsumes &&
-            bConsumes &&
-            aState != ClrNullabilityState.Oblivious &&
-            bState != ClrNullabilityState.Oblivious {
+        if !isTopLevel && baseNode.ConsumesSlot && derivedNode.ConsumesSlot && !MetadataAssignability.IsValueType(
+            set,
+            baseNode.Type
+        ) &&
+            !MetadataAssignability.IsValueType(set, derivedNode.Type) &&
+            baseNode.State != ClrNullabilityState.Oblivious &&
+            derivedNode.State != ClrNullabilityState.Oblivious {
             if variance == GenericParameterAttributes.None {
-                if aState != bState {
+                if baseNode.State != derivedNode.State {
                     return false
                 }
             } else if variance == GenericParameterAttributes.Covariant {
-                if aState == ClrNullabilityState.Annotated && bState == ClrNullabilityState.NotAnnotated {
+                if baseNode.State == ClrNullabilityState.Annotated &&
+                    derivedNode.State == ClrNullabilityState.NotAnnotated {
                     return false
                 }
             } else if variance == GenericParameterAttributes.Contravariant {
-                if aState == ClrNullabilityState.NotAnnotated && bState == ClrNullabilityState.Annotated {
+                if baseNode.State == ClrNullabilityState.NotAnnotated &&
+                    derivedNode.State == ClrNullabilityState.Annotated {
                     return false
                 }
             }
         }
-        if a is ConstructedMetadataTypeSymbol ca &&
-            b is ConstructedMetadataTypeSymbol cb &&
-            ca.TypeArguments.Length == cb.TypeArguments.Length &&
-            MetadataAssignability.AreStructurallyEqual(set, ca.Definition, cb.Definition, context) {
-            let gpList = ca.Definition.GenericParameters
-            for var k = 0; k < ca.TypeArguments.Length; k++ {
-                let posVariance = if k < gpList.Length {
-                    gpList[k].Variance
-                } else {
-                    GenericParameterAttributes.None
-                }
-                let effectiveVariance = CombineVariance(variance, posVariance)
-                if !ConstraintNestedNullabilitySatisfies(
-                    set,
-                    ca.TypeArguments[k],
-                    baseFlags,
-                    &baseIndex,
-                    cb.TypeArguments[k],
-                    derivedFlags,
-                    &derivedIndex,
-                    effectiveVariance,
-                    isTopLevel: false,
-                    context: context
-                ) {
-                    return false
-                }
-            }
-            return true
-        }
-        if TryGetVectorElementType(a, out var aElem) &&
-            TryGetVectorElementType(b, out var bElem) &&
-            aElem != nil &&
-            bElem != nil {
-            return ConstraintNestedNullabilitySatisfies(
+        let a = baseNode.Type
+        let b = derivedNode.Type
+        if a is ConstructedMetadataTypeSymbol ca && b is ConstructedMetadataTypeSymbol cb {
+            if ca.TypeArguments.Length == cb.TypeArguments.Length && MetadataAssignability.AreStructurallyEqual(
                 set,
-                aElem,
-                baseFlags,
-                &baseIndex,
-                bElem,
-                derivedFlags,
-                &derivedIndex,
-                CombineVariance(variance, GenericParameterAttributes.Covariant),
-                isTopLevel: false,
-                context: context
+                ca.Definition,
+                cb.Definition,
+                context
+            ) {
+                return CompareConstructedAnnotatedArguments(
+                    set,
+                    ca.Definition,
+                    baseNode.Children,
+                    derivedNode.Children,
+                    variance,
+                    context
+                )
+            }
+            // Project baseNode onto cb.Definition through annotated base-class and interface relationships
+            // (matching DeclarationBinder.InterfaceVerification.gs:4730-4777).
+            return ProjectAnnotatedNodeAndCompare(set, baseNode, cb.Definition, derivedNode.Children, variance, context)
+        }
+        if b is ConstructedMetadataTypeSymbol targetCon &&
+            (a is MetadataTypeSymbol || TryGetVectorElementType(a, out _)) {
+            return ProjectAnnotatedNodeAndCompare(
+                set,
+                baseNode,
+                targetCon.Definition,
+                derivedNode.Children,
+                variance,
+                context
             )
         }
-        if a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank {
-            return ConstraintNestedNullabilitySatisfies(
+        if baseNode.Children.Length == 1 &&
+            derivedNode.Children.Length == 1 &&
+            (
+            (TryGetVectorElementType(a, out _) && TryGetVectorElementType(b, out _)) ||
+                (a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank) ||
+                (
+                MetadataAssignability.TryGetValueNullableUnderlying(set, a, out _) &&
+                    MetadataAssignability.TryGetValueNullableUnderlying(set, b, out _)
+            )
+        ) {
+            return AnnotatedConstraintSatisfies(
                 set,
-                rra.ElementType,
-                baseFlags,
-                &baseIndex,
-                rrb.ElementType,
-                derivedFlags,
-                &derivedIndex,
+                baseNode.Children[0],
+                derivedNode.Children[0],
                 CombineVariance(variance, GenericParameterAttributes.Covariant),
                 isTopLevel: false,
                 context: context
@@ -2521,8 +2597,187 @@ internal shared class MetadataOverrideSlots {
         return true
     }
 
-    private func ConsumesNullablePosition(set ReferenceImageSet, type TypeSymbol) bool ->
-    !MetadataAssignability.IsValueType(set, type)
+    private func CompareConstructedAnnotatedArguments(
+        set ReferenceImageSet,
+        definition MetadataTypeSymbol,
+        baseArgs ImmutableArray[AnnotatedConstraintNode],
+        derivedArgs ImmutableArray[AnnotatedConstraintNode],
+        variance GenericParameterAttributes,
+        context CompilationImportContext?
+    ) bool {
+        if baseArgs.Length != derivedArgs.Length {
+            return false
+        }
+        let gpList = definition.GenericParameters
+        for var k = 0; k < baseArgs.Length; k++ {
+            let posVariance = if k < gpList.Length {
+                gpList[k].Variance
+            } else {
+                GenericParameterAttributes.None
+            }
+            let effectiveVariance = CombineVariance(variance, posVariance)
+            if !AnnotatedConstraintSatisfies(
+                set,
+                baseArgs[k],
+                derivedArgs[k],
+                effectiveVariance,
+                isTopLevel: false,
+                context: context
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func ProjectAnnotatedNodeAndCompare(
+        set ReferenceImageSet,
+        startNode AnnotatedConstraintNode,
+        targetDefinition MetadataTypeSymbol,
+        targetArgs ImmutableArray[AnnotatedConstraintNode],
+        variance GenericParameterAttributes,
+        context CompilationImportContext?
+    ) bool {
+        let queue = Queue[AnnotatedConstraintNode]()
+        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        queue.Enqueue(startNode)
+        visited.Add(startNode.Type)
+        while queue.Count > 0 {
+            let current = queue.Dequeue()
+            for rel in GetDirectAnnotatedRelationships(set, current, context) {
+                if rel.Type is ConstructedMetadataTypeSymbol relCon && MetadataAssignability.AreStructurallyEqual(
+                    set,
+                    relCon.Definition,
+                    targetDefinition,
+                    context
+                ) {
+                    if CompareConstructedAnnotatedArguments(
+                        set,
+                        targetDefinition,
+                        rel.Children,
+                        targetArgs,
+                        variance,
+                        context
+                    ) {
+                        return true
+                    }
+                }
+                if visited.Add(rel.Type) {
+                    queue.Enqueue(rel)
+                }
+            }
+        }
+        return false
+    }
+
+    private func GetDirectAnnotatedRelationships(
+        set ReferenceImageSet,
+        node AnnotatedConstraintNode,
+        context CompilationImportContext?
+    ) List[AnnotatedConstraintNode] {
+        let rels = List[AnnotatedConstraintNode]()
+        if !TryUnwrapDefinitionAndArgs(set, node.Type, out var defSym, out var typeArgs, context) || defSym == nil {
+            return rels
+        }
+        let module = defSym.Module
+        let reader = module.Reader
+        let typeDef = reader.GetTypeDefinition(defSym.Handle)
+        let holders = MetadataNullability.ContextHolders(module, default(EntityHandle), defSym.Handle)
+        let typeMap = MetadataTypeMap.ForType(defSym, typeArgs)
+
+        // Direct base type (if non-Object).
+        if defSym.BaseType is {} rawBase &&
+            !(rawBase is MissingTypeSymbol) &&
+            MetadataTypeSubstitution.TryGetSpecialType(set, rawBase) != SpecialType.Object {
+            let baseFlags = MetadataNullability.ReadFlags(module, default(EntityHandle), holders)
+            var idx = 0
+            let rawTree = BuildAnnotatedConstraintTree(set, rawBase, baseFlags, ref idx)
+            rels.Add(SubstituteAnnotatedConstraintTree(set, rawTree, defSym, node.Children, typeMap, context))
+        }
+
+        // Direct InterfaceImpl rows with each row's own [Nullable] / [NullableContext] flags.
+        let ifaceImplHandles = typeDef.GetInterfaceImplementations()
+        let decodedIfaces = defSym.Interfaces
+        var rowIdx = 0
+        for implHandle in ifaceImplHandles {
+            if rowIdx < decodedIfaces.Length {
+                let rawIface = decodedIfaces[rowIdx]
+                if !(rawIface is MissingTypeSymbol) {
+                    let rowFlags = MetadataNullability.ReadFlags(module, implHandle, holders)
+                    var idx = 0
+                    let rawTree = BuildAnnotatedConstraintTree(set, rawIface, rowFlags, ref idx)
+                    rels.Add(SubstituteAnnotatedConstraintTree(set, rawTree, defSym, node.Children, typeMap, context))
+                }
+            }
+            rowIdx++
+        }
+        return rels
+    }
+
+    private func SubstituteAnnotatedConstraintTree(
+        set ReferenceImageSet,
+        tree AnnotatedConstraintNode,
+        ownerDef MetadataTypeSymbol,
+        ownerArgTrees ImmutableArray[AnnotatedConstraintNode],
+        typeMap MetadataTypeMap,
+        context CompilationImportContext?
+    ) AnnotatedConstraintNode {
+        if tree.Type is TypeParameterSymbol tp &&
+            !tp.IsMethodTypeParameter &&
+            tp.Ordinal >= 0 &&
+            tp.Ordinal < ownerArgTrees.Length &&
+            tp.Ordinal < ownerDef.TypeParameters.Length &&
+            object.ReferenceEquals(ownerDef.TypeParameters[tp.Ordinal], tp) {
+            let replacement = ownerArgTrees[tp.Ordinal]
+            // If the open relationship slot explicitly annotated `T?` (Annotated), preserve Annotated on reference arguments.
+            if tree.State == ClrNullabilityState.Annotated &&
+                replacement.ConsumesSlot &&
+                !MetadataAssignability.IsValueType(set, replacement.Type) {
+                return AnnotatedConstraintNode(
+                    replacement.Type,
+                    ClrNullabilityState.Annotated,
+                    replacement.ConsumesSlot,
+                    replacement.Children
+                )
+            }
+            return replacement
+        }
+        let subType = if typeMap.IsEmpty {
+            tree.Type
+        } else {
+            MetadataTypeSubstitution.Substitute(set, tree.Type, typeMap, context)
+        }
+        if tree.Children.IsEmpty {
+            return AnnotatedConstraintNode(subType, tree.State, tree.ConsumesSlot, tree.Children)
+        }
+        let subChildren = ImmutableArray.CreateBuilder[AnnotatedConstraintNode](tree.Children.Length)
+        for child in tree.Children {
+            subChildren.Add(SubstituteAnnotatedConstraintTree(set, child, ownerDef, ownerArgTrees, typeMap, context))
+        }
+        return AnnotatedConstraintNode(subType, tree.State, tree.ConsumesSlot, subChildren.MoveToImmutable())
+    }
+
+    /// Matches `NullableFlagsBuilder.gs:23-28`: reference types, arrays, type parameters (including struct-constrained),
+    /// and closed generic value types (other than metadata-transparent `Nullable<T>`) each consume one flag byte.
+    private func ConsumesNullablePosition(set ReferenceImageSet, type TypeSymbol) bool {
+        let core = MetadataModifiers.Strip(type)
+        if MetadataAssignability.TryGetValueNullableUnderlying(set, core, out _) {
+            return false
+        }
+        if core is TypeParameterSymbol {
+            return true
+        }
+        if core is ConstructedMetadataTypeSymbol {
+            return true
+        }
+        if core is PointerTypeSymbol || core is ByRefTypeSymbol {
+            return false
+        }
+        if MetadataTypeSubstitution.TryGetSpecialType(set, core) == SpecialType.Void {
+            return false
+        }
+        return !MetadataAssignability.IsValueType(set, core)
+    }
 
     private func CombineVariance(
         outer GenericParameterAttributes,
@@ -2792,7 +3047,7 @@ internal shared class MetadataOverrideSlots {
             }
             let tp = MetadataTypeParameters.Create("!!${i}", i, attrs)
             tp.IsMethodTypeParameter = true
-            tp.OwnerImageSet = set
+            // Keep OwnerImageSet nil so ephemeral canonical parameters never intern into ReferenceImageSet.
             created.Add(tp)
         }
         let tpArray = created.MoveToImmutable()

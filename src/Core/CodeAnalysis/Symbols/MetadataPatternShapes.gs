@@ -2004,7 +2004,7 @@ internal shared class MetadataPatternShapes {
                     continue
                 }
                 levelAdded.Add(paramType)
-                if MetadataAssignability.IsAssignableTo(set, expectedParamType, paramType, context) {
+                if CanDefaultBinderBindParameter(set, expectedParamType, paramType, context) {
                     candidates.Add((MetadataMethodInType(level.Owner, method), paramType, depth))
                 }
             }
@@ -2033,12 +2033,8 @@ internal shared class MetadataPatternShapes {
                         ifaceArgs,
                         context: context
                     )
-                    if sig.Parameters.Length == 1 && MetadataAssignability.IsAssignableTo(
-                        set,
-                        expectedParamType,
-                        sig.Parameters[0].Type,
-                        context
-                    ) {
+                    if sig.Parameters.Length == 1 &&
+                        CanDefaultBinderBindParameter(set, expectedParamType, sig.Parameters[0].Type, context) {
                         candidates.Add((MetadataMethodInType(iface, method), sig.Parameters[0].Type, ifaceDepth))
                     }
                 }
@@ -2072,7 +2068,7 @@ internal shared class MetadataPatternShapes {
         if candidates.Count == 1 {
             return candidates[0].Entry
         }
-        // 2. Select unique most-specific parameter type (assignable to every other candidate's parameter type).
+        // 2. Select unique most-specific parameter type (including DefaultBinder primitive widening).
         var best MetadataMethodInType? = nil
         for var i = 0; i < candidates.Count; i++ {
             var dominatesAll = true
@@ -2087,8 +2083,8 @@ internal shared class MetadataPatternShapes {
                         dominatesAll = false
                         break
                     }
-                } else if !MetadataAssignability.IsAssignableTo(set, ci.ParamType, cj.ParamType, context) ||
-                    MetadataAssignability.IsAssignableTo(set, cj.ParamType, ci.ParamType, context) {
+                } else if !CanDefaultBinderBindParameter(set, ci.ParamType, cj.ParamType, context) ||
+                    CanDefaultBinderBindParameter(set, cj.ParamType, ci.ParamType, context) {
                     dominatesAll = false
                     break
                 }
@@ -2101,6 +2097,80 @@ internal shared class MetadataPatternShapes {
             }
         }
         return best
+    }
+
+    /// Matches MLC `DefaultBinder` parameter applicability (`IsAssignableTo` plus `CanChangePrimitive` widening).
+    private func CanDefaultBinderBindParameter(
+        set ReferenceImageSet,
+        sourceType TypeSymbol,
+        targetType TypeSymbol,
+        context CompilationImportContext?
+    ) bool -> MetadataAssignability.IsAssignableTo(set, sourceType, targetType, context) ||
+        CanWidenPrimitiveForDefaultBinder(set, sourceType, targetType)
+
+    /// Exact CLR `DefaultBinder.PrimitiveConversions` widening matrix (matches `DefaultBinder.cs:93-99`).
+    private func CanWidenPrimitiveForDefaultBinder(
+        set ReferenceImageSet,
+        sourceType TypeSymbol,
+        targetType TypeSymbol
+    ) bool {
+        let src = MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sourceType))
+        let dst = MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(targetType))
+        if src == SpecialType.None || dst == SpecialType.None {
+            return false
+        }
+        return switch src {
+            case SpecialType.Byte: dst == SpecialType.Byte ||
+                dst == SpecialType.Char ||
+                dst == SpecialType.UInt16 ||
+                dst == SpecialType.Int16 ||
+                dst == SpecialType.UInt32 ||
+                dst == SpecialType.Int32 ||
+                dst == SpecialType.UInt64 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.Char: dst == SpecialType.Char ||
+                dst == SpecialType.UInt16 ||
+                dst == SpecialType.UInt32 ||
+                dst == SpecialType.Int32 ||
+                dst == SpecialType.UInt64 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.SByte: dst == SpecialType.SByte ||
+                dst == SpecialType.Int16 ||
+                dst == SpecialType.Int32 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.Int16: dst == SpecialType.Int16 ||
+                dst == SpecialType.Int32 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.UInt16: dst == SpecialType.UInt16 ||
+                dst == SpecialType.UInt32 ||
+                dst == SpecialType.Int32 ||
+                dst == SpecialType.UInt64 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.Int32: dst == SpecialType.Int32 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.UInt32: dst == SpecialType.UInt32 ||
+                dst == SpecialType.UInt64 ||
+                dst == SpecialType.Int64 ||
+                dst == SpecialType.Single ||
+                dst == SpecialType.Double
+            case SpecialType.Int64: dst == SpecialType.Int64 || dst == SpecialType.Single || dst == SpecialType.Double
+            case SpecialType.UInt64: dst == SpecialType.UInt64 || dst == SpecialType.Single || dst == SpecialType.Double
+            case SpecialType.Single: dst == SpecialType.Single || dst == SpecialType.Double
+            case SpecialType.Double: dst == SpecialType.Double
+            default: false
+        }
     }
 
     private func FindSingleParamMethodByFullName(

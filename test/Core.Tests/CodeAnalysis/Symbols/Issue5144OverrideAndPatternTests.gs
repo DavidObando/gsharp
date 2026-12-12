@@ -2991,6 +2991,288 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-7 Regressions (PR #6474 threads 4895819866..4895819960)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_NullableDependentBound_WhereUIsTNullable_DoesNotProveNotNull() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144DepTNull {",
+                    "    public class Base {",
+                    "        public virtual void Work<T, U>(T a, U b) where T : class where U : T? { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedNotNull<T, U>(T a, U b) where T : class where U : notnull { }",
+                    "        public void MatchingNullable<T, U>(T a, U b) where T : class where U : T? { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "DepTNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DepTNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144DepTNull.Base")
+        let candidates = TypeOf(module, "N5144DepTNull.Candidates")
+
+        // Base `where T : class where U : T?` has explicit nullable flag (2) on U's bound -> does NOT prove U non-null!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "TightenedNotNull")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "MatchingNullable")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_ProjectsDerivedInterfaceBoundNullabilityOntoAncestorInterface() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144ProjNull {",
+                    "    public interface IBase<X> { }",
+                    "    public interface IDerived<X> : IBase<X> { }",
+                    "    public class Base {",
+                    "        public virtual void Use<T>(T value) where T : IDerived<string?> { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedBase<T>(T value) where T : IBase<string> { }",
+                    "        public void MatchingBase<T>(T value) where T : IBase<string?> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "ProjNullQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ProjNullQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144ProjNull.Base")
+        let candidates = TypeOf(module, "N5144ProjNull.Candidates")
+
+        // Base `where T : IDerived<string?>` projects to `IBase<string?>`, which does NOT satisfy invariant `IBase<string>`!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "TightenedBase")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "MatchingBase")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_ClosedGenericStructConstraintConsumesPlaceholderFlagSlot() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "namespace N5144StructSlot {",
+                    "    public struct S<T> { }",
+                    "    public interface IBox<X> { }",
+                    "    public class Base {",
+                    "        public virtual void Use<T>(T value) where T : IBox<S<string?>> { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void Tightened<T>(T value) where T : IBox<S<string>> { }",
+                    "        public void Matching<T>(T value) where T : IBox<S<string?>> { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "StructSlotQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("StructSlotQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144StructSlot.Base")
+        let candidates = TypeOf(module, "N5144StructSlot.Candidates")
+
+        // Closed generic struct `S<string?>` consumes a leading `0` placeholder before `string?`'s `2` flag!
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "Tightened")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Use"),
+                candidates,
+                MethodNamed(candidates, "Matching")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverrideSignature_RepeatedGenericVerificationDoesNotGrowReferenceImageSetConstructions() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Collections.Generic;",
+                    "namespace N5144NoLeak {",
+                    "    public class Base {",
+                    "        public virtual void Accept<U>(List<U> items) { }",
+                    "    }",
+                    "    public class Derived : Base {",
+                    "        public override void Accept<U>(List<U> items) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "NoLeakQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("NoLeakQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144NoLeak.Base")
+        let derivedType = TypeOf(module, "N5144NoLeak.Derived")
+        let baseAccept = MethodNamed(baseType, "Accept")
+        let derivedAccept = MethodNamed(derivedType, "Accept")
+
+        // Warm up signature decoding first so lazy signature decodes are already populated.
+        let _ = baseAccept.Signature
+        let _ = derivedAccept.Signature
+
+        let constructionsField = typeof(ReferenceImageSet).GetField(
+            "constructions",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!!
+        let dict = cast[ICollection](constructionsField.GetValue(set)!!)
+        let countBefore = dict.Count
+
+        for var iter = 0; iter < 10; iter++ {
+            Assert.True(
+                MetadataOverrideSlots.VerifyOverride(set, baseType, baseAccept, derivedType, derivedAccept).Succeeded
+            )
+        }
+
+        // Ephemeral canonical method parameters must NOT intern `List<canonical-U>` entries into ReferenceImageSet!
+        Assert.Equal(countBefore, dict.Count)
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_SetResultAcceptsDefaultBinderPrimitiveWideningOnSelfAndInterface() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144PrimWiden {",
+                    "    public struct LongSetResultBuilder {",
+                    "        public static LongSetResultBuilder Create() => default;",
+                    "        public WidenTask<int> Task => default;",
+                    "        public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine { }",
+                    "        public void SetStateMachine(IAsyncStateMachine sm) { }",
+                    "        public void SetResult(long value) { }",
+                    "        public void SetException(Exception ex) { }",
+                    "        public void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "        public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(LongSetResultBuilder))]",
+                    "    public struct WidenTask<T> { }",
+                    "    public interface IBuilderSurface {",
+                    "        void SetResult(long value);",
+                    "    }",
+                    "    public interface IBuilderSurfaceDerived : IBuilderSurface {",
+                    "        WidenIfaceTask<int> Task { get; }",
+                    "        void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine;",
+                    "        void SetStateMachine(IAsyncStateMachine sm);",
+                    "        void SetException(Exception ex);",
+                    "        void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine;",
+                    "        void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine;",
+                    "        static IBuilderSurfaceDerived Create() => throw null!;",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(IBuilderSurfaceDerived))]",
+                    "    public struct WidenIfaceTask<T> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "PrimWidenQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("PrimWidenQ23_5144")!!
+
+        // 1. Struct builder with `SetResult(long)` for `WidenTask<int>` -> primitive widening int -> long succeeds!
+        let widenTaskInt = set.GetConstructed(
+            TypeOf(module, "N5144PrimWiden.WidenTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, widenTaskInt, out var shape))
+        Assert.True(shape.IsValid)
+        Assert.NotNull(shape.SetResultMethod)
+        Assert.Same(TypeSymbol.Int64, shape.SetResultMethod!!.GetSubstitutedSignature(set).Parameters[0].Type)
+
+        // Differential agreement with reflection AsyncMethodBuilderInfo.Resolve!
+        let openClr = resolver.FindTypeForComparison("PrimWidenQ23_5144", "N5144PrimWiden.WidenTask`1")!!
+        let intClr = resolver.FindTypeForComparison("System.Private.CoreLib", "System.Int32")!!
+        let oracle = AsyncMethodBuilderInfo.Resolve(openClr.MakeGenericType([]Type{intClr}), resolver)
+        Assert.NotNull(oracle)
+        Assert.True(oracle!!.IsValid)
+
+        // 2. Interface-inherited `SetResult(long)` fallback for `WidenIfaceTask<int>` also accepts primitive widening!
+        let widenIfaceTaskInt = set.GetConstructed(
+            TypeOf(module, "N5144PrimWiden.WidenIfaceTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, widenIfaceTaskInt, out var ifaceShape))
+        Assert.True(ifaceShape.IsValid)
+        Assert.NotNull(ifaceShape.SetResultMethod)
+        Assert.Same(TypeSymbol.Int64, ifaceShape.SetResultMethod!!.GetSubstitutedSignature(set).Parameters[0].Type)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
