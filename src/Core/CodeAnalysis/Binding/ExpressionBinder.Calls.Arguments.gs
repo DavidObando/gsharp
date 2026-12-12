@@ -2277,7 +2277,7 @@ internal partial class ExpressionBinder {
             // Issue #658: use overload-resolution variant for user classes.
             let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
-                if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                     argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }
@@ -2853,7 +2853,7 @@ internal partial class ExpressionBinder {
             // Issue #658: use overload-resolution variant for user classes.
             var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
-                if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                     argTypes[i + 1] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }
@@ -5463,7 +5463,7 @@ internal partial class ExpressionBinder {
         CallCandidateRecorder.RecordMethods(candidates, constraintType)
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
-            if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+            if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                 argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                 continue
             }

@@ -6221,6 +6221,16 @@ internal partial class ExpressionBinder {
             return false
         }
 
+        /// Issue #6480: detects a deferred branchy placeholder that carries
+        /// already-bound branch expressions (produced by `ForDeferredBranchy`),
+        /// distinguishing real deferred conditionals from plain target-dependent
+        /// block placeholders such as `{ default }` whose overload conflict
+        /// semantics are owned by `IsTargetDependentBlockArgumentSyntax` (#6335).
+        internal func IsDeferredBranchyClrArgumentPlaceholder(expression BoundExpression) bool ->
+        expression is BoundErrorExpression deferred &&
+            !deferred.DeferredBranches.IsDefaultOrEmpty &&
+            IsDeferredBranchyArgumentPlaceholder(expression, out _)
+
         /// Issue #6480: reports whether a deferred branchy-argument placeholder
         /// can target-type to [`targetType`](paramref) across all of its already-
         /// bound branches. Shared by source and CLR overload resolution.

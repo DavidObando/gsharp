@@ -189,6 +189,24 @@ func F(c Container, flag bool) {
         Assert.IsType[NameExpressionSyntax](ifExpr.Condition)
     }
 
+    @Fact
+    func SwitchCaseUnaryConstantPattern_NotMisreadAsChildFirstStructLiteral() {
+        let tree = SyntaxTree.Parse(`
+package P
+func F(x float64) {
+    switch x {
+        case -Double.NaN { Step() }
+        case > Double.MaxValue { Step() }
+        default { Step() }
+    }
+    if x is -Double.NaN { Step() }
+}
+`)
+        Assert.Empty(tree.Diagnostics)
+        Assert.Empty(Descendants(tree.Root).OfType[StructLiteralExpressionSyntax]())
+        Assert.Equal(3, Descendants(tree.Root).OfType[SwitchCaseSyntax]().Count())
+    }
+
     shared {
         private func Descendants(node SyntaxNode) sequence[SyntaxNode] {
             for child in node.GetChildren() {

@@ -1641,7 +1641,7 @@ internal partial class ExpressionBinder {
             }
             var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
-                if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                     argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }

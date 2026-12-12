@@ -496,7 +496,7 @@ class ImportedClassSymbol : Symbol {
             // Issue #658: provide surrogate type for user-defined G# classes.
             var t Type? = NullableTypeSymbol.GetEffectiveClrType(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
-                if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                if ExpressionBinder.IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                     argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }

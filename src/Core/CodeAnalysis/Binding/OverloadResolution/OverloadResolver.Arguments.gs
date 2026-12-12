@@ -487,7 +487,8 @@ internal partial class OverloadResolver {
     private func FinalizeBranchyArgument(
         argument BoundExpression?,
         argumentSyntax ExpressionSyntax?,
-        expectedType TypeSymbol?
+        expectedType TypeSymbol?,
+        requireConvertibleUnifiedRebind bool = false
     ) BoundExpression {
         var argument = argument
         if argument != nil {
@@ -541,14 +542,16 @@ internal partial class OverloadResolver {
             )
         )
             .IsImplicit &&
-            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
-            argument,
-            Invariant.Required(
-                expectedType,
-                "a usable branchy argument target type is non-null",
-                expression: "expectedType"
-            ),
-            conversions
+            (
+            !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                argument,
+                Invariant.Required(
+                    expectedType,
+                    "a usable branchy argument target type is non-null",
+                    expression: "expectedType"
+                ),
+                conversions
+            )
         ) {
             var inner ExpressionSyntax? = if argumentSyntax != nil {
                 UnwrapNamedArgumentValue(argumentSyntax)

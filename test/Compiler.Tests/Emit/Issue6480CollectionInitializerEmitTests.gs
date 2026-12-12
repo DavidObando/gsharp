@@ -1088,6 +1088,33 @@ Console.WriteLine(RunSourceChecked(true, int32.MaxValue))`
         Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
     }
 
+    @Fact
+    func ImportedClr_AllowNullAndBareDefaultDeferredConditionals_BindAndRun() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo", deterministic: true)
+        let source = `package Issue6480.AllowNullAndBareDefault
+import System
+import Goo
+
+func Run(a bool, b bool) string {
+    let bag = AllowNullBag{
+        if a { ImpA{TextA: "a"} } else { nil },
+        a ? default : (b ? ImpA{TextA: "ba"} : ImpB{TextB: "bb"}),
+        a ? default : default,
+    }
+    return bag.Summary()
+}
+
+Console.WriteLine(Run(true, false))
+Console.WriteLine(Run(false, true))
+Console.WriteLine(Run(false, false))`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"A(a),null,null", "null,A(ba),null", "null,B(bb),null"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -1243,6 +1270,13 @@ namespace Goo {
         private readonly List<string> _items = new();
         public void Add(IBlob child, int index = 0) => _items.Add(child.Kind() + "@" + index);
         void IErasedBag.Add(object item) => _items.Add("obj:" + item);
+    }
+
+    public class AllowNullBag {
+        private readonly List<string> _items = new();
+        public void Add([System.Diagnostics.CodeAnalysis.AllowNull] IBlob child) =>
+            _items.Add(child is null ? "null" : child.Kind());
+        public string Summary() => string.Join(",", _items);
     }
 }
 `

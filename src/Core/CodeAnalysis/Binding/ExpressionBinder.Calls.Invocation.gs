@@ -4499,7 +4499,29 @@ internal partial class ExpressionBinder {
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
             if !hasUnresolvedTypeArguments {
+                var ordinaryBlockConflictBlocksStaticExtension = false
+                if ordinaryTargetTypedBlockSlots != nil && ordinaryTargetTypedBlockSlots.Count > 0 {
+                    let blockSlotSet = HashSet[int32]()
+                    var anyConflict = false
+                    for entry in ordinaryTargetTypedBlockSlots {
+                        blockSlotSet.Add(entry.Slot)
+                        if entry.HadConflict {
+                            anyConflict = true
+                        }
+                    }
+                    if anyConflict &&
+                        HasOrdinaryStaticCandidateApplicableOnNonBlockArguments(
+                        classSymbol,
+                        methodName,
+                        arguments,
+                        argumentNames,
+                        blockSlotSet
+                    ) {
+                        ordinaryBlockConflictBlocksStaticExtension = true
+                    }
+                }
                 if !hasPriorArgumentError &&
+                    !ordinaryBlockConflictBlocksStaticExtension &&
                     TryBindImportedStaticExtensionCall(
                     classSymbol,
                     methodName,
@@ -5606,7 +5628,7 @@ internal partial class ExpressionBinder {
                     argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
                     continue
                 }
-                if IsDeferredBranchyArgumentPlaceholder(arguments[i], out _) {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
                     argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }
@@ -6532,6 +6554,10 @@ internal partial class ExpressionBinder {
                         break
                     }
                     candidateTarget = elements[0]
+                } else if !parameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                    parameters[paramIndex]
+                ) {
+                    candidateTarget = NullabilityImportRule.ApplyAllowNullInput(candidateTarget)
                 }
                 if parameters[paramIndex].ParameterType.IsByRef &&
                     parameters[paramIndex].IsIn &&
