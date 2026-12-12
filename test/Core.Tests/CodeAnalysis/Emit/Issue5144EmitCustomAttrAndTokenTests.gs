@@ -1725,6 +1725,53 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal(expSrcIfaceName, actSrcIfaceName)
         Assert.Contains("System.Nullable`1[[System.Int32, System.Runtime", actSrcIfaceName)
         Assert.DoesNotContain("System.Private.CoreLib", actSrcIfaceName)
+
+        // Source-written `System.Tuple[int32]` retains symbolic arguments in the legacy binder
+        // (`Binder.gs:4655-4666`) even though its interned `ConstructedMetadataTypeSymbol` has
+        // `IsCompilationOwned == false`. Provenance must distinguish source-written vs decoded
+        // `IEnumerable[System.Tuple[int32]]` without splitting the shared interned symbol.
+        let tupleSrcTree = SyntaxTree.Parse(
+            SourceText.From(
+                "package DemoPkg\nimport System\nimport System.Collections.Generic\nstruct Holder { var Seq IEnumerable[Tuple[int32]] }\n"
+            )
+        )
+        using let tupleSrcComp = Compilation(resolver, ownsReferences: false, tupleSrcTree)
+        let holderStruct = tupleSrcComp.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "Holder")
+        let binderEnumTuple = holderStruct.Fields.Single((f FieldSymbol) -> f.Name == "Seq").Type
+
+        Assert.True(resolver.TryResolveType("System.Tuple`1", out var clrTupleDef))
+        let clrTupleInt = clrTupleDef.MakeGenericType(clrInt)
+        let decodedRefEnumTuple = ImportedTypeSymbol.GetConstructed(
+            clrEnumDef.MakeGenericType(clrTupleInt),
+            clrEnumDef,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.FromClrTypeWithoutNullability(clrTupleInt, NullabilityFreeReason.TypeStructure)
+            )
+        )
+        let tupleDef = set.GetTypeSymbol(set.TryResolveName("System.Tuple`1")!!)!!
+        let mdTupleInt = set.GetConstructed(tupleDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.False(mdTupleInt.IsCompilationOwned)
+        let mdEnumTuple = set.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](mdTupleInt))
+
+        // Symbolic source provenance matches legacy Binder (`System.Tuple`1[int32]`).
+        let expSymbolicEnumTuple = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", binderEnumTuple)
+        let actSymbolicEnumTuple = ExplicitInterfaceMetadataNaming.GetMetadataName(
+            "GetEnumerator",
+            mdEnumTuple,
+            hasSymbolicSourceProvenance: true
+        )
+        Assert.Equal(expSymbolicEnumTuple, actSymbolicEnumTuple)
+        Assert.Contains("System.Tuple`1[int32]", actSymbolicEnumTuple)
+
+        // Decoded metadata provenance on the exact same interned symbol matches reflection (`[[...]]`).
+        let expDecodedEnumTuple = ExplicitInterfaceMetadataNaming.GetMetadataName("GetEnumerator", decodedRefEnumTuple)
+        let actDecodedEnumTuple = ExplicitInterfaceMetadataNaming.GetMetadataName(
+            "GetEnumerator",
+            mdEnumTuple,
+            hasSymbolicSourceProvenance: false
+        )
+        Assert.Equal(expDecodedEnumTuple, actDecodedEnumTuple)
+        Assert.Contains("System.Tuple`1[[System.Int32, System.Runtime", actDecodedEnumTuple)
     }
 
     @Fact
@@ -1882,6 +1929,38 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         Assert.Equal(expectedDecodedListInt, actualDecodedListInt)
         Assert.Contains("System.Int32, System.Runtime", actualDecodedListInt)
         Assert.DoesNotContain("System.Private.CoreLib", actualDecodedListInt)
+
+        // Source-written `System.Tuple[int32]` has `IsCompilationOwned == false` in the handle model
+        // but retains symbolic arguments in the legacy binder (`Binder.gs:4655-4666`). With symbolic
+        // source provenance under `legacyParity: true`, it matches legacy `CustomAttributeEncoder`
+        // (host corelib for `TypeSymbol.Int32`), while decoded metadata provenance and faithful mode
+        // both emit target `System.Runtime` on the exact same shared interned symbol.
+        let tupleTree = SyntaxTree.Parse(
+            SourceText.From("package DemoPkg\nimport System\nstruct TupleHolder { var Value Tuple[int32] }\n")
+        )
+        using let tupleComp = Compilation(resolver, ownsReferences: false, tupleTree)
+        let tupleHolder = tupleComp.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "TupleHolder")
+        let binderTupleInt = tupleHolder.Fields.Single((f FieldSymbol) -> f.Name == "Value").Type
+
+        let tupleDef = set.GetTypeSymbol(set.TryResolveName("System.Tuple`1")!!)!!
+        let mdTupleInt = set.GetConstructed(tupleDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.False(mdTupleInt.IsCompilationOwned)
+
+        let expectedLegacySourceTuple = legacySerializer.GetSerializedTypeName(binderTupleInt)
+        let actualLegacySourceTuple = legacyEncoder.GetSerializedTypeName(mdTupleInt, hasSymbolicSourceProvenance: true)
+        Assert.Equal(expectedLegacySourceTuple, actualLegacySourceTuple)
+        Assert.Contains("System.Private.CoreLib", actualLegacySourceTuple)
+
+        Assert.True(resolver.TryResolveType("System.Tuple`1", out var clrTupleDef))
+        let expectedTargetTuple = clrTupleDef.MakeGenericType(clrInt).AssemblyQualifiedName!!
+        Assert.Equal(
+            expectedTargetTuple,
+            legacyEncoder.GetSerializedTypeName(mdTupleInt, hasSymbolicSourceProvenance: false)
+        )
+        Assert.Equal(
+            expectedTargetTuple,
+            faithfulEncoder.GetSerializedTypeName(mdTupleInt, hasSymbolicSourceProvenance: true)
+        )
     }
 
     // -------------------------------------------------------------------------
