@@ -344,12 +344,12 @@ internal shared class DiagnosticDescriptors {
     internal let WrongArgumentType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0154",
         DiagnosticSeverity.Error,
-        "Parameter '{0}' requires a value of type '{1}' but was given a value of type '{2}'."
+        "Parameter '{0}' requires a value of type '{1}' but was given a value of type '{2}'.{3}"
     )
     internal let CannotConvert DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0155",
         DiagnosticSeverity.Error,
-        "Cannot convert type '{0}' to '{1}'."
+        "Cannot convert type '{0}' to '{1}'.{2}"
     )
     internal let CannotConvertImplicitly DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0156",
