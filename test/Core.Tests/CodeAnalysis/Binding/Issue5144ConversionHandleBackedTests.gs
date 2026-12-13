@@ -2741,6 +2741,92 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 19. Round-11 Copilot review regressions:
+    //     - 4906419221: External fake `System.Int32` / `System.Int16` rejected for numeric, lifted nullable,
+    //       enum, and function return-widening conversions
+    //     - 4906419272: Handle-backed `Box[legacy B::Widget].op_Implicit(T)` rejects legacy `A::Widget`
+    //       and accepts only matching `B::Widget`
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round11Regressions_FakeExternalSystemNumeric_And_LegacyOperatorSlotMvidIsolation() {
+        using let fixtureA = CSharpFixture(
+            "namespace R11Lib {\n" +
+                "    public class Widget {}\n" +
+                "    public enum Color { Red = 1 }\n" +
+                "    public readonly struct Box<T> {\n" +
+                "        public readonly T Value;\n" +
+                "        public Box(T value) { Value = value; }\n" +
+                "        public static implicit operator Box<T>(T value) => new Box<T>(value);\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R11AsmA"
+        )
+        using let fixtureB = CSharpFixture(
+            "namespace R11Lib { public class Widget {} }\n" +
+                "namespace System {\n" +
+                "    public class Int32 {}\n" +
+                "    public struct Int16 {}\n" +
+                "}\n",
+            assemblyName: "R11AsmB"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R11AsmA")!!
+        let colorEnum = RequireType(modA, "R11Lib.Color")
+        let boxDef = RequireType(modA, "R11Lib.Box`1")
+        let coreInt32 = RequireWellKnown(setA, "System.Int32")
+
+        let setB = resolverB.ImageSet!!
+        let modB = setB.FindModule("R11AsmB")!!
+        let fakeInt32Class = RequireType(modB, "System.Int32")
+        let fakeInt16Struct = RequireType(modB, "System.Int16")
+
+        // 4906419221: external fake `System.Int32` / `System.Int16` MUST NOT be treated as numeric primitives.
+        Assert.False(Conversion.Classify(fakeInt32Class, TypeSymbol.Int64).Exists)
+        Assert.False(Conversion.Classify(TypeSymbol.Int32, fakeInt32Class).Exists)
+        Assert.False(
+            Conversion.Classify(NullableTypeSymbol.Get(fakeInt16Struct), NullableTypeSymbol.Get(TypeSymbol.Int64))
+                .Exists
+        )
+        Assert.False(Conversion.Classify(colorEnum, fakeInt32Class).Exists)
+        Assert.False(Conversion.Classify(fakeInt32Class, colorEnum).Exists)
+        let fnFakeInt32 = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, fakeInt32Class)
+        let fnInt64 = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Int64)
+        Assert.False(Conversion.Classify(fnFakeInt32, fnInt64).Exists)
+        Assert.True(Conversion.Classify(coreInt32, TypeSymbol.Int64).IsImplicit)
+
+        // 4906419272: `Box[legacy B::Widget].op_Implicit(T)` MUST reject legacy `A::Widget` and accept `B::Widget`.
+        Assert.True(resolverA.TryResolveType("R11Lib.Widget", out var widgetAClr))
+        Assert.True(resolverB.TryResolveType("R11Lib.Widget", out var widgetBClr))
+        let legacyWidgetA = ImportedTypeSymbol.Get(widgetAClr)
+        let legacyWidgetB = ImportedTypeSymbol.Get(widgetBClr)
+        let importCtx = CompilationImportContext(setA)
+        let boxOfLegacyB = importCtx.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](legacyWidgetB))
+
+        Assert.False(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                legacyWidgetA,
+                boxOfLegacyB,
+                allowExplicit: false,
+                out _
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                legacyWidgetB,
+                boxOfLegacyB,
+                allowExplicit: false,
+                out _
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

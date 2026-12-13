@@ -1328,10 +1328,8 @@ class Conversion {
                     }
                     if ConversionMetadataHelpers.IsValueType(fromNullableUnderlying) &&
                         ConversionMetadataHelpers.IsValueType(toNullableUnderlying) &&
-                        MetadataTypeSymbolQueries.TryGetFullName(fromNullableUnderlying, out var fromNullableName) &&
-                        MetadataTypeSymbolQueries.TryGetFullName(toNullableUnderlying, out var toNullableName) &&
-                        NumericWideningLattice.IsNumericPrimitive(fromNullableName) &&
-                        NumericWideningLattice.IsNumericPrimitive(toNullableName) {
+                        ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(fromNullableUnderlying, out _) &&
+                        ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(toNullableUnderlying, out _) {
                         let liftedUnderlying = Classify(fromNullableUnderlying, toNullableUnderlying)
                         if liftedUnderlying.Exists && !liftedUnderlying.IsIdentity {
                             return if liftedUnderlying.IsImplicit {
@@ -1620,9 +1618,8 @@ class Conversion {
             } else {
                 to
             }
-            if MetadataTypeSymbolQueries.TryGetFullName(fromNumericType, out var fromClr) &&
-                MetadataTypeSymbolQueries.TryGetFullName(toNumericType, out var toClr) &&
-                NumericWideningLattice.IsNumericPrimitive(fromClr) && NumericWideningLattice.IsNumericPrimitive(toClr) {
+            if ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(fromNumericType, out var fromClr) &&
+                ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(toNumericType, out var toClr) {
                 // Issue #5400: numeric widening does not implicitly discard value optionality.
                 if !fromIsValueNullable && NumericWideningLattice.IsWidening(fromClr, toClr) {
                     return Conversion.Implicit
@@ -8385,8 +8382,7 @@ class Conversion {
             } else {
                 to
             }
-            if fromIsEnum && MetadataTypeSymbolQueries.TryGetFullName(toNumericCandidate, out var toName) &&
-                NumericWideningLattice.IsNumericPrimitive(toName) {
+            if fromIsEnum && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(toNumericCandidate, out _) {
                 conversion = Conversion.Explicit
                 return true
             }
@@ -8399,8 +8395,7 @@ class Conversion {
             } else {
                 from
             }
-            if toIsEnum && MetadataTypeSymbolQueries.TryGetFullName(fromNumericCandidate, out var fromName) &&
-                NumericWideningLattice.IsNumericPrimitive(fromName) {
+            if toIsEnum && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(fromNumericCandidate, out _) {
                 conversion = Conversion.Explicit
                 return true
             }
@@ -8432,11 +8427,9 @@ class Conversion {
                 return false
             }
             if !ConversionMetadataHelpers.IsValueTypeNullable(fromReturn) &&
-                !ConversionMetadataHelpers.IsValueTypeNullable(toReturn) && MetadataTypeSymbolQueries.TryGetFullName(
-                fromReturn,
-                out var fromRetName
-            ) &&
-                MetadataTypeSymbolQueries.TryGetFullName(toReturn, out var toRetName) &&
+                !ConversionMetadataHelpers.IsValueTypeNullable(toReturn) &&
+                ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(fromReturn, out var fromRetName) &&
+                ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(toReturn, out var toRetName) &&
                 NumericWideningLattice.IsWidening(fromRetName, toRetName) {
                 return true
             }

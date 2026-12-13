@@ -341,6 +341,22 @@ internal shared class ConversionMetadataHelpers {
         }
     }
 
+    /// Extracts the CLR full name of [`type`](paramref) only when it is a genuine core-library
+    /// numeric primitive (never an unrelated external assembly's fake `System.Int32` class/struct).
+    internal func TryGetNumericPrimitiveFullName(type TypeSymbol?, @NotNullWhen(true) out fullName string?) bool {
+        fullName = nil
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil || !IsCoreLibrarySymbol(bare) {
+            return false
+        }
+        if !MetadataTypeSymbolQueries.TryGetFullName(bare, out var candidate) ||
+            !NumericWideningLattice.IsNumericPrimitive(candidate) {
+            return false
+        }
+        fullName = candidate
+        return true
+    }
+
     /// Tells whether [`type`](paramref) is a CLR primitive (excluding Nullable<V> and reference-nullable wrappers).
     internal func IsPrimitiveOrEnumWithoutUnwrappingStatedNullable(type TypeSymbol?) bool {
         let current = StripModifiers(type)
@@ -1403,13 +1419,29 @@ internal shared class ConversionMetadataHelpers {
             return AreSameTypeIdentity(arrL.ElementType, sliceR.ElementType)
         }
         // Short-circuit exclusively legacy pairs before probing for a ReferenceImageSet so default
-        // legacy comparisons (e.g. List[int32] -> IEnumerable[int32]) allocate zero HashSet/Stack state.
+        // legacy comparisons (e.g. List[int32] -> IEnumerable[int32]) allocate zero HashSet/Stack state,
+        // while enforcing strict MVID/assembly identity (never conflating A::N.Widget with B::N.Widget).
         let aIsHandle = IsHandleBackedType(a)
         let bIsHandle = IsHandleBackedType(b)
         if !aIsHandle && !bIsHandle {
+            if a is ImportedTypeSymbol{OpenDefinition: {} openA} impA &&
+                !impA.TypeArguments.IsDefaultOrEmpty &&
+                b is ImportedTypeSymbol{OpenDefinition: {} openB} impB &&
+                !impB.TypeArguments.IsDefaultOrEmpty {
+                if !AreSameReflectionTypeStrict(openA, openB) ||
+                    impA.TypeArguments.Length != impB.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < impA.TypeArguments.Length; i++ {
+                    if !AreSameTypeIdentity(impA.TypeArguments[i], impB.TypeArguments[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var clrA) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) {
-                return ClrTypeUtilities.AreSame(clrA, clrB)
+                return AreSameReflectionTypeStrict(clrA, clrB)
             }
             return false
         }
@@ -1446,6 +1478,68 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         return false
+    }
+
+    private func AreSameReflectionTypeStrict(left Type, right Type) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if left.IsByRef || right.IsByRef {
+            return left.IsByRef && right.IsByRef && left.GetElementType() is {} le && right.GetElementType() is {} re &&
+                AreSameReflectionTypeStrict(le, re)
+        }
+        if left.IsPointer || right.IsPointer {
+            return left.IsPointer && right.IsPointer && left.GetElementType() is {} le &&
+                right.GetElementType() is {} re && AreSameReflectionTypeStrict(le, re)
+        }
+        if left.IsArray || right.IsArray {
+            return left.IsArray &&
+                right.IsArray &&
+                left.IsSZArray == right.IsSZArray &&
+                left.GetArrayRank() == right.GetArrayRank() && left.GetElementType() is {} le &&
+                right.GetElementType() is {} re && AreSameReflectionTypeStrict(le, re)
+        }
+        if left.IsConstructedGenericType || right.IsConstructedGenericType {
+            if !left.IsConstructedGenericType || !right.IsConstructedGenericType {
+                return false
+            }
+            if !AreSameReflectionTypeStrict(left.GetGenericTypeDefinition(), right.GetGenericTypeDefinition()) {
+                return false
+            }
+            let lArgs = left.GetGenericArguments()
+            let rArgs = right.GetGenericArguments()
+            if lArgs.Length != rArgs.Length {
+                return false
+            }
+            for var i = 0; i < lArgs.Length; i++ {
+                if !AreSameReflectionTypeStrict(lArgs[i], rArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if !string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) {
+            return false
+        }
+        var leftMvid = Guid.Empty
+        var rightMvid = Guid.Empty
+        try {
+            leftMvid = left.Module.ModuleVersionId
+            rightMvid = right.Module.ModuleVersionId
+        } catch (Exception) { }
+        let leftAsm = left.Assembly.GetName().Name
+        let rightAsm = right.Assembly.GetName().Name
+        let bothCoreLib = IsCoreLibraryAssemblyName(leftAsm) && IsCoreLibraryAssemblyName(rightAsm)
+        if leftMvid != Guid.Empty && rightMvid != Guid.Empty {
+            if leftMvid == rightMvid {
+                return true
+            }
+            return bothCoreLib
+        }
+        if bothCoreLib {
+            return true
+        }
+        return string.Equals(leftAsm, rightAsm, StringComparison.OrdinalIgnoreCase)
     }
 
     private func TryCompareMixedHandleAndLegacyIdentity(
@@ -2795,8 +2889,16 @@ internal shared class ConversionMetadataHelpers {
         context CompilationImportContext,
         left TypeSymbol,
         right TypeSymbol
-    ) bool -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, right) ||
-        AreSameTypeIdentity(left, right)
+    ) bool {
+        if AreSameTypeIdentity(left, right) {
+            return true
+        }
+        if !TryNormalizeForImageSet(set, context, left, out var normLeft) ||
+            !TryNormalizeForImageSet(set, context, right, out var normRight) {
+            return false
+        }
+        return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(normLeft, normRight)
+    }
 
     private func SelectMostSpecificMetadataOperator(
         matches List[MetadataConversionOperatorResolution],
@@ -2948,7 +3050,7 @@ internal shared class ConversionMetadataHelpers {
         var current = type
         while current is MetadataModifiedTypeSymbol modified {
             for modifier in modified.Modifiers {
-                if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(
+                if modifier.IsRequired && IsCoreLibrarySymbol(modifier.Type) && MetadataTypeSymbolQueries.HasFullName(
                     modifier.Type,
                     "System.Runtime.InteropServices.InAttribute"
                 ) {

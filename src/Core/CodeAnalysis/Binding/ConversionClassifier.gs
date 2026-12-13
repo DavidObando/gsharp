@@ -5323,7 +5323,8 @@ internal class ConversionClassifier {
                 }
                 if isAsync {
                     let returnType = getMethodGroupObservableReturnType(candidate, candidate.Type)
-                    if !MetadataTypeSymbolQueries.HasFullName(returnType, "System.Threading.Tasks.ValueTask") {
+                    if !ConversionMetadataHelpers.IsCoreLibrarySymbol(returnType) ||
+                        !MetadataTypeSymbolQueries.HasFullName(returnType, "System.Threading.Tasks.ValueTask") {
                         continue
                     }
                 } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
@@ -8681,11 +8682,8 @@ internal class ConversionClassifier {
             ) {
                 return false
             }
-            if !MetadataTypeSymbolQueries.TryGetFullName(source, out var sourceClr) ||
-                !MetadataTypeSymbolQueries.TryGetFullName(target, out var targetClr) ||
-                !NumericWideningLattice.IsNumericPrimitive(sourceClr) || !NumericWideningLattice.IsNumericPrimitive(
-                targetClr
-            ) {
+            if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out _) ||
+                !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(target, out _) {
                 return false
             }
             let conversion = Conversion.Classify(
