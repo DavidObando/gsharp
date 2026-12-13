@@ -145,10 +145,13 @@ internal shared class NullableFlagsBuilder {
                 projected is PlatformTypeSymbol {
                 return projected
             }
-            let isValueType = switch projected {
+            let isValueType = switch MetadataModifiers.Strip(projected) {
                 case parameter is TypeParameterSymbol: parameter.HasValueTypeConstraint
                 case structure is StructSymbol: !structure.IsClass
                 case _ is EnumSymbol: true
+                case _ is TupleTypeSymbol: true
+                case md is MetadataTypeSymbol: md.Kinds.IsValueType
+                case cmd is ConstructedMetadataTypeSymbol: cmd.Definition.Kinds.IsValueType
                 default: ClrTypeUtilities.SafeIsValueType(projected.ClrType)
             }
             return if isValueType {
@@ -275,11 +278,14 @@ internal shared class NullableFlagsBuilder {
             if layout.IsArray {
                 let nullable NullableTypeSymbol? = projected as NullableTypeSymbol
                 let core = nullable?.UnderlyingType ?? projected
-                let hasRetainedNonSzElement = core is ImportedTypeSymbol{
-                    ClrType: {IsArray: true, IsSZArray: false} nonSzCheck,
-                    TypeArguments: {Length: 1}
-                } &&
-                    nonSzCheck.GetArrayRank() == 1
+                let hasRetainedNonSzElement = (
+                    core is ImportedTypeSymbol{
+                        ClrType: {IsArray: true, IsSZArray: false} nonSzCheck,
+                        TypeArguments: {Length: 1}
+                    } &&
+                        nonSzCheck.GetArrayRank() == 1
+                ) ||
+                    core is MetadataArrayTypeSymbol
                 // Issues #4402/#4449: FromClrType represents a concrete array
                 // as an imported CLR type, not one of the symbolic array
                 // shapes. With no open slot to preserve, let the canonical
@@ -304,6 +310,14 @@ internal shared class NullableFlagsBuilder {
                     )
                     case slice is SliceTypeSymbol: cast[TypeSymbol](
                         SliceTypeSymbol.Get(Merge(slice.ElementType, elementLayout))
+                    )
+                    case mdArr is MetadataArrayTypeSymbol: cast[TypeSymbol](
+                        MetadataArrayTypeSymbol(
+                            Merge(mdArr.ElementType, elementLayout),
+                            mdArr.IsVector,
+                            ownerImageSet: mdArr.OwnerImageSet,
+                            isCompilationOwned: mdArr.IsCompilationOwned
+                        )
                     )
                     case szImported is ImportedTypeSymbol when szImported.ClrType is {IsArray: true, IsSZArray: true}:
                     cast[TypeSymbol](
@@ -366,7 +380,9 @@ internal shared class NullableFlagsBuilder {
                 // The corresponding concrete ValueTuple shape is a
                 // TupleTypeSymbol, so the ImportedTypeSymbol-only recursion
                 // below cannot carry its element flags.
-                if !layout.ContainsGenericParameters && !(core is ImportedTypeSymbol) {
+                if !layout.ContainsGenericParameters &&
+                    !(core is ImportedTypeSymbol) &&
+                    !(core is ConstructedMetadataTypeSymbol) {
                     let concrete = ReadConcretePosition(layout)
                     return if nullable != nil && ClrTypeUtilities.SafeIsValueType(layout) {
                         NullabilityImportRule.RestorePeeledNullable(concrete)
@@ -377,7 +393,24 @@ internal shared class NullableFlagsBuilder {
                 let flag = declaredFlags[position++]
                 let layoutArguments = layout.GetGenericArguments()
                 var merged = core
-                if core is ImportedTypeSymbol imported && imported.ClrType is Type importedClr {
+                if core is ConstructedMetadataTypeSymbol constructedMd {
+                    if constructedMd.TypeArguments.Length == layoutArguments.Length {
+                        let arguments = ImmutableArray.CreateBuilder[TypeSymbol](layoutArguments.Length)
+                        for var i = 0; i < layoutArguments.Length; i++ {
+                            arguments.Add(Merge(constructedMd.TypeArguments[i], layoutArguments[i]))
+                        }
+                        merged = ConstructedMetadataTypeSymbol(
+                            constructedMd.Definition,
+                            arguments.MoveToImmutable(),
+                            ownerImageSet: constructedMd.OwnerImageSet,
+                            isCompilationOwned: constructedMd.IsCompilationOwned
+                        )
+                    } else {
+                        for argument in layoutArguments {
+                            position += ClrNullability.CountNullabilityBytes(argument)
+                        }
+                    }
+                } else if core is ImportedTypeSymbol imported && imported.ClrType is Type importedClr {
                     var projectedArguments = imported.TypeArguments
                     if projectedArguments.IsDefaultOrEmpty &&
                         importedClr.IsGenericType &&
@@ -527,6 +560,10 @@ internal shared class NullableFlagsBuilder {
                 builder.AddRange(annotated.NullableFlags)
             } else if annotated.ClrType != nil {
                 builder.AddRange(ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags))
+            } else if !annotated.NullableFlags.IsDefaultOrEmpty {
+                builder.AddRange(annotated.NullableFlags)
+            } else {
+                Append(annotated.BaseType, builder, isRoot)
             }
             return
         }
@@ -780,6 +817,21 @@ internal shared class NullableFlagsBuilder {
         uniformFlag uint8 = 2
     ) {
         if annotated.ClrType == nil {
+            if !annotated.NullableFlags.IsDefaultOrEmpty && annotated.NullableFlags.Length > 1 {
+                let rawTail = annotated.NullableFlags.AsSpan().Slice(1)
+                if !allowScalarCompression {
+                    builder.AddRange(rawTail.ToArray())
+                    return
+                }
+                for flag in rawTail {
+                    if flag != uniformFlag {
+                        builder.AddRange(rawTail.ToArray())
+                        return
+                    }
+                }
+            } else {
+                AppendGenericArguments(annotated.BaseType, builder)
+            }
             return
         }
         let expanded = ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags)

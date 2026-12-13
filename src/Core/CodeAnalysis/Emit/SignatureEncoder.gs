@@ -227,23 +227,73 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(giNullableEnum.AddArgument(), nestedEnum)
                 return
             }
-            if inner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType {
-                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
+            let strippedInner = MetadataModifiers.Strip(inner)
+            if strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType {
+                this
+                    .outer
+                    .memberRefs
+                    .GetSymbolEmitter(mdInner.Module.Set)
+                    .EncodeType(encoder, nullable, applyRemaps: true)
                 return
             }
-            if inner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType {
-                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
+            if strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType {
+                let ownerSet = cmdInner.OwnerImageSet ?? cmdInner.Definition.Module.Set
+                let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
+                let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
+                    SpecialType.Nullable,
+                    out var nullableRef
+                ) {
+                    nullableRef
+                } else {
+                    this.outer.memberRefs.GetTypeReference(typeof(System.Nullable[_]))
+                }
+                let giNullableMd = encoder.GenericInstantiation(
+                    nullableHandle,
+                    genericArgumentCount: 1,
+                    isValueType: true
+                )
+                this.EncodeTypeSymbol(giNullableMd.AddArgument(), inner)
                 return
             }
             EncodeTypeSymbol(encoder, inner)
             return
         }
-        if type is MetadataModifiedTypeSymbol ||
-            type is MetadataTypeSymbol ||
-            type is ConstructedMetadataTypeSymbol ||
-            type is MetadataArrayTypeSymbol ||
-            type is MetadataFunctionPointerTypeSymbol {
-            this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, type, applyRemaps: true)
+        if type is ConstructedMetadataTypeSymbol constructedMd {
+            let defRef = this.outer.memberRefs.GetTypeReference(constructedMd.Definition)
+            let gi = encoder.GenericInstantiation(
+                defRef,
+                constructedMd.TypeArguments.Length,
+                isValueType: constructedMd.Definition.Kinds.IsValueType
+            )
+            for arg in constructedMd.TypeArguments {
+                this.EncodeTypeSymbol(gi.AddArgument(), arg)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol mdArray {
+            if mdArray.IsVector {
+                this.EncodeTypeSymbol(encoder.SZArray(), mdArray.ElementType)
+            } else {
+                encoder.Array(out var elementEncoder, out var shapeEncoder)
+                this.EncodeTypeSymbol(elementEncoder, mdArray.ElementType)
+                shapeEncoder.Shape(1, ImmutableArray[int32].Empty, ImmutableArray[int32].Empty)
+            }
+            return
+        }
+        if type is MetadataModifiedTypeSymbol modifiedMd {
+            if MetadataSymbolEmitter.ContainsLegacyImportedType(modifiedMd.Unmodified) {
+                this.EncodeTypeSymbol(encoder, modifiedMd.Unmodified)
+            } else {
+                let ownerSet = modifiedMd.OwnerImageSet ?? MetadataSymbolEmitter.TryGetOwnerImageSet(
+                    modifiedMd.Unmodified
+                )
+                this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, modifiedMd, applyRemaps: true)
+            }
+            return
+        }
+        if type is MetadataTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
+            let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(type)
+            this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, type, applyRemaps: true)
             return
         }
         if type == TypeSymbol.Bool {

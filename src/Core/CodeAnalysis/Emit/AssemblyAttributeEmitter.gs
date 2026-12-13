@@ -285,13 +285,13 @@ internal class AssemblyAttributeEmitter {
     )
 
     private func GetAttributeFullName(type TypeSymbol?) string? {
-        if type is MetadataTypeSymbol md {
-            return md.FullName
+        if type == nil {
+            return nil
         }
-        if type is ConstructedMetadataTypeSymbol cmd {
-            return cmd.Definition.FullName
+        if MetadataSymbolEmitter.GetHandleBackedFullName(type.UnwrapAnyNullability()) is {} handleName {
+            return handleName
         }
-        return type?.ClrType?.FullName
+        return type.ClrType?.FullName
     }
 
     /// Emits every user-declared `@module:` annotation on the module row.

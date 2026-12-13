@@ -76,11 +76,16 @@ internal class ImportedMemberRefFactory {
 
     /// Returns the lazily initialized handle-backed symbol emitter when the compilation's
     /// reference resolver carries a (cref:ReferenceImageSet), or `null` otherwise (ADR-0209 PR 5).
-    internal func TryGetSymbolEmitter() MetadataSymbolEmitter? {
+    internal func TryGetSymbolEmitter() MetadataSymbolEmitter? -> this.TryGetSymbolEmitter(nil)
+
+    /// Returns the lazily initialized handle-backed symbol emitter, falling back to
+    /// [`fallbackSet`](paramref) when `EmitContext.References.ImageSet` is absent.
+    internal func TryGetSymbolEmitter(fallbackSet ReferenceImageSet?) MetadataSymbolEmitter? {
         if this.symbolEmitter != nil {
             return this.symbolEmitter
         }
-        if this.emitCtx.References.ImageSet is not{} imageSet {
+        let imageSet = this.emitCtx.References.ImageSet ?? fallbackSet
+        if imageSet == nil {
             return nil
         }
         let created = MetadataSymbolEmitter(
@@ -97,7 +102,9 @@ internal class ImportedMemberRefFactory {
     }
 
     /// Returns the handle-backed symbol emitter, throwing when no (cref:ReferenceImageSet) is loaded.
-    internal func GetSymbolEmitter() MetadataSymbolEmitter -> this.TryGetSymbolEmitter() ??
+    internal func GetSymbolEmitter(
+        fallbackSet ReferenceImageSet? = nil
+    ) MetadataSymbolEmitter -> this.TryGetSymbolEmitter(fallbackSet) ??
         throw InvalidOperationException(
         "Handle-backed symbol emission requires a ReferenceImageSet on EmitContext.References."
     )
@@ -107,11 +114,15 @@ internal class ImportedMemberRefFactory {
         .GetAssemblyReference(identity)
 
     /// Symbol-keyed `TypeRef` resolution from a (cref:MetadataTypeSymbol) (ADR-0209 PR 5).
-    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this.GetSymbolEmitter()
+    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this.GetSymbolEmitter(
+        definition.Module.Set
+    )
         .GetTypeReference(definition)
 
     /// Symbol-keyed parent token (`TypeRef` / `TypeDef` / `TypeSpec`) for a member reference (ADR-0209 PR 5).
-    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this.GetSymbolEmitter()
+    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this.GetSymbolEmitter(
+        MetadataSymbolEmitter.TryGetOwnerImageSet(type)
+    )
         .GetTypeHandleForMember(type)
 
     /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataMethodSymbol) (including `.ctor`) (ADR-0209 PR 5).
@@ -119,7 +130,7 @@ internal class ImportedMemberRefFactory {
         method MetadataMethodSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetSymbolEmitter().GetMethodReference(method, containingType)
+        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodReference(method, containingType)
 
     /// Symbol-keyed callable handle (`MemberRef` or `MethodSpec`) for a (cref:MetadataMethodSymbol) (ADR-0209 PR 5).
     internal func GetMethodEntityHandle(
@@ -127,14 +138,14 @@ internal class ImportedMemberRefFactory {
         containingType TypeSymbol? = nil,
         methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) EntityHandle -> this
-        .GetSymbolEmitter().GetMethodEntityHandle(method, containingType, methodTypeArguments)
+        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodEntityHandle(method, containingType, methodTypeArguments)
 
     /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataFieldSymbol) (ADR-0209 PR 5).
     internal func GetFieldReference(
         field MetadataFieldSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetSymbolEmitter().GetFieldReference(field, containingType)
+        .GetSymbolEmitter(field.Owner.Module.Set).GetFieldReference(field, containingType)
 
     /// Issue #4938: the token for an opcode that names a type's exact
     /// identity rather than a value's runtime type: the array-element opcodes
@@ -153,7 +164,9 @@ internal class ImportedMemberRefFactory {
         if element.TryGetPlatformUnderlying(out var platformElement) {
             return this.GetExactTypeToken(platformElement)
         }
-        if element is FunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
+            element.UnwrapAnyNullability()
+        ) is MetadataFunctionPointerTypeSymbol {
             let sigBlob = BlobBuilder()
             this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -174,6 +187,11 @@ internal class ImportedMemberRefFactory {
         // System.Nullable<T>. NullableTypeSymbol over a reference type
         // continues to share the underlying CLR type.
         if element.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if MetadataSymbolEmitter.IsHandleBackedValueType(nullableUnderlying) {
+                let sigBlob = BlobBuilder()
+                this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
+                return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+            }
             if !NullableLifting.RequiresSymbolicNullableGetValue(element) &&
                 nullableUnderlying.ClrType is {IsValueType: true} nullableInnerClr {
                 if !NullableLifting.TryConstructNullable(
@@ -229,8 +247,19 @@ internal class ImportedMemberRefFactory {
         // (unmanaged[CC] () -> R)?` silently yielded nil and `x is …` false.
         // Only the opcodes that name a type's identity (array elements,
         // `typeof`) need the exact FNPTR type; they use GetExactTypeToken.
-        if element is FunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
+            element
+        ) is MetadataFunctionPointerTypeSymbol {
             return this.GetElementTypeToken(TypeSymbol.NInt)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(element) {
+            let stripped = MetadataModifiers.Strip(element)
+            if stripped is MetadataTypeSymbol mdDef {
+                return this.GetTypeReference(mdDef)
+            }
+            let sigBlob = BlobBuilder()
+            this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
+            return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
         }
         if element is ArrayTypeSymbol nestedArr {
             let sigBlob = BlobBuilder()

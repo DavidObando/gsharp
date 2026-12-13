@@ -1120,7 +1120,8 @@ internal class ReflectionMetadataEmitter {
                 "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
                 typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute),
                 NativeProtocolMetadata.FeatureName
-            )
+            ),
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-8: TypeDefEmitter wires up after MemberDefEmitter. It depends
         // on the same EmitContext/MetadataTokenCache/WellKnownReferences
@@ -1168,7 +1169,8 @@ internal class ReflectionMetadataEmitter {
             this.ctorBodies.EmitClassPrimaryConstructorBodyBytes,
             this.ctorBodies.EmitClassConstructorWithBaseInitializerBodyBytes,
             this.ctorBodies.EmitClassConstructorWithBodyBodyBytes,
-            this.ctorBodies.EmitClassDeinitializerBodyBytes
+            this.ctorBodies.EmitClassDeinitializerBodyBytes,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // Data structs reuse the owning initializer constructor rather than
         // emitting a second constructor with the same primary signature.
@@ -1194,7 +1196,8 @@ internal class ReflectionMetadataEmitter {
             this.customAttrEncoder.EmitMethodNullability,
             this.customAttrEncoder.EmitTupleElementNamesAttribute,
             this.memberRefs.GetCtorReference,
-            this.userTokens.ResolveUserPropertyAccessorToken
+            this.userTokens.ResolveUserPropertyAccessorToken,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-9: ClosureEmitter wires up after TypeDefEmitter. It depends
         // on the same EmitContext/MetadataTokenCache/WellKnownReferences
@@ -2684,7 +2687,8 @@ internal class ReflectionMetadataEmitter {
             }
             if !iface.BaseClrInterfaces.IsDefaultOrEmpty {
                 for clrBase in iface.BaseClrInterfaces {
-                    if MemberLookup.TryGetSymbolicClrGenericInterface(clrBase, out _, out _) {
+                    if MemberLookup.TryGetSymbolicClrGenericInterface(clrBase, out _, out _) ||
+                        (clrBase?.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(clrBase)) {
                         let implHandle = this
                             .emitCtx
                             .Metadata
@@ -7381,7 +7385,9 @@ internal class ReflectionMetadataEmitter {
             (function.Accessibility is Accessibility.Public or Accessibility.Internal) &&
             function.Attributes.Any(
             (attribute BoundAttribute) -> string.Equals(
-                attribute.AttributeType?.ClrType?.FullName,
+                attribute.AttributeType?.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(
+                    attribute.AttributeType?.UnwrapAnyNullability()
+                ),
                 ModuleInitializerAttributeName,
                 StringComparison.Ordinal
             )
@@ -7607,6 +7613,13 @@ internal class ReflectionMetadataEmitter {
                         matches = false
                         break
                     }
+                    if methodType == nil && MetadataSymbolEmitter.GetHandleBackedFullName(
+                        method.Parameters[i].Type.UnwrapAnyNullability()
+                    ) is {} mdParamFullName &&
+                        !string.Equals(candidateType?.FullName, mdParamFullName, StringComparison.Ordinal) {
+                        matches = false
+                        break
+                    }
                 }
                 if matches {
                     if match != nil {
@@ -7697,6 +7710,9 @@ internal class ReflectionMetadataEmitter {
             if type is TypeParameterSymbol bareTp && bareTp.HasValueTypeConstraint {
                 return true
             }
+            if MetadataSymbolEmitter.IsHandleBackedValueType(type) {
+                return true
+            }
             // Issue #3764: `ClrType.IsValueType` is asked through
             // `IsValueTypeSafe`, not directly. The raw property compares the type's
             // base against the *asking context's* `System.ValueType`, so a struct
@@ -7714,7 +7730,8 @@ internal class ReflectionMetadataEmitter {
         internal func IsNonNullableValueType(type TypeSymbol?) bool -> type != nil &&
             !type.IsStatedNullable &&
             type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
-            !NullableLifting.IsValueTypeNullableClr(type.ClrType) && IsValueTypeSymbol(type)
+            !NullableLifting.IsValueTypeNullableClr(type.ClrType) &&
+            !MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(type) && IsValueTypeSymbol(type)
 
         internal func ImportedInstanceReceiverRequiresBoxing(receiverType TypeSymbol, method MethodInfo) bool {
             var receiverType = receiverType
@@ -7787,7 +7804,22 @@ internal class ReflectionMetadataEmitter {
             if arg is TupleTypeSymbol tuple && tuple.ClrType == nil {
                 return true
             }
-            return TypeSymbol.GetWrappedTypes(arg).Any(ArgIsSymbolicUserDefined)
+            var hasWrapped = false
+            for wrapped in TypeSymbol.GetWrappedTypes(arg) {
+                hasWrapped = true
+                if ArgIsSymbolicUserDefined(wrapped) {
+                    return true
+                }
+            }
+            if !hasWrapped {
+                let mdParts = MetadataTypeKeys.Parts(arg)
+                for part in mdParts {
+                    if ArgIsSymbolicUserDefined(part) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         // Issue #504: a NullableTypeSymbol whose underlying CLR type is a value

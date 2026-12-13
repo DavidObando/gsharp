@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Reflection
 
 /// PR-E-12: small grouping of static method-info utilities lifted from
@@ -96,6 +97,83 @@ internal shared class MethodInfoHelpers {
                 }
             }
             for iface in implementer.ImplementedClrInterfaces {
+                if iface.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(iface) {
+                    for entry in EnumerateHandleBackedInterfaceClosure(iface) {
+                        if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out _) ||
+                            !mdIfaceDef.Kinds.IsInterface {
+                            continue
+                        }
+                        let ownerSet = mdIfaceDef.Module.Set
+                        for mdMethod in mdIfaceDef.Methods {
+                            if (mdMethod.Flags & MethodAttributes.Static) != 0 ||
+                                (mdMethod.Flags & MethodAttributes.SpecialName) != 0 ||
+                                (mdMethod.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                                continue
+                            }
+                            for candidate in implementer.GetHierarchy() {
+                                let def = candidate.Definition ?? candidate
+                                var found = false
+                                for m in def.Methods {
+                                    if !m.HasExplicitInterfaceClause &&
+                                        !m.IsStatic &&
+                                        m.Accessibility == Accessibility.Public &&
+                                        SourceMethodMatchesMetadataSlot(
+                                        ownerSet,
+                                        m,
+                                        mdMethod,
+                                        entry,
+                                        isStatic: false,
+                                        matchName: mdMethod.Name,
+                                        context: nil
+                                    ) {
+                                        AddMethod(m)
+                                        found = true
+                                        break
+                                    }
+                                }
+                                if found {
+                                    break
+                                }
+                            }
+                        }
+                        for mdProp in mdIfaceDef.Properties {
+                            let getterHandle = mdProp.Getter
+                            let setterHandle = mdProp.Setter
+                            let hasGetter = !getterHandle.IsNil &&
+                                (mdIfaceDef.Module.GetMethodSymbol(getterHandle).Flags & MethodAttributes.Static) == 0
+                            let hasSetter = !setterHandle.IsNil &&
+                                (mdIfaceDef.Module.GetMethodSymbol(setterHandle).Flags & MethodAttributes.Static) == 0
+                            if !hasGetter && !hasSetter {
+                                continue
+                            }
+                            for candidate in implementer.GetHierarchy() {
+                                let def = candidate.Definition ?? candidate
+                                var found = false
+                                for p in def.Properties {
+                                    if !p.HasExplicitInterfaceClause &&
+                                        !p.IsStatic &&
+                                        SourcePropertyMatchesMetadataSlot(
+                                        ownerSet,
+                                        p,
+                                        mdProp,
+                                        entry,
+                                        isStatic: false,
+                                        matchName: mdProp.Name,
+                                        context: nil
+                                    ) {
+                                        AddProperty(p, hasGetter, hasSetter)
+                                        found = true
+                                        break
+                                    }
+                                }
+                                if found {
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
                 for slot in MemberLookup.EnumerateClrInterfaceSlots(iface, includeDefaultMethods: true) {
                     if DeclarationBinder.BaseImplementsClrInterface(implementer, slot.SlotOwner) {
                         continue
@@ -281,7 +359,8 @@ internal shared class MethodInfoHelpers {
                 }
             }
         }
-        return TryFindImplicitClrInterfaceMethodSlot(structSym, method) != nil
+        return TryFindImplicitClrInterfaceMethodSlot(structSym, method) != nil ||
+            HasImplicitMetadataInterfaceMethodSlot(structSym, method)
     }
 
     func TryFindImportedMethodSlot(function FunctionSymbol) MethodInfo? {
@@ -526,8 +605,431 @@ internal shared class MethodInfoHelpers {
         if a == nil || b == nil {
             return false
         }
+        if (MetadataSymbolEmitter.TryGetOwnerImageSet(a) ?? MetadataSymbolEmitter.TryGetOwnerImageSet(b)) is {} set {
+            if MetadataTypeMatchesSourceType(set, a, b, context: nil) {
+                return true
+            }
+        }
         let ca Type? = a.ClrType
         let cb Type? = b.ClrType
         return ca != nil && cb != nil && ClrTypeUtilities.AreSame(ca, cb)
+    }
+
+    internal func EnumerateHandleBackedInterfaceClosure(iface TypeSymbol) IReadOnlyList[TypeSymbol] {
+        if MetadataSymbolEmitter.TryGetOwnerImageSet(iface) is not{} ownerSet {
+            return ImmutableArray.Create[TypeSymbol](iface)
+        }
+        return ClrInterfaceClosure.BuildFromSymbols(ownerSet, ImmutableArray.Create[TypeSymbol](iface)).SymbolEntries
+    }
+
+    internal func HasImplicitMetadataInterfaceMethodSlot(structSym StructSymbol, method FunctionSymbol) bool {
+        if method.HasExplicitInterfaceClause || structSym.ImplementedClrInterfaces.IsDefaultOrEmpty {
+            return false
+        }
+        for ifaceSym in structSym.ImplementedClrInterfaces {
+            if ifaceSym == nil || ifaceSym.ClrType != nil || !MetadataSymbolEmitter.IsHandleBackedImportedType(
+                ifaceSym
+            ) {
+                continue
+            }
+            if TryFindMetadataInterfaceMethodSlot(
+                ifaceSym,
+                method,
+                method.Name,
+                isStatic: method.IsStatic,
+                out _,
+                out _
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func TryFindMetadataInterfaceMethodSlot(
+        iface TypeSymbol,
+        sourceMethod FunctionSymbol,
+        matchName string,
+        isStatic bool,
+        @NotNullWhen(true) out slot MetadataMethodSymbol?,
+        @NotNullWhen(true) out slotOwner TypeSymbol?,
+        context CompilationImportContext? = nil
+    ) bool {
+        slot = nil
+        slotOwner = nil
+        for entry in EnumerateHandleBackedInterfaceClosure(iface) {
+            if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdDef, out _) ||
+                !mdDef.Kinds.IsInterface {
+                continue
+            }
+            let ownerSet = mdDef.Module.Set
+            for candidate in mdDef.Methods {
+                let candidateIsStatic = (candidate.Flags & MethodAttributes.Static) != 0
+                if candidateIsStatic != isStatic {
+                    continue
+                }
+                if (candidate.Flags & MethodAttributes.SpecialName) != 0 && !sourceMethod.IsSpecialName {
+                    continue
+                }
+                if SourceMethodMatchesMetadataSlot(
+                    ownerSet,
+                    sourceMethod,
+                    candidate,
+                    entry,
+                    isStatic,
+                    matchName,
+                    context
+                ) {
+                    slot = candidate
+                    slotOwner = entry
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal func TryFindMetadataInterfacePropertySlot(
+        iface TypeSymbol,
+        prop PropertySymbol,
+        matchName string,
+        isStatic bool,
+        @NotNullWhen(true) out slot MetadataPropertySymbol?,
+        @NotNullWhen(true) out slotOwner TypeSymbol?,
+        context CompilationImportContext? = nil
+    ) bool {
+        slot = nil
+        slotOwner = nil
+        for entry in EnumerateHandleBackedInterfaceClosure(iface) {
+            if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdDef, out _) ||
+                !mdDef.Kinds.IsInterface {
+                continue
+            }
+            let ownerSet = mdDef.Module.Set
+            for candidate in mdDef.Properties {
+                if SourcePropertyMatchesMetadataSlot(ownerSet, prop, candidate, entry, isStatic, matchName, context) {
+                    slot = candidate
+                    slotOwner = entry
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal func TryFindMetadataInterfaceEventSlot(
+        iface TypeSymbol,
+        ev EventSymbol,
+        matchName string,
+        isStatic bool,
+        @NotNullWhen(true) out slot MetadataEventSymbol?,
+        @NotNullWhen(true) out slotOwner TypeSymbol?,
+        context CompilationImportContext? = nil
+    ) bool {
+        slot = nil
+        slotOwner = nil
+        for entry in EnumerateHandleBackedInterfaceClosure(iface) {
+            if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdDef, out _) ||
+                !mdDef.Kinds.IsInterface {
+                continue
+            }
+            let ownerSet = mdDef.Module.Set
+            for candidate in mdDef.Events {
+                if SourceEventMatchesMetadataSlot(ownerSet, ev, candidate, entry, isStatic, matchName, context) {
+                    slot = candidate
+                    slotOwner = entry
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal func SourceMethodMatchesMetadataSlot(
+        set ReferenceImageSet,
+        sourceMethod FunctionSymbol,
+        slot MetadataMethodSymbol,
+        slotOwner TypeSymbol,
+        isStatic bool,
+        matchName string,
+        context CompilationImportContext?
+    ) bool {
+        if slot.Name != matchName {
+            return false
+        }
+        if ((slot.Flags & MethodAttributes.Static) != 0) != isStatic {
+            return false
+        }
+        let sourceParams = CallableParameters(sourceMethod)
+        if slot.Signature.Parameters.Length != sourceParams.Length {
+            return false
+        }
+        if slot.GenericParameters.Parameters.Length != sourceMethod.TypeParameters.Length {
+            return false
+        }
+        var ownerArgs = ImmutableArray[TypeSymbol].Empty
+        if MetadataSymbolEmitter.TryGetHandleBackedDefinition(slotOwner, out _, out var extractedArgs) {
+            ownerArgs = extractedArgs
+        }
+        var methodArgs = ImmutableArray[TypeSymbol].Empty
+        if !sourceMethod.TypeParameters.IsDefaultOrEmpty {
+            let mb = ImmutableArray.CreateBuilder[TypeSymbol](sourceMethod.TypeParameters.Length)
+            for tp in sourceMethod.TypeParameters {
+                mb.Add(tp)
+            }
+            methodArgs = mb.MoveToImmutable()
+        }
+        let substituted = if !ownerArgs.IsEmpty || !methodArgs.IsEmpty {
+            MetadataTypeSubstitution.SubstituteMethodSignature(set, slot, ownerArgs, methodArgs, context)
+        } else {
+            slot.Signature
+        }
+        if !MetadataReturnMatchesSourceMethod(set, substituted.ReturnType, sourceMethod, context) {
+            return false
+        }
+        for var i = 0; i < sourceParams.Length; i++ {
+            let slotParamType = substituted.Parameters[i].Type
+            let slotIsByRef = slotParamType is ByRefTypeSymbol
+            let sourceIsByRef = sourceParams[i].RefKind != RefKind.None
+            if slotIsByRef != sourceIsByRef {
+                return false
+            }
+            let effectiveSlotType = if slotParamType is ByRefTypeSymbol br {
+                br.PointeeType
+            } else {
+                slotParamType
+            }
+            if !MetadataTypeMatchesSourceType(set, effectiveSlotType, sourceParams[i].Type, context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal func SourcePropertyMatchesMetadataSlot(
+        set ReferenceImageSet,
+        prop PropertySymbol,
+        mdProp MetadataPropertySymbol,
+        slotOwner TypeSymbol,
+        isStatic bool,
+        matchName string,
+        context CompilationImportContext?
+    ) bool {
+        let getter = if mdProp.Getter.IsNil {
+            default(MetadataMethodSymbol?)
+        } else {
+            mdProp.Owner.Module.GetMethodSymbol(mdProp.Getter)
+        }
+        let setter = if mdProp.Setter.IsNil {
+            default(MetadataMethodSymbol?)
+        } else {
+            mdProp.Owner.Module.GetMethodSymbol(mdProp.Setter)
+        }
+        let getterValid = getter != nil && ((getter.Flags & MethodAttributes.Static) != 0) == isStatic
+        let setterValid = setter != nil && ((setter.Flags & MethodAttributes.Static) != 0) == isStatic
+        let hasMatchingAccessor = (getterValid && prop.HasGetter) || (setterValid && prop.HasSetter)
+        if !hasMatchingAccessor {
+            return false
+        }
+        if (getterValid && (getter!!.Flags & MethodAttributes.Abstract) != 0 && !prop.HasGetter) ||
+            (setterValid && (setter!!.Flags & MethodAttributes.Abstract) != 0 && !prop.HasSetter) {
+            return false
+        }
+        let indexParams = mdProp.Signature.Parameters
+        if prop.IsIndexer != !indexParams.IsEmpty {
+            return false
+        }
+        if !prop.IsIndexer && mdProp.Name != matchName {
+            return false
+        }
+        if prop.IsIndexer && prop.Parameters.Length != indexParams.Length {
+            return false
+        }
+        var typeMap = MetadataTypeMap.Empty
+        if MetadataSymbolEmitter.TryGetHandleBackedDefinition(slotOwner, out var mdDef, out var ownerArgs) &&
+            !ownerArgs.IsEmpty {
+            typeMap = MetadataTypeMap.ForType(mdDef, ownerArgs)
+        }
+        let propType = if typeMap.IsEmpty {
+            mdProp.Signature.ReturnType
+        } else {
+            MetadataTypeSubstitution.Substitute(set, mdProp.Signature.ReturnType, typeMap, context)
+        }
+        let effectivePropType = if propType is ByRefTypeSymbol br {
+            br.PointeeType
+        } else {
+            propType
+        }
+        if !MetadataTypeMatchesSourceType(set, effectivePropType, prop.Type, context) {
+            return false
+        }
+        for var i = 0; i < indexParams.Length; i++ {
+            let idxType = if typeMap.IsEmpty {
+                indexParams[i].Type
+            } else {
+                MetadataTypeSubstitution.Substitute(set, indexParams[i].Type, typeMap, context)
+            }
+            if !MetadataTypeMatchesSourceType(set, idxType, prop.Parameters[i].Type, context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal func SourceEventMatchesMetadataSlot(
+        set ReferenceImageSet,
+        ev EventSymbol,
+        mdEvent MetadataEventSymbol,
+        slotOwner TypeSymbol,
+        isStatic bool,
+        matchName string,
+        context CompilationImportContext?
+    ) bool {
+        if mdEvent.Name != matchName {
+            return false
+        }
+        let adder = if mdEvent.Adder.IsNil {
+            default(MetadataMethodSymbol?)
+        } else {
+            mdEvent.Owner.Module.GetMethodSymbol(mdEvent.Adder)
+        }
+        let remover = if mdEvent.Remover.IsNil {
+            default(MetadataMethodSymbol?)
+        } else {
+            mdEvent.Owner.Module.GetMethodSymbol(mdEvent.Remover)
+        }
+        let adderOk = adder != nil && ((adder.Flags & MethodAttributes.Static) != 0) == isStatic
+        let removerOk = remover != nil && ((remover.Flags & MethodAttributes.Static) != 0) == isStatic
+        if !adderOk && !removerOk {
+            return false
+        }
+        var typeMap = MetadataTypeMap.Empty
+        if MetadataSymbolEmitter.TryGetHandleBackedDefinition(slotOwner, out var mdDef, out var ownerArgs) &&
+            !ownerArgs.IsEmpty {
+            typeMap = MetadataTypeMap.ForType(mdDef, ownerArgs)
+        }
+        let handlerType = if typeMap.IsEmpty {
+            mdEvent.HandlerType
+        } else {
+            MetadataTypeSubstitution.Substitute(set, mdEvent.HandlerType, typeMap, context)
+        }
+        return MetadataTypeMatchesSourceType(set, handlerType, ev.Type, context)
+    }
+
+    private func MetadataReturnMatchesSourceMethod(
+        set ReferenceImageSet,
+        slotReturn TypeSymbol,
+        sourceMethod FunctionSymbol,
+        context CompilationImportContext?
+    ) bool {
+        let effectiveSlotReturn = if slotReturn is ByRefTypeSymbol br {
+            br.PointeeType
+        } else {
+            slotReturn
+        }
+        if (slotReturn is ByRefTypeSymbol) != (sourceMethod.ReturnRefKind != RefKind.None) {
+            return false
+        }
+        if sourceMethod.IsAsyncOrSuspending {
+            if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(effectiveSlotReturn, out var awaited) {
+                return MetadataTypeMatchesSourceType(set, awaited, sourceMethod.Type, context)
+            }
+            if sourceMethod.Type == TypeSymbol.Void && MetadataSymbolEmitter.GetHandleBackedFullName(
+                effectiveSlotReturn.UnwrapAnyNullability()
+            ) ==
+            "System.Threading.Tasks.Task" {
+                return true
+            }
+        }
+        return MetadataTypeMatchesSourceType(set, effectiveSlotReturn, sourceMethod.Type, context)
+    }
+
+    internal func MetadataTypeMatchesSourceType(
+        set ReferenceImageSet,
+        left TypeSymbol?,
+        right TypeSymbol?,
+        context CompilationImportContext?
+    ) bool {
+        if left == nil || right == nil {
+            return left == nil && right == nil
+        }
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        // Preserve value-type Nullable<T> distinct from non-nullable T while ignoring reference nullability.
+        let leftIsValNullable = TryPeelValueNullable(set, left, out var leftValInner)
+        let rightIsValNullable = TryPeelValueNullable(set, right, out var rightValInner)
+        if leftIsValNullable || rightIsValNullable {
+            return leftIsValNullable &&
+                rightIsValNullable &&
+                MetadataTypeMatchesSourceType(set, leftValInner, rightValInner, context)
+        }
+        let a = MetadataModifiers.Strip(left.UnwrapAnyNullability())
+        let b = MetadataModifiers.Strip(right.UnwrapAnyNullability())
+        if object.ReferenceEquals(a, b) {
+            return true
+        }
+        let specialA = MetadataTypeSubstitution.TryGetSpecialType(set, a)
+        let specialB = MetadataTypeSubstitution.TryGetSpecialType(set, b)
+        if specialA != SpecialType.None && specialA == specialB {
+            return true
+        }
+        if MetadataAssignability.AreStructurallyEqual(set, a, b, context) {
+            return true
+        }
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b) {
+            return true
+        }
+        if a is MetadataArrayTypeSymbol mdArrA && mdArrA.IsVector && (b is SliceTypeSymbol or ArrayTypeSymbol) {
+            let elemB = if b is SliceTypeSymbol sl {
+                sl.ElementType
+            } else {
+                (cast[ArrayTypeSymbol](b)).ElementType
+            }
+            return MetadataTypeMatchesSourceType(set, mdArrA.ElementType, elemB, context)
+        }
+        if b is MetadataArrayTypeSymbol mdArrB && mdArrB.IsVector && (a is SliceTypeSymbol or ArrayTypeSymbol) {
+            let elemA = if a is SliceTypeSymbol sl {
+                sl.ElementType
+            } else {
+                (cast[ArrayTypeSymbol](a)).ElementType
+            }
+            return MetadataTypeMatchesSourceType(set, elemA, mdArrB.ElementType, context)
+        }
+        if a is ConstructedMetadataTypeSymbol cmdA && b is ConstructedMetadataTypeSymbol cmdB {
+            if !object.ReferenceEquals(cmdA.Definition, cmdB.Definition) ||
+                cmdA.TypeArguments.Length != cmdB.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < cmdA.TypeArguments.Length; i++ {
+                if !MetadataTypeMatchesSourceType(set, cmdA.TypeArguments[i], cmdB.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private func TryPeelValueNullable(set ReferenceImageSet, type TypeSymbol, out underlying TypeSymbol?) bool {
+        underlying = nil
+        let core = MetadataModifiers.Strip(type)
+        if core.TryGetStatedNullableUnderlying(out var statedInner) {
+            let strippedInner = MetadataModifiers.Strip(statedInner)
+            let isVal = strippedInner.IsValueType || MetadataSymbolEmitter.IsHandleBackedValueType(strippedInner)
+            if isVal {
+                underlying = statedInner
+                return true
+            }
+        }
+        if core is ConstructedMetadataTypeSymbol cmd && cmd.TypeArguments.Length == 1 && set.IsWellKnown(
+            cmd.Definition.Module,
+            cmd.Definition.Handle,
+            SpecialType.Nullable
+        ) {
+            underlying = cmd.TypeArguments[0]
+            return true
+        }
+        return false
     }
 }

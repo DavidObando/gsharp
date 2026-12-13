@@ -693,7 +693,11 @@ internal class MethodBodyPlanner {
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
             elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                elemUnderlying.ClrType?.IsValueType == true
+                (
+                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    elemUnderlying
+                )
+            )
         ) {
             default(Type?)
         } else {
@@ -761,7 +765,11 @@ internal class MethodBodyPlanner {
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
             elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                elemUnderlying.ClrType?.IsValueType == true
+                (
+                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    elemUnderlying
+                )
+            )
         ) {
             default(Type?)
         } else {

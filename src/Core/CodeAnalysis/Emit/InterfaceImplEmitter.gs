@@ -83,6 +83,16 @@ internal class InterfaceImplEmitter {
                 if MethodInfoHelpers.IsCovariantMethodOverride(method) {
                     this.AddPreserveBaseOverridesAttribute(implHandle)
                 }
+            } else if method.IsOverride &&
+                method.OverriddenMethod == nil &&
+                method.ExternalOverriddenMethod == nil &&
+                structSymbol.ImportedBaseType is {} mdBase &&
+                mdBase.ClrType == nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(mdBase) &&
+                this.cache.MethodHandles.TryGetValue(method, out var mdImplHandle) &&
+                this.TryFindMetadataBaseVirtualMethod(mdBase, method, out var mdBaseMethod, out var mdBaseOwner) {
+                let declaration = this.outer.memberRefs.GetMethodEntityHandle(mdBaseMethod!!, mdBaseOwner)
+                this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, mdImplHandle, declaration)
             }
         }
         for property in structSymbol.Properties {
@@ -231,6 +241,22 @@ internal class InterfaceImplEmitter {
                     .memberRefs
                     .GetMethodEntityHandle(slot, method.ExplicitInterfaceSlotContainingType)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implHandle, slotRef)
+            } else if method.ExplicitInterfaceMember == nil &&
+                (method.HasExplicitInterfaceClause || method.ExplicitInterfaceClauseTarget != nil) &&
+                (method.ExplicitInterfaceSlotContainingType ?? method.ExplicitInterfaceClauseTarget) is {} mdTarget &&
+                mdTarget.ClrType == nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(mdTarget) &&
+                MethodInfoHelpers.TryFindMetadataInterfaceMethodSlot(
+                mdTarget,
+                method,
+                method.Name,
+                isStatic: method.IsStatic,
+                out var mdSlot,
+                out var mdOwner,
+                this.emitCtx.ImportContext
+            ) {
+                let slotRef = this.outer.memberRefs.GetMethodEntityHandle(mdSlot, mdOwner)
+                this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implHandle, slotRef)
             }
             let ifaceMember FunctionSymbol? = method.ExplicitInterfaceMember
             if ifaceMember == nil || structSymbol.Interfaces.IsDefaultOrEmpty {
@@ -310,6 +336,33 @@ internal class InterfaceImplEmitter {
                     .memberRefs
                     .GetMethodEntityHandle(prop.ExplicitInterfaceSetterSlot!!, prop.ExplicitInterfaceSlotContainingType)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Setter!!, declaration)
+            }
+            if prop.ExplicitInterfaceGetterSlot == nil &&
+                prop.ExplicitInterfaceSetterSlot == nil &&
+                ifaceMember == nil &&
+                prop.HasExplicitInterfaceClause &&
+                (prop.ExplicitInterfaceSlotContainingType ?? prop.ExplicitInterfaceClauseTarget) is {} mdPropTarget &&
+                mdPropTarget.ClrType == nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(mdPropTarget) &&
+                MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
+                mdPropTarget,
+                prop,
+                prop.Name,
+                isStatic: prop.IsStatic,
+                out var mdPropSlot,
+                out var mdPropOwner,
+                this.emitCtx.ImportContext
+            ) {
+                if !mdPropSlot.Getter.IsNil && (implAccessors.Getter != nil) {
+                    let getterMethod = mdPropSlot.Owner.Module.GetMethodSymbol(mdPropSlot.Getter)
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(getterMethod, mdPropOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Getter!!, declaration)
+                }
+                if !mdPropSlot.Setter.IsNil && (implAccessors.Setter != nil) {
+                    let setterMethod = mdPropSlot.Owner.Module.GetMethodSymbol(mdPropSlot.Setter)
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(setterMethod, mdPropOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Setter!!, declaration)
+                }
             }
             if ifaceMember == nil || structSymbol.Interfaces.IsDefaultOrEmpty {
                 continue
@@ -424,6 +477,38 @@ internal class InterfaceImplEmitter {
                     .memberRefs
                     .GetMethodEntityHandle(ev.ExplicitInterfaceRaiseSlot!!, ev.ExplicitInterfaceSlotContainingType)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Raise!!, declaration)
+            }
+            if ev.ExplicitInterfaceAddSlot == nil &&
+                ev.ExplicitInterfaceRemoveSlot == nil &&
+                ifaceMember == nil &&
+                ev.HasExplicitInterfaceClause &&
+                (ev.ExplicitInterfaceSlotContainingType ?? ev.ExplicitInterfaceClauseTarget) is {} mdEvTarget &&
+                mdEvTarget.ClrType == nil &&
+                MetadataSymbolEmitter.IsHandleBackedImportedType(mdEvTarget) &&
+                MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
+                mdEvTarget,
+                ev,
+                ev.Name,
+                isStatic: ev.IsStatic,
+                out var mdEvSlot,
+                out var mdEvOwner,
+                this.emitCtx.ImportContext
+            ) {
+                if !mdEvSlot.Adder.IsNil {
+                    let adderMethod = mdEvSlot.Owner.Module.GetMethodSymbol(mdEvSlot.Adder)
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(adderMethod, mdEvOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Add, declaration)
+                }
+                if !mdEvSlot.Remover.IsNil {
+                    let removerMethod = mdEvSlot.Owner.Module.GetMethodSymbol(mdEvSlot.Remover)
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(removerMethod, mdEvOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Remove, declaration)
+                }
+                if !mdEvSlot.Raiser.IsNil && (implAccessors.Raise != nil) {
+                    let raiserMethod = mdEvSlot.Owner.Module.GetMethodSymbol(mdEvSlot.Raiser)
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(raiserMethod, mdEvOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implAccessors.Raise!!, declaration)
+                }
             }
             if ifaceMember == nil || structSymbol.Interfaces.IsDefaultOrEmpty {
                 continue
@@ -607,8 +692,82 @@ internal class InterfaceImplEmitter {
             emittedClrSlots.Add((owner, slot))
             return true
         }
+        let emittedMetadataSlots = HashSet[(TypeSymbol, MetadataMethodSymbol)]()
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
             let declaredInterface = ifaceSymbol?.ClrType
+            if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
+                ifaceSymbol
+            ) {
+                for entry in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(ifaceSymbol) {
+                    if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out var mdArgs) ||
+                        !mdIfaceDef.Kinds.IsInterface {
+                        continue
+                    }
+                    let ownerSet = mdIfaceDef.Module.Set
+                    let typeMap = if mdArgs.IsEmpty {
+                        MetadataTypeMap.Empty
+                    } else {
+                        MetadataTypeMap.ForType(mdIfaceDef, mdArgs)
+                    }
+                    for mdEvent in mdIfaceDef.Events {
+                        let slotType = if typeMap.IsEmpty {
+                            mdEvent.HandlerType
+                        } else {
+                            MetadataTypeSubstitution.Substitute(
+                                ownerSet,
+                                mdEvent.HandlerType,
+                                typeMap,
+                                this.emitCtx.ImportContext
+                            )
+                        }
+                        if !TryFindImplicitEvent(
+                            structSymbol,
+                            mdEvent.Name,
+                            slotType,
+                            entry,
+                            nil,
+                            reimplementsClr: false,
+                            out var ev,
+                            out var declaringType
+                        ) ||
+                            (object.ReferenceEquals(declaringType, structSymbol) && ev.IsFieldLike) ||
+                            !this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
+                            continue
+                        }
+                        if !mdEvent.Adder.IsNil {
+                            let adder = mdIfaceDef.Module.GetMethodSymbol(mdEvent.Adder)
+                            let adderKey = (entry, adder)
+                            if (adder.Flags & MethodAttributes.Static) == 0 && emittedMetadataSlots.Add(adderKey) {
+                                let declaration = this.outer.memberRefs.GetMethodEntityHandle(adder, entry)
+                                let body = this.GetEventAccessorBody(
+                                    structSymbol,
+                                    declaringType,
+                                    ev,
+                                    isAdd: true,
+                                    implAccessors.Add
+                                )
+                                this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, body, declaration)
+                            }
+                        }
+                        if !mdEvent.Remover.IsNil {
+                            let remover = mdIfaceDef.Module.GetMethodSymbol(mdEvent.Remover)
+                            let removerKey = (entry, remover)
+                            if (remover.Flags & MethodAttributes.Static) == 0 && emittedMetadataSlots.Add(removerKey) {
+                                let declaration = this.outer.memberRefs.GetMethodEntityHandle(remover, entry)
+                                let body = this.GetEventAccessorBody(
+                                    structSymbol,
+                                    declaringType,
+                                    ev,
+                                    isAdd: false,
+                                    implAccessors.Remove
+                                )
+                                this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, body, declaration)
+                            }
+                        }
+                    }
+                }
+                continue
+            }
             if declaredInterface?.IsInterface != true {
                 continue
             }
@@ -911,6 +1070,48 @@ internal class InterfaceImplEmitter {
         }
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
             let declaredInterface = ifaceSymbol?.ClrType
+            if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
+                ifaceSymbol
+            ) {
+                for entry in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(ifaceSymbol) {
+                    if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out var mdArgs) ||
+                        !mdIfaceDef.Kinds.IsInterface {
+                        continue
+                    }
+                    let ownerSet = mdIfaceDef.Module.Set
+                    let typeMap = if mdArgs.IsEmpty {
+                        MetadataTypeMap.Empty
+                    } else {
+                        MetadataTypeMap.ForType(mdIfaceDef, mdArgs)
+                    }
+                    for mdEvent in mdIfaceDef.Events {
+                        let slotType = if typeMap.IsEmpty {
+                            mdEvent.HandlerType
+                        } else {
+                            MetadataTypeSubstitution.Substitute(
+                                ownerSet,
+                                mdEvent.HandlerType,
+                                typeMap,
+                                this.emitCtx.ImportContext
+                            )
+                        }
+                        if TryFindImplicitEvent(
+                            structSymbol,
+                            mdEvent.Name,
+                            slotType,
+                            entry,
+                            nil,
+                            reimplementsClr: false,
+                            out var ev,
+                            out var declaringType
+                        ) &&
+                            !object.ReferenceEquals(declaringType, structSymbol) {
+                            PlanBridge(ev)
+                        }
+                    }
+                }
+                continue
+            }
             if declaredInterface?.IsInterface != true {
                 continue
             }
@@ -1766,6 +1967,13 @@ internal class InterfaceImplEmitter {
         }
         let closure = ClrInterfaceClosure.Build(structSymbol, this.outer.signatures)
         for (symbolicIface, concreteIface, _) in closure.Entries {
+            if symbolicIface != nil &&
+                symbolicIface.ClrType == nil &&
+                MetadataSymbolEmitter.TryGetHandleBackedDefinition(symbolicIface, out var mdIfaceDef, out _) &&
+                mdIfaceDef.Kinds.IsInterface {
+                this.EmitMetadataStaticVirtualMethodImpls(structSymbol, implTypeDef, symbolicIface, mdIfaceDef)
+                continue
+            }
             var openIface Type? = nil
             var symbolicArgs = default(ImmutableArray[TypeSymbol])
             if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
@@ -1897,6 +2105,290 @@ internal class InterfaceImplEmitter {
                 }
             }
         }
+    }
+
+    private func EmitMetadataStaticVirtualMethodImpls(
+        structSymbol StructSymbol,
+        implTypeDef TypeDefinitionHandle,
+        slotOwner TypeSymbol,
+        mdIfaceDef MetadataTypeSymbol
+    ) {
+        let ownerSet = mdIfaceDef.Module.Set
+        let accessorHandles = HashSet[MethodDefinitionHandle]()
+        for prop in mdIfaceDef.Properties {
+            if !prop.Getter.IsNil {
+                accessorHandles.Add(prop.Getter)
+            }
+            if !prop.Setter.IsNil {
+                accessorHandles.Add(prop.Setter)
+            }
+        }
+        for ev in mdIfaceDef.Events {
+            if !ev.Adder.IsNil {
+                accessorHandles.Add(ev.Adder)
+            }
+            if !ev.Remover.IsNil {
+                accessorHandles.Add(ev.Remover)
+            }
+            if !ev.Raiser.IsNil {
+                accessorHandles.Add(ev.Raiser)
+            }
+        }
+        if !structSymbol.StaticMethods.IsDefaultOrEmpty {
+            for slot in mdIfaceDef.Methods {
+                if (slot.Flags & MethodAttributes.Static) == 0 ||
+                    (slot.Flags & MethodAttributes.Virtual) == 0 ||
+                    accessorHandles.Contains(slot.Handle) {
+                    continue
+                }
+                var matched FunctionSymbol? = nil
+                for m in structSymbol.StaticMethods {
+                    if m.HasExplicitInterfaceClause &&
+                        m.ExplicitInterfaceClauseTarget is {} clauseTarget &&
+                        MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                        ownerSet,
+                        slotOwner,
+                        clauseTarget,
+                        this.emitCtx.ImportContext
+                    ) &&
+                        MethodInfoHelpers.SourceMethodMatchesMetadataSlot(
+                        ownerSet,
+                        m,
+                        slot,
+                        slotOwner,
+                        isStatic: true,
+                        matchName: slot.Name,
+                        context: this.emitCtx.ImportContext
+                    ) {
+                        matched = m
+                        break
+                    }
+                }
+                if matched == nil {
+                    for m in structSymbol.StaticMethods {
+                        if !m.HasExplicitInterfaceClause &&
+                            m.Accessibility == Accessibility.Public &&
+                            MethodInfoHelpers.SourceMethodMatchesMetadataSlot(
+                            ownerSet,
+                            m,
+                            slot,
+                            slotOwner,
+                            isStatic: true,
+                            matchName: slot.Name,
+                            context: this.emitCtx.ImportContext
+                        ) {
+                            matched = m
+                            break
+                        }
+                    }
+                }
+                if matched != nil && this.TryGetStaticMethodBody(
+                    structSymbol,
+                    structSymbol,
+                    matched,
+                    out var implHandle
+                ) {
+                    let declaration = this.outer.memberRefs.GetMethodEntityHandle(slot, slotOwner)
+                    this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implHandle, declaration)
+                }
+            }
+        }
+        if !structSymbol.StaticProperties.IsDefaultOrEmpty {
+            for slotProp in mdIfaceDef.Properties {
+                let slotGetter = if !slotProp.Getter.IsNil {
+                    let g = mdIfaceDef.Module.GetMethodSymbol(slotProp.Getter)
+                    if (g.Flags & MethodAttributes.Static) != 0 && (g.Flags & MethodAttributes.Virtual) != 0 {
+                        g
+                    } else {
+                        default(MetadataMethodSymbol?)
+                    }
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                let slotSetter = if !slotProp.Setter.IsNil {
+                    let s = mdIfaceDef.Module.GetMethodSymbol(slotProp.Setter)
+                    if (s.Flags & MethodAttributes.Static) != 0 && (s.Flags & MethodAttributes.Virtual) != 0 {
+                        s
+                    } else {
+                        default(MetadataMethodSymbol?)
+                    }
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                if slotGetter == nil && slotSetter == nil {
+                    continue
+                }
+                var matchedProp PropertySymbol? = nil
+                for p in structSymbol.StaticProperties {
+                    if MethodInfoHelpers.SourcePropertyMatchesMetadataSlot(
+                        ownerSet,
+                        p,
+                        slotProp,
+                        slotOwner,
+                        isStatic: true,
+                        matchName: slotProp.Name,
+                        context: this.emitCtx.ImportContext
+                    ) {
+                        matchedProp = p
+                        break
+                    }
+                }
+                if matchedProp == nil {
+                    continue
+                }
+                if slotGetter != nil && this.TryGetStaticPropertyAccessorBody(
+                    structSymbol,
+                    structSymbol,
+                    matchedProp,
+                    isSetter: false,
+                    out var implGetter
+                ) {
+                    this
+                        .emitCtx
+                        .Metadata
+                        .AddMethodImplementation(
+                        implTypeDef,
+                        implGetter,
+                        this.outer.memberRefs.GetMethodEntityHandle(slotGetter, slotOwner)
+                    )
+                }
+                if slotSetter != nil && this.TryGetStaticPropertyAccessorBody(
+                    structSymbol,
+                    structSymbol,
+                    matchedProp,
+                    isSetter: true,
+                    out var implSetter
+                ) {
+                    this
+                        .emitCtx
+                        .Metadata
+                        .AddMethodImplementation(
+                        implTypeDef,
+                        implSetter,
+                        this.outer.memberRefs.GetMethodEntityHandle(slotSetter, slotOwner)
+                    )
+                }
+            }
+        }
+        if !structSymbol.StaticEvents.IsDefaultOrEmpty {
+            for slotEv in mdIfaceDef.Events {
+                let slotAdder = if !slotEv.Adder.IsNil {
+                    let a = mdIfaceDef.Module.GetMethodSymbol(slotEv.Adder)
+                    if (a.Flags & MethodAttributes.Static) != 0 && (a.Flags & MethodAttributes.Virtual) != 0 {
+                        a
+                    } else {
+                        default(MetadataMethodSymbol?)
+                    }
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                let slotRemover = if !slotEv.Remover.IsNil {
+                    let r = mdIfaceDef.Module.GetMethodSymbol(slotEv.Remover)
+                    if (r.Flags & MethodAttributes.Static) != 0 && (r.Flags & MethodAttributes.Virtual) != 0 {
+                        r
+                    } else {
+                        default(MetadataMethodSymbol?)
+                    }
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                if slotAdder == nil && slotRemover == nil {
+                    continue
+                }
+                for ev in structSymbol.StaticEvents {
+                    if !MethodInfoHelpers.SourceEventMatchesMetadataSlot(
+                        ownerSet,
+                        ev,
+                        slotEv,
+                        slotOwner,
+                        isStatic: true,
+                        matchName: slotEv.Name,
+                        context: this.emitCtx.ImportContext
+                    ) ||
+                        !this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
+                        continue
+                    }
+                    if slotAdder != nil {
+                        this
+                            .emitCtx
+                            .Metadata
+                            .AddMethodImplementation(
+                            implTypeDef,
+                            implAccessors.Add,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotAdder, slotOwner)
+                        )
+                    }
+                    if slotRemover != nil {
+                        this
+                            .emitCtx
+                            .Metadata
+                            .AddMethodImplementation(
+                            implTypeDef,
+                            implAccessors.Remove,
+                            this.outer.memberRefs.GetMethodEntityHandle(slotRemover, slotOwner)
+                        )
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    private func TryFindMetadataBaseVirtualMethod(
+        importedBase TypeSymbol,
+        overrideMethod FunctionSymbol,
+        out slot MetadataMethodSymbol?,
+        out slotOwner TypeSymbol?
+    ) bool {
+        slot = nil
+        slotOwner = nil
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        var current TypeSymbol? = importedBase
+        while current != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+            current,
+            out var def,
+            out var typeArgs
+        ) {
+            if !visited.Add(def) {
+                break
+            }
+            let set = def.Module.Set
+            for candidate in def.Methods {
+                if (candidate.Flags & MethodAttributes.Static) != 0 ||
+                    (candidate.Flags & MethodAttributes.Virtual) == 0 ||
+                    (candidate.Flags & MethodAttributes.Final) != 0 {
+                    continue
+                }
+                if MethodInfoHelpers.SourceMethodMatchesMetadataSlot(
+                    set,
+                    overrideMethod,
+                    candidate,
+                    current,
+                    isStatic: false,
+                    matchName: overrideMethod.Name,
+                    context: this.emitCtx.ImportContext
+                ) {
+                    slot = candidate
+                    slotOwner = current
+                    return true
+                }
+            }
+            let nextBase = def.BaseType
+            if nextBase == nil || nextBase is MissingTypeSymbol {
+                break
+            }
+            current = if typeArgs.IsEmpty {
+                nextBase
+            } else {
+                MetadataTypeSubstitution.Substitute(
+                    set,
+                    nextBase,
+                    MetadataTypeMap.ForType(def, typeArgs),
+                    this.emitCtx.ImportContext
+                )
+            }
+        }
+        return false
     }
 
     /// Issue #4614 / #4620: binds the static-virtual event slots of one imported
@@ -3226,7 +3718,13 @@ internal class InterfaceImplEmitter {
             var primaryHandle EntityHandle? = nil
             var extraBuilder ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)].Builder? = nil
             for constraintType in projectedConstraints {
-                if hasUnmanaged && constraintType.ClrType?.FullName == "System.ValueType" {
+                if hasUnmanaged &&
+                    (
+                    constraintType.ClrType?.FullName == "System.ValueType" ||
+                        MetadataSymbolEmitter.GetHandleBackedFullName(
+                        constraintType.UnwrapAnyNullability()
+                    ) == "System.ValueType"
+                ) {
                     continue
                 }
                 let constraintHandle = this.outer.memberRefs.GetElementTypeToken(constraintType)

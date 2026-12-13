@@ -121,6 +121,7 @@ internal class TypeDefEmitter {
         EntityHandle
     ) -> int32
     private let emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32
+    private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
 
     init(
         emitCtx EmitContext,
@@ -166,13 +167,15 @@ internal class TypeDefEmitter {
             BaseConstructorInitializer?,
             EntityHandle
         ) -> int32,
-        emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32
+        emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32,
+        getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.cache = cache ?? throw ArgumentNullException("cache")
         this.wellKnown = wellKnown ?? throw ArgumentNullException("wellKnown")
         this.encodeTypeSymbol = encodeTypeSymbol ?? throw ArgumentNullException("encodeTypeSymbol")
         this.encodeReturnSymbol = encodeReturnSymbol ?? throw ArgumentNullException("encodeReturnSymbol")
+        this.getSymbolEmitter = getSymbolEmitter
         this.getTypeReference = getTypeReference ?? throw ArgumentNullException("getTypeReference")
         this.getImportedTypeHandle = getImportedTypeHandle ?? throw ArgumentNullException("getImportedTypeHandle")
         this.getUserStructTypeSpec = getUserStructTypeSpec ?? throw ArgumentNullException("getUserStructTypeSpec")
@@ -569,11 +572,12 @@ internal class TypeDefEmitter {
             } else if structSym.BaseClass != nil &&
                 this.cache.StructTypeDefs.TryGetValue(structSym.BaseClass!!, out var baseHandle) {
                 baseType = baseHandle
-            } else if structSym.ImportedBaseType?.ClrType != nil {
+            } else if structSym.ImportedBaseType is {} importedBase &&
+                (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
                 // Issue #296: the class inherits from an imported CLR base
                 // class; reference it as the TypeDef's base type so the emitted
                 // metadata extends the imported base.
-                baseType = this.GetImportedBaseTypeHandle(structSym.ImportedBaseType!!)
+                baseType = this.GetImportedBaseTypeHandle(importedBase)
             } else {
                 baseType = this.wellKnown.ObjectTypeRef
             }
@@ -727,9 +731,14 @@ internal class TypeDefEmitter {
             } else if structSym.BaseClass != nil &&
                 this.cache.StructTypeDefs.TryGetValue(structSym.BaseClass!!, out var baseHandle) {
                 baseType = baseHandle
-            } else if structSym.ImportedBaseType?.ClrType != nil {
+            } else if structSym.ImportedBaseType is {} nestedImportedBase &&
+                (
+                nestedImportedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(
+                    nestedImportedBase
+                )
+            ) {
                 // Issue #296: nested class inheriting an imported CLR base.
-                baseType = this.GetImportedBaseTypeHandle(structSym.ImportedBaseType!!)
+                baseType = this.GetImportedBaseTypeHandle(nestedImportedBase)
             } else {
                 baseType = this.wellKnown.ObjectTypeRef
             }
@@ -2024,16 +2033,26 @@ internal class TypeDefEmitter {
             // since the base type was overridden away from System.Object.
             return this.wellKnown.GetSystemAttributeCtorRef()
         }
-        if classSym.ImportedBaseType?.ClrType is Type importedBaseClr {
+        if classSym.ImportedBaseType is {} importedBase &&
+            (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
             // Issue #296: chain the generated ctor to the imported CLR base's
             // accessible parameterless constructor.
-            return this.GetImportedBaseDefaultCtorReference(classSym.ImportedBaseType!!)
+            return this.GetImportedBaseDefaultCtorReference(importedBase)
         }
         return this.wellKnown.ObjectCtorRef
     }
 
     /// Returns a TypeRef or symbolic TypeSpec for an imported base class.
     private func GetImportedBaseTypeHandle(importedBaseType TypeSymbol) EntityHandle {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(importedBaseType) {
+            let stripped = MetadataModifiers.Strip(importedBaseType.UnwrapAnyNullability())
+            if stripped is MetadataTypeSymbol mdBase && mdBase.TypeParameters.IsEmpty {
+                return this.RequireSymbolEmitter(mdBase.Module.Set).GetTypeReference(mdBase)
+            }
+            let signature = BlobBuilder()
+            this.encodeTypeSymbol(BlobEncoder(signature).TypeSpecificationSignature(), importedBaseType)
+            return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(signature))
+        }
         if importedBaseType is ImportedTypeSymbol &&
             importedBaseType.OpenDefinition != nil &&
             importedBaseType.HasSubstitutableTypeArgument == true {
@@ -2056,6 +2075,44 @@ internal class TypeDefEmitter {
     /// MetadataLoadContext). Falls back to a synthesized parameterless ctor
     /// reference when no explicit parameterless ctor is discoverable.
     private func GetImportedBaseDefaultCtorReference(importedBaseType TypeSymbol) EntityHandle {
+        if importedBaseType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+            importedBaseType,
+            out var mdBaseDef,
+            out _
+        ) {
+            var mdCtor MetadataMethodSymbol? = nil
+            for ctor in mdBaseDef.Methods {
+                if ctor.Name != ".ctor" ||
+                    (ctor.Flags & MethodAttributes.Static) != 0 ||
+                    !ctor.Signature.Parameters.IsEmpty {
+                    continue
+                }
+                let access = ctor.Flags & MethodAttributes.MemberAccessMask
+                if access == MethodAttributes.Public ||
+                    access == MethodAttributes.Family ||
+                    access == MethodAttributes.FamORAssem {
+                    mdCtor = ctor
+                    break
+                }
+            }
+            if mdCtor != nil {
+                return this.RequireSymbolEmitter(mdBaseDef.Module.Set).GetMethodReference(mdCtor, importedBaseType)
+            }
+            let mdSigBlob = BlobBuilder()
+            BlobEncoder(mdSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            return this
+                .emitCtx
+                .MetadataRows
+                .AddMemberReference(
+                parent: this.GetImportedBaseTypeHandle(importedBaseType),
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(mdSigBlob)
+            )
+        }
         let importedBaseClr = Invariant.Required(
             importedBaseType.ClrType,
             "an imported base type has a CLR representation",
@@ -2361,7 +2418,10 @@ internal class TypeDefEmitter {
         if field.FixedBufferElementType is not{} elementType {
             throw InvalidOperationException("Fixed-buffer field is missing its element type.")
         }
-        valueBlob.WriteSerializedString(elementType.ClrType?.FullName ?? elementType.Name)
+        valueBlob.WriteSerializedString(
+            elementType.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(elementType) ??
+                elementType.Name
+        )
         valueBlob.WriteInt32(field.FixedBufferLength)
         valueBlob.WriteUInt16(0)
         this
@@ -2371,6 +2431,19 @@ internal class TypeDefEmitter {
             parent: fieldHandle,
             constructor: this.wellKnown.GetFixedBufferAttributeCtorRef(),
             value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    private func RequireSymbolEmitter(fallbackSet ReferenceImageSet) MetadataSymbolEmitter {
+        if this.getSymbolEmitter?.Invoke(fallbackSet) is {} emitter {
+            return emitter
+        }
+        return MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            this.emitCtx.References.ImageSet ?? fallbackSet,
+            legacyModifierParity: true
         )
     }
 
