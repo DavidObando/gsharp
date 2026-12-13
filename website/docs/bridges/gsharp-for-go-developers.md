@@ -7,7 +7,7 @@ description: "Bring your Go experience to G#: understand the familiar syntax and
 
 # G# for Go developers
 
-G# brings Go-style ergonomics — packages, `func`, `defer`, `for`, slices — to the .NET runtime alongside Kotlin- and Swift-style modern affordances. You will recognize packages, `func`, `defer`, `go`, channels, `select`, `for`, and slices, while the type system and runtime are intentionally CLR-shaped.
+G# brings Go-style ergonomics to the .NET runtime, alongside Kotlin- and Swift-style features. You will recognize packages, `func`, `defer`, `go`, channels, `select`, `for`, and slices, while the type system and runtime are intentionally CLR-shaped.
 
 ## At a glance: G# vs Go
 
@@ -74,13 +74,13 @@ func main() {
 | `import "fmt"` | `import System` | Imports bind CLR namespaces, G# packages, and aliases. |
 | `func main()` | top-level statements or `func Main()` | SDK projects synthesize an entry point from top-level statements. |
 | `fmt.Println(x)` | `Console.WriteLine(x)` | Use .NET library types directly. |
-| `var x int` | `var x int` (alias for `int32`) or `var x int32` | G# accepts both the friendly `int` alias and the canonical `int32`. The alias resolves to the canonical type at the binder, so diagnostics and IL print the width-bearing name.  |
+| `var x int` | `var x int` (alias for `int32`) or `var x int32` | G#'s `int` is always an alias for 32-bit `int32` (unlike Go's 64-bit `int` on 64-bit platforms). Use `int64` for 64-bit integers or `nint` for native width. The alias resolves to `int32` at the binder, so diagnostics and IL print the width-bearing name. |
 | `:=` | `let x = …` or `var x = …` | G# removed the Go-style `:=` short declaration; every binding site requires `let` (immutable) or `var` (mutable). For ranges, write `for i in lo ... hi` and `for v in xs`. |
 | `[]T` | `slice[T]` / `readonly slice[T]` | Native value descriptors share storage on assignment/ranges. Retain `.Append(...)` results; growth may allocate. `.Clone()` copies elements. Readonly is shallow. `[]T` remains an exact CLR array (`T[]`), not a Go slice; `[]T?` has nullable elements and `[]?T` is a nullable array. |
 | `[3]T` | `[3]T` | Fixed arrays carry the length in the type; the expression `[n]T` allocates a zero-initialized runtime-length `[]T`. |
-| `map[K,V]` | `map[K,V]` or `Dictionary[K, V]` | CLR generic syntax uses brackets. |
+| `map[K]V` | `map[K,V]` or `Dictionary[K, V]` | CLR generic syntax uses brackets. |
 | `struct` | `struct`, `data struct`, `data class`, or `class` | G# also has CLR classes and structural data aggregates. |
-| exported by `Name` | `public Name` | Visibility is explicit: `public`, `private`, or `internal`. |
+| exported by `Name` | `Name` (public by default) | Capitalization does not affect visibility. A declaration without a modifier is `public`; `private`, `protected`, and `internal` restrict it. |
 | goroutine `go f()` | `go f()` | Scoped `go` joins through `scope`. |
 | channel `chan T` | `chan[T]` | A `chan[T]` **is** `System.Threading.Channels.Channel<T>`; `<-chan T` / `chan<- T` are `in chan[T]` / `out chan[T]`. |
 | `make(chan T)` / `make(chan T, n)` | `chan[T]()` / `chan[T](n)` | `chan[T]()` is a rendezvous channel, exactly Go's unbuffered channel. |
@@ -93,12 +93,12 @@ func main() {
 | set a channel variable to `nil` to disable an arm | `case <-ch when enabled` | The guard is evaluated once when the select is entered; a false guard keeps the arm out entirely. |
 | no equivalent | `case let v = await task` | A `Task` or `Task[T]` races the channels on the same waiter. |
 | `len(xs)`, `append(xs, v)`, `delete(m, k)` | `xs.Length`, `xs = xs.Append(v)` for native slices, `m.Remove(k)` | The Go-style built-ins are retired (GS0566 names the member). |
-| `defer cleanup()` | `defer cleanup()` | Defers run at block exit. |
+| `defer cleanup()` | `defer cleanup()` | Defers run when the enclosing block exits, not when the function returns as in Go. A `defer` in a loop body runs at the end of each iteration. |
 | `interface{}` | `object` or an interface type | CLR object identity and interfaces apply. |
 | `error` returns | exceptions or result values | G# interoperates with .NET exceptions. |
 | nil coalescing | `value ?? fallback` | The operator is `??`, not the old G# `?:` spelling. |
-| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax without Go constraints. |
-| automatic semicolons | none | Newlines are significant in the grammar; do not rely on semicolon insertion. |
+| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax. `any` is optional, and `comparable` and interface constraints are supported. Go type-set constraints such as `~int` or `int \| float64` are not. |
+| automatic semicolons | none | G# has no semicolon insertion, and statements need no separator. A line that begins with a binary operator continues the previous expression; a `;` between statements is an error (GS0005). |
 
 ## Packages are CLR namespaces
 
@@ -116,11 +116,11 @@ A single `.gsproj` can contain several packages and emit one assembly. That make
 
 ## Numbers name their width
 
-Go's `int` has architecture-dependent width. G# makes width explicit in source: `int8`, `int16`, `int32`, `int64`, `uint32`, `float32`, `float64`, and friends. That keeps CLR signatures stable and avoids surprises when calling .NET APIs.
+Go's `int` has architecture-dependent width. G# makes width explicit in source: `int8`, `int16`, `int32`, `int64`, `uint32`, `float32`, `float64`, and friends. That keeps CLR signatures stable and avoids surprises when calling .NET APIs. G#'s `int` is an alias for `int32` on every platform. Use `int64` for a 64-bit integer, or `nint` for a native-width integer like Go's `int`.
 
 ## Visibility is not capitalization
 
-Go exports identifiers by capitalization. G# uses explicit modifiers:
+Go exports identifiers by capitalization. In G#, declarations are `public` by default; `private`, `protected`, and `internal` restrict access:
 
 ```gsharp
 public class Customer {

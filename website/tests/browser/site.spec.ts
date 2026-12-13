@@ -95,6 +95,11 @@ test('home, examples, and primary navigation', async ({page}) => {
     'href',
     '/gsharp/docs/getting-started/install',
   );
+  await expect(page.locator('header')).toContainText('release.gs');
+  await expect(page.locator('header')).toContainText('G# (v1.0)');
+  await page.getByRole('tab', {name: 'Useful data', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('point.gs');
+  await expect(page.getByRole('tabpanel')).not.toContainText('release.gs');
   await page.getByRole('tab', {name: 'Structured concurrency', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('Start together. Finish together.');
   await expect(page.getByRole('tabpanel')).toContainText('42');
@@ -103,6 +108,7 @@ test('home, examples, and primary navigation', async ({page}) => {
   await vsCSharp.hover();
   await expect(vsCSharp).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.getByRole('tabpanel')).toContainText('Channel.CreateBounded');
+  await expect(page.getByRole('tabpanel')).toContainText('Expected G# output');
   await page.getByRole('tabpanel').getByRole('button', {name: 'vs Go', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('sync.WaitGroup');
   await page.getByRole('tabpanel').getByRole('button', {name: 'G#', exact: true}).click();

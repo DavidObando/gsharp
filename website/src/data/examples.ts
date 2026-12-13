@@ -1,3 +1,5 @@
+import heroSource from '@site/../samples/WebsiteHero.gs';
+import heroOutput from '@site/../samples/WebsiteHero.golden';
 import dataSource from '@site/../samples/WebsiteData.gs';
 import dataOutput from '@site/../samples/WebsiteData.golden';
 import nullableSource from '@site/../samples/WebsiteNullable.gs';
@@ -28,6 +30,12 @@ export type LanguageExample = {
     csharp: LanguageComparison;
     go: LanguageComparison;
   };
+};
+
+export const heroExample = {
+  file: 'release.gs',
+  source: heroSource,
+  output: heroOutput,
 };
 
 export const examples: Record<'data' | 'nullable' | 'concurrency' | 'interop', LanguageExample> = {

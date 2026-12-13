@@ -7,7 +7,7 @@ import CodeBlock from '@theme/CodeBlock';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 import InstallCommands from '@site/src/components/InstallCommands';
-import {examples, languageExamples, type LanguageExample} from '@site/src/data/examples';
+import {heroExample, languageExamples, type LanguageExample} from '@site/src/data/examples';
 import EditorProof from '@site/src/components/EditorProof';
 import release from '@site/src/data/release.json';
 import styles from './index.module.css';
@@ -153,7 +153,7 @@ function ExamplePanel({example}: {example: LanguageExample}): ReactNode {
           </CodeBlock>
         )}
         <div className={styles.exampleOutput}>
-          <span>Expected output</span>
+          <span>{activeComparison ? 'Expected G# output' : 'Expected output'}</span>
           <pre>{example.output}</pre>
         </div>
       </div>
@@ -216,12 +216,12 @@ export default function Home(): ReactNode {
                 <div className={styles.codeCaption}>
                   <span className={styles.codeDot} /> A little G# goes a long way.
                 </div>
-                <CodeBlock language="gsharp" title="point.gs">
-                  {examples.data.source}
+                <CodeBlock language="gsharp" title={heroExample.file}>
+                  {heroExample.source}
                 </CodeBlock>
                 <div className={styles.output}>
                   <span>Expected output</span>
-                  <pre>{examples.data.output}</pre>
+                  <pre>{heroExample.output}</pre>
                 </div>
               </div>
             </div>
