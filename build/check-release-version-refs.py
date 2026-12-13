@@ -70,11 +70,11 @@ HISTORICAL_FILES = {
     DOWNLOADS + "concurrency-patterns-0.5.212.zip":
         "bc226ae9bddc11fcd4d2ed670f8260ee1acbed3ffaee73c94883e20e6ef96903",
     "website/static/img/trail-editor.json":
-        "15bf8041a8216375a72126080118c5344087e437682cc01d004a9a7fbdb0c942",
+        "39ca45ad3c3e129aa5cf77284bd92604febad0078e2f4e75db6db58dbd076b00",
     "website/static/img/trail-completion.png":
-        "2fe303f38ff6954ed4197fb7f4e41689f7f3b858da2896f42ee2dd8266669dde",
+        "6e40e58fb19b9a578adb23ba2db0624bd2d95aa94d69a2152e74dea8de20148a",
     "website/static/img/trail-output.png":
-        "908a9456f70ffe450834cbce1041bfae46350a3c8490a9c4316eea535172f5b9",
+        "54c6910dadf5b9efee465bceb821fd8acd677464dd31aa71a49af0f5e1d62631",
     DOWNLOADS + "trail-0.4.591.zip":
         "f6f18542d7c02e29caefdbab065d89b5c81a3ddb803a3dba96d7f26deebb225b",
     DOWNLOADS + "concurrency-patterns-0.4.591.zip":
