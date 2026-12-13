@@ -253,6 +253,14 @@ test('collect writes the entries below the marker in the order shown', () => {
     `${source}${lines}- Existing.\n\n## 0.5.767\n`,
   );
   assert.equal(releaseNoteEntries.insertEntries(`${source}## 0.5.767\n`, entries), `${source}${lines}\n## 0.5.767\n`);
+  // A CRLF checkout (core.autocrlf=true) is accepted and keeps its line endings.
+  const crlf = (text) => text.replace(/\n/g, '\r\n');
+  assert.equal(
+    releaseNoteEntries.insertEntries(crlf(`${source}- Existing.\n\n## 0.5.767\n`), entries),
+    crlf(`${source}${lines}- Existing.\n\n## 0.5.767\n`),
+  );
+  assert.equal(releaseNoteEntries.insertEntries(crlf(`${source}## 0.5.767\n`), entries), crlf(`${source}${lines}\n## 0.5.767\n`));
+  assert.equal(releaseNoteEntries.insertEntries(crlf(`${source}## 0.5.767\n`), []), crlf(`${source}## 0.5.767\n`));
   assert.throws(() => releaseNoteEntries.insertEntries('## Unreleased (0.6 line)\n\n- Existing.\n\n', entries), /Unreleased/);
 });
 

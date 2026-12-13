@@ -82,19 +82,23 @@ function readEntries(directory = entriesDirectory, {warn = console.warn} = {}) {
 }
 
 // Inserts the entry lines directly below the marker line, which must directly follow the
-// "## Unreleased" heading. The marker stays for later entries.
-function insertEntries(source, entries) {
+// "## Unreleased" heading. The marker stays for later entries. The result keeps the line
+// endings of the source, so a CRLF checkout stays CRLF.
+function insertEntries(original, entries) {
+  const newline = original.includes('\r\n') ? '\r\n' : '\n';
+  const source = original.replace(/\r\n/g, '\n');
   const heading = /^## Unreleased\b.*\n\n(.*)\n\n/m.exec(source);
   if (!heading || heading[1] !== marker) {
     throw new Error(`release-notes.md has no "## Unreleased" heading followed by the line ${marker}`);
   }
   if (entries.length === 0) {
-    return source;
+    return original;
   }
   const at = heading.index + heading[0].length;
   const rest = source.slice(at);
   const separator = rest.startsWith('- ') ? '' : '\n';
-  return source.slice(0, at) + entries.map((entry) => `${entry.text}\n`).join('') + separator + rest;
+  const result = source.slice(0, at) + entries.map((entry) => `${entry.text}\n`).join('') + separator + rest;
+  return newline === '\n' ? result : result.replace(/\n/g, newline);
 }
 
 function collect() {
