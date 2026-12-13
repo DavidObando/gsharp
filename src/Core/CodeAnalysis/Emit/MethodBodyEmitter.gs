@@ -847,29 +847,11 @@ internal partial class MethodBodyEmitter {
                 (type is FunctionTypeSymbol fn && TypeSymbol.ContainsTypeParameter(fn))
         }
 
-        private func GetEnumUnderlyingTypeSymbol(type TypeSymbol?) TypeSymbol? {
-            if type is EnumSymbol enumSym {
-                return enumSym.UnderlyingType
-            }
-            // Issue #2327: `type.ClrType` may be a
-            // System.Reflection.Emit.TypeBuilderInstantiation (e.g. a
-            // compiler-synthesized structural function-type delegate closed
-            // over an in-flight TypeBuilder definition), whose `IsEnum` throws
-            // NotSupportedException. Route through the shared safe helper
-            // (generalizing the #1100/#2135 pattern) rather than probing
-            // `ClrType.IsEnum` directly — a throw means the type is definitely
-            // not an enum, matching the guard used by EnumOperatorTable.
-            let underlying Type? = if type?.ClrType is {} clrType {
-                clrType.GetEnumUnderlyingTypeSafe()
-            } else {
-                default(Type?)
-            }
-            if underlying != nil {
-                // Loaded via a MetadataLoadContext or normal load: map the CLR
-                // underlying type back to a TypeSymbol for the numeric lattice.
-                return TypeSymbol.FromClrTypeWithoutNullability(underlying, NullabilityFreeReason.TypeStructure)
-            }
-            return nil
+        private func GetEnumUnderlyingTypeSymbol(type TypeSymbol?) TypeSymbol? ->
+        if ConversionMetadataHelpers.TryGetEnumUnderlyingType(type, out var underlying) {
+            underlying
+        } else {
+            nil
         }
 
         private func IsInterfaceTargetType(type TypeSymbol?) bool {

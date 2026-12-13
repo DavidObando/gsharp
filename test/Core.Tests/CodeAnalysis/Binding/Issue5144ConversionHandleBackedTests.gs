@@ -19,6 +19,7 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 import System.Text
 import System.Text.RegularExpressions
@@ -749,7 +750,7 @@ open class Issue5144ConversionHandleBackedTests {
                 "}\n",
             assemblyName: "BoxOp5144Lib"
         )
-        using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
         using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
         let set = resolver.ImageSet!!
         let boxMod = set.FindModule("BoxOp5144Lib")!!
@@ -921,7 +922,7 @@ open class Issue5144ConversionHandleBackedTests {
                 "}\n",
             assemblyName: "MixedMeter5144Lib"
         )
-        using let compareMode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let compareMode = MetadataModel.Override(MetadataModelMode.Handles)
         using let mixedResolver = ReferenceResolver.WithReferences([]string{mixedFixture.AssemblyPath})
         Assert.True(mixedResolver.TryResolveType("MixedMeter5144.Meter", out var legacyMeterClr))
         let legacyMeterSym = ImportedTypeSymbol.GetWithoutNullability(
@@ -1003,7 +1004,7 @@ open class Issue5144ConversionHandleBackedTests {
                 "}\n",
             assemblyName: "R3Emit5144Lib"
         )
-        using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
         using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
         let set = resolver.ImageSet!!
         let mod = set.FindModule("R3Emit5144Lib")!!
@@ -1228,7 +1229,7 @@ open class Issue5144ConversionHandleBackedTests {
                 "}\n",
             assemblyName: "UnionR35144Lib"
         )
-        using let unionMode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let unionMode = MetadataModel.Override(MetadataModelMode.Handles)
         using let unionResolver = ReferenceResolver.WithReferences([]string{unionFixture.AssemblyPath})
         let unionMod = unionResolver.ImageSet!!.FindModule("UnionR35144Lib")!!
         let resultUnion = RequireType(unionMod, "UnionR35144.ResultUnion")
@@ -1313,6 +1314,323 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 12. Round-4 Copilot review regressions:
+    //     - Raw ConstructedMetadataTypeSymbol(Nullable<V>) source & target canonicalization + PE emit
+    //     - MemberLookup.TryGetDelegateFunctionTypeFromSymbol for handle-backed delegates
+    //     - Handle-backed char[] -> string PE emission
+    //     - Handle-backed enum & constructed nested enum cast PE emission
+    //     - Strict MVID isolation in MetadataDefinitionMatchesReflectionType (homonym host vs synthetic)
+    //     - Legacy ImportedTypeSymbol(Derived<T>) -> handle-backed Base<T> upcast
+    //     - Delegate ref readonly return decoded from modreq(InAttribute) without IsReadOnlyAttribute
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Emit_Round4Regressions_RawMetadataNullable_CharArrayToString_And_HandleBackedEnums() {
+        using let fixture = CSharpFixture(
+            "namespace R4Emit5144 {\n" +
+                "    public readonly struct Token {\n" +
+                "        public readonly int Id;\n" +
+                "        public Token(int id) { Id = id; }\n" +
+                "        public static implicit operator int(Token t) => t.Id;\n" +
+                "    }\n" +
+                "    public enum Color : byte { Red = 1, Blue = 2 }\n" +
+                "    public class Outer<T> {\n" +
+                "        public enum NestedKind { Zero = 0, One = 1 }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R4Emit5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R4Emit5144Lib")!!
+        let token = RequireType(mod, "R4Emit5144.Token")
+        let colorEnum = RequireType(mod, "R4Emit5144.Color")
+        let nestedKindDef = RequireType(mod, "R4Emit5144.Outer`1+NestedKind")
+        let nullableDef = RequireWellKnown(set, "System.Nullable`1")
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let charMeta = RequireWellKnown(set, "System.Char")
+        let stringMeta = RequireWellKnown(set, "System.String")
+
+        let rawNullableToken = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](token))
+        let rawNullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let metaCharArr = set.GetArray(charMeta)
+        let nestedKindInt = set.GetConstructed(nestedKindDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+
+        Assert.Null(rawNullableToken.ClrType)
+        Assert.Null(rawNullableInt32.ClrType)
+        Assert.Null(metaCharArr.ClrType)
+        Assert.Null(colorEnum.ClrType)
+        Assert.Null(nestedKindInt.ClrType)
+
+        // Finding 1 (PRRT_kwDOCzQNb87De4Wx): raw ConstructedMetadataTypeSymbol(Nullable<Token>) source
+        // and raw ConstructedMetadataTypeSymbol(Nullable<int32>) target canonicalize cleanly (no Nullable<Nullable<V>>)
+        // and emit lifted Nullable<Token>::get_HasValue + op_Implicit.
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                rawNullableToken,
+                rawNullableInt32,
+                allowExplicit: false,
+                out var rawRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                rawRes.OwnerType,
+                rawRes.Method,
+                resolver,
+                out var tokenOpMethod
+            )
+        )
+        let rawTokParam = ParameterSymbol("tok", rawNullableToken)
+        let rawLiftedConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, rawTokParam),
+            tokenOpMethod,
+            rawNullableInt32
+        )
+        Assert.True(rawLiftedConv.IsLifted)
+        Assert.True(rawLiftedConv.Type.TryGetValueNullableUnderlying(out var liftedResInner))
+        Assert.False(ConversionMetadataHelpers.IsValueTypeNullable(liftedResInner))
+
+        let liftRawFn = FunctionSymbol("LiftRaw", ImmutableArray.Create(rawTokParam), rawLiftedConv.Type)
+        let liftRawBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, rawLiftedConv))
+        )
+
+        // Finding 3 (PRRT_kwDOCzQNb87De4XN): handle-backed MetadataArrayTypeSymbol(char) -> string emits String..ctor(char[]).
+        let charsParam = ParameterSymbol("chars", metaCharArr)
+        let charConvExpr = BoundConversionExpression(nil, stringMeta, BoundVariableExpression(nil, charsParam))
+        let charsFn = FunctionSymbol("FromChars", ImmutableArray.Create(charsParam), stringMeta)
+        let charsBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, charConvExpr))
+        )
+
+        // Finding 4 (PRRT_kwDOCzQNb87De4Xb): handle-backed enum & constructed nested enum casts emit cleanly.
+        let colorParam = ParameterSymbol("c", colorEnum)
+        let colorToInt64 = BoundConversionExpression(nil, TypeSymbol.Int64, BoundVariableExpression(nil, colorParam))
+        let colorFn = FunctionSymbol("ColorToLong", ImmutableArray.Create(colorParam), TypeSymbol.Int64)
+        let colorBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, colorToInt64))
+        )
+        let nestedParam = ParameterSymbol("nk", nestedKindInt)
+        let nestedToInt32 = BoundConversionExpression(nil, TypeSymbol.Int32, BoundVariableExpression(nil, nestedParam))
+        let nestedFn = FunctionSymbol("NestedToInt", ImmutableArray.Create(nestedParam), TypeSymbol.Int32)
+        let nestedBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, nestedToInt32))
+        )
+
+        let baseProgram = BindProgram("package ConsumerR4\npublic func Dummy() int32 -> 0\n", resolver)
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(liftRawFn, liftRawBody)
+        fnMap.Add(charsFn, charsBody)
+        fnMap.Add(colorFn, colorBody)
+        fnMap.Add(nestedFn, nestedBody)
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolver, assemblyName: "ConsumerR4Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+
+        var foundGetHasValue = false
+        var foundStringCharArrayCtor = false
+        for mrHandle in reader.MemberReferences {
+            let mr = reader.GetMemberReference(mrHandle)
+            let name = reader.GetString(mr.Name)
+            if name == "get_HasValue" {
+                foundGetHasValue = true
+            }
+            if name == ".ctor" && mr.Parent.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(TypeReferenceHandle(mr.Parent))
+                if reader.GetString(tr.Name) == "String" {
+                    foundStringCharArrayCtor = true
+                }
+            }
+        }
+        Assert.True(foundGetHasValue)
+        Assert.True(foundStringCharArrayCtor)
+    }
+
+    @Fact
+    func Round4Regressions_MemberLookupDelegate_MvidHomonym_LegacyDerivedUpcast_And_ModReqInReturn() {
+        // Finding 2 (PRRT_kwDOCzQNb87De4XF): MemberLookup.TryGetDelegateFunctionTypeFromSymbol decodes
+        // handle-backed delegates so ref-kind checks and return widening adapters run.
+        using let delFixture = CSharpFixture(
+            "namespace R4Del5144 {\n" +
+                "    public delegate int RefDel(ref int x);\n" +
+                "    public delegate long LongDel();\n" +
+                "    public class Base<T> {}\n" +
+                "    public class Derived<T> : Base<T> {}\n" +
+                "}\n",
+            assemblyName: "R4Del5144Lib"
+        )
+        using let compareMode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let delResolver = ReferenceResolver.WithReferences([]string{delFixture.AssemblyPath})
+        let delSet = delResolver.ImageSet!!
+        let delMod = delSet.FindModule("R4Del5144Lib")!!
+        let refDel = RequireType(delMod, "R4Del5144.RefDel")
+        let longDel = RequireType(delMod, "R4Del5144.LongDel")
+        let baseDef = RequireType(delMod, "R4Del5144.Base`1")
+
+        Assert.Null(refDel.ClrType)
+        Assert.Null(longDel.ClrType)
+        Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(refDel, out var refFnType))
+        Assert.Equal(1, refFnType.Arity)
+        Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(longDel, out var longFnType))
+        Assert.Same(TypeSymbol.Int64, longFnType.ReturnType)
+
+        // By-value lambda (x int32) -> x MUST be rejected for RefDel(ref int).
+        let lambdaProgram = BindProgram(
+            "package R4Lambda\npublic func MakeByVal() (int32) -> int32 -> (x int32) -> x\n",
+            delResolver
+        )
+        let byValFn = lambdaProgram.Functions.Keys.Single((f FunctionSymbol) -> f.Name == "MakeByVal")
+        let byValLiteral = cast[BoundReturnStatement](lambdaProgram.Functions[byValFn].Statements.Single()).Expression!!
+        let diagBag = DiagnosticBag()
+        let binderCtx = BinderContext(BoundScope(parent: nil))
+        let classifier = ConversionClassifier(
+            binderCtx,
+            MemberLookup(binderCtx),
+            bindExpression: (s ExpressionSyntax) -> BoundErrorExpression(s),
+            bindExpressionWithTargetType: (s ExpressionSyntax, _ TypeSymbol) -> BoundErrorExpression(s),
+            isFormattableStringTargetType: (_ TypeSymbol) -> false,
+            bindInterpolatedStringAsFormattable: (
+                s InterpolatedStringExpressionSyntax,
+                _ TypeSymbol
+            ) -> BoundErrorExpression(s),
+            createErasedFunctionLiteralAdapter: (l BoundFunctionLiteralExpression, _ FunctionTypeSymbol, _ bool) -> l,
+            createClrMethodGroupAdapter: (g BoundClrMethodGroupExpression, _ FunctionTypeSymbol) -> g,
+            createUserMethodGroupAdapter: (g BoundMethodGroupExpression) -> g,
+            getMethodGroupObservableReturnType: (_ FunctionSymbol, r TypeSymbol) -> r,
+            isLvalue: (_ BoundExpression) -> false,
+            getRefKindFromModifier: (_ SyntaxToken?) -> RefKind.None,
+            refKindToString: (_ RefKind) -> string.Empty,
+            bindNativeProtocolConversion: (_ TextLocation, e BoundExpression, _ TypeSymbol) -> e,
+            canConvertNativeProtocol: (_ TypeSymbol, _ TypeSymbol) -> false,
+            getCurrentFunction: () -> default(FunctionSymbol?)
+        )
+        let boundRefResult = classifier.BindConversion(
+            default(TextLocation),
+            byValLiteral,
+            refDel,
+            allowExplicit: false
+        )
+        Assert.IsType[BoundErrorExpression](boundRefResult)
+        Assert.NotEmpty(binderCtx.Diagnostics)
+        Assert.Empty(diagBag)
+
+        // Return-widening lambda () -> 42 targeting handle-backed `LongDel` (`() -> int64`) MUST invoke
+        // the return-adapter factory with the decoded `() -> int64` delegate function type and emit cleanly.
+        let intLitProgram = BindProgram(
+            "package R4LongLambda\npublic func MakeInt32() () -> int32 -> () -> 42\n",
+            delResolver
+        )
+        let intLitFn = intLitProgram.Functions.Keys.Single((f FunctionSymbol) -> f.Name == "MakeInt32")
+        let intLitExpr = cast[BoundReturnStatement](intLitProgram.Functions[intLitFn].Statements.Single()).Expression!!
+        var adaptedTarget FunctionTypeSymbol? = nil
+        let longCtx = BinderContext(BoundScope(parent: nil))
+        let longClassifier = ConversionClassifier(
+            longCtx,
+            MemberLookup(longCtx),
+            bindExpression: (s ExpressionSyntax) -> BoundErrorExpression(s),
+            bindExpressionWithTargetType: (s ExpressionSyntax, _ TypeSymbol) -> BoundErrorExpression(s),
+            isFormattableStringTargetType: (_ TypeSymbol) -> false,
+            bindInterpolatedStringAsFormattable: (
+                s InterpolatedStringExpressionSyntax,
+                _ TypeSymbol
+            ) -> BoundErrorExpression(s),
+            createErasedFunctionLiteralAdapter: (
+                l BoundFunctionLiteralExpression,
+                targetFn FunctionTypeSymbol,
+                _ bool
+            ) -> {
+                adaptedTarget = targetFn
+                return l
+            },
+            createClrMethodGroupAdapter: (g BoundClrMethodGroupExpression, _ FunctionTypeSymbol) -> g,
+            createUserMethodGroupAdapter: (g BoundMethodGroupExpression) -> g,
+            getMethodGroupObservableReturnType: (_ FunctionSymbol, r TypeSymbol) -> r,
+            isLvalue: (_ BoundExpression) -> false,
+            getRefKindFromModifier: (_ SyntaxToken?) -> RefKind.None,
+            refKindToString: (_ RefKind) -> string.Empty,
+            bindNativeProtocolConversion: (_ TextLocation, e BoundExpression, _ TypeSymbol) -> e,
+            canConvertNativeProtocol: (_ TypeSymbol, _ TypeSymbol) -> false,
+            getCurrentFunction: () -> default(FunctionSymbol?)
+        )
+        let boundLongResult = longClassifier.BindConversion(
+            default(TextLocation),
+            intLitExpr,
+            longDel,
+            allowExplicit: false
+        )
+        Assert.Empty(longCtx.Diagnostics)
+        Assert.NotNull(adaptedTarget)
+        Assert.Same(TypeSymbol.Int64, adaptedTarget!!.ReturnType)
+        Assert.IsType[BoundConversionExpression](boundLongResult)
+
+        // Finding 6 (PRRT_kwDOCzQNb87De4X6): legacy ImportedTypeSymbol(Derived<int32>) -> handle-backed Base<int32>
+        // (and #4321 preserved for Derived<string?> -> Base<string>).
+        Assert.True(delResolver.TryResolveType("R4Del5144.Derived`1", out var derivedOpenClr))
+        let int32Clr = delResolver.MapClrTypeToReferences(typeof(int32))
+        let stringClr = delResolver.MapClrTypeToReferences(typeof(string))
+        let legacyDerivedInt = ImportedTypeSymbol.GetConstructed(
+            derivedOpenClr.MakeGenericType(int32Clr),
+            derivedOpenClr,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let legacyDerivedNullStr = ImportedTypeSymbol.GetConstructed(
+            derivedOpenClr.MakeGenericType(stringClr),
+            derivedOpenClr,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+        let int32Meta = RequireWellKnown(delSet, "System.Int32")
+        let stringMeta = RequireWellKnown(delSet, "System.String")
+        let metaBaseInt = delSet.GetConstructed(baseDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let metaBaseStr = delSet.GetConstructed(baseDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+
+        Assert.True(Conversion.Classify(legacyDerivedInt, metaBaseInt).IsImplicit)
+        Assert.False(Conversion.Classify(legacyDerivedNullStr, metaBaseStr).IsImplicit)
+
+        // Finding 5 (PRRT_kwDOCzQNb87De4Xo): MetadataDefinitionMatchesReflectionType never conflates
+        // host-loaded R4HomonymWidget with a distinct synthetic assembly's same-named type.
+        let homonymBytes = EmitLibraryBytes(
+            "package GSharp.Core.Tests.CodeAnalysis.Binding\npublic class R4HomonymWidget {}\n",
+            "SyntheticR4HomonymAsm"
+        )
+        let homonymSet = BuildImageSetWithLibraries([][]uint8{homonymBytes})
+        let homonymMod = homonymSet.FindModule("SyntheticR4HomonymAsm")!!
+        let syntheticWidget = RequireType(homonymMod, "GSharp.Core.Tests.CodeAnalysis.Binding.R4HomonymWidget")
+        Assert.False(
+            ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(syntheticWidget, typeof(R4HomonymWidget))
+        )
+        Assert.False(ConversionMetadataHelpers.SymbolMatchesReflectionType(syntheticWidget, typeof(R4HomonymWidget)))
+
+        // Finding 7 (PRRT_kwDOCzQNb87De4YO): delegate with `modreq(InAttribute)` on return type (and NO
+        // `[IsReadOnlyAttribute]` on the return parameter) decodes as `RefKind.RefReadOnly`.
+        let modReqDelBytes = BuildModReqInReturnDelegateAssembly("ModReqInDel5144")
+        let modReqSet = BuildImageSetWithLibraries([][]uint8{modReqDelBytes})
+        let modReqMod = modReqSet.FindModule("ModReqInDel5144")!!
+        let modReqDel = RequireType(modReqMod, "ModReqInDel5144.ModReqOnlyRefRoDel")
+        Assert.Null(modReqDel.ClrType)
+        Assert.True(modReqDel.Kinds.IsDelegate)
+        let _ = ConversionClassifier.GetMethodGroupTargetRefKinds(modReqDel, 0, out var modReqReturnRefKind)
+        Assert.Equal(RefKind.RefReadOnly, modReqReturnRefKind)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -1348,7 +1666,7 @@ open class Issue5144ConversionHandleBackedTests {
         }
 
         private func BuildImageSetWithLibraries(libraryBytes[][]uint8) ReferenceImageSet {
-            using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
             using let defaultResolver = SampleReferences.CreateResolver()
             let hostSet = defaultResolver.ImageSet!!
             let images = ImmutableArray.CreateBuilder[ReferenceImage](libraryBytes.Length + hostSet.Modules.Length)
@@ -1431,5 +1749,90 @@ open class Issue5144ConversionHandleBackedTests {
             }
             return sb.ToString()
         }
+
+        private func BuildModReqInReturnDelegateAssembly(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString("$assemblyName.dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let coreAsm = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                mb.GetOrAddBlob([]uint8{0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a}),
+                cast[AssemblyFlags](0),
+                default(BlobHandle)
+            )
+            let multicastRef = mb.AddTypeReference(
+                coreAsm,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("MulticastDelegate")
+            )
+            let inAttrRef = mb.AddTypeReference(
+                coreAsm,
+                mb.GetOrAddString("System.Runtime.InteropServices"),
+                mb.GetOrAddString("InAttribute")
+            )
+
+            // <Module> type
+            let _ = mb.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+
+            // Signature: instance method () -> modreq(System.Runtime.InteropServices.InAttribute) int32&
+            // (NO IsReadOnlyAttribute on any Parameter row!)
+            let invokeSig = BlobBuilder()
+            invokeSig.WriteByte(0x20) // HASTHIS
+            invokeSig.WriteByte(0x00) // 0 parameters
+            invokeSig.WriteByte(0x1F) // ELEMENT_TYPE_CMOD_REQD
+            invokeSig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(inAttrRef))
+            invokeSig.WriteByte(0x10) // ELEMENT_TYPE_BYREF
+            invokeSig.WriteByte(0x08) // ELEMENT_TYPE_I4
+
+            let invokeHandle = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodImplAttributes.Runtime,
+                mb.GetOrAddString("Invoke"),
+                mb.GetOrAddBlob(invokeSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.AutoClass | TypeAttributes.AnsiClass,
+                mb.GetOrAddString(assemblyName),
+                mb.GetOrAddString("ModReqOnlyRefRoDel"),
+                multicastRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                invokeHandle
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
     }
 }
+
+public class R4HomonymWidget { }

@@ -688,19 +688,20 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.outer.memberRefs.GetMethodReference(userConvMethod))
             return
         }
-        // Issue #1441: `string(charArray)` — the G# rendering of C#
-        // `new string(char[])`. The binder accepts a `[]char -> string`
-        // conversion, but there is no primitive IL cast for it; materialise it
-        // through the `System.String(char[])` constructor. Resolving the ctor
-        // from `to.ClrType` (rather than `typeof(string)`) keeps it in the
-        // active reference context (live host vs MetadataLoadContext).
-        if to.ClrType != nil && to.ClrType.IsSameAs(typeof(string)) &&
-            from.ClrType is {IsArray: true} fromArray &&
-            fromArray.GetElementType() is Type fromElement && fromElement.IsSameAs(typeof(char)) {
-            let stringCtor ConstructorInfo? = to.ClrType.GetConstructor([]Type{fromArray})
-            if stringCtor != nil {
+        // Issue #1441 / ADR-0209: `string(charArray)` — the G# rendering of C#
+        // `new string(char[])`. Supports both legacy CLR-backed arrays and handle-backed
+        // `MetadataArrayTypeSymbol(char)` without requiring `ClrType`.
+        if ConversionMetadataHelpers.IsWellKnownStringType(to) && ConversionMetadataHelpers.TryGetArrayShape(
+            from,
+            out _,
+            out _,
+            out var fromCharElement
+        ) &&
+            ConversionMetadataHelpers.IsCharType(fromCharElement) {
+            let stringCtorRef = this.GetStringFromCharArrayCtorRef(to, from)
+            if !stringCtorRef.IsNil {
                 this.il.OpCode(ILOpCode.Newobj)
-                this.il.Token(this.outer.memberRefs.GetCtorReference(stringCtor))
+                this.il.Token(stringCtorRef)
                 return
             }
         }
@@ -1171,15 +1172,20 @@ internal partial class MethodBodyEmitter {
         if fromUnderlying == nil && toUnderlying == nil {
             return false
         }
-        let effectiveFrom = fromUnderlying ?? from
-        let effectiveTo = toUnderlying ?? to
+        let effectiveFrom = ConversionMetadataHelpers.NormalizeBuiltInPrimitive(fromUnderlying ?? from)
+        let effectiveTo = ConversionMetadataHelpers.NormalizeBuiltInPrimitive(toUnderlying ?? to)
         // If the underlying primitives are identical (e.g. `Color` enum
         // ↔ int32, or one int-backed enum ↔ another int-backed enum)
         // the IL representation is the same and we emit nothing — the
         // i4 already on the stack is the result.
-        if effectiveFrom?.ClrType != nil &&
-            effectiveTo?.ClrType != nil &&
-            effectiveFrom.ClrType == effectiveTo.ClrType {
+        if object.ReferenceEquals(effectiveFrom, effectiveTo) ||
+            (
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(effectiveFrom, out var fromClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(effectiveTo, out var toClr) && ClrTypeUtilities.AreSame(
+                fromClr,
+                toClr
+            )
+        ) {
             return true
         }
         return TryEmitNumericConversion(effectiveFrom, effectiveTo, isChecked)
@@ -1298,10 +1304,17 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitClrConversionCall(conv BoundClrConversionCallExpression) {
-        if conv.IsLifted && conv.Source.Type.IsStatedNullable && conv.Type.TryGetStatedNullableUnderlying(
-            out var liftedTargetUnderlying
-        ) {
-            this.EmitLiftedNullableClrConversion(conv, conv.Source.Type, conv.Type, liftedTargetUnderlying)
+        if conv.IsLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+            conv.Source.Type,
+            out var liftedSourceUnderlying
+        ) &&
+            conv.Type.TryGetStatedNullableUnderlying(out var liftedTargetUnderlying) {
+            let sourceNullable = if conv.Source.Type.IsStatedNullable {
+                conv.Source.Type
+            } else {
+                NullableLifting.WrapValueTypeNullable(liftedSourceUnderlying)
+            }
+            this.EmitLiftedNullableClrConversion(conv, sourceNullable, conv.Type, liftedTargetUnderlying)
             return
         }
         // Stream E emit parity: user-defined op_Implicit / op_Explicit is a
@@ -1412,6 +1425,33 @@ internal partial class MethodBodyEmitter {
                     }
                 )
             }
+        )
+    }
+
+    private func GetStringFromCharArrayCtorRef(to TypeSymbol, from TypeSymbol) MemberReferenceHandle {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toClr) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromClr) && fromClr.IsArray {
+            if toClr.GetConstructor([]Type{fromClr}) is {} stringCtor {
+                return this.outer.memberRefs.GetCtorReference(stringCtor)
+            }
+        }
+        let parent = this.outer.memberRefs.GetElementTypeToken(to)
+        let sigBlob = BlobBuilder()
+        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            returnType: (r ReturnTypeEncoder) -> r.Void(),
+            parameters: (ps ParametersEncoder) -> {
+                ps.AddParameter().Type().SZArray().Char()
+            }
+        )
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
     }
 

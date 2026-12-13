@@ -236,6 +236,14 @@ internal shared class ConversionMetadataHelpers {
         "System.Array"
     )
 
+    /// Tells whether [`type`](paramref) represents `System.String`.
+    internal func IsWellKnownStringType(type TypeSymbol?) bool -> IsWellKnownSpecialType(
+        type,
+        SpecialType.String,
+        typeof(string),
+        "System.String"
+    )
+
     /// Tells whether [`type`](paramref) represents `System.Char`.
     internal func IsCharType(type TypeSymbol?) bool -> IsWellKnownSpecialType(
         type,
@@ -926,15 +934,27 @@ internal shared class ConversionMetadataHelpers {
             underlying = TypeSymbol.Int32
             return true
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) && clr.IsEnumSafe() {
-            underlying = TypeSymbol.FromClrTypeWithoutNullability(
-                Enum.GetUnderlyingType(clr),
-                NullabilityFreeReason.TypeStructure
-            )
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) &&
+            clr.GetEnumUnderlyingTypeSafe() is {} underlyingClr {
+            underlying = TypeSymbol.FromClrTypeWithoutNullability(underlyingClr, NullabilityFreeReason.TypeStructure)
             return true
         }
         underlying = nil
         return false
+    }
+
+    /// Normalizes a handle-backed core-library primitive (cref:MetadataTypeSymbol) to its built-in
+    /// (cref:TypeSymbol) singleton, returning [`type`](paramref) unchanged otherwise.
+    internal func NormalizeBuiltInPrimitive(type TypeSymbol) TypeSymbol {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol metaType &&
+            TryGetBuiltInSymbolForSpecialType(
+            MetadataTypeSubstitution.TryGetSpecialType(metaType.Module.Set, metaType),
+            out var builtIn
+        ) {
+            return builtIn
+        }
+        return type
     }
 
     /// Maps a built-in (cref:SpecialType) to its canonical (cref:TypeSymbol) singleton.
@@ -1174,41 +1194,39 @@ internal shared class ConversionMetadataHelpers {
     }
 
     /// Tells whether [`definition`](paramref) matches reflection type [`reflectionType`](paramref)
-    /// across host and `MetadataLoadContext` load contexts (comparing full name, module MVID, or corelib identity).
+    /// across host and `MetadataLoadContext` load contexts using strict MVID and corelib/assembly identity
+    /// (never conflating distinct homonym assemblies such as `A::N.Widget` and `B::N.Widget`).
     internal func MetadataDefinitionMatchesReflectionType(definition MetadataTypeSymbol, reflectionType Type) bool {
-        if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-            definition,
-            references: nil,
-            out var resolvedOpenClr
-        ) &&
-            ClrTypeUtilities.AreSame(resolvedOpenClr, reflectionType) {
-            return true
-        }
         if !string.Equals(definition.FullName, reflectionType.FullName, StringComparison.Ordinal) {
             return false
         }
         let module = definition.Module
         let metaMvid = module.Reader.GetGuid(module.Reader.GetModuleDefinition().Mvid)
+        var reflectionMvid = Guid.Empty
         try {
-            if metaMvid != Guid.Empty && reflectionType.Module.ModuleVersionId == metaMvid {
-                return true
-            }
+            reflectionMvid = reflectionType.Module.ModuleVersionId
         } catch (Exception) { }
-        if module.IsCoreLibrary {
-            let asmName = reflectionType.Assembly.GetName().Name
-            return string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(asmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                asmName,
+        let reflectionAsmName = reflectionType.Assembly.GetName().Name
+        let bothCoreLib = module.IsCoreLibrary &&
+            (
+            string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                reflectionAsmName,
                 "mscorlib",
                 StringComparison.OrdinalIgnoreCase
             ) ||
-                string.Equals(asmName, "netstandard", StringComparison.OrdinalIgnoreCase)
-        }
-        return string.Equals(
-            module.Identity.Name,
-            reflectionType.Assembly.GetName().Name,
-            StringComparison.OrdinalIgnoreCase
+                string.Equals(reflectionAsmName, "netstandard", StringComparison.OrdinalIgnoreCase)
         )
+        if metaMvid != Guid.Empty && reflectionMvid != Guid.Empty {
+            if metaMvid == reflectionMvid {
+                return true
+            }
+            return bothCoreLib
+        }
+        if bothCoreLib {
+            return true
+        }
+        return string.Equals(module.Identity.Name, reflectionAsmName, StringComparison.OrdinalIgnoreCase)
     }
 
     /// Tells whether [`symbol`](paramref) denotes the same runtime type as [`reflectionType`](paramref)
@@ -1375,9 +1393,12 @@ internal shared class ConversionMetadataHelpers {
             results.Add(ImmutableArray.Create(asyncSeqSource.ElementType))
             return results
         }
-        // Project G# structural aliases (seq[T], async seq[T], map[K, V], chan[T], etc.) onto their
-        // canonical metadata constructions so both direct and transitive generic supertype views are found.
-        let effectiveSource = if MetadataTypeSubstitution.TryProjectToMetadataShape(
+        // Project G# structural aliases (seq[T], async seq[T], map[K, V], chan[T], etc.) and legacy
+        // `ImportedTypeSymbol`s onto their canonical metadata constructions while preserving symbolic
+        // type arguments and nullability contracts.
+        let effectiveSource = if bareSource is ImportedTypeSymbol importedSource {
+            NormalizeImportedOwnerPreservingArgs(set, context, importedSource)
+        } else if MetadataTypeSubstitution.TryProjectToMetadataShape(
             set,
             bareSource,
             out var projectedSource,
@@ -1392,9 +1413,12 @@ internal shared class ConversionMetadataHelpers {
         let visitedBases = List[TypeSymbol]()
         var current TypeSymbol? = effectiveSource
         while current != nil {
-            let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            var unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
             if unwrapped == nil {
                 break
+            }
+            if unwrapped is ImportedTypeSymbol importedLevel {
+                unwrapped = NormalizeImportedOwnerPreservingArgs(set, context, importedLevel)
             }
             var alreadyVisited = false
             for seen in visitedBases {
@@ -1491,11 +1515,16 @@ internal shared class ConversionMetadataHelpers {
 
         let rawReturn = StripModifiers(appliedReturn)
         if rawReturn is ByRefTypeSymbol byRefRet {
-            let isReadOnlyReturn = !returnParamHandle.IsNil && MetadataAttributes.HasAttribute(
-                reader,
-                returnParamHandle,
-                MetadataAttributes.CompilerServicesNamespace,
-                MetadataAttributes.IsReadOnlyName
+            let hasRequiredInModifier = HasRequiredInModifier(appliedReturn) ||
+                HasRequiredInModifier(byRefRet.PointeeType)
+            let isReadOnlyReturn = hasRequiredInModifier ||
+                (
+                !returnParamHandle.IsNil && MetadataAttributes.HasAttribute(
+                    reader,
+                    returnParamHandle,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    MetadataAttributes.IsReadOnlyName
+                )
             )
             returnRefKind = if isReadOnlyReturn {
                 RefKind.RefReadOnly
@@ -2049,14 +2078,7 @@ internal shared class ConversionMetadataHelpers {
         // Normalize legacy `ImportedTypeSymbol` owners into the shared image set so mixed
         // legacy + handle-backed pairs still discover operators declared on the legacy side.
         if current is ImportedTypeSymbol importedOwner {
-            let normalized = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
-            if normalized is ConstructedMetadataTypeSymbol normCon &&
-                !importedOwner.TypeArguments.IsDefaultOrEmpty &&
-                importedOwner.TypeArguments.Length == normCon.TypeArguments.Length {
-                current = context.GetConstructed(normCon.Definition, importedOwner.TypeArguments)
-            } else {
-                current = normalized
-            }
+            current = NormalizeImportedOwnerPreservingArgs(set, context, importedOwner)
         }
         let visited = List[TypeSymbol]()
         while current != nil {
@@ -2085,6 +2107,36 @@ internal shared class ConversionMetadataHelpers {
                 break
             }
         }
+    }
+
+    private func HasRequiredInModifier(type TypeSymbol?) bool {
+        var current = type
+        while current is MetadataModifiedTypeSymbol modified {
+            for modifier in modified.Modifiers {
+                if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(
+                    modifier.Type,
+                    "System.Runtime.InteropServices.InAttribute"
+                ) {
+                    return true
+                }
+            }
+            current = modified.Unmodified
+        }
+        return false
+    }
+
+    private func NormalizeImportedOwnerPreservingArgs(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        importedOwner ImportedTypeSymbol
+    ) TypeSymbol {
+        let normalized = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
+        if normalized is ConstructedMetadataTypeSymbol normCon &&
+            !importedOwner.TypeArguments.IsDefaultOrEmpty &&
+            importedOwner.TypeArguments.Length == normCon.TypeArguments.Length {
+            return context.GetConstructed(normCon.Definition, importedOwner.TypeArguments)
+        }
+        return normalized
     }
 
     private func GetSpecialType(type TypeSymbol?) SpecialType {

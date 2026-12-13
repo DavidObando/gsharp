@@ -311,10 +311,19 @@ class BoundClrConversionCallExpression : BoundExpression {
             }
         }
 
+        private func CanonicalizeValueNullable(type TypeSymbol) TypeSymbol ->
+        if !type.IsStatedNullable && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+            type,
+            out var valueUnderlying
+        ) {
+            NullableTypeSymbol.Get(valueUnderlying)
+        } else {
+            type
+        }
+
         private func GetEffectiveOperandType(source TypeSymbol, method MethodInfo?) TypeSymbol ->
-        if !source.IsStatedNullable && !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {
-            Length: 1
-        } parameters &&
+        if !source.IsStatedNullable && !ConversionMetadataHelpers.IsValueTypeNullable(source) &&
+            !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {Length: 1} parameters &&
             NullableLifting.IsValueTypeNullableClr(parameters[0].ParameterType) {
             NullableTypeSymbol.Get(source.StripReferenceNullability(deep: false))
         } else {
@@ -328,24 +337,32 @@ class BoundClrConversionCallExpression : BoundExpression {
             method MethodInfo?,
             isLifted bool
         ) TypeSymbol {
+            let canonicalTarget = CanonicalizeValueNullable(target)
             if isLifted {
-                return NullableTypeSymbol.Get(target)
+                return if canonicalTarget.IsStatedNullable {
+                    canonicalTarget
+                } else {
+                    NullableTypeSymbol.Get(canonicalTarget)
+                }
             }
-            if effectiveSource.IsValueTypeNullable &&
+            if ConversionMetadataHelpers.IsValueTypeNullable(effectiveSource) &&
                 method != nil &&
-                AcceptsNullableValueSource(effectiveSource, target, method, out var declaredResult) {
+                AcceptsNullableValueSource(effectiveSource, canonicalTarget, method, out var declaredResult) {
                 let effectiveDeclaredResult = ResolveEffectiveDeclaredResult(
                     method,
                     originalSource,
                     declaredResult,
                     isLifted: false
                 )
-                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(effectiveDeclaredResult, target) &&
-                    !Conversion.ClassifyNonStructural(effectiveDeclaredResult, target).IsImplicit {
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    effectiveDeclaredResult,
+                    canonicalTarget
+                ) &&
+                    !Conversion.ClassifyNonStructural(effectiveDeclaredResult, canonicalTarget).IsImplicit {
                     return effectiveDeclaredResult
                 }
             }
-            return target
+            return canonicalTarget
         }
 
         private func AcceptsNullableValueSource(
