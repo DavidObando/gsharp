@@ -20,6 +20,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import System.Runtime.InteropServices
 import System.Text
 import System.Text.RegularExpressions
@@ -1117,6 +1118,237 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
         let listArg = clrListModNullable.GetGenericArguments()[0]
         Assert.Equal("System.Nullable`1", listArg.GetGenericTypeDefinition().FullName)
         Assert.Equal("System.Int32", listArg.GetGenericArguments()[0].FullName)
+    }
+
+    @Fact
+    func Round5_ReferenceOnlyGenericAwaiter_ReturningSourceStruct_SubstitutesReturnWithoutUnboxAny() {
+        using let fixture = CSharpFixture(
+            "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace N5144RefOnly {\n" +
+                "  public struct RefOnlyAwaiter<T> : ICriticalNotifyCompletion {\n" +
+                "    public bool IsCompleted => true;\n" +
+                "    public T Current => default!;\n" +
+                "    public T GetResult() => default!;\n" +
+                "    public void OnCompleted(Action continuation) {}\n" +
+                "    public void UnsafeOnCompleted(Action continuation) {}\n" +
+                "  }\n" +
+                "  public struct RefOnlyAwaitable<T> {\n" +
+                "    public RefOnlyAwaiter<T> GetAwaiter() => default;\n" +
+                "  }\n" +
+                "}\n",
+            assemblyName: "RefOnlyAwaiter5144"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let refOnlyMod = set.FindModule("RefOnlyAwaiter5144")!!
+        let context = CompilationImportContext(set)
+
+        let tree = SyntaxTree.Parse("package P\nstruct LocalPayload { var X int32 }\nfunc Main() {}\n")
+        let compilation = Compilation(resolver, tree)
+        let localPayload = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let pkg = compilation.BoundProgram.Packages.Single((p PackageSymbol) -> p.Name == "P")
+
+        let awaitableDef = RequireType(refOnlyMod, "N5144RefOnly.RefOnlyAwaitable`1")
+        let awaitableOfLocal = context.GetConstructed(awaitableDef, ImmutableArray.Create[TypeSymbol](localPayload))
+
+        let resolvedShape = AwaitableShape.Resolve(awaitableOfLocal, resolver)
+        Assert.NotNull(resolvedShape)
+        let shape = resolvedShape!!
+        let awaiterSym = Assert.IsType[ConstructedMetadataTypeSymbol](shape.SubstitutedAwaiterType)
+        Assert.Equal("N5144RefOnly.RefOnlyAwaiter`1", awaiterSym.Definition.FullName)
+        Assert.Same(localPayload, awaiterSym.TypeArguments[0])
+
+        // Verify UserTokenResolver forwards emitCtx.References so symbolic return substitution succeeds
+        // for both GetResult() and Current on a reference-only handle-backed generic awaiter.
+        let rme = ReflectionMetadataEmitter(
+            compilation.BoundProgram,
+            resolver,
+            "Round5RefOnlyTest",
+            metadataOnly: false
+        )
+        Assert.True(
+            rme.userTokens.TryGetSymbolicSubstitutedInstanceMethodReturn(
+                awaiterSym,
+                shape.GetResultMethod,
+                out var substitutedMethodRet
+            )
+        )
+        Assert.Same(localPayload, substitutedMethodRet)
+        let currentProp = shape.AwaiterType.GetProperty("Current")!!
+        Assert.True(
+            rme.userTokens.TryGetSymbolicSubstitutedPropertyReturn(awaiterSym, currentProp, out var substitutedPropRet)
+        )
+        Assert.Same(localPayload, substitutedPropRet)
+
+        // End-to-end emit: lower an async function awaiting RefOnlyAwaitable[LocalPayload] and emit the PE.
+        // MoveNext must NOT emit `unbox.any LocalPayload` after calling RefOnlyAwaiter<LocalPayload>.GetResult().
+        let kickoff = FunctionSymbol("RunAsync", ImmutableArray[ParameterSymbol].Empty, localPayload, $package: pkg){
+            IsAsync = true
+        }
+        let kickoffBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundReturnStatement(
+                    nil,
+                    BoundAwaitExpression(nil, BoundDefaultExpression(nil, awaitableOfLocal), localPayload)
+                )
+            )
+        )
+        let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        functions.Add(kickoff, kickoffBody)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            functions.ToImmutable(),
+            entryPoint: nil,
+            statement: BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+            structs: ImmutableArray.Create(localPayload),
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
+        )
+        let asyncResult = AsyncStateMachineRewriter.Rewrite(program, resolver)
+        Assert.Single(asyncResult.StateMachines)
+        using let peStream = MemoryStream()
+        ReflectionMetadataEmitter.Emit(
+            program,
+            peStream,
+            references: resolver,
+            assemblyName: "Round5RefOnlyEmit",
+            asyncRewriteResult: asyncResult
+        )
+        peStream.Position = 0
+        using let peReader = PEReader(peStream)
+        let md = peReader.GetMetadataReader()
+        var localPayloadToken int32 = 0
+        for tdHandle in md.TypeDefinitions {
+            let td = md.GetTypeDefinition(tdHandle)
+            if md.GetString(td.Name) == "LocalPayload" {
+                localPayloadToken = MetadataTokens.GetToken(tdHandle)
+                break
+            }
+        }
+        Assert.NotEqual(0, localPayloadToken)
+        let tokenBytes = BitConverter.GetBytes(localPayloadToken)
+        var checkedMoveNext = false
+        for mdHandle in md.MethodDefinitions {
+            let methodDef = md.GetMethodDefinition(mdHandle)
+            if md.GetString(methodDef.Name) == "MoveNext" && methodDef.RelativeVirtualAddress != 0 {
+                checkedMoveNext = true
+                let il = peReader.GetMethodBody(methodDef.RelativeVirtualAddress).GetILBytes()!!
+                var foundUnboxAny = false
+                for var i = 0; i + 4 < il.Length; i++ {
+                    if il[i] == uint8(0x79) &&
+                        il[i + 1] == tokenBytes[0] &&
+                        il[i + 2] == tokenBytes[1] &&
+                        il[i + 3] == tokenBytes[2] &&
+                        il[i + 4] == tokenBytes[3] {
+                        foundUnboxAny = true
+                        break
+                    }
+                }
+                Assert.False(
+                    foundUnboxAny,
+                    "MoveNext emitted spurious unbox.any LocalPayload for reference-only awaiter"
+                )
+            }
+        }
+        Assert.True(checkedMoveNext)
+    }
+
+    @Fact
+    func Round5_HostBacked_ConstrainedGenericAwaitable_StructAndInterfaceConstraints_LowerCleanly() {
+        using let fixture = CSharpFixture(
+            "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace N5144Constrained {\n" +
+                "  public struct StructAwaiter<T> : ICriticalNotifyCompletion where T : struct {\n" +
+                "    public bool IsCompleted => true;\n" +
+                "    public T GetResult() => default;\n" +
+                "    public void OnCompleted(Action continuation) {}\n" +
+                "    public void UnsafeOnCompleted(Action continuation) {}\n" +
+                "  }\n" +
+                "  public struct StructAwaitable<T> where T : struct {\n" +
+                "    public StructAwaiter<T> GetAwaiter() => default;\n" +
+                "  }\n" +
+                "  public interface IMarker5144 {}\n" +
+                "  public struct IfaceAwaiter<T> : ICriticalNotifyCompletion where T : IMarker5144 {\n" +
+                "    public bool IsCompleted => true;\n" +
+                "    public T GetResult() => default!;\n" +
+                "    public void OnCompleted(Action continuation) {}\n" +
+                "    public void UnsafeOnCompleted(Action continuation) {}\n" +
+                "  }\n" +
+                "  public struct IfaceAwaitable<T> where T : IMarker5144 {\n" +
+                "    public IfaceAwaiter<T> GetAwaiter() => default;\n" +
+                "  }\n" +
+                "}\n",
+            assemblyName: "HostConstrainedAwaiter5144"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithRuntimeReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.IsHostBacked)
+        let set = resolver.ImageSet!!
+        let constrainedMod = set.FindModule("HostConstrainedAwaiter5144")!!
+        let context = CompilationImportContext(set)
+
+        let tree = SyntaxTree.Parse(
+            "package P\nstruct LocalStruct { var X int32 }\nclass LocalClass { var Y int32 }\nfunc Main() {}\n"
+        )
+        let compilation = Compilation(resolver, tree)
+        let localStruct = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalStruct")
+        let localClass = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalClass")
+
+        let structAwaitableDef = RequireType(constrainedMod, "N5144Constrained.StructAwaitable`1")
+        let structAwaitable = context.GetConstructed(structAwaitableDef, ImmutableArray.Create[TypeSymbol](localStruct))
+        let structShape = AwaitableShape.Resolve(structAwaitable, resolver)
+        Assert.NotNull(structShape)
+        let structAwaiterSym = Assert.IsType[ConstructedMetadataTypeSymbol](structShape!!.SubstitutedAwaiterType)
+        Assert.Equal("N5144Constrained.StructAwaiter`1", structAwaiterSym.Definition.FullName)
+        Assert.Same(localStruct, structAwaiterSym.TypeArguments[0])
+
+        let ifaceAwaitableDef = RequireType(constrainedMod, "N5144Constrained.IfaceAwaitable`1")
+        let ifaceAwaitable = context.GetConstructed(ifaceAwaitableDef, ImmutableArray.Create[TypeSymbol](localClass))
+        let ifaceShape = AwaitableShape.Resolve(ifaceAwaitable, resolver)
+        Assert.NotNull(ifaceShape)
+        let ifaceAwaiterSym = Assert.IsType[ConstructedMetadataTypeSymbol](ifaceShape!!.SubstitutedAwaiterType)
+        Assert.Equal("N5144Constrained.IfaceAwaiter`1", ifaceAwaiterSym.Definition.FullName)
+        Assert.Same(localClass, ifaceAwaiterSym.TypeArguments[0])
+
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(
+                    nil,
+                    BoundAwaitExpression(nil, BoundDefaultExpression(nil, structAwaitable), localStruct)
+                ),
+                BoundExpressionStatement(
+                    nil,
+                    BoundAwaitExpression(nil, BoundDefaultExpression(nil, ifaceAwaitable), localClass)
+                )
+            )
+        )
+        let kickoff = FunctionSymbol("RunConstrained", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Void){
+            IsAsync = true
+        }
+        let plan = AsyncStateMachineRewriter.RewriteSingle(kickoff, body, resolver, "P")
+        Assert.NotNull(plan)
+        let moveNext = MoveNextBodyRewriter.Build(plan)
+        Assert.NotNull(moveNext)
+        let markers = moveNext.Body.Descendants().OfType[BoundStateMachineAwaitOnCompleted]().ToList()
+        Assert.Equal(2, markers.Count)
+        Assert.Contains(
+            markers,
+            (m BoundStateMachineAwaitOnCompleted) -> m.AwaiterTypeSymbol is ConstructedMetadataTypeSymbol c &&
+                c.Definition.FullName == "N5144Constrained.StructAwaiter`1" &&
+                object.ReferenceEquals(c.TypeArguments[0], localStruct)
+        )
+        Assert.Contains(
+            markers,
+            (m BoundStateMachineAwaitOnCompleted) -> m.AwaiterTypeSymbol is ConstructedMetadataTypeSymbol c &&
+                c.Definition.FullName == "N5144Constrained.IfaceAwaiter`1" &&
+                object.ReferenceEquals(c.TypeArguments[0], localClass)
+        )
     }
 
     @Fact

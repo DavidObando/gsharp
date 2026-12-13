@@ -481,23 +481,40 @@ internal shared class MetadataTypeSymbolQueries {
                 clrType = nil
                 return false
             }
+            let openParams = openClr.GetGenericArguments()
             let args = [constructed.TypeArguments.Length]Type
+            var usedPlaceholder = false
             for var i = 0; i < args.Length; i++ {
+                let openParam Type? = if i < openParams.Length {
+                    openParams[i]
+                } else {
+                    nil
+                }
                 if !TryResolveArgumentReflectionType(
                     constructed.TypeArguments[i],
                     references,
                     allowSymbolicErasure,
-                    out var argClr
+                    out var argClr,
+                    out var erasedToPlaceholder,
+                    openParam
                 ) {
                     clrType = nil
                     return false
                 }
+                usedPlaceholder |= erasedToPlaceholder
                 args[i] = argClr
             }
             try {
                 clrType = openClr.MakeGenericType(args)
                 return true
             } catch (ArgumentException) {
+                if allowSymbolicErasure && usedPlaceholder {
+                    // When a placeholder argument violates a generic constraint (for example `where T : ICustom`
+                    // or `where T : struct` on a host-backed resolver), fall back to the open generic definition
+                    // for member discovery while callers retain the substituted symbolic type.
+                    clrType = openClr
+                    return true
+                }
                 clrType = nil
                 return false
             }
@@ -623,17 +640,49 @@ internal shared class MetadataTypeSymbolQueries {
         references ReferenceResolver?,
         allowSymbolicErasure bool,
         @NotNullWhen(true) out argClr Type?
+    ) bool -> TryResolveArgumentReflectionType(arg, references, allowSymbolicErasure, out argClr, out _, openParam: nil)
+
+    private func TryResolveArgumentReflectionType(
+        arg TypeSymbol,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        @NotNullWhen(true) out argClr Type?,
+        out erasedToPlaceholder bool,
+        openParam Type?
     ) bool {
+        erasedToPlaceholder = false
         if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
             argClr = MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }
         if (allowSymbolicErasure || TypeSymbol.RequiresSymbolicProjection(arg)) &&
             TypeSymbol.RequiresSymbolicProjection(arg) {
-            return TryResolveObjectReflectionType(references, out argClr)
+            erasedToPlaceholder = true
+            return TryResolvePlaceholderReflectionType(references, openParam, out argClr)
         }
         argClr = nil
         return false
+    }
+
+    private func TryResolvePlaceholderReflectionType(
+        references ReferenceResolver?,
+        openParam Type?,
+        @NotNullWhen(true) out placeholderClr Type?
+    ) bool {
+        if openParam != nil &&
+            (openParam.GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
+            if references != nil && references.TryResolveType(
+                "System.Int32",
+                requireExternalVisibility: false,
+                out var int32Clr
+            ) {
+                placeholderClr = int32Clr
+                return true
+            }
+            placeholderClr = typeof(int32)
+            return true
+        }
+        return TryResolveObjectReflectionType(references, out placeholderClr)
     }
 
     internal func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
