@@ -1933,6 +1933,100 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         }
     }
 
+    @Fact
+    func MixedModel_ReflectionBacked_And_HandleBacked_Delegate_Variance_Reuses_Delegate() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let objectHandle = RequireType(coreLib, "System.Object")
+        let sbHandle = RequireType(coreLib, "System.Text.StringBuilder")
+        let func1Def = RequireType(coreLib, "System.Func`1")
+        let action1Def = RequireType(coreLib, "System.Action`1")
+
+        // Reflection-backed ImportedTypeSymbol slots (non-nil ClrType, no OwnerImageSet).
+        let sbLegacy = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(StringBuilder),
+            NullabilityFreeReason.TypeStructure
+        )
+        let dtLegacy = TypeSymbol.FromClrTypeWithoutNullability(typeof(DateTime), NullabilityFreeReason.TypeStructure)
+        Assert.NotNull(sbLegacy.ClrType)
+        Assert.Null(objectHandle.ClrType)
+        Assert.Null(sbHandle.ClrType)
+
+        let handleFuncObj = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](objectHandle))
+        let handleFuncBuiltInObj = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.Object))
+        let handleActionSb = set.GetConstructed(action1Def, ImmutableArray.Create[TypeSymbol](sbHandle))
+        let handleActionObj = set.GetConstructed(action1Def, ImmutableArray.Create[TypeSymbol](objectHandle))
+
+        let arrowLegacySb = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, sbLegacy)
+        let arrowLegacyDt = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, dtLegacy)
+        let arrowObjVoid = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Object), TypeSymbol.Void)
+        let arrowLegacySbVoid = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](sbLegacy), TypeSymbol.Void)
+
+        // Covariant return & contravariant parameter across mixed reflection-backed + handle-backed slots.
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowLegacySb, handleFuncObj))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowLegacySb, handleFuncBuiltInObj))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowObjVoid, handleActionSb))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(handleActionObj, arrowLegacySbVoid))
+
+        // Value-type boxing and wrong variance direction MUST remain rejected.
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowLegacyDt, handleFuncObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(handleFuncObj, arrowLegacySb))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowLegacySbVoid, handleActionObj))
+
+        let pkg = PackageSymbol("MixedVar5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        let sbArrowParam = ParameterSymbol("f", arrowLegacySb)
+        let covToObjFn = FunctionSymbol(
+            "LegacySbArrowToHandleFuncObj",
+            ImmutableArray.Create(sbArrowParam),
+            handleFuncObj,
+            $package: pkg
+        )
+        functions[covToObjFn] = ReturnBlock(
+            BoundConversionExpression(nil, handleFuncObj, BoundVariableExpression(nil, sbArrowParam))
+        )
+
+        let handleActObjParam = ParameterSymbol("a", handleActionObj)
+        let contraToLegacySbFn = FunctionSymbol(
+            "HandleActionObjToLegacySbArrow",
+            ImmutableArray.Create(handleActObjParam),
+            arrowLegacySbVoid,
+            $package: pkg
+        )
+        functions[contraToLegacySbFn] = ReturnBlock(
+            BoundConversionExpression(nil, arrowLegacySbVoid, BoundVariableExpression(nil, handleActObjParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "MixedVar5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        for methodName in[]string{"LegacySbArrowToHandleFuncObj", "HandleActionObjToLegacySbArrow"} {
+            let instrs = DecodeMethodIl(pe, reader, methodName)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldvirtftn)
+        }
+
+        let originalSbFunc Func[StringBuilder] = () -> StringBuilder("mixed-ok")
+        let originalObjAction Action[object] = (_ object) -> { }
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "MixedVar5144",
+            (host Type) -> {
+                let covRes = host.GetMethod("LegacySbArrowToHandleFuncObj")!!.Invoke(nil, []object? {originalSbFunc})
+                Assert.Same(originalSbFunc, covRes)
+                let contraRes = host.GetMethod("HandleActionObjToLegacySbArrow")!!.Invoke(
+                    nil,
+                    []object? {originalObjAction}
+                )
+                Assert.Same(originalObjAction, contraRes)
+            }
+        )
+    }
+
     // -------------------------------------------------------------------------
     // 12. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------

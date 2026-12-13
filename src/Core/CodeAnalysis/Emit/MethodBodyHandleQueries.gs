@@ -774,7 +774,16 @@ internal shared class MethodBodyHandleQueries {
         }
         if imageSet != nil {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, runtime)
-            return MetadataAssignability.IsReferenceTypeForVariance(imageSet, runtime, context)
+            let normalized = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, runtime, context)
+            if MetadataAssignability.IsReferenceTypeForVariance(imageSet, normalized, context) {
+                return true
+            }
+            if object.ReferenceEquals(normalized, runtime) &&
+                runtime is ImportedTypeSymbol &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(runtime, out var legacyClr) {
+                return ClrTypeUtilities.IsReferenceTypeForVariance(legacyClr)
+            }
+            return false
         }
         if runtime is TypeParameterSymbol tp {
             return !tp.HasValueTypeConstraint && tp.ProvesNonUniversalReferenceConstraint
@@ -1375,7 +1384,14 @@ internal shared class MethodBodyHandleQueries {
         }
         if imageSet != nil {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, src)
-            return MetadataAssignability.IsAssignableTo(imageSet, src, dst, context)
+            let normSrc = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, src, context)
+            let normDst = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, dst, context)
+            if MetadataAssignability.IsAssignableTo(imageSet, normSrc, normDst, context) {
+                return true
+            }
+            if !(normSrc is ImportedTypeSymbol) && !(normDst is ImportedTypeSymbol) {
+                return false
+            }
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(src, out var srcClr) &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(dst, out var dstClr) {
