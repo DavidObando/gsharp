@@ -1024,7 +1024,9 @@ internal shared class NullableFlagsBuilder {
             return
         }
         if type.ClrType is {} clr {
-            let expanded = ClrNullability.ExpandNullableFlags(clr, ImmutableArray[uint8].Empty)
+            // Probe with nonzero scalar [1] so only mandatory oblivious (0) placeholders
+            // compare equal to Oblivious; empty flags fill reference slots with 0 too.
+            let expanded = ClrNullability.ExpandNullableFlags(clr, ImmutableArray.Create[uint8](NotAnnotated))
             for b in expanded {
                 isPlaceholder.Add(b == Oblivious)
             }

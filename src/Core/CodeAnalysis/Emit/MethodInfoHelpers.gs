@@ -987,6 +987,50 @@ internal shared class MethodInfoHelpers {
         if specialA != SpecialType.None && specialA == specialB {
             return true
         }
+        // Check mixed handle-backed vs reflection-backed comparisons BEFORE MetadataAssignability.AreStructurallyEqual
+        // so NormalizeSourceLinkedType cannot conflate same-named definitions from different assemblies.
+        if a is ConstructedMetadataTypeSymbol cmdLeft &&
+            b is ImportedTypeSymbol impRight &&
+            impRight.OpenDefinition != nil &&
+            !impRight.TypeArguments.IsDefaultOrEmpty {
+            if !ReflectionMetadataEmitter.MetadataDefinitionMatchesReflectionDefinition(
+                cmdLeft.Definition,
+                impRight.OpenDefinition
+            ) ||
+                impRight.TypeArguments.Length != cmdLeft.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < cmdLeft.TypeArguments.Length; i++ {
+                if !MetadataTypeMatchesSourceType(set, cmdLeft.TypeArguments[i], impRight.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if b is ConstructedMetadataTypeSymbol cmdRight &&
+            a is ImportedTypeSymbol impLeft &&
+            impLeft.OpenDefinition != nil &&
+            !impLeft.TypeArguments.IsDefaultOrEmpty {
+            if !ReflectionMetadataEmitter.MetadataDefinitionMatchesReflectionDefinition(
+                cmdRight.Definition,
+                impLeft.OpenDefinition
+            ) ||
+                impLeft.TypeArguments.Length != cmdRight.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < cmdRight.TypeArguments.Length; i++ {
+                if !MetadataTypeMatchesSourceType(set, impLeft.TypeArguments[i], cmdRight.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
+        }
         if MetadataAssignability.AreStructurallyEqual(set, a, b, context) {
             return true
         }
@@ -1020,50 +1064,6 @@ internal shared class MethodInfoHelpers {
                 }
             }
             return true
-        }
-        if a is ConstructedMetadataTypeSymbol cmdLeft &&
-            b is ImportedTypeSymbol impRight &&
-            impRight.OpenDefinition != nil &&
-            !impRight.TypeArguments.IsDefaultOrEmpty {
-            if !string.Equals(
-                impRight.OpenDefinition.FullName,
-                cmdLeft.Definition.FullName,
-                StringComparison.Ordinal
-            ) ||
-                impRight.TypeArguments.Length != cmdLeft.TypeArguments.Length {
-                return false
-            }
-            for var i = 0; i < cmdLeft.TypeArguments.Length; i++ {
-                if !MetadataTypeMatchesSourceType(set, cmdLeft.TypeArguments[i], impRight.TypeArguments[i], context) {
-                    return false
-                }
-            }
-            return true
-        }
-        if b is ConstructedMetadataTypeSymbol cmdRight &&
-            a is ImportedTypeSymbol impLeft &&
-            impLeft.OpenDefinition != nil &&
-            !impLeft.TypeArguments.IsDefaultOrEmpty {
-            if !string.Equals(
-                impLeft.OpenDefinition.FullName,
-                cmdRight.Definition.FullName,
-                StringComparison.Ordinal
-            ) ||
-                impLeft.TypeArguments.Length != cmdRight.TypeArguments.Length {
-                return false
-            }
-            for var i = 0; i < cmdRight.TypeArguments.Length; i++ {
-                if !MetadataTypeMatchesSourceType(set, impLeft.TypeArguments[i], cmdRight.TypeArguments[i], context) {
-                    return false
-                }
-            }
-            return true
-        }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
-            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
-        }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
-            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         return false
     }

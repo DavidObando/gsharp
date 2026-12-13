@@ -129,6 +129,10 @@ internal class SignatureEncoder {
             this.EncodeTypeSymbol(encoder, platform.UnderlyingType)
             return
         }
+        if type != nil && type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            this.EncodeTypeSymbol(encoder, annotatedBase)
+            return
+        }
         // Phase 3 exit: `T?` for reference types is metadata-only (same CLR
         // signature as `T`). For value types it lowers to `Nullable<T>`.
         if type is NullableTypeSymbol nullable {

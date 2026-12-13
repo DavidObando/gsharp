@@ -7732,7 +7732,7 @@ internal class ReflectionMetadataEmitter {
             return false
         }
 
-        private func MetadataDefinitionMatchesReflectionDefinition(md MetadataTypeSymbol, clrDef Type) bool {
+        internal func MetadataDefinitionMatchesReflectionDefinition(md MetadataTypeSymbol, clrDef Type) bool {
             if !string.Equals(clrDef.FullName, md.FullName, StringComparison.Ordinal) {
                 return false
             }

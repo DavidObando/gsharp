@@ -1197,6 +1197,180 @@ open class Issue5144EmitDeclHandleBackedTests {
         )
     }
 
+    // -------------------------------------------------------------------------
+    // 11. Review Round-3 regression tests (Copilot PR #6496 findings #1–#6)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func MethodInfoHelpers_MixedConstructedGeneric_DistinguishesDistinctAssembliesInBothDirections() {
+        using let resolver = DefaultHandleResolver()
+        let shadowSet = BuildSetWithExtraImage(resolver.ImageSet!!, BuildSyntheticShadowWidgetPe())
+        let shadowGeneric = ResolveRequired(shadowSet, "GSharp.Core.Tests.CodeAnalysis.Emit.Shadow5144Box`1")
+        let shadowBoxInt = shadowSet.GetConstructed(shadowGeneric, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let reflectionBoxInt = ImportedTypeSymbol.GetConstructed(
+            typeof(Shadow5144Box[int32]),
+            typeof(Shadow5144Box[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+
+        // Finding #1: same FullName across distinct assemblies must return false in both argument orders.
+        Assert.False(MethodInfoHelpers.MetadataTypeMatchesSourceType(shadowSet, shadowBoxInt, reflectionBoxInt, nil))
+        Assert.False(MethodInfoHelpers.MetadataTypeMatchesSourceType(shadowSet, reflectionBoxInt, shadowBoxInt, nil))
+    }
+
+    @Fact
+    func CustomAttributeEncoder_HandleBackedBoxedLegacyEnumNestedBoundArgAndNamedNumericConversions() {
+        using let resolver = DefaultHandleResolver()
+        let fixtureSource = "package Round3AttrLib5144\n" +
+            "import System\n" +
+            "public class BoxAndNamedAttr : Attribute {\n" +
+            "    public init(o object?) {}\n" +
+            "    public prop BigVal int64 { get; set; }\n" +
+            "    public prop SmallByte uint8 { get; set; }\n" +
+            "    public prop BoxedProp object? { get; set; }\n" +
+            "}\n"
+        let fixturePe = EmitPeBytes(BindProgram(fixtureSource, resolver), resolver, "Round3AttrLib5144")
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, fixturePe)
+        let attrSym = ResolveRequired(set, "Round3AttrLib5144.BoxAndNamedAttr")
+        let legacyTargets = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(AttributeTargets),
+            NullabilityFreeReason.TypeLiteral
+        )
+
+        let targetSource = "package Demo5144\n" +
+            "@Obsolete(\"p\") public class CBoxedEnum {}\n" +
+            "@Obsolete(\"p\") public class CNestedBoxed {}\n"
+        let program = BindProgram(targetSource, resolver)
+        let cBoxed = program.Structs.Single((s StructSymbol) -> s.Name == "CBoxedEnum")
+        let cNested = program.Structs.Single((s StructSymbol) -> s.Name == "CNestedBoxed")
+        let syn = cBoxed.Attributes.Single().Syntax
+
+        // Finding #2 (legacy enum into object param -> 0x55 ENUM tag) + Finding #3 (int32 -> int64 widening & int32(5) -> uint8).
+        cBoxed.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, int32(AttributeTargets.Class), legacyTargets, syn)
+                    ),
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument("BigVal", int32(42), TypeSymbol.Int32, syn, isMemberAssignment: true),
+                        BoundAttributeArgument("SmallByte", int32(5), TypeSymbol.Int32, syn, isMemberAssignment: true)
+                    )
+                )
+            )
+        )
+
+        // Finding #4: explicit boxing preserves a nested BoundAttributeArgument payload inside an object-typed argument.
+        let nestedEnumPayload = BoundAttributeArgument(nil, int32(AttributeTargets.Method), legacyTargets, syn)
+        let nestedNullArrayPayload = BoundAttributeArgument(
+            nil,
+            nil,
+            NullableTypeSymbol.Get(SliceTypeSymbol.Get(TypeSymbol.String)),
+            syn
+        )
+        cNested.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, nestedEnumPayload, TypeSymbol.Object, syn)
+                    ),
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(
+                            "BoxedProp",
+                            nestedNullArrayPayload,
+                            TypeSymbol.Object,
+                            syn,
+                            isMemberAssignment: true
+                        )
+                    )
+                )
+            )
+        )
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144Round3Attr")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        // Verify CBoxedEnum: prolog, boxed ENUM (0x55) AttributeTargets.Class, 2 named properties (BigVal=42L, SmallByte=5).
+        var brBoxed = ReadCustomAttrValueReader(reader, FindTypeDef(reader, "CBoxedEnum"), "BoxAndNamedAttr")
+        Assert.Equal(uint16(0x0001), brBoxed.ReadUInt16())
+        Assert.Equal(uint8(0x55), brBoxed.ReadByte())
+        let enumName = brBoxed.ReadSerializedString()
+        Assert.NotNull(enumName)
+        Assert.StartsWith("System.AttributeTargets, ", enumName!!, StringComparison.Ordinal)
+        Assert.Equal(int32(AttributeTargets.Class), brBoxed.ReadInt32())
+        Assert.Equal(uint16(2), brBoxed.ReadUInt16())
+        Assert.Equal(uint8(0x54), brBoxed.ReadByte()) // PROPERTY
+        Assert.Equal(uint8(0x0A), brBoxed.ReadByte()) // I8
+        Assert.Equal("BigVal", brBoxed.ReadSerializedString())
+        Assert.Equal(int64(42), brBoxed.ReadInt64())
+        Assert.Equal(uint8(0x54), brBoxed.ReadByte()) // PROPERTY
+        Assert.Equal(uint8(0x05), brBoxed.ReadByte()) // U1
+        Assert.Equal("SmallByte", brBoxed.ReadSerializedString())
+        Assert.Equal(uint8(5), brBoxed.ReadByte())
+
+        // Verify CNestedBoxed: nested BoundAttributeArgument boxed enum (0x55) + boxed typed-nil string[] (0x1D 0x0E -1).
+        var brNested = ReadCustomAttrValueReader(reader, FindTypeDef(reader, "CNestedBoxed"), "BoxAndNamedAttr")
+        Assert.Equal(uint16(0x0001), brNested.ReadUInt16())
+        Assert.Equal(uint8(0x55), brNested.ReadByte())
+        let nestedEnumName = brNested.ReadSerializedString()
+        Assert.NotNull(nestedEnumName)
+        Assert.StartsWith("System.AttributeTargets, ", nestedEnumName!!, StringComparison.Ordinal)
+        Assert.Equal(int32(AttributeTargets.Method), brNested.ReadInt32())
+        Assert.Equal(uint16(1), brNested.ReadUInt16())
+        Assert.Equal(uint8(0x54), brNested.ReadByte()) // PROPERTY
+        Assert.Equal(uint8(0x51), brNested.ReadByte()) // TAGGED_OBJECT
+        Assert.Equal("BoxedProp", brNested.ReadSerializedString())
+        Assert.Equal(uint8(0x1D), brNested.ReadByte()) // SZARRAY
+        Assert.Equal(uint8(0x0E), brNested.ReadByte()) // STRING
+        Assert.Equal(-1, brNested.ReadInt32())
+    }
+
+    @Fact
+    func NullableFlagsAndSignatureEncoder_HandleBackedBuiltInArgScalarAndAnnotatedTypeArg() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let listDef = ResolveRequired(set, "System.Collections.Generic.List`1")
+        let mdString = ResolveRequired(set, "System.String")
+
+        // Finding #5: scalar [2] over handle-backed List[TypeSymbol.String] (whose element has ClrType != nil)
+        // must expand to [2, 2] (not [2, 0]!).
+        let listOfBuiltInString = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let annotatedList = NullabilityAnnotatedTypeSymbol(listOfBuiltInString, ImmutableArray.Create[uint8](uint8(2)))
+        Assert.Equal(
+            []uint8{uint8(1), uint8(2), uint8(2)},
+            NullableFlagsBuilder.Build(SliceTypeSymbol.Get(annotatedList)).ToArray()
+        )
+        Assert.Equal([]uint8{uint8(2)}, NullableFlagsBuilder.Build(NullableTypeSymbol.Get(annotatedList)).ToArray())
+
+        // Finding #6: ConstructedMetadataTypeSymbol with a NullabilityAnnotatedTypeSymbol argument (ClrType == nil)
+        // encodes cleanly through SignatureEncoder.EncodeTypeSymbol without throwing NotSupportedException.
+        let importCtx = CompilationImportContext(set, "Demo5144AnnotatedArg")
+        let annotatedMdString = NullabilityAnnotatedTypeSymbol(mdString, ImmutableArray.Create[uint8](uint8(1)))
+        Assert.Null(annotatedMdString.ClrType)
+        let listOfAnnotated = importCtx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](annotatedMdString))
+        let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
+        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single()
+        let emitter = cast[ReflectionMetadataEmitter](
+            ctor.Invoke([]object? {program, resolver, "Demo5144AnnotatedArg", false, nil})
+        )
+        let sigBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), listOfAnnotated)
+        let expectedBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(expectedBlob).TypeSpecificationSignature(),
+            set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](mdString))
+        )
+        Assert.Equal(expectedBlob.ToArray(), sigBlob.ToArray())
+    }
+
     public class GenericOpenHost[T] {
         public func Accept(items List[T]) { }
     }
