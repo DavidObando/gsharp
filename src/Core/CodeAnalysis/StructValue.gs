@@ -216,14 +216,17 @@ class StructValue {
                 return false
             }
             let field = symbol.Fields.First((f FieldSymbol) -> f.Name == name)
-            runtimeField.SetValue(target, ToRuntimeValue(field.Type, value))
+            runtimeField.SetValue(target, ToRuntimeValue(field.Type, runtimeField.FieldType, value))
             return true
         }
 
         func ReadFields(source object?, destination FieldCollection) {
             for field in symbol.Fields {
                 if fields.TryGetValue(field.Name, out var runtimeField) {
-                    destination.SetRaw(field.Name, ToInterpreterValue(field.Type, runtimeField.GetValue(source)))
+                    destination.SetRaw(
+                        field.Name,
+                        ToInterpreterValue(field.Type, runtimeField.FieldType, runtimeField.GetValue(source))
+                    )
                 }
             }
         }
@@ -231,7 +234,11 @@ class StructValue {
         func ReadFields(source object?, destination ConcurrentDictionary[string, object?]) {
             for field in symbol.Fields {
                 if fields.TryGetValue(field.Name, out var runtimeField) {
-                    destination[field.Name] = ToInterpreterValue(field.Type, runtimeField.GetValue(source))
+                    destination[field.Name] = ToInterpreterValue(
+                        field.Type,
+                        runtimeField.FieldType,
+                        runtimeField.GetValue(source)
+                    )
                 }
             }
         }
@@ -246,7 +253,7 @@ class StructValue {
                     field.Name,
                     out var fieldValue
                 ) {
-                    runtimeField.SetValue(result, ToRuntimeValue(field.Type, fieldValue))
+                    runtimeField.SetValue(result, ToRuntimeValue(field.Type, runtimeField.FieldType, fieldValue))
                 }
             }
             return result
@@ -375,17 +382,27 @@ class StructValue {
                 return LayoutHostTypes.ResolveFieldHostType(type)
             }
 
-            private func ToRuntimeValue(type TypeSymbol, value object?) object? {
+            private func ToRuntimeValue(type TypeSymbol, runtimeFieldType Type, value object?) object? {
                 if type is StructSymbol nested && !nested.IsClass && value is StructValue structValue {
                     return Get(nested).CreateValue(structValue)
                 }
-                if type is EnumSymbol enumType && enumType.ClrType != nil && value != nil {
-                    return Enum.ToObject(enumType.ClrType, value)
+                if value != nil {
+                    if runtimeFieldType.IsEnum {
+                        return if ClrTypeUtilities.AreSame(value.GetType(), runtimeFieldType) {
+                            value
+                        } else {
+                            Enum.ToObject(runtimeFieldType, value)
+                        }
+                    }
+                    if value is Enum &&
+                        (type is EnumSymbol || (type is MetadataTypeSymbol metadataEnum && metadataEnum.Kinds.IsEnum)) {
+                        return Convert.ChangeType(value, runtimeFieldType, CultureInfo.InvariantCulture)
+                    }
                 }
                 return value
             }
 
-            private func ToInterpreterValue(type TypeSymbol, value object?) object? {
+            private func ToInterpreterValue(type TypeSymbol, runtimeFieldType Type, value object?) object? {
                 if type is StructSymbol nested && !nested.IsClass && value != nil {
                     let runtime = Get(nested)
                     let fields = ConcurrentDictionary[string, object?]()
@@ -406,12 +423,24 @@ class StructValue {
                         }
                     )
                 }
-                if type is EnumSymbol enumType && enumType.ClrType != nil && value != nil {
-                    return Convert.ChangeType(
-                        value,
-                        LayoutHostTypes.ResolveFieldHostType(enumType.UnderlyingType),
-                        CultureInfo.InvariantCulture
-                    )
+                if value != nil && value is Enum {
+                    if type is EnumSymbol enumType {
+                        return Convert.ChangeType(
+                            value,
+                            LayoutHostTypes.ResolveFieldHostType(enumType.UnderlyingType),
+                            CultureInfo.InvariantCulture
+                        )
+                    }
+                    if type is MetadataTypeSymbol metadataEnum &&
+                        metadataEnum.Kinds.IsEnum &&
+                        LayoutHostTypes.TryGetEnumUnderlyingType(metadataEnum, out var underlying) &&
+                        underlying != nil {
+                        return Convert.ChangeType(
+                            value,
+                            LayoutHostTypes.ResolveFieldHostType(underlying),
+                            CultureInfo.InvariantCulture
+                        )
+                    }
                 }
                 return value
             }

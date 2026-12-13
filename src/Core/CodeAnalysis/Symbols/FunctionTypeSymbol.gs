@@ -408,7 +408,12 @@ class FunctionTypeSymbol : TypeSymbol {
                 TupleTypeSymbol,
                 ByRefTypeSymbol,
                 PointerTypeSymbol,
-                FunctionPointerTypeSymbol {
+                FunctionPointerTypeSymbol,
+                MetadataTypeSymbol,
+                ConstructedMetadataTypeSymbol,
+                MetadataArrayTypeSymbol,
+                MetadataModifiedTypeSymbol,
+                MetadataFunctionPointerTypeSymbol {
                     AppendStructuralKey(builder, type!!)
                 }
                 case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
@@ -691,6 +696,58 @@ class FunctionTypeSymbol : TypeSymbol {
                         }
                         appendComponent(builder, it.TypeArguments[i])
                     }
+                    builder.Append(')')
+                }
+                case mod is MetadataModifiedTypeSymbol {
+                    appendComponent(builder, mod.Unmodified)
+                }
+                case metaDef is MetadataTypeSymbol {
+                    builder.Append("!mdef:").Append(MetadataTypeKeys.Of(metaDef))
+                }
+                case metaCon is ConstructedMetadataTypeSymbol {
+                    builder.Append("!mcon:").Append(MetadataTypeKeys.Of(metaCon.Definition)).Append('(')
+                    for var i = 0; i < metaCon.TypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, metaCon.TypeArguments[i])
+                    }
+                    builder.Append(')')
+                }
+                case metaArr is MetadataArrayTypeSymbol {
+                    builder.Append(
+                        if metaArr.IsVector {
+                            "!mvec("
+                        } else {
+                            "!marr("
+                        }
+                    )
+                    appendComponent(builder, metaArr.ElementType)
+                    builder.Append(')')
+                }
+                case metaFp is MetadataFunctionPointerTypeSymbol {
+                    builder
+                        .Append("!mfp:")
+                        .Append(metaFp.Header.RawValue)
+                        .Append(':')
+                        .Append(metaFp.RequiredParameterCount)
+                        .Append('[')
+                    let convs = metaFp.UnmanagedConventions
+                    for var i = 0; i < convs.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, convs[i])
+                    }
+                    builder.Append("](")
+                    for var i = 0; i < metaFp.ParameterTypes.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, metaFp.ParameterTypes[i])
+                    }
+                    builder.Append(")->")
+                    appendComponent(builder, metaFp.ReturnType)
                     builder.Append(')')
                 }
                 default {

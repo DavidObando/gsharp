@@ -171,41 +171,21 @@ shared class IteratorRewriter {
             returnsEnumerable = true
             return seq.ElementType
         }
-        // Issue #810: prefer the symbolic type argument when the function's
-        // return type is a constructed `ImportedTypeSymbol` (e.g.
-        // `IEnumerable[T]` with `T` an open method type parameter). The
-        // ClrType path below erases T to `object` and loses the
-        // generic-parameter identity we need for the state-machine class.
-        // Issue #806: compare via FullName so the check survives the
-        // BuildTask MetadataLoadContext path (host-process `typeof()` is
-        // not reference-equal to types loaded into a separate context).
-        if type is ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported &&
-            !imported.TypeArguments.IsDefaultOrEmpty &&
+        // Issue #810 / #806: honour symbolic and handle-backed generic arguments
+        // directly so open type parameters and handle-backed symbols preserve identity.
+        if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var defFullName, out var typeArgs) &&
+            typeArgs.Length == 1 &&
             (
-            openDefinition.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                openDefinition.FullName == "System.Collections.Generic.IEnumerator`1"
+            defFullName == "System.Collections.Generic.IEnumerable`1" ||
+                defFullName == "System.Collections.Generic.IEnumerator`1"
         ) {
-            returnsEnumerable = openDefinition.FullName == "System.Collections.Generic.IEnumerable`1"
-            return imported.TypeArguments[0]
+            returnsEnumerable = defFullName == "System.Collections.Generic.IEnumerable`1"
+            return typeArgs[0]
         }
-        let clr Type? = type?.ClrType
-        if clr == nil {
-            return nil
-        }
-        if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-            let def = clr.GetGenericTypeDefinition()
-            if def.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                def.FullName == "System.Collections.Generic.IEnumerator`1" {
-                returnsEnumerable = def.FullName == "System.Collections.Generic.IEnumerable`1"
-                return TypeSymbol.FromClrTypeWithoutNullability(
-                    clr.GetGenericArguments()[0],
-                    NullabilityFreeReason.TypeStructure
-                )
-            }
-        }
-        if clr.FullName == "System.Collections.IEnumerable" || clr.FullName == "System.Collections.IEnumerator" {
-            returnsEnumerable = clr.FullName == "System.Collections.IEnumerable"
-            return TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
+        if MetadataTypeSymbolQueries.TryGetFullName(type, out var fullName) &&
+            (fullName == "System.Collections.IEnumerable" || fullName == "System.Collections.IEnumerator") {
+            returnsEnumerable = fullName == "System.Collections.IEnumerable"
+            return TypeSymbol.Object
         }
         return nil
     }

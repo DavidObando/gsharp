@@ -1055,9 +1055,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         } else {
             nil
         }
-        if constructor.StructType.ClrType != nil &&
-            importedConstructor == nil &&
-            constructor.Arguments.IsDefaultOrEmpty {
+        let isImportedAggregate = MetadataTypeSymbolQueries.IsImportedAggregate(constructor.StructType)
+        if isImportedAggregate && importedConstructor == nil && constructor.Arguments.IsDefaultOrEmpty {
             return BoundClrStaticCallExpression(
                 constructor.Syntax,
                 ExpressionNewTypeMethod,
@@ -1065,7 +1064,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create[BoundExpression](CreateTypeOf(constructor.StructType))
             )
         }
-        let ctorInfo = if constructor.StructType.ClrType == nil || importedConstructor != nil {
+        let ctorInfo = if !isImportedAggregate || importedConstructor != nil {
             cast[BoundExpression](
                 BoundLiteralExpression(constructor.Syntax, constructor, ReflectionConstructorInfoTypeSymbol)
             )

@@ -66,22 +66,15 @@ shared class AsyncIteratorDetection {
         if type is AsyncSequenceTypeSymbol {
             return true
         }
-        if type is ImportedTypeSymbol imported &&
-            imported.OpenDefinition?.FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-            return true
-        }
-        let clr Type? = type?.ClrType
-        if clr == nil || !clr.IsGenericType {
-            return false
-        }
-        return clr.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IAsyncEnumerable`1"
+        return MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(type, out var defFullName) &&
+            defFullName == "System.Collections.Generic.IAsyncEnumerable`1"
     }
 
     /// Extracts the element type from an async-iterator return type, honouring
     /// the symbolic forms (issue #798 (cref:AsyncSequenceTypeSymbol),
-    /// issue #1002 open (cref:ImportedTypeSymbol)) so an open type
-    /// parameter is preserved rather than collapsed to `object` via the
-    /// CLR-erased projection.
+    /// issue #1002 open (cref:ImportedTypeSymbol)) and handle-backed metadata
+    /// constructions so an open type parameter is preserved rather than collapsed
+    /// to `object` via the CLR-erased projection.
     /// @param type The candidate async-iterator return type.
     /// @returns The element type, or `null` when
     /// [`type`](paramref) is not an async-iterator return type.
@@ -91,38 +84,19 @@ shared class AsyncIteratorDetection {
         type = PlatformTypeSymbol.StripTopLevel(type)
         // Issue #798: `async sequence[T]` (AsyncSequenceTypeSymbol) carries
         // its element symbolically; honor it directly so an open T does not
-        // collapse via the ClrType branch.
+        // collapse via the erased projection.
         if type is AsyncSequenceTypeSymbol aseq {
             return aseq.ElementType
         }
-        // Issue #1002 (parallel to #990): `IAsyncEnumerable[Shape]` /
-        // `IAsyncEnumerator[Shape]` where `Shape` is a same-compilation user
-        // class — or any open type parameter — is modelled as an
-        // ImportedTypeSymbol carrying the element symbolically in
-        // `TypeArguments`. Its `ClrType` is the erased
-        // `IAsyncEnumerable<object>`; honour the symbolic argument so the
-        // state machine emits the strongly-typed interface rows.
-        if type is ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported &&
-            !imported.TypeArguments.IsDefaultOrEmpty &&
-            imported.TypeArguments.Length == 1 &&
+        // Issue #1002 (parallel to #990): honour symbolic and handle-backed
+        // generic arguments directly rather than collapsing through reflection.
+        if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var fullName, out var typeArgs) &&
+            typeArgs.Length == 1 &&
             (
-            openDefinition.FullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                openDefinition.FullName == "System.Collections.Generic.IAsyncEnumerator`1"
+            fullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
+                fullName == "System.Collections.Generic.IAsyncEnumerator`1"
         ) {
-            return imported.TypeArguments[0]
-        }
-        let clr Type? = type?.ClrType
-        if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
-            return nil
-        }
-        let def = clr.GetGenericTypeDefinition()
-        let fullName = def?.FullName
-        if fullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-            fullName == "System.Collections.Generic.IAsyncEnumerator`1" {
-            return TypeSymbol.FromClrTypeWithoutNullability(
-                clr.GetGenericArguments()[0],
-                NullabilityFreeReason.TypeStructure
-            )
+            return typeArgs[0]
         }
         return nil
     }

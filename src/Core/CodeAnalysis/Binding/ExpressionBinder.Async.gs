@@ -1721,6 +1721,29 @@ internal partial class ExpressionBinder {
         private func IsAwaiterTypeArgumentCandidate(a TypeSymbol) bool -> TypeSymbol.RequiresSymbolicProjection(a)
 
         internal func TryGetAwaiterTypeSymbol(awaitableType TypeSymbol) TypeSymbol? {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
+                if !MetadataTypeSymbolQueries.TryGetConstructedGenericShape(
+                    awaitableType,
+                    out _,
+                    out var metadataArgs
+                ) ||
+                    metadataArgs.IsDefaultOrEmpty ||
+                    !metadataArgs.Any(IsAwaiterTypeArgumentCandidate) {
+                    return nil
+                }
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, awaitableType)
+                return if MetadataPatternShapes.TryResolveAwaitableShape(
+                    imageSet,
+                    awaitableType,
+                    out var metadataShape,
+                    context
+                ) &&
+                    metadataShape != nil {
+                    metadataShape.AwaiterType
+                } else {
+                    nil
+                }
+            }
             if awaitableType is not ImportedTypeSymbol importedAwaitable ||
                 importedAwaitable.OpenDefinition == nil ||
                 importedAwaitable.TypeArguments.IsDefaultOrEmpty ||
