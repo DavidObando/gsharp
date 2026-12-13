@@ -16,20 +16,21 @@ async function expectThemeTokensApplied(
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('body')).toHaveCSS(
     'color',
-    colorScheme === 'dark' ? 'rgb(242, 237, 232)' : 'rgb(36, 33, 38)',
+    colorScheme === 'dark' ? 'rgb(241, 245, 249)' : 'rgb(15, 23, 42)',
   );
   // Linux WebKit can leave the article or dialog subtree styled with the other
   // theme's tokens for a couple of seconds after load or theme switch, even
   // though data-theme and <body> are already correct (the CI trace shows the
-  // article text painted #242126 on #19181c and the search dialog painted
-  // #aa3024 on #222126, then correcting itself).
+  // article text painted the light text color on the dark canvas and the search
+  // dialog painted the light primary color on the dark surface, then correcting
+  // itself).
   // axe must not sample that window, so wait until no text-bearing element
   // rendered on the page reads (as axe does) the other theme's text or primary
   // colour, and the article/dialog roots resolve the root's theme tokens.
   const staleColors =
     colorScheme === 'dark'
-      ? ['rgb(36, 33, 38)', 'rgb(170, 48, 36)']
-      : ['rgb(242, 237, 232)'];
+      ? ['rgb(15, 23, 42)', 'rgb(201, 51, 22)']
+      : ['rgb(241, 245, 249)'];
   await expect
     .poll(
       () =>
@@ -310,7 +311,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(emphasizedCode).toHaveCount(1);
         await expect(emphasizedCode).toHaveCSS(
           'color',
-          colorScheme === 'dark' ? 'rgb(242, 237, 232)' : 'rgb(36, 33, 38)',
+          colorScheme === 'dark' ? 'rgb(241, 245, 249)' : 'rgb(15, 23, 42)',
         );
       }
       const results = await new AxeBuilder({page})

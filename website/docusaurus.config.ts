@@ -122,6 +122,7 @@ const config: Config = {
       logo: {
         alt: 'G# logo',
         src: 'img/gsharp-logo.svg',
+        srcDark: 'img/gsharp-logo-dark.svg',
       },
       items: [
         {

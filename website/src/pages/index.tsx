@@ -13,7 +13,8 @@ import release from '@site/src/data/release.json';
 import styles from './index.module.css';
 
 export default function Home(): ReactNode {
-  const artwork = useBaseUrl('/img/ember-facets.svg');
+  const artworkLight = useBaseUrl('/img/ember-facets.svg');
+  const artworkDark = useBaseUrl('/img/ocean-facets.svg');
   return (
     <Layout
       title="A fresh way to build on .NET"
@@ -21,8 +22,16 @@ export default function Home(): ReactNode {
       <main className={styles.home} data-pagefind-body data-pagefind-filter="version:general">
         <header className={styles.hero}>
           <img
-            className={styles.artwork}
-            src={artwork}
+            className={`${styles.artwork} ${styles.artworkLight}`}
+            src={artworkLight}
+            alt=""
+            aria-hidden="true"
+            width="800"
+            height="800"
+          />
+          <img
+            className={`${styles.artwork} ${styles.artworkDark}`}
+            src={artworkDark}
             alt=""
             aria-hidden="true"
             width="800"
