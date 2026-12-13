@@ -6019,8 +6019,14 @@ internal partial class ExpressionBinder {
         /// the `return`/typed-`let` paths).
         internal func IsTargetTypedBranchyArgumentSyntax(syntax SyntaxNode) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesized {
-                syntax = parenthesized.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesized {
+                    syntax = parenthesized.Expression
+                } else if syntax is CheckedExpressionSyntax checkedExpr {
+                    syntax = checkedExpr.Expression
+                } else {
+                    break
+                }
             }
             return syntax is IfExpressionSyntax ||
                 syntax is IfLetExpressionSyntax ||
@@ -6106,8 +6112,14 @@ internal partial class ExpressionBinder {
         /// the supplied parameter type without binding it speculatively.
         internal func CanTargetDependentBlockArgument(syntax ExpressionSyntax, targetType TypeSymbol) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesized {
-                syntax = parenthesized.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesized {
+                    syntax = parenthesized.Expression
+                } else if syntax is CheckedExpressionSyntax checkedExpr {
+                    syntax = checkedExpr.Expression
+                } else {
+                    break
+                }
             }
             if !(syntax is BlockExpressionSyntax{Expression: {} tail}) {
                 return CanTargetDependentExpression(syntax, targetType)
@@ -6117,8 +6129,14 @@ internal partial class ExpressionBinder {
 
         private func CanTargetDependentExpression(syntax ExpressionSyntax, targetType TypeSymbol) bool {
             var syntax = syntax
-            while syntax is ParenthesizedExpressionSyntax parenthesizedTail {
-                syntax = parenthesizedTail.Expression
+            while true {
+                if syntax is ParenthesizedExpressionSyntax parenthesizedTail {
+                    syntax = parenthesizedTail.Expression
+                } else if syntax is CheckedExpressionSyntax checkedTail {
+                    syntax = checkedTail.Expression
+                } else {
+                    break
+                }
             }
             switch syntax {
                 case BlockExpressionSyntax{Expression: {} nestedTail} {
@@ -6201,6 +6219,271 @@ internal partial class ExpressionBinder {
             }
             branchySyntax = nil
             return false
+        }
+
+        /// Issue #6480: detects a deferred branchy placeholder that carries
+        /// already-bound branch expressions (produced by `ForDeferredBranchy`),
+        /// distinguishing real deferred conditionals from plain target-dependent
+        /// block placeholders such as `{ default }` whose overload conflict
+        /// semantics are owned by `IsTargetDependentBlockArgumentSyntax` (#6335).
+        internal func IsDeferredBranchyClrArgumentPlaceholder(expression BoundExpression) bool ->
+        expression is BoundErrorExpression deferred &&
+            !deferred.DeferredBranches.IsDefaultOrEmpty &&
+            IsDeferredBranchyArgumentPlaceholder(expression, out _)
+
+        /// Issue #6480: reports whether a deferred branchy-argument placeholder
+        /// can target-type to [`targetType`](paramref) across all of its already-
+        /// bound branches. Shared by source and CLR overload resolution.
+        internal func CanDeferredBranchyArgumentConvertTo(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) bool -> ClassifyDeferredBranchyArgumentForClr(argument, targetType, conversions) != ClrOverloadResolution
+            .ImplicitConversionKind
+            .None
+
+        /// Issue #6480: classifies a deferred branchy-argument placeholder
+        /// against [`targetType`](paramref) by checking every already-bound
+        /// branch and returning the weakest required implicit conversion.
+        internal func ClassifyDeferredBranchyArgumentForClr(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil,
+            stripTopLevelNullable bool = false
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            if !IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if !CanTargetDependentBlockArgument(deferredSyntax, targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if TypeSymbol.ContainsTypeParameter(targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            let errorExpr = argument as BoundErrorExpression
+            if errorExpr == nil || errorExpr.DeferredBranches.IsDefaultOrEmpty {
+                return ClrOverloadResolution.ImplicitConversionKind.Reference
+            }
+            let isNullCoalesce = deferredSyntax is BinaryExpressionSyntax{
+                OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}
+            }
+            let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
+            for var i = 0; i < errorExpr.DeferredBranches.Length; i++ {
+                CollectUnifiedBranchyLeaves(
+                    errorExpr.DeferredBranches[i],
+                    stripTopLevelNullable: stripTopLevelNullable || (isNullCoalesce && i == 0),
+                    leaves
+                )
+            }
+            var worst = ClrOverloadResolution.ImplicitConversionKind.Identity
+            for entry in leaves {
+                let branchKind = ClassifySingleBranchForTarget(
+                    entry.Branch,
+                    entry.StripTopLevelNullable,
+                    targetType,
+                    conversions
+                )
+                if branchKind == ClrOverloadResolution.ImplicitConversionKind.None {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                if int32(branchKind) > int32(worst) {
+                    worst = branchKind
+                }
+            }
+            return worst
+        }
+
+        /// Issue #6480: extracts the original branchy syntax from a successfully
+        /// bound branchy argument (`if`/`else`, `?:`, `switch`, `if let`, `??`)
+        /// that may be rebound against a contextual parameter target when its
+        /// natural unified type does not implicitly convert to that target.
+        internal func TryGetUnifiedBranchySyntax(
+            argument BoundExpression,
+            @NotNullWhen(true) out branchySyntax ExpressionSyntax?
+        ) bool {
+            if argument is BoundErrorExpression || argument.Type == TypeSymbol.Error {
+                branchySyntax = nil
+                return false
+            }
+            var syntax ExpressionSyntax? = argument.Syntax as ExpressionSyntax
+            while syntax is ParenthesizedExpressionSyntax parenthesized {
+                syntax = parenthesized.Expression
+            }
+            if syntax != nil && IsTargetTypedBranchyArgumentSyntax(syntax) {
+                branchySyntax = syntax
+                return true
+            }
+            branchySyntax = nil
+            return false
+        }
+
+        /// Issue #6480: reports whether a successfully unified branchy argument
+        /// can be rebound against [`targetType`](paramref) across all of its
+        /// leaf branches.
+        internal func CanRebindUnifiedBranchyArgumentTo(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) bool -> ClassifyUnifiedBranchyArgumentForClr(argument, targetType, conversions) != ClrOverloadResolution
+            .ImplicitConversionKind
+            .None
+
+        /// Issue #6480: classifies a successfully unified branchy argument's
+        /// leaf branches against [`targetType`](paramref) when its unified type
+        /// (for example a shared base class `Base`) does not itself convert to
+        /// [`targetType`](paramref) (for example a shared interface `IBlob`).
+        internal func ClassifyUnifiedBranchyArgumentForClr(
+            argument BoundExpression,
+            targetType TypeSymbol,
+            conversions ConversionClassifier? = nil
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            if !TryGetUnifiedBranchySyntax(argument, out var branchySyntax) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(
+                targetType
+            ) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if !CanTargetDependentBlockArgument(branchySyntax, targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
+            CollectUnifiedBranchyLeaves(argument, stripTopLevelNullable: false, leaves)
+            if leaves.Count == 0 {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            var worst = ClrOverloadResolution.ImplicitConversionKind.Identity
+            for entry in leaves {
+                let branchKind = ClassifySingleBranchForTarget(
+                    entry.Branch,
+                    entry.StripTopLevelNullable,
+                    targetType,
+                    conversions
+                )
+                if branchKind == ClrOverloadResolution.ImplicitConversionKind.None {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+                if int32(branchKind) > int32(worst) {
+                    worst = branchKind
+                }
+            }
+            return worst
+        }
+
+        private func CollectUnifiedBranchyLeaves(
+            expression BoundExpression,
+            stripTopLevelNullable bool,
+            leaves List[(Branch BoundExpression, StripTopLevelNullable bool)]
+        ) {
+            switch expression {
+                case conv is BoundConversionExpression when conv.Syntax is not CallExpressionSyntax &&
+                    conv.Syntax is not AccessorExpressionSyntax &&
+                    conv.Syntax is not AsExpressionSyntax {
+                    CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
+                }
+                case block is BoundBlockExpression {
+                    if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
+                        resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
+                        DelegateRefKindUtilities.TryFindCleanupBlockResultInitializer(
+                        block.Statements,
+                        resultLocal
+                    ) is {} initExpr {
+                        CollectUnifiedBranchyLeaves(initExpr, stripTopLevelNullable, leaves)
+                    } else {
+                        CollectUnifiedBranchyLeaves(block.Expression, stripTopLevelNullable, leaves)
+                    }
+                }
+                case cond is BoundConditionalExpression {
+                    CollectUnifiedBranchyLeaves(cond.WhenTrue, stripTopLevelNullable, leaves)
+                    CollectUnifiedBranchyLeaves(cond.WhenFalse, stripTopLevelNullable, leaves)
+                }
+                case sw is BoundSwitchExpression {
+                    for arm in sw.Arms {
+                        CollectUnifiedBranchyLeaves(arm.Result, stripTopLevelNullable, leaves)
+                    }
+                }
+                case bin is BoundBinaryExpression when bin.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
+                    CollectUnifiedBranchyLeaves(bin.Left, stripTopLevelNullable: true, leaves)
+                    CollectUnifiedBranchyLeaves(bin.Right, stripTopLevelNullable, leaves)
+                }
+                default {
+                    leaves.Add((expression, stripTopLevelNullable))
+                }
+            }
+        }
+
+        private func ClassifySingleBranchForTarget(
+            branch BoundExpression,
+            stripTopLevelNullable bool,
+            targetType TypeSymbol,
+            conversions ConversionClassifier?
+        ) ClrOverloadResolution
+            .ImplicitConversionKind {
+            if branch is BoundDefaultExpression && branch.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            if branch.Type == TypeSymbol.Never {
+                return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            if branch is BoundBlockExpression blockBranch && blockBranch.Type == TypeSymbol.Error {
+                return ClassifySingleBranchForTarget(
+                    blockBranch.Expression,
+                    stripTopLevelNullable,
+                    targetType,
+                    conversions
+                )
+            }
+            if IsDeferredBranchyArgumentPlaceholder(branch, out _) {
+                return ClassifyDeferredBranchyArgumentForClr(
+                    branch,
+                    targetType,
+                    conversions,
+                    stripTopLevelNullable: stripTopLevelNullable
+                )
+            }
+            if branch.Type == TypeSymbol.Error {
+                return ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            if stripTopLevelNullable && branch.Type == TypeSymbol.Null {
+                return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            var branchType = branch.Type
+            if stripTopLevelNullable && branchType.TryGetStatedNullableUnderlying(out var nonNullLeft) {
+                branchType = nonNullLeft
+            }
+            let conv = if conversions != nil && object.ReferenceEquals(branchType, branch.Type) {
+                conversions.ClassifyArgumentConversion(branch, targetType)
+            } else {
+                Conversion.Classify(branchType, targetType)
+            }
+            if conv.IsIdentity {
+                return ClrOverloadResolution.ImplicitConversionKind.Identity
+            }
+            if conv.Exists && conv.IsImplicit {
+                return if branchType.IsValueType && !targetType.IsValueType {
+                    ClrOverloadResolution.ImplicitConversionKind.Boxing
+                } else if branchType.IsValueType && targetType.IsValueType {
+                    ClrOverloadResolution.ImplicitConversionKind.NumericWidening
+                } else {
+                    ClrOverloadResolution.ImplicitConversionKind.Reference
+                }
+            }
+            if branch.Syntax is InterpolatedStringExpressionSyntax && IsFormattableStringTargetType(targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.InterpolatedStringToFormattable
+            }
+            if IsImplicitConstantNarrowingArgument(branch, targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.ConstantNarrowing
+            }
+            if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
+                return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+            }
+            return ClrOverloadResolution.ImplicitConversionKind.None
         }
 
         private func TryGetTaskElementType(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?) bool {

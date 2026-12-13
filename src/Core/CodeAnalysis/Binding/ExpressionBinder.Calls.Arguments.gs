@@ -2277,6 +2277,10 @@ internal partial class ExpressionBinder {
             // Issue #658: use overload-resolution variant for user classes.
             let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
+                    argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
+                    continue
+                }
                 // Issue #2347: defer an unresolved method-group argument (see
                 // TryBindImportedExtensionCall) instead of failing outright;
                 // BindClrParameterConversions resolves it once the candidate
@@ -2849,6 +2853,10 @@ internal partial class ExpressionBinder {
             // Issue #658: use overload-resolution variant for user classes.
             var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
+                    argTypes[i + 1] = ClrOverloadResolution.DeferredBranchyArgumentType
+                    continue
+                }
                 // Issue #2347: a bare method group passed as a generic
                 // extension-method argument (e.g. `key.All(Char.IsAsciiHexDigit)`)
                 // has no fixed CLR type until the extension candidate's target
@@ -5455,6 +5463,10 @@ internal partial class ExpressionBinder {
         CallCandidateRecorder.RecordMethods(candidates, constraintType)
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
+            if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
+                argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
+                continue
+            }
             let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
                 // Issue #2347: defer an unresolved method-group argument (see

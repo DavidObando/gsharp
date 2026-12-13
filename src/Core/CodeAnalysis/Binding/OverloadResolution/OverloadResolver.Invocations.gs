@@ -326,8 +326,18 @@ internal partial class OverloadResolver {
             } else {
                 calleeLocation
             }
+            let finalizedArg = FinalizeBranchyArgument(
+                arguments[i],
+                if i < parameterSyntax.Length {
+                    parameterSyntax[i]
+                } else {
+                    default(ExpressionSyntax?)
+                },
+                functionPointerType.ParameterTypes[i],
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArguments.Add(
-                conversions.BindConversion(argumentLocation, arguments[i], functionPointerType.ParameterTypes[i])
+                conversions.BindConversion(argumentLocation, finalizedArg, functionPointerType.ParameterTypes[i])
             )
         }
         let finalArguments = PreserveNamedArgumentEvaluationOrder(
@@ -558,6 +568,12 @@ internal partial class OverloadResolver {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
                 }
             }
+            argument = FinalizeBranchyArgument(
+                argument,
+                argSyntax,
+                functionType.ParameterTypes[i],
+                requireConvertibleUnifiedRebind: true
+            )
             convertedBuilder.Add(conversions.BindConversion(argLoc, argument, functionType.ParameterTypes[i]))
         }
         convertedArgs = PreserveNamedArgumentEvaluationOrder(
@@ -858,6 +874,12 @@ internal partial class OverloadResolver {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
                 }
             }
+            argument = FinalizeBranchyArgument(
+                argument,
+                argumentSyntax,
+                parameter.Type,
+                requireConvertibleUnifiedRebind: true
+            )
             converted.Add(conversions.BindConversion(argumentLocation, argument, parameter.Type))
         }
         if hasErrors {
@@ -1896,10 +1918,20 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
+            let finalizedExtensionArg = FinalizeBranchyArgument(
+                permutedArgument,
+                if i < permutedSyntax.Length && permutedSyntax[i] is {} extSourceSyntax {
+                    UnwrapNamedArgumentValue(extSourceSyntax)
+                } else {
+                    default(ExpressionSyntax?)
+                },
+                expectedType,
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArgs.Add(
                 conversions.BindCallArgumentWithRefKind(
                     argLoc,
-                    permutedArgument,
+                    finalizedExtensionArg,
                     expectedType,
                     extension.Parameters[i + 1],
                     i + 1
@@ -2495,10 +2527,16 @@ internal partial class OverloadResolver {
                 convertedArgs.Add(bindInterpolatedStringAsFormattable(interpolatedArg, expectedType))
                 continue
             }
+            let finalizedInstanceArg = FinalizeBranchyArgument(
+                permutedArguments[i],
+                argSyntaxForInterp,
+                expectedType,
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArgs.Add(
                 conversions.BindCallArgumentWithRefKind(
                     argLoc,
-                    permutedArguments[i],
+                    finalizedInstanceArg,
                     expectedType,
                     method.Parameters[i + parameterOffset],
                     i + 1

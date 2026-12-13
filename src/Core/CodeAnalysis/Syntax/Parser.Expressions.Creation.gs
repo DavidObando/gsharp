@@ -676,8 +676,13 @@ open partial class Parser {
             current = ParseGenericCallExpression(castIntrinsic: isCastIntrinsic)
             current = MaybeWrapWithObjectInitializer(current)
         } else if Current.Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenBraceToken &&
-            IsStructLiteralFollowingBrace(2) &&
-            (suppressStructLiteral == 0 || StructLiteralAllowedInSuppressedHeader(1)) {
+            (
+            (
+                IsStructLiteralFollowingBrace(2) &&
+                    (suppressStructLiteral == 0 || StructLiteralAllowedInSuppressedHeader(1))
+            ) ||
+                (suppressStructLiteral == 0 && IsChildFirstStructLiteralFollowingBrace(1))
+        ) {
             current = ParseStructLiteralExpression()
         } else {
             current = ParseNameExpression()
@@ -1646,10 +1651,10 @@ open partial class Parser {
     // `[` and commit to the indexed form only when a `=` follows it; every
     // other shape is an ordinary element expression, which lets
     // `List[[]object]{ []object{ … }, … }` parse.
-    private func LooksLikeIndexedCollectionElement() bool {
+    private func LooksLikeIndexedCollectionElement(startOffset int32 = 0) bool {
         var bracketDepth = 0
         var braceDepth = 0
-        for var offset = 0; ; offset++ {
+        for var offset = startOffset; ; offset++ {
             let kind = Peek(offset).Kind
             switch kind {
                 case SyntaxKind.OpenSquareBracketToken {

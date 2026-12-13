@@ -1003,6 +1003,73 @@ open partial class Parser {
         return false
     }
 
+    // Issue #6480: recognizes a child-first composite/collection initializer
+    // without parentheses (`Container{ Text{Content: "a"} }`). Requires `{` on
+    // the same line as the type identifier so a following block statement on a
+    // new line stays separate, and rejects statement-only lead tokens.
+    private func IsChildFirstStructLiteralFollowingBrace(braceOffset int32) bool {
+        if IsTokenOnNewLineAfter(Peek(braceOffset), Current) {
+            return false
+        }
+        return CanStartStructLiteralContentElement(braceOffset + 1)
+    }
+
+    private func CanStartStructLiteralContentElement(offset int32) bool {
+        let token = Peek(offset)
+        if token.Kind.GetUnaryOperatorPrecedence() > 0 {
+            return true
+        }
+        switch token.Kind {
+            case SyntaxKind.IdentifierToken {
+                // Contextual statement-only block headers cannot start a content expression.
+                if (token.Text is "unsafe" or "checked" or "unchecked") && Peek(
+                    offset + 1
+                ).Kind == SyntaxKind.OpenBraceToken {
+                    return false
+                }
+                if token.Text == "fixed" && Peek(offset + 1).Kind == SyntaxKind.IdentifierToken && Peek(
+                    offset + 2
+                ).Kind == SyntaxKind.StarToken {
+                    return false
+                }
+                return true
+            }
+            case SyntaxKind.OpenSquareBracketToken {
+                return !LooksLikeIndexedCollectionElement(offset)
+            }
+            case SyntaxKind.NumberToken,
+            SyntaxKind.StringToken,
+            SyntaxKind.ByteStringToken,
+            SyntaxKind.Utf8StringToken,
+            SyntaxKind.InterpolatedStringToken,
+            SyntaxKind.CharacterToken,
+            SyntaxKind.TrueKeyword,
+            SyntaxKind.FalseKeyword,
+            SyntaxKind.NilKeyword,
+            SyntaxKind.OpenParenthesisToken,
+            SyntaxKind.OpenBraceToken,
+            SyntaxKind.IfKeyword,
+            SyntaxKind.SwitchKeyword,
+            SyntaxKind.DefaultKeyword,
+            SyntaxKind.FuncKeyword,
+            SyntaxKind.AsyncKeyword,
+            SyntaxKind.AwaitKeyword,
+            SyntaxKind.MapKeyword,
+            SyntaxKind.ChanKeyword,
+            SyntaxKind.ThrowKeyword,
+            SyntaxKind.AtToken,
+            SyntaxKind.DotDotToken,
+            SyntaxKind.HatToken,
+            SyntaxKind.PlusPlusToken,
+            SyntaxKind.MinusMinusToken {
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     // In a body-header controlling expression (`if`/`while`/`for` clauses, a
     // `for-in` collection, an `if let` initializer/guard, a `fixed` source, a
     // `select` arm operand, …) bare struct literals are suppressed so a

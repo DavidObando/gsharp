@@ -205,7 +205,10 @@ partial class Binder {
             canConvertNativeProtocol: CanConvertNativeProtocol,
             getCurrentFunction: () -> this.function,
             rebindDeferredArgumentWithSnapshot: (syntax SyntaxNode, bind() -> BoundExpression) ->
-            Statements.RebindDeferredArgumentWithSnapshot(syntax, bind),
+            Statements.RebindDeferredArgumentWithSnapshot(
+                syntax,
+                () -> Expressions.BindInSavedCheckedContext(syntax, bind)
+            ),
             recordConvertedArgument: (original BoundExpression?, converted BoundExpression?) ->
             Statements.RecordConvertedArgument(original, converted),
             verifyCallArgumentsAfterConversions: (
@@ -344,7 +347,10 @@ partial class Binder {
             Statements.RestoreNarrowingBindSnapshot(snapshot),
             recordDeferredArgumentSnapshot: (syntax SyntaxNode) -> Statements.RecordDeferredArgumentSnapshot(syntax),
             rebindDeferredArgumentWithSnapshot: (syntax SyntaxNode, bind() -> BoundExpression) ->
-            Statements.RebindDeferredArgumentWithSnapshot(syntax, bind),
+            Statements.RebindDeferredArgumentWithSnapshot(
+                syntax,
+                () -> Expressions.BindInSavedCheckedContext(syntax, bind)
+            ),
             intersectNarrowingWithSnapshot: (snapshot StatementBinder.NarrowingBindSnapshot) ->
             Statements.IntersectNarrowingWithSnapshot(snapshot),
             verifyCallArgumentsAfterConversions: (
@@ -692,7 +698,10 @@ partial class Binder {
                 rebindCall(() -> BoundExpression)?
             ) -> Statements.VerifyCallArgumentsAfterConversions(arguments, boundCall, rebindCall),
             rebindDeferredArgumentWithSnapshot: (syntax SyntaxNode, bind() -> BoundExpression) ->
-            Statements.RebindDeferredArgumentWithSnapshot(syntax, bind),
+            Statements.RebindDeferredArgumentWithSnapshot(
+                syntax,
+                () -> Expressions.BindInSavedCheckedContext(syntax, bind)
+            ),
             applyPendingMultiAssignmentValueSnapshot: (syntax SyntaxNode) ->
             Statements.ApplyPendingMultiAssignmentValueSnapshot(syntax),
             recordExpressionEntryAliases: (expression BoundExpression?, entryAliases HashSet[VariableSymbol]?) ->

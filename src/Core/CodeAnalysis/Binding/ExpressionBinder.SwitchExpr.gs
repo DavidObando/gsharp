@@ -144,7 +144,20 @@ internal partial class ExpressionBinder {
                 let postHeaderSnapshot = CaptureNarrowingBindSnapshot()
                 var defaultExitSnapshot StatementBinder.NarrowingBindSnapshot? = nil
                 let bindDefaultResult = func () BoundExpression {
-                    let boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    var unwrappedDefault = armSyntax.Result
+                    while unwrappedDefault is ParenthesizedExpressionSyntax parenthesizedDefault {
+                        unwrappedDefault = parenthesizedDefault.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedDefault) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var boundDefault BoundExpression
+                    try {
+                        boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(armSyntax.Result, boundDefault)
                     defaultExitSnapshot = CaptureNarrowingBindSnapshot()
                     TruncateBranchSiblingExpressions(beforeDefaultArm)
@@ -248,7 +261,25 @@ internal partial class ExpressionBinder {
             let armResult = BindWithPatternVariables(
                 guardWhenTrue,
                 () -> {
-                    return BindExpressionWithNarrowing(armSyntax.Result, frame, out armExitFrame, targetType, canBeVoid)
+                    var unwrappedArm = armSyntax.Result
+                    while unwrappedArm is ParenthesizedExpressionSyntax parenthesizedArm {
+                        unwrappedArm = parenthesizedArm.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedArm) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    try {
+                        return BindExpressionWithNarrowing(
+                            armSyntax.Result,
+                            frame,
+                            out armExitFrame,
+                            targetType,
+                            canBeVoid
+                        )
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                 },
                 armSyntax.Result
             )
@@ -326,6 +357,16 @@ internal partial class ExpressionBinder {
             }
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
         }
+        if deferOnFailure && armResults.Any(
+            (arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) &&
+            armResults.All(
+            (arm BoundExpression) -> arm is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) {
+            Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
+        }
         // ADR-0225: a switch expression that is open at the cut can still get the missing arms. Without a
         // target type, a later arm can also change the result type of the arms.
         let isOpen = PrefixBindingContext.IsOpen(syntax)
@@ -346,7 +387,7 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
             }
             return FailedSwitch(discriminant, boundArmBuilders)
         }
@@ -428,7 +469,7 @@ internal partial class ExpressionBinder {
         if anyArmFailed && deferOnFailure {
             Diagnostics.TruncateTo(diagMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
         }
         let exhaustivenessPushed = Diagnostics.PushPremiseIf(isOpen, PrefixPremise.RestOfStatement)
         ExhaustivenessAnalyzer.AnalyzeSwitchExpression(
@@ -800,19 +841,64 @@ internal partial class ExpressionBinder {
                 // Issue #1274: a user class's transitive base chain may end in an
                 // imported/BCL base class (e.g. `MyStream : System.IO.Stream`),
                 // recorded as `ImportedBaseType` rather than in the `BaseClass`
-                // chain. Surface that imported base as a candidate so two sibling
-                // subclasses of the same imported base unify to it. Walk the
-                // user-base chain to find the first class carrying an imported base.
+                // chain. Surface that imported base and its non-trivial CLR base
+                // chain so sibling subclasses unify to their shared imported base.
                 for c in baseClassChain {
                     if c.ImportedBaseType != nil {
                         yield c.ImportedBaseType!!
+                        for importedAncestor in EnumerateImportedBaseClassCandidates(c.ImportedBaseType!!) {
+                            yield importedAncestor
+                        }
                         break
                     }
                 }
                 for iface in structSymbol.Interfaces {
                     yield iface
                 }
+            } else if MemberLookup.GetImportedTypeSymbol(type) != nil {
+                // Issue #6480: walk the imported CLR class base chain (stopping
+                // before System.Object/ValueType/Enum/Delegate) so sibling
+                // imported classes sharing a concrete base class unify to it,
+                // preserving generic type arguments and declared nullability.
+                for importedAncestor in EnumerateImportedBaseClassCandidates(type) {
+                    yield importedAncestor
+                }
             }
         }
+
+        private func EnumerateImportedBaseClassCandidates(type TypeSymbol) sequence[TypeSymbol] {
+            let startClr = type.ClrType
+            if startClr == nil || startClr.IsInterface || startClr.IsValueType || startClr.IsEnum {
+                yield break
+            }
+            var current TypeSymbol? = type
+            for var depth = 0; current != nil && depth < 64; depth++ {
+                var nextBase TypeSymbol? = nil
+                for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
+                    if relationship.ClrType is {IsInterface: false} {
+                        nextBase = relationship
+                        break
+                    }
+                }
+                if nextBase == nil {
+                    break
+                }
+                if nextBase.ClrType is {} nextClr && IsExcludedImportedCommonBase(nextClr) {
+                    break
+                }
+                yield nextBase
+                current = nextBase
+            }
+        }
+
+        private func IsExcludedImportedCommonBase(clrType Type) bool -> ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(object)
+        ) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(ValueType)) || ClrTypeUtilities.AreSame(clrType, typeof(Enum)) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(Delegate)) || ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(MulticastDelegate)
+        )
     }
 }
