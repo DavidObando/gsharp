@@ -87,6 +87,28 @@ class AwaitableShape {
     }
 
     shared {
+        /// Resolves the awaitable shape for the given type symbol, or returns
+        /// `null` if the type is not awaitable.
+        internal func Resolve(
+            awaitableType TypeSymbol?
+        ) AwaitableShape? -> if MetadataTypeSymbolQueries.TryGetLegacyClrType(awaitableType, out var clrType) {
+            Resolve(clrType)
+        } else {
+            nil
+        }
+
+        /// Reports whether [`awaitableType`](paramref) satisfies the awaitable pattern,
+        /// supporting both handle-backed metadata symbols and legacy reflection symbols.
+        internal func IsAwaitable(awaitableType TypeSymbol?) bool {
+            if awaitableType == nil {
+                return false
+            }
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
+                return MetadataPatternShapes.TryResolveAwaitableShape(imageSet, awaitableType, out _)
+            }
+            return Resolve(awaitableType) != nil
+        }
+
         /// Resolves the awaitable shape for the given CLR type, or returns
         /// `null` if the type is not awaitable.
         /// @param awaitableType The static type of the awaited expression,

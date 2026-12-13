@@ -116,7 +116,10 @@ internal shared class RuntimeAsyncEligibility {
             return false
         }
         for attr in attributes {
-            if attr.AttributeType?.ClrType?.FullName == "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute" {
+            if MetadataTypeSymbolQueries.HasFullName(
+                attr.AttributeType,
+                "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute"
+            ) {
                 return true
             }
         }
@@ -129,11 +132,7 @@ internal shared class RuntimeAsyncEligibility {
             return false
         }
         let bare = PlatformTypeSymbol.StripTopLevel(operandType)
-        let clr = bare.ClrType
-        if clr == nil {
-            return false
-        }
-        return AwaitableShape.Resolve(clr) != nil
+        return AwaitableShape.IsAwaitable(bare)
     }
 
     /// Walks a candidate method body to enforce permanent ECMA-335 Runtime Async exclusions (ADR-0232 D2).

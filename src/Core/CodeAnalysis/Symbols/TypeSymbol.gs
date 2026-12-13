@@ -329,6 +329,15 @@ open partial class TypeSymbol : Symbol {
             if unwrapped is StructSymbol && unwrapped.IsRefStruct == true {
                 return true
             }
+            if unwrapped is MetadataTypeSymbol metadataType {
+                return metadataType.IsByRefLike
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol constructedMetadata {
+                return constructedMetadata.Definition.IsByRefLike
+            }
+            if unwrapped is MetadataModifiedTypeSymbol modified {
+                return IsByRefLike(modified.Unmodified)
+            }
             return unwrapped?.ClrType != nil && ClrTypeUtilities.IsByRefLike(unwrapped.ClrType)
         }
 
@@ -1960,6 +1969,31 @@ open partial class TypeSymbol : Symbol {
                     for arg in it.TypeArguments {
                         yield Invariant.Required(arg, "an imported generic type argument has a type", expression: "arg")
                     }
+                }
+                case cm is ConstructedMetadataTypeSymbol when !cm.TypeArguments.IsDefaultOrEmpty {
+                    for arg in cm.TypeArguments {
+                        yield Invariant.Required(arg, "a metadata generic type argument has a type", expression: "arg")
+                    }
+                }
+                case ma is MetadataArrayTypeSymbol {
+                    yield ma.ElementType
+                }
+                case mm is MetadataModifiedTypeSymbol {
+                    yield mm.Unmodified
+                }
+                case mfp is MetadataFunctionPointerTypeSymbol {
+                    for param in mfp.ParameterTypes {
+                        yield Invariant.Required(
+                            param,
+                            "a metadata function-pointer parameter has a type",
+                            expression: "param"
+                        )
+                    }
+                    yield Invariant.Required(
+                        mfp.ReturnType,
+                        "a metadata function pointer has a return type",
+                        expression: "mfp.ReturnType"
+                    )
                 }
             }
         }

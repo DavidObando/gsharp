@@ -1,0 +1,1015 @@
+// <copyright file="MetadataTypeSymbolQueries.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis.Binding
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
+import System.Linq
+import System.Reflection
+
+/// Model-agnostic type queries over both handle-backed metadata symbols and legacy reflection symbols (ADR-0209 PR 6c).
+internal shared class MetadataTypeSymbolQueries {
+    private const StaticHierarchyFlags BindingFlags = BindingFlags.Public |
+    BindingFlags.NonPublic |
+    BindingFlags.Static |
+    BindingFlags.FlattenHierarchy
+
+    /// Unwraps custom modifiers, lazy nullability annotations, and platform wrappers.
+    /// Keeps explicit `Nullable<V>` wrappers intact.
+    internal func UnwrapModifiersAndPlatform(type TypeSymbol?) TypeSymbol? {
+        var current = type
+        while current != nil {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
+            break
+        }
+        return current
+    }
+
+    /// Tells whether [`type`](paramref) denotes `System.Void`.
+    internal func IsVoidType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if object.ReferenceEquals(current, TypeSymbol.Void) {
+            return true
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return metadataType.Module.Set.IsWellKnown(metadataType.Module, metadataType.Handle, SpecialType.Void) ||
+                metadataType.FullName == "System.Void"
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsSameAs(typeof(Void))
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) denotes `System.Object`.
+    internal func IsObjectType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if object.ReferenceEquals(current, TypeSymbol.Object) {
+            return true
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return metadataType.Module.Set.IsWellKnown(metadataType.Module, metadataType.Handle, SpecialType.Object) ||
+                metadataType.FullName == "System.Object"
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsSameAs(typeof(object))
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) denotes `System.Boolean`.
+    internal func IsBoolType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if object.ReferenceEquals(current, TypeSymbol.Bool) {
+            return true
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return metadataType.Module.Set.IsWellKnown(metadataType.Module, metadataType.Handle, SpecialType.Boolean) ||
+                metadataType.FullName == "System.Boolean"
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsSameAs(typeof(bool))
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is a value type across wrapper and handle-backed representations.
+    internal func IsValueType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return IsValueType(nullableUnderlying)
+        }
+        return current.IsValueType
+    }
+
+    /// Tells whether [`type`](paramref) is an imported interface (handle-backed or legacy).
+    internal func IsImportedInterface(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return metadataType.IsInterface
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            return constructed.Definition.IsInterface
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsInterface
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is an imported generic type parameter (handle-backed or legacy).
+    internal func IsImportedGenericParameter(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current is TypeParameterSymbol tp {
+            return tp.OwnerImageSet != nil
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsGenericParameter
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is a rectangular or non-vector rank-1 array.
+    internal func IsNonVectorArrayType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current is RectangularArrayTypeSymbol {
+            return true
+        }
+        if current is MetadataArrayTypeSymbol array {
+            return !array.IsVector
+        }
+        if current is ImportedTypeSymbol imported {
+            return imported.Type.IsArray && (imported.Type.GetArrayRank() > 1 || !imported.Type.IsSZArray)
+        }
+        return false
+    }
+
+    /// Extracts the CLR full name of [`type`](paramref), when it represents a named imported or built-in type.
+    internal func TryGetFullName(type TypeSymbol?, @NotNullWhen(true) out fullName string?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            fullName = nil
+            return false
+        }
+        if current is MetadataTypeSymbol metadataType {
+            fullName = metadataType.FullName
+            return !string.IsNullOrEmpty(fullName)
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            fullName = constructed.Definition.FullName
+            return !string.IsNullOrEmpty(fullName)
+        }
+        if current is ImportedTypeSymbol imported {
+            fullName = imported.Type.FullName
+            return !string.IsNullOrEmpty(fullName)
+        }
+        let special = LayoutHostTypes.TryGetSpecialType(current)
+        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+            builtIn?.FullName is {} builtInFullName {
+            fullName = builtInFullName
+            return true
+        }
+        fullName = nil
+        return false
+    }
+
+    /// Returns the CLR full name of [`type`](paramref) when available, otherwise its (cref:Symbol.Name).
+    internal func GetFullNameOrName(type TypeSymbol) string -> if TryGetFullName(type, out var fullName) {
+        fullName
+    } else {
+        type.Name
+    }
+
+    /// Tells whether [`type`](paramref) has the given CLR full name.
+    internal func HasFullName(type TypeSymbol?, expectedFullName string) bool -> TryGetFullName(
+        type,
+        out var fullName
+    ) &&
+        string.Equals(fullName, expectedFullName, StringComparison.Ordinal)
+
+    /// Extracts the open generic definition full name when [`type`](paramref) is a generic type or construction.
+    internal func TryGetGenericDefinitionFullName(
+        type TypeSymbol?,
+        @NotNullWhen(true) out definitionFullName string?
+    ) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            definitionFullName = nil
+            return false
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            definitionFullName = constructed.Definition.FullName
+            return !string.IsNullOrEmpty(definitionFullName)
+        }
+        if current is MetadataTypeSymbol metadataType && !metadataType.GenericParameters.IsEmpty {
+            definitionFullName = metadataType.FullName
+            return !string.IsNullOrEmpty(definitionFullName)
+        }
+        if current is ImportedTypeSymbol imported {
+            if imported.OpenDefinition?.FullName is {} openName {
+                definitionFullName = openName
+                return true
+            }
+            if imported.Type.IsGenericType {
+                definitionFullName = imported.Type.GetGenericTypeDefinition().FullName
+                return !string.IsNullOrEmpty(definitionFullName)
+            }
+        }
+        if current.ClrType is {IsGenericType: true} genericClr {
+            definitionFullName = genericClr.GetGenericTypeDefinition().FullName
+            return !string.IsNullOrEmpty(definitionFullName)
+        }
+        definitionFullName = nil
+        return false
+    }
+
+    /// Extracts the open generic definition full name and constructed type arguments when [`type`](paramref) is a
+    /// constructed generic type (handle-backed or legacy).
+    internal func TryGetConstructedGenericShape(
+        type TypeSymbol?,
+        @NotNullWhen(true) out definitionFullName string?,
+        out typeArguments ImmutableArray[TypeSymbol]
+    ) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            definitionFullName = nil
+            typeArguments = ImmutableArray[TypeSymbol].Empty
+            return false
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            definitionFullName = constructed.Definition.FullName
+            typeArguments = constructed.TypeArguments
+            return !string.IsNullOrEmpty(definitionFullName) && !typeArguments.IsDefaultOrEmpty
+        }
+        if current is ImportedTypeSymbol imported {
+            if imported.OpenDefinition?.FullName is {} openName && !imported.TypeArguments.IsDefaultOrEmpty {
+                definitionFullName = openName
+                typeArguments = imported.TypeArguments
+                return true
+            }
+            if imported.Type.IsGenericType && !imported.Type.IsGenericTypeDefinition {
+                definitionFullName = imported.Type.GetGenericTypeDefinition().FullName
+                typeArguments = imported.ConstructedTypeArguments
+                return !string.IsNullOrEmpty(definitionFullName) && !typeArguments.IsDefaultOrEmpty
+            }
+        }
+        if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} genericClr {
+            definitionFullName = genericClr.GetGenericTypeDefinition().FullName
+            typeArguments = current.ConstructedTypeArguments
+            return !string.IsNullOrEmpty(definitionFullName) && !typeArguments.IsDefaultOrEmpty
+        }
+        definitionFullName = nil
+        typeArguments = ImmutableArray[TypeSymbol].Empty
+        return false
+    }
+
+    /// Tells whether [`left`](paramref) and [`right`](paramref) share the same open generic type definition.
+    internal func HaveSameGenericDefinition(left TypeSymbol?, right TypeSymbol?) bool {
+        let leftBare = UnwrapModifiersAndPlatform(left)
+        let rightBare = UnwrapModifiersAndPlatform(right)
+        if leftBare == nil || rightBare == nil {
+            return false
+        }
+        if leftBare is ConstructedMetadataTypeSymbol leftCon && rightBare is ConstructedMetadataTypeSymbol rightCon {
+            return object.ReferenceEquals(leftCon.Definition, rightCon.Definition)
+        }
+        if TryGetGenericDefinitionFullName(leftBare, out var leftDef) &&
+            TryGetGenericDefinitionFullName(rightBare, out var rightDef) {
+            return string.Equals(leftDef, rightDef, StringComparison.Ordinal)
+        }
+        return false
+    }
+
+    /// Reconstructs a single-argument generic type from [`templateType`](paramref) using [`newArgument`](paramref).
+    internal func TryReconstructSingleArgGeneric(
+        templateType TypeSymbol?,
+        newArgument TypeSymbol,
+        @NotNullWhen(true) out reconstructed TypeSymbol?
+    ) bool {
+        let current = UnwrapModifiersAndPlatform(templateType)
+        if current is ConstructedMetadataTypeSymbol constructed && constructed.TypeArguments.Length == 1 {
+            let set = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+            let context = if set.IsConsumerIndependent(newArgument) {
+                default(CompilationImportContext?)
+            } else {
+                CompilationImportContext(set)
+            }
+            return MetadataTypeSubstitution.TryConstruct(
+                set,
+                constructed.Definition,
+                ImmutableArray.Create(newArgument),
+                out reconstructed,
+                context
+            )
+        }
+        if current is ImportedTypeSymbol imported {
+            let openDef = imported.OpenDefinition ?? if imported.Type.IsGenericType {
+                imported.Type.GetGenericTypeDefinition()
+            } else {
+                default(Type?)
+            }
+            if openDef != nil && openDef.GetGenericArguments().Length == 1 {
+                reconstructed = ImportedTypeSymbol.GetConstructed(
+                    imported.Type,
+                    openDef,
+                    ImmutableArray.Create(newArgument)
+                )
+                return true
+            }
+        }
+        if current?.ClrType is {IsGenericType: true} taskClr && taskClr.GetGenericArguments().Length == 1 {
+            reconstructed = ImportedTypeSymbol.GetConstructed(
+                taskClr,
+                taskClr.GetGenericTypeDefinition(),
+                ImmutableArray.Create(newArgument)
+            )
+            return true
+        }
+        reconstructed = nil
+        return false
+    }
+
+    /// Extracts the owning (cref:ReferenceImageSet) from a handle-backed metadata type symbol.
+    internal func TryGetOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current is MetadataTypeSymbol metadataType {
+            imageSet = metadataType.Module.Set
+            return true
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            imageSet = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+            return true
+        }
+        if current is MetadataArrayTypeSymbol array {
+            if array.OwnerImageSet is {} owner {
+                imageSet = owner
+                return true
+            }
+            return TryGetOwnerImageSet(array.ElementType, out imageSet)
+        }
+        if current is MetadataFunctionPointerTypeSymbol fnPtr && fnPtr.OwnerImageSet is {} fpOwner {
+            imageSet = fpOwner
+            return true
+        }
+        imageSet = nil
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) represents an imported or built-in type (handle-backed or legacy).
+    internal func IsImportedOrBuiltInType(type TypeSymbol?) bool {
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if TryGetOwnerImageSet(current, out _) {
+            return true
+        }
+        if current is ImportedTypeSymbol {
+            return true
+        }
+        if LayoutHostTypes.TryGetSpecialType(current) != SpecialType.None {
+            return true
+        }
+        return current.ClrType != nil
+    }
+
+    /// Tells whether [`structSymbol`](paramref) represents an aggregate imported from a referenced assembly.
+    internal func IsImportedAggregate(structSymbol StructSymbol) bool -> structSymbol.ClrType != nil
+
+    /// Tells whether [`type`](paramref) carries a legacy reflection (cref:Type).
+    internal func HasLegacyClrType(type TypeSymbol?) bool -> type?.ClrType != nil
+
+    /// Reads the legacy reflection (cref:Type) backing [`type`](paramref), if any.
+    internal func TryGetLegacyClrType(type TypeSymbol?, @NotNullWhen(true) out clrType Type?) bool {
+        clrType = type?.ClrType
+        return clrType != nil
+    }
+
+    /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols through [`references`](paramref).
+    internal func TryGetReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        if type == nil {
+            clrType = nil
+            return false
+        }
+        if type.ClrType is {} existing {
+            clrType = existing
+            return true
+        }
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil || references == nil {
+            clrType = nil
+            return false
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return references.TryResolveType(metadataType.FullName, requireExternalVisibility: false, out clrType) &&
+                clrType != nil
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            if !references.TryResolveType(
+                constructed.Definition.FullName,
+                requireExternalVisibility: false,
+                out var openClr
+            ) ||
+                openClr == nil ||
+                !openClr.IsGenericTypeDefinition {
+                clrType = nil
+                return false
+            }
+            let args = [constructed.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                let arg = constructed.TypeArguments[i]
+                var argClr Type?
+                if arg.TryGetStatedNullableUnderlying(out var nullableArg) && IsValueType(nullableArg) {
+                    if !TryGetReflectionType(nullableArg, references, out var innerArg) || !references.TryResolveType(
+                        "System.Nullable`1",
+                        requireExternalVisibility: false,
+                        out var nullableOpen
+                    ) ||
+                        nullableOpen == nil {
+                        clrType = nil
+                        return false
+                    }
+                    let mapped = references.MapClrTypeToReferences(innerArg) ?? innerArg
+                    argClr = nullableOpen.MakeGenericType(mapped)
+                } else if !TryGetReflectionType(arg, references, out argClr) || argClr == nil {
+                    if TypeSymbol.RequiresSymbolicProjection(arg) && references.TryResolveType(
+                        "System.Object",
+                        requireExternalVisibility: false,
+                        out var objClr
+                    ) &&
+                        objClr != nil {
+                        argClr = objClr
+                    } else {
+                        clrType = nil
+                        return false
+                    }
+                } else {
+                    argClr = references.MapClrTypeToReferences(argClr) ?? argClr
+                }
+                args[i] = argClr
+            }
+            try {
+                clrType = openClr.MakeGenericType(args)
+                return true
+            } catch (ArgumentException) {
+                clrType = nil
+                return false
+            }
+        }
+        clrType = nil
+        return false
+    }
+
+    /// Resolves the inner reflection (cref:Type) of an async return type, supporting both legacy and handle-backed symbols.
+    internal func TryResolveAsyncInnerReflectionType(returnType TypeSymbol?, references ReferenceResolver?) Type? {
+        if returnType == nil {
+            return nil
+        }
+        if returnType is ImportedTypeSymbol imported {
+            return imported.ReifyClosedClrType()
+        }
+        return if TryGetReflectionType(returnType, references, out var resolved) {
+            resolved
+        } else {
+            nil
+        }
+    }
+
+    /// Resolves a required reflection (cref:Type) for a compiler-facing runtime type.
+    internal func GetRequiredReflectionType(type TypeSymbol, references ReferenceResolver?, message string) Type {
+        if TryGetReflectionType(type, references, out var resolved) {
+            return resolved
+        }
+        return Invariant.Required(default(Type?), message, expression: "type")
+    }
+
+    /// Resolves the `Key` and `Value` properties and symbolic types of a `KeyValuePair<K, V>` type symbol.
+    internal func ResolveKeyValuePairProperties(
+        kvpType TypeSymbol,
+        out keyProp PropertyInfo,
+        out valueProp PropertyInfo,
+        out keyAccessType TypeSymbol,
+        out valueAccessType TypeSymbol
+    ) {
+        let kvpClr = if TryGetLegacyClrType(kvpType, out var legacyClr) {
+            legacyClr
+        } else {
+            typeof(KeyValuePair[object, object])
+        }
+        keyProp = Invariant.Required(
+            kvpClr.GetProperty("Key"),
+            "KeyValuePair<K, V> declares a public Key property",
+            expression: "kvpClr.GetProperty(\"Key\")"
+        )
+        valueProp = Invariant.Required(
+            kvpClr.GetProperty("Value"),
+            "KeyValuePair<K, V> declares a public Value property",
+            expression: "kvpClr.GetProperty(\"Value\")"
+        )
+        keyAccessType = ClrNullability.GetPropertyTypeSymbol(keyProp)
+        valueAccessType = ClrNullability.GetPropertyTypeSymbol(valueProp)
+        if UnwrapModifiersAndPlatform(kvpType) is ConstructedMetadataTypeSymbol constructedKvp &&
+            constructedKvp.TypeArguments.Length == 2 {
+            keyAccessType = constructedKvp.TypeArguments[0]
+            valueAccessType = constructedKvp.TypeArguments[1]
+        } else if kvpType is ImportedTypeSymbol kvpImp &&
+            kvpImp.HasSubstitutableTypeArgument &&
+            kvpImp.TypeArguments.Length == 2 {
+            keyAccessType = kvpImp.TypeArguments[0]
+            valueAccessType = kvpImp.TypeArguments[1]
+        }
+    }
+
+    /// Resolves the synchronous `Dispose()` method for an imported enumerator type, if disposable.
+    internal func ResolveSyncEnumeratorDisposeMethod(enumeratorType TypeSymbol?) MethodInfo? {
+        if enumeratorType == nil {
+            return nil
+        }
+        if TryGetLegacyClrType(enumeratorType, out var clrType) {
+            return MemberLookup.ResolveClrSyncEnumeratorDispose(clrType)
+        }
+        if TryGetOwnerImageSet(enumeratorType, out var imageSet) && MetadataPatternShapes.TryResolveDisposableShape(
+            imageSet,
+            enumeratorType,
+            out var shape
+        ) &&
+            shape != nil &&
+            !shape.IsPatternBased {
+            return typeof(IDisposable).GetMethod("Dispose", Type.EmptyTypes)
+        }
+        return nil
+    }
+
+    /// Resolves a required instance method with the given name and parameter count on an imported type.
+    internal func GetRequiredInstanceMethod(
+        type TypeSymbol,
+        name string,
+        parameterCount int32,
+        message string
+    ) MethodInfo {
+        let clrType = Invariant.Required(type.ClrType, message, expression: "type")
+        return clrType.GetMethods().Single(
+            (m MethodInfo) -> m.Name == name && m.GetParameters().Length == parameterCount
+        )
+    }
+
+    /// Finds a parameterless `ToString()` method on an imported type, or `null` when unavailable.
+    internal func FindParameterlessToString(type TypeSymbol?) MethodInfo? -> if TryGetLegacyClrType(
+        type,
+        out var clrType
+    ) {
+        clrType.GetMethodSafe("ToString", Type.EmptyTypes)
+    } else {
+        nil
+    }
+
+    /// Resolves the reflected field or property storage on an imported aggregate (cref:StructSymbol).
+    internal func TryResolveImportedStructMember(
+        structType StructSymbol,
+        field FieldSymbol?,
+        property PropertySymbol?,
+        @NotNullWhen(true) out member MemberInfo?
+    ) bool {
+        if structType.ClrType is not{} clrType {
+            member = nil
+            return false
+        }
+        let resolved MemberInfo? = if field is {} f {
+            clrType.GetField(f.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        } else if property is {} p {
+            clrType.GetProperty(p.Name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        } else {
+            nil
+        }
+        member = Invariant.Required(resolved, "an imported initializer has reflected storage", expression: "resolved")
+        return true
+    }
+
+    /// Tests whether [`candidate`](paramref) matches any method slot on [`importedType`](paramref)
+    /// (or its implemented interfaces when [`isBaseType`](paramref) is `true`), handling both
+    /// handle-backed metadata types and legacy reflection types.
+    internal func MatchesImportedInterfaceSlot(
+        importedType TypeSymbol,
+        isBaseType bool,
+        candidate FunctionSymbol
+    ) bool {
+        if TryGetOwnerImageSet(importedType, out var imageSet) {
+            return MatchesHandleBackedInterfaceSlot(imageSet, importedType, isBaseType, candidate)
+        }
+        if TryGetLegacyClrType(importedType, out var clrType) {
+            return MatchesLegacyClrInterfaceSlot(clrType, isBaseType, candidate)
+        }
+        return false
+    }
+
+    /// Tests whether static field or property [`member`](paramref) named [`name`](paramref) is owned by
+    /// [`effectiveType`](paramref) in flattened hierarchy lookup.
+    internal func MatchesStaticImportedPropertyOrField(effectiveType TypeSymbol, name string, member MemberInfo) bool {
+        if TryGetOwnerImageSet(effectiveType, out var imageSet) {
+            return MatchesHandleBackedStaticPropertyOrField(imageSet, effectiveType, name, member)
+        }
+        if TryGetLegacyClrType(effectiveType, out var clrType) {
+            let expected MemberInfo? = switch member {
+                case FieldInfo{IsStatic: true}: ClrTypeUtilities.SafeGetField(clrType, name, StaticHierarchyFlags)
+                case property is PropertyInfo when(property.GetMethod ?? property.SetMethod)?.IsStatic == true:
+                ClrTypeUtilities.SafeGetProperty(clrType, name, StaticHierarchyFlags)
+                default: default(MemberInfo?)
+            }
+            return expected != nil && member.Equals(expected)
+        }
+        return false
+    }
+
+    /// Tests whether static method [`selectedMethod`](paramref) is owned by [`effectiveType`](paramref)
+    /// in flattened hierarchy lookup.
+    internal func MatchesStaticImportedMethod(
+        effectiveType TypeSymbol,
+        selectedMethod MethodInfo,
+        sameClrMethod(MethodInfo, MethodInfo) -> bool
+    ) bool {
+        let definition = if selectedMethod.IsGenericMethod && !selectedMethod.IsGenericMethodDefinition {
+            selectedMethod.GetGenericMethodDefinition()
+        } else {
+            selectedMethod
+        }
+        if TryGetOwnerImageSet(effectiveType, out var imageSet) {
+            return MatchesHandleBackedStaticMethod(imageSet, effectiveType, definition)
+        }
+        if TryGetLegacyClrType(effectiveType, out var clrType) {
+            return ClrTypeUtilities.SafeGetMethods(clrType, StaticHierarchyFlags).Any(
+                (candidate MethodInfo) -> sameClrMethod(candidate, definition)
+            )
+        }
+        return false
+    }
+
+    /// Tests whether constrained static interface method [`selectedMethod`](paramref) declared on [`owner`](paramref)
+    /// is reachable through [`constraint`](paramref).
+    internal func MatchesConstrainedStaticImportedMethod(
+        owner TypeSymbol,
+        constraint TypeSymbol,
+        selectedMethod MethodInfo,
+        sameClrMethod(MethodInfo, MethodInfo) -> bool
+    ) bool {
+        let definition = if selectedMethod.IsGenericMethod && !selectedMethod.IsGenericMethodDefinition {
+            selectedMethod.GetGenericMethodDefinition()
+        } else {
+            selectedMethod
+        }
+        if TryGetOwnerImageSet(owner, out var ownerSet) && TryGetOwnerImageSet(constraint, out _) {
+            return MatchesHandleBackedConstrainedStaticMethod(ownerSet, owner, constraint, definition)
+        }
+        if TryGetLegacyClrType(owner, out var declaringType) &&
+            TryGetLegacyClrType(constraint, out var constraintType) {
+            let expectedDeclaring = declaringType
+            return ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(
+                constraintType,
+                BindingFlags.Public | BindingFlags.Static
+            )
+                .Any(
+                (candidate MethodInfo) -> expectedDeclaring.Equals(candidate.DeclaringType) &&
+                    sameClrMethod(candidate, definition)
+            )
+        }
+        return false
+    }
+
+    private func MatchesHandleBackedInterfaceSlot(
+        imageSet ReferenceImageSet,
+        importedType TypeSymbol,
+        isBaseType bool,
+        candidate FunctionSymbol
+    ) bool {
+        let context = CompilationImportContext(imageSet)
+        let queue = Queue[TypeSymbol]()
+        let visited = List[TypeSymbol]()
+        let enqueue = (iface TypeSymbol) -> {
+            let bare = UnwrapModifiersAndPlatform(iface)
+            if bare != nil && IsImportedInterface(bare) && !ContainsEquivalent(imageSet, visited, bare, context) {
+                visited.Add(bare)
+                queue.Enqueue(bare)
+            }
+        }
+
+        if isBaseType {
+            for inherited in MetadataAssignability.GetAllInterfaces(imageSet, importedType, context) {
+                enqueue(inherited)
+            }
+        } else {
+            enqueue(importedType)
+        }
+
+        while queue.Count > 0 {
+            let current = queue.Dequeue()
+            var definition MetadataTypeSymbol?
+            var typeArgs = ImmutableArray[TypeSymbol].Empty
+            if current is ConstructedMetadataTypeSymbol constructed {
+                definition = constructed.Definition
+                typeArgs = constructed.TypeArguments
+            } else if current is MetadataTypeSymbol metadataDef {
+                definition = metadataDef
+            }
+            if definition != nil {
+                for method in definition.Methods {
+                    if MatchesHandleBackedInterfaceMethod(imageSet, method, typeArgs, candidate, context) {
+                        return true
+                    }
+                }
+            }
+            for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(imageSet, current, context) {
+                enqueue(baseIface)
+            }
+        }
+        return false
+    }
+
+    private func MatchesHandleBackedInterfaceMethod(
+        imageSet ReferenceImageSet,
+        slot MetadataMethodSymbol,
+        declaringTypeArgs ImmutableArray[TypeSymbol],
+        candidate FunctionSymbol,
+        context CompilationImportContext
+    ) bool {
+        if (slot.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+            return false
+        }
+        let isStatic = (slot.Flags & MethodAttributes.Static) != 0
+        if isStatic != candidate.IsStatic ||
+            slot.Name != candidate.Name ||
+            slot.GenericParameters.Parameters.Length != candidate.TypeParameters.Length {
+            return false
+        }
+        let signature = MetadataTypeSubstitution.SubstituteMethodSignature(
+            imageSet,
+            slot,
+            declaringTypeArgs,
+            context: context
+        )
+        if signature.Parameters.Length != candidate.Parameters.Length {
+            return false
+        }
+        for var i = 0; i < signature.Parameters.Length; i++ {
+            let slotParam = MetadataModifiers.Strip(signature.Parameters[i].Type)
+            let candParam = candidate.Parameters[i].Type
+            if !TypeSymbol.ContainsTypeParameter(slotParam) && !TypeSymbol.ContainsTypeParameter(candParam) &&
+                !AreSlotParametersEquivalent(imageSet, slotParam, candParam, context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func AreSlotParametersEquivalent(
+        imageSet ReferenceImageSet,
+        slotParam TypeSymbol,
+        candidateParam TypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        let left = StripReferenceNullabilityPreservingValueNullable(slotParam)
+        let right = StripReferenceNullabilityPreservingValueNullable(candidateParam)
+        let normLeft = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, left, context)
+        let normRight = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, right, context)
+        return MetadataAssignability.AreStructurallyEqual(imageSet, normLeft, normRight, context)
+    }
+
+    private func StripReferenceNullabilityPreservingValueNullable(type TypeSymbol) TypeSymbol {
+        var current = UnwrapModifiersAndPlatform(type) ?? type
+        if current.TryGetReferenceNullableUnderlying(out var refUnderlying) {
+            current = UnwrapModifiersAndPlatform(refUnderlying) ?? refUnderlying
+        }
+        return current
+    }
+
+    private func MatchesLegacyClrInterfaceSlot(rootClr Type, isBaseType bool, candidate FunctionSymbol) bool {
+        let clrInterfaces = Queue[Type]()
+        let visited = HashSet[string](StringComparer.Ordinal)
+        let enqueue = (clr Type?) -> {
+            if clr != nil && clr.IsInterface {
+                let key = clr.AssemblyQualifiedName ?? clr.FullName ?? clr.Name
+                if visited.Add(key) {
+                    clrInterfaces.Enqueue(clr)
+                }
+            }
+        }
+        if isBaseType {
+            for inherited in ClrTypeUtilities.SafeGetInterfaces(rootClr) {
+                enqueue(inherited)
+            }
+        } else {
+            enqueue(rootClr)
+        }
+        let bindingFlags = BindingFlags.Public |
+        BindingFlags.DeclaredOnly |
+        (
+            if candidate.IsStatic {
+                BindingFlags.Static
+            } else {
+                BindingFlags.Instance
+            }
+        )
+        while clrInterfaces.Count > 0 {
+            let clrIface = clrInterfaces.Dequeue()
+            for method in clrIface.GetMethods(bindingFlags) {
+                if MatchesLegacyClrInterfaceMethod(method, candidate) {
+                    return true
+                }
+            }
+            for inherited in ClrTypeUtilities.SafeGetInterfaces(clrIface) {
+                enqueue(inherited)
+            }
+        }
+        return false
+    }
+
+    private func MatchesLegacyClrInterfaceMethod(slot MethodInfo, candidate FunctionSymbol) bool {
+        let slotParams = slot.GetParameters()
+        if slot.Name != candidate.Name || slotParams.Length != candidate.Parameters.Length || slot.GetGenericArguments()
+            .Length != candidate
+            .TypeParameters
+            .Length {
+            return false
+        }
+        for var i = 0; i < slotParams.Length; i++ {
+            let slotClr = slotParams[i].ParameterType
+            let candidateClr = candidate.Parameters[i].Type.ClrType
+            if !slotClr.ContainsGenericParameters && candidateClr != nil && !ClrTypeUtilities.AreSame(
+                slotClr,
+                candidateClr
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func MatchesHandleBackedStaticPropertyOrField(
+        imageSet ReferenceImageSet,
+        effectiveType TypeSymbol,
+        name string,
+        member MemberInfo
+    ) bool {
+        let context = CompilationImportContext(imageSet)
+        let visited = List[TypeSymbol]()
+        var current TypeSymbol? = UnwrapModifiersAndPlatform(effectiveType)
+        while current != nil && !ContainsEquivalent(imageSet, visited, current, context) {
+            visited.Add(current)
+            let definition = ExtractDefinition(current)
+            if definition != nil {
+                if member is FieldInfo{IsStatic: true} fieldInfo {
+                    for field in definition.GetFields(name) {
+                        if (field.Flags & FieldAttributes.Static) != 0 {
+                            return DeclaringTypeMatches(definition, fieldInfo.DeclaringType)
+                        }
+                    }
+                } else if member is PropertyInfo propInfo &&
+                    (propInfo.GetMethod ?? propInfo.SetMethod)?.IsStatic == true {
+                    for propSym in definition.GetProperties(name) {
+                        let accessorHandle = if !propSym.Getter.IsNil {
+                            propSym.Getter
+                        } else {
+                            propSym.Setter
+                        }
+                        if !accessorHandle.IsNil &&
+                            (
+                            definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
+                            MethodAttributes.Static
+                        ) != 0 {
+                            return DeclaringTypeMatches(definition, propInfo.DeclaringType)
+                        }
+                    }
+                }
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
+        }
+        return false
+    }
+
+    private func MatchesHandleBackedStaticMethod(
+        imageSet ReferenceImageSet,
+        effectiveType TypeSymbol,
+        definition MethodInfo
+    ) bool {
+        let context = CompilationImportContext(imageSet)
+        let visited = List[TypeSymbol]()
+        let expectedParams = definition.GetParameters().Length
+        let expectedGenericArity = if definition.IsGenericMethod {
+            definition.GetGenericArguments().Length
+        } else {
+            0
+        }
+        var current TypeSymbol? = UnwrapModifiersAndPlatform(effectiveType)
+        while current != nil && !ContainsEquivalent(imageSet, visited, current, context) {
+            visited.Add(current)
+            let typeDef = ExtractDefinition(current)
+            if typeDef != nil && DeclaringTypeMatches(typeDef, definition.DeclaringType) {
+                for method in typeDef.GetMethods(definition.Name) {
+                    if (method.Flags & MethodAttributes.Static) != 0 &&
+                        method.GenericParameters.Parameters.Length == expectedGenericArity &&
+                        method.Signature.Parameters.Length == expectedParams {
+                        return true
+                    }
+                }
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
+        }
+        return false
+    }
+
+    private func MatchesHandleBackedConstrainedStaticMethod(
+        imageSet ReferenceImageSet,
+        owner TypeSymbol,
+        constraint TypeSymbol,
+        definition MethodInfo
+    ) bool {
+        let context = CompilationImportContext(imageSet)
+        let ownerBare = UnwrapModifiersAndPlatform(owner)
+        let constraintBare = UnwrapModifiersAndPlatform(constraint)
+        if ownerBare == nil || constraintBare == nil {
+            return false
+        }
+        var reachable = MetadataAssignability.AreStructurallyEqual(imageSet, constraintBare, ownerBare, context)
+        if !reachable {
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, constraintBare, context) {
+                if MetadataAssignability.AreStructurallyEqual(imageSet, iface, ownerBare, context) {
+                    reachable = true
+                    break
+                }
+            }
+        }
+        if !reachable {
+            return false
+        }
+        let ownerDef = ExtractDefinition(ownerBare)
+        if ownerDef == nil || !DeclaringTypeMatches(ownerDef, definition.DeclaringType) {
+            return false
+        }
+        let expectedParams = definition.GetParameters().Length
+        let expectedGenericArity = if definition.IsGenericMethod {
+            definition.GetGenericArguments().Length
+        } else {
+            0
+        }
+        for method in ownerDef.GetMethods(definition.Name) {
+            if (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                (method.Flags & MethodAttributes.Static) != 0 &&
+                method.GenericParameters.Parameters.Length == expectedGenericArity &&
+                method.Signature.Parameters.Length == expectedParams {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ExtractDefinition(type TypeSymbol) MetadataTypeSymbol? -> switch type {
+        case metadataDef is MetadataTypeSymbol: metadataDef
+        case constructed is ConstructedMetadataTypeSymbol: constructed.Definition
+        default: default(MetadataTypeSymbol?)
+    }
+
+    private func DeclaringTypeMatches(definition MetadataTypeSymbol, reflectionDeclaring Type?) bool {
+        if reflectionDeclaring == nil {
+            return false
+        }
+        let expectedFullName = if reflectionDeclaring.IsGenericType && !reflectionDeclaring.IsGenericTypeDefinition {
+            reflectionDeclaring.GetGenericTypeDefinition().FullName
+        } else {
+            reflectionDeclaring.FullName
+        }
+        return string.Equals(definition.FullName, expectedFullName, StringComparison.Ordinal)
+    }
+
+    private func ContainsEquivalent(
+        imageSet ReferenceImageSet,
+        visited List[TypeSymbol],
+        candidate TypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        for existing in visited {
+            if MetadataAssignability.AreStructurallyEqual(imageSet, existing, candidate, context) {
+                return true
+            }
+        }
+        return false
+    }
+}

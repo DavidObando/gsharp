@@ -611,13 +611,16 @@ partial class SemanticModel {
                 )
             }
         }
-        let clrType = if sourceType is StructSymbol inherited &&
+        let effectiveType = if sourceType is StructSymbol inherited &&
             read is (BoundImportedCallExpression or BoundClrPropertyAccessExpression) {
-            TypeMemberModel.GetNearestImportedBase(inherited)?.ClrType
+            TypeMemberModel.GetNearestImportedBase(inherited)
         } else {
-            sourceType?.ClrType
+            sourceType
         }
-        if read is BoundLiteralExpression literal && clrType != nil {
+        if effectiveType == nil || !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(effectiveType) {
+            return false
+        }
+        if read is BoundLiteralExpression literal {
             // Folded CLR fields retain the selected read/qualifier record, not FieldInfo.
             return object.ReferenceEquals(literal.StaticQualifierType, sourceType) && object.ReferenceEquals(
                 literal.StaticQualifierSyntax,
@@ -625,28 +628,11 @@ partial class SemanticModel {
             ) &&
                 object.ReferenceEquals(literal.StaticMemberSyntax, member)
         }
-        if read is BoundClrPropertyAccessExpression{Receiver: nil} imported && clrType != nil {
-            const flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy
-            let expected MemberInfo? = switch imported.Member {
-                case FieldInfo{IsStatic: true}: ClrTypeUtilities.SafeGetField(clrType, name, flags)
-                case property is PropertyInfo when(property.GetMethod ?? property.SetMethod)?.IsStatic == true:
-                ClrTypeUtilities.SafeGetProperty(clrType, name, flags)
-                default: default(MemberInfo?)
-            }
-            return expected != nil && imported.Member.Equals(expected)
+        if read is BoundClrPropertyAccessExpression{Receiver: nil} imported {
+            return MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(effectiveType, name, imported.Member)
         }
-        if read is BoundImportedCallExpression{Function: {} function} && function.Method.IsStatic && clrType != nil {
-            let method = function.Method
-            let definition = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
-                method.GetGenericMethodDefinition()
-            } else {
-                method
-            }
-            return ClrTypeUtilities.SafeGetMethods(
-                clrType,
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy
-            )
-                .Any((candidate MethodInfo) -> SameClrMethod(candidate, definition))
+        if read is BoundImportedCallExpression{Function: {} function} && function.Method.IsStatic {
+            return MetadataTypeSymbolQueries.MatchesStaticImportedMethod(effectiveType, function.Method, SameClrMethod)
         }
         return false
     }
@@ -716,21 +702,12 @@ partial class SemanticModel {
                 .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, selected))
         }
         if call.ClrMethod is {} imported && object.ReferenceEquals(call.ConstrainedInterfaceType, owner) &&
-            owner.ClrType is {} declaringType &&
-            constraint.ClrType is {} constraintType &&
             imported.IsStatic {
-            let definition = if imported.IsGenericMethod && !imported.IsGenericMethodDefinition {
-                imported.GetGenericMethodDefinition()
-            } else {
-                imported
-            }
-            return ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(
-                constraintType,
-                BindingFlags.Public | BindingFlags.Static
-            )
-                .Any(
-                (candidate MethodInfo) -> declaringType.Equals(candidate.DeclaringType) &&
-                    SameClrMethod(candidate, definition)
+            return MetadataTypeSymbolQueries.MatchesConstrainedStaticImportedMethod(
+                owner,
+                constraint,
+                imported,
+                SameClrMethod
             )
         }
         return false

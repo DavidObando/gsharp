@@ -3002,13 +3002,11 @@ shared class SpillSequenceSpiller {
             }
             if lp.IndexerProperty != nil {
                 if NativeSliceTypes.TryGetElement(lp.Type, out _, out _) {
-                    let clrType = Invariant.Required(
-                        lp.Type.ClrType,
-                        "the enclosing TryGetElement success establishes the native CLR type",
-                        expression: "lp.Type.ClrType"
-                    )
-                    let subslice = clrType.GetMethods().Single(
-                        (method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2
+                    let subslice = MetadataTypeSymbolQueries.GetRequiredInstanceMethod(
+                        lp.Type,
+                        "Subslice",
+                        parameterCount: 2,
+                        "the enclosing TryGetElement success establishes the native CLR type"
                     )
                     let sliceEnd = BoundBinaryExpression(nil, lengthInput, subOp, BoundLiteralExpression(nil, suffix))
                     let subsliceCall = BoundImportedInstanceCallExpression(
@@ -3400,14 +3398,7 @@ shared class SpillSequenceSpiller {
             if locals.Count == 0 && sideEffects.Count == 0 {
                 return Trivial(call)
             }
-            let value = BoundClrConstructorCallExpression(
-                call.Syntax,
-                call.ClrType,
-                call.Constructor,
-                args.ToImmutable(),
-                call.Type,
-                call.ArgumentRefKinds
-            )
+            let value = call.WithArguments(args.ToImmutable())
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
@@ -3816,26 +3807,16 @@ shared class SpillSequenceSpiller {
                         )
                     )
                     for initializer in members {
-                        let assignment BoundExpression = if structLiteral.StructType.ClrType is {} clrType {
-                            let member MemberInfo? = if initializer.Field is {} field {
-                                clrType.GetField(
-                                    field.Name,
-                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-                                )
-                            } else {
-                                clrType.GetProperty(
-                                    initializer.Property!!.Name,
-                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-                                )
-                            }
+                        let assignment BoundExpression = if MetadataTypeSymbolQueries.TryResolveImportedStructMember(
+                            structLiteral.StructType,
+                            initializer.Field,
+                            initializer.Property,
+                            out var member
+                        ) {
                             BoundClrPropertyAssignmentExpression(
                                 nil,
                                 BoundVariableExpression(nil, receiver),
-                                Invariant.Required(
-                                    member,
-                                    "an imported initializer has reflected storage",
-                                    expression: "member"
-                                ),
+                                member,
                                 initializer.Value,
                                 if member is FieldInfo fieldInfo {
                                     MemberLookup.GetClrFieldTypeSymbol(structLiteral.Type, fieldInfo)
@@ -4366,8 +4347,9 @@ shared class SpillSequenceSpiller {
                 return BoundFieldAccessExpression(field.Syntax, receiver, declaringStruct, memberField, field.Type)
             }
 
-            private func IsRectangularArrayType(type TypeSymbol) bool -> type is RectangularArrayTypeSymbol ||
-                (type.ClrType is {IsArray: true} clrArray && (clrArray.GetArrayRank() > 1 || !clrArray.IsSZArray))
+            private func IsRectangularArrayType(type TypeSymbol) bool -> MetadataTypeSymbolQueries.IsNonVectorArrayType(
+                type
+            )
 
             private func CanDeferAcrossLift(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
                 expression is BoundUtf8StringExpression ||

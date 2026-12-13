@@ -451,4 +451,27 @@ internal class NonTranslator {
 `
         return AnalyzerTestHelper.AssertDiagnosticsAsync(NullabilityImportAdapterAnalyzer(), source)
     }
+
+    @Fact
+    func ReportsArrayAndGenericWrappedForbiddenTypesWithoutClrType() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import System.Collections.Generic
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class ArrayAndGenericConsumer {
+    [|internal func AcceptArr(arr []NullableAnnotation) int32 -> arr.Length|]
+    [|internal func AcceptList(list List[NullableAnnotation]) int32 -> list.Count|]
+    [|internal func AcceptStates(states List[ClrNullabilityState]) int32 -> states.Count|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
 }

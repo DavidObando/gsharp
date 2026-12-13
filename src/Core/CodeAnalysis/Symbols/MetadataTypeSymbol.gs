@@ -100,6 +100,23 @@ internal class MetadataTypeSymbol : TypeSymbol {
     /// Gets the namespace, empty for the global namespace and for a nested type.
     internal prop Namespace string -> Module.Reader.GetString(Module.Reader.GetTypeDefinition(Handle).Namespace)
 
+    /// Gets the containing namespace of this type, walking enclosing types for nested definitions.
+    override prop ContainingNamespace string? {
+        get {
+            if EnclosingType is {} enclosing {
+                return enclosing.ContainingNamespace
+            }
+            let ns = Namespace
+            return if string.IsNullOrEmpty(ns) {
+                nil
+            } else {
+                ns
+            }
+        }
+    }
+
+    internal override func DefaultContainingType() TypeSymbol? -> EnclosingType
+
     /// Gets the type that encloses this one, or `null`.
     internal prop EnclosingType MetadataTypeSymbol? {
         get {

@@ -60,20 +60,17 @@ shared class AsyncStateMachineTypeBuilder {
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let awaitableClrType Type? = node.Expression?.Type?.ClrType
-            if awaitableClrType != nil {
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitableClrType)
-                if shape != nil {
-                    AwaiterTypes.Add(
-                        (
+            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type)
+            if shape != nil {
+                AwaiterTypes.Add(
+                    (
+                        shape.AwaiterType,
+                        node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
                             shape.AwaiterType,
-                            node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                                shape.AwaiterType,
-                                NullabilityFreeReason.EmitShape
-                            )
+                            NullabilityFreeReason.EmitShape
                         )
                     )
-                }
+                )
             }
             base.VisitAwaitExpression(node)
         }
@@ -262,7 +259,11 @@ shared class AsyncStateMachineTypeBuilder {
         // return type produced by WrapAsTask.
         var inner Type?
         if kickoff.Type.TryGetStatedNullableUnderlying(out var kickoffUnderlying) &&
-            kickoffUnderlying.ClrType is {IsValueType: true} innerVt {
+            MetadataTypeSymbolQueries.IsValueType(kickoffUnderlying) && MetadataTypeSymbolQueries.TryGetReflectionType(
+            kickoffUnderlying,
+            references,
+            out var innerVt
+        ) {
             if !references.TryResolveType(
                 "System.Nullable`1",
                 requireExternalVisibility: false,
@@ -273,20 +274,9 @@ shared class AsyncStateMachineTypeBuilder {
             }
             inner = nullableOpen.MakeGenericType(references.MapClrTypeToReferences(innerVt)!!)
         } else {
-            // Issue #2381: an imported generic type closed over a
-            // same-compilation TypeBuilder-backed argument (e.g.
-            // `List[DiagnosticCheck]`, `Dictionary[string, DiagnosticCheck]`,
-            // `List[List[DiagnosticCheck]]`) caches an object-erased
-            // `ClrType` (`List<object>`) from binding time, before the
-            // argument's own CLR type existed. Reconstruct the true closed
-            // shape from the CURRENT state of the type arguments so the
-            // async builder / kickoff signature carry the real generic
-            // instantiation instead of the erased approximation.
-            inner = if kickoff.Type is ImportedTypeSymbol importedKickoffType {
-                importedKickoffType.ReifyClosedClrType()
-            } else {
-                kickoff.Type?.ClrType
-            }
+            // Issue #2381: reconstruct the true closed CLR shape for imported
+            // generics and resolve handle-backed return types through references.
+            inner = MetadataTypeSymbolQueries.TryResolveAsyncInnerReflectionType(kickoff.Type, references)
             if inner == nil {
                 // Issue #1785: a nullable same-compilation user value type
                 // (`UserStruct?`/`UserEnum?`) reaches here too — the

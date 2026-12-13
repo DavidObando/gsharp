@@ -36,4 +36,28 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
 
     /// Reads the value-type kind from the generic definition.
     override prop IsValueType bool -> Definition.Kinds.IsValueType
+
+    /// Reads the containing namespace from the generic definition.
+    override prop ContainingNamespace string? -> Definition.ContainingNamespace
+
+    /// Returns the constructed type arguments of this generic instantiation.
+    override prop ConstructedTypeArguments ImmutableArray[TypeSymbol] -> TypeArguments
+
+    /// Returns the open generic definition this instantiation was constructed from.
+    override prop ConstructedFrom TypeSymbol -> Definition
+
+    /// Returns the substituted immediate base type of this construction.
+    override prop BaseType TypeSymbol? {
+        get {
+            let set = OwnerImageSet ?? Definition.Module.Set
+            let context = if IsCompilationOwned {
+                CompilationImportContext(set)
+            } else {
+                default(CompilationImportContext?)
+            }
+            return MetadataTypeSubstitution.GetSubstitutedBaseType(set, this, context)
+        }
+    }
+
+    internal override func DefaultContainingType() TypeSymbol? -> Definition.EnclosingType
 }

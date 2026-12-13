@@ -198,15 +198,24 @@ class NullabilityRepresentationAnalyzer : GSharpDiagnosticAnalyzer {
             if current == nil {
                 return nil
             }
+            let ns string? = current.ContainingNamespace
             let name = current.Name
-            if name != "NullableTypeSymbol" &&
-                name != "PlatformTypeSymbol" &&
-                name != "NullabilityAnnotatedTypeSymbol" {
+            let shortName = if ns != nil && name.Length > ns.Length + 1 && name.StartsWith(
+                ns,
+                StringComparison.Ordinal
+            ) &&
+                name[ns.Length] == '.' {
+                name.Substring(ns.Length + 1)
+            } else {
+                name
+            }
+            if shortName != "NullableTypeSymbol" &&
+                shortName != "PlatformTypeSymbol" &&
+                shortName != "NullabilityAnnotatedTypeSymbol" {
                 return nil
             }
-            let ns string? = current.ContainingNamespace
-            if ns == SymbolsNamespace || ns == nil && current.ClrType?.Namespace == SymbolsNamespace {
-                return name
+            if ns == SymbolsNamespace {
+                return shortName
             }
             return nil
         }

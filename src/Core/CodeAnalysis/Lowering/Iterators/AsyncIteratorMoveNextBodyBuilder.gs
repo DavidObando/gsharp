@@ -544,7 +544,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 if !ctx.plan.AwaitStates.TryGetValue(awaitExpr, out var awaitState) {
                     throw InvalidOperationException("Await expression has no assigned state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type?.ClrType)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
@@ -576,12 +576,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     )
                 )
                 var getAwaiterReceiver BoundExpression
-                let awaitableClrType Type? = awaitExpr.Expression?.Type?.ClrType
-                if awaitableClrType != nil && awaitableClrType.IsValueType {
-                    let awaitableTypeSymbol = TypeSymbol.FromClrTypeWithoutNullability(
-                        awaitableClrType,
-                        NullabilityFreeReason.EmitShape
-                    )
+                let awaitableType = awaitExpr.Expression?.Type
+                if awaitableType != nil && MetadataTypeSymbolQueries.IsValueType(awaitableType) {
+                    let awaitableTypeSymbol = awaitableType.StripToBareShape()
                     let tempLocal = LocalVariableSymbol(
                         "<>awaitable_" + awaitState.ToString(),
                         isReadOnly: false,
@@ -683,7 +680,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     resultType,
                     ImmutableArray[BoundExpression].Empty
                 )
-                let hasResult = resultType != TypeSymbol.Void && !resultType.ClrType.IsSameAs(typeof(Void))
+                let hasResult = !MetadataTypeSymbolQueries.IsVoidType(resultType)
                 if resultTarget != nil && hasResult {
                     if ctx.fieldMap.TryGetValue(resultTarget, out var targetField) {
                         stmts.Add(BuildContext.Stmt(ctx.WriteField(targetField, getResultCall)))
