@@ -185,6 +185,7 @@ See [the documentation instructions](docs/docs-authoring.md).
 Use these requirements for each PR:
 
 - Include `Fixes #NNNN` or `Part of #NNNN` for the issue.
+- Add the release note as one file, `website/release-notes/unreleased/<issue>-<short-name>-<guid>.md`, instead of an edit to the Unreleased section of `website/docs/release-notes.md`. See [the entry instructions](website/release-notes/unreleased/README.md).
 - Include related tests, documentation, and generated files with the source change.
 - Complete the PR template with validation results and ADR-0154 test results.
 - Keep build output, `.actual` files, credentials, and local logs out of commits.

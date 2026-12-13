@@ -93,6 +93,8 @@ Do not hard-code the deployed `/gsharp/` prefix in internal links. Preserve docu
 
 When refreshing a release, use the source from its actual Git tag, not a wholesale copy of unreleased main. The 0.5 snapshot is based on `v0.5.767` (`30dcc01a948ce5f876e73f715461a6896bc950d3`, published November 21, 2026 at 20:36:46 UTC), with reviewed editorial corrections. The 0.4 snapshot remains based on `v0.4.591`. Update the advertised package in `src/data/release.json`, the matching installation instructions, and the public-installation checks together. Historical versions must retain their own syntax and commands.
 
+Release-note entries for unreleased changes are files in `website/release-notes/unreleased/`; the site build shows them at the top of the "Unreleased" section, most recently merged first. At a release cut, run `node website/scripts/release-note-entries.js collect` first. It writes the entries into `website/docs/release-notes.md` and deletes the files, so the new section and the snapshot contain every entry. Then keep the line `{/* unreleased-release-note-entries */}` directly below the new "Unreleased" heading.
+
 The original Trail editor captures remain historical 0.4.591 evidence. Preserve the image bytes and provenance; distinguish the extension version, application SDK and .NET SDK. Verify new downloads independently with the published SDK instead of relabeling screenshots.
 
 ## Presentation and search

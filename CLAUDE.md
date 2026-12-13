@@ -60,9 +60,11 @@ gh api repos/DavidObando/gsharp/pulls/N -X PATCH -F body=@file
 
 The command `gh pr edit --body-file` can fail without a useful error.
 
-Add release notes in the "Unreleased" section of `website/docs/release-notes.md`.
-After each rebase, read the complete file.
-Keep all entries when you resolve conflicts.
+Add each release note as one file in `website/release-notes/unreleased/`.
+Name the file `<issue>-<short-name>-<guid>.md`, and write one entry line in the existing format.
+Do not edit the "Unreleased" section of `website/docs/release-notes.md` for a new entry.
+See [the entry instructions](website/release-notes/unreleased/README.md).
+If `website/docs/release-notes.md` has a conflict after a rebase, read the complete file and keep all entries.
 Make an issue for a defect or architecture change that is not in the PR scope.
 Add the issue link to the PR.
 

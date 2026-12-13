@@ -51,6 +51,8 @@ Production builds fail on broken links and anchors. CI runs content/type checks,
 
 The homepage imports complete `samples/Website*.gs` files and their `.golden` outputs using the bundler's native source-asset support. They are also discoverable by the existing compiler conformance suite.
 
+Add release notes as one file per change in `release-notes/unreleased/` (see its README); the build shows them at the top of the Unreleased section, and `node scripts/release-note-entries.js collect` moves them into `docs/release-notes.md` at a release cut.
+
 Run `python3 website/tests/verify-examples.py` from the repository root to check the advertised public template, SDK, and outputs. The script isolates the template hive and project in a temporary workspace, then cleans up. When changing the advertised release, update `src/data/release.json`, both current and released installation guides, and the matching snapshot together. A main-branch compiler pass alone does not prove public-package compatibility.
 
 ## Design and editorial maintenance

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync, statSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
@@ -136,6 +139,164 @@ test('Prism retains the empty bracket guard when accepting trailing type commas'
   assert.match(highlight('List[int32,]'), /class="token format\b/);
   assert.doesNotMatch(highlight('List[]'), /class="token format\b/);
 });
+
+const requireCjs = createRequire(import.meta.url);
+const releaseNoteEntries = requireCjs('../scripts/release-note-entries.js');
+const remarkReleaseNoteEntries = requireCjs('../scripts/remark-release-note-entries.js');
+const releaseNotesSource = () => readFileSync(releaseNoteEntries.releaseNotesFile, 'utf8').replace(/\r\n/g, '\n');
+const builtReleaseNotes = path.join(site, 'build/docs/next/release-notes/index.html');
+const builtSnapshotReleaseNotes = path.join(site, 'build/docs/release-notes/index.html');
+const entryGuid = (n) => `0000000${n}-0000-4000-8000-000000000000`;
+
+test('each release-note entry file contains one entry that references its issue', () => {
+  const directory = releaseNoteEntries.entriesDirectory;
+  const files = readdirSync(directory).filter((name) => name !== 'README.md');
+  for (const name of files) {
+    assert.match(name, releaseNoteEntries.entryFileName, `${name}: named <issue>-<short-name>-<guid>.md`);
+    const issue = releaseNoteEntries.entryFileName.exec(name)[1];
+    const lines = readFileSync(path.join(directory, name), 'utf8').split(/\r?\n/).filter((line) => line.trim() !== '');
+    assert.equal(lines.length, 1, `${name}: exactly one entry`);
+    assert.match(lines[0], /^- \*\*[^*]/, `${name}: the entry starts with a bold summary`);
+    assert.match(lines[0], new RegExp(`\\((?:Fixes|Part of) #${issue}\\)`), `${name}: (Fixes #${issue}) or (Part of #${issue})`);
+  }
+  assert.equal(releaseNoteEntries.readEntries(directory, {warn() {}}).length, files.length);
+});
+
+test('the release-note entry marker directly follows the Unreleased heading', () => {
+  const source = releaseNotesSource();
+  assert.equal(source.split(releaseNoteEntries.marker).length - 1, 1);
+  assert.equal(releaseNoteEntries.insertEntries(source, []), source);
+});
+
+test('release-note entries are ordered by merge time, newest first', () => {
+  const repository = mkdtempSync(path.join(tmpdir(), 'release-note-entries-'));
+  try {
+    const git = (args, date) =>
+      execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+        cwd: repository,
+        env: {...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date},
+      });
+    const directory = path.join(repository, 'unreleased');
+    mkdirSync(directory);
+    const write = (name, issue) => writeFileSync(path.join(directory, name), `- **Entry ${issue}** (Fixes #${issue}).\n`);
+    // The older merge has the larger issue number and the earlier file name.
+    const older = `9-older-${entryGuid(1)}.md`;
+    const newer = `1-newer-${entryGuid(2)}.md`;
+    const pending = `5-pending-${entryGuid(3)}.md`;
+    git(['init', '-q']);
+    write(older, 9);
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'older'], '2026-01-01T00:00:00Z');
+    write(newer, 1);
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'newer'], '2026-02-01T00:00:00Z');
+    write(pending, 5);
+    assert.deepEqual(
+      releaseNoteEntries.readEntries(directory).map((entry) => entry.file),
+      [pending, newer, older],
+    );
+    rmSync(path.join(repository, '.git'), {recursive: true, force: true});
+    const warnings = [];
+    assert.deepEqual(
+      releaseNoteEntries.readEntries(directory, {warn: (message) => warnings.push(message)}).map((entry) => entry.file),
+      [newer, pending, older],
+    );
+    assert.equal(warnings.length, 1);
+  } finally {
+    rmSync(repository, {recursive: true, force: true});
+  }
+});
+
+test('the remark plugin puts the entries at the start of the Unreleased list', async () => {
+  const [{unified}, {default: remarkParse}, {default: remarkMdx}] = await Promise.all([
+    import('unified'),
+    import('remark-parse'),
+    import('remark-mdx'),
+  ]);
+  const file = path.join(site, 'docs/release-notes.md');
+  const entries = [{file: 'a', text: '- **New** (Fixes #20).'}, {file: 'b', text: '- **Older** (Fixes #10).'}];
+  const run = (source, options) => {
+    const processor = unified().use(remarkParse).use(remarkMdx).use(remarkReleaseNoteEntries, {file, entries: () => entries, ...options});
+    return processor.runSync(processor.parse(source), {path: options?.path ?? file});
+  };
+  const text = (node) => (node.value ?? '') + (node.children ?? []).map(text).join('');
+  const marker = releaseNoteEntries.marker;
+
+  const loose = run(`## Unreleased (0.6 line)\n\n${marker}\n\n- First.\n\n- Second.\n\n## 0.5.767\n`);
+  assert.deepEqual(loose.children.map((node) => node.type), ['heading', 'list', 'heading']);
+  assert.equal(loose.children[1].spread, true);
+  assert.deepEqual(loose.children[1].children.map(text), ['New (Fixes #20).', 'Older (Fixes #10).', 'First.', 'Second.']);
+
+  const tight = run(`## Unreleased (0.6 line)\n\n${marker}\n\n- First.\n- Second.\n`);
+  assert.equal(tight.children[1].spread, false);
+  assert.equal(tight.children[1].children.length, 4);
+
+  const empty = run(`## Unreleased (0.6 line)\n\n${marker}\n\n## 0.5.767\n`);
+  assert.deepEqual(empty.children.map((node) => node.type), ['heading', 'list', 'heading']);
+  assert.deepEqual(empty.children[1].children.map(text), ['New (Fixes #20).', 'Older (Fixes #10).']);
+
+  const none = run(`## Unreleased (0.6 line)\n\n${marker}\n\n- First.\n`, {entries: () => []});
+  assert.deepEqual(none.children.map((node) => node.type), ['heading', 'list']);
+
+  const snapshot = run(`## Unreleased (0.6 line)\n\n${marker}\n\n- First.\n`, {path: path.join(site, 'versioned_docs/version-0.5/release-notes.md')});
+  assert.deepEqual(snapshot.children.map((node) => node.type), ['heading', 'mdxFlowExpression', 'list']);
+
+  assert.throws(() => run(`## 0.5.767\n\n${marker}\n`), /Unreleased/);
+});
+
+test('collect writes the entries below the marker in the order shown', () => {
+  const source = `# Release notes\n\n## Unreleased (0.6 line)\n\n${releaseNoteEntries.marker}\n\n`;
+  const entries = [{text: '- **New** (Fixes #20).'}, {text: '- **Older** (Fixes #10).'}];
+  const lines = `${entries[0].text}\n${entries[1].text}\n`;
+  assert.equal(
+    releaseNoteEntries.insertEntries(`${source}- Existing.\n\n## 0.5.767\n`, entries),
+    `${source}${lines}- Existing.\n\n## 0.5.767\n`,
+  );
+  assert.equal(releaseNoteEntries.insertEntries(`${source}## 0.5.767\n`, entries), `${source}${lines}\n## 0.5.767\n`);
+  assert.throws(() => releaseNoteEntries.insertEntries('## Unreleased (0.6 line)\n\n- Existing.\n\n', entries), /Unreleased/);
+});
+
+test(
+  'the built release notes show the entry files first in the Unreleased list',
+  {skip: !existsSync(builtReleaseNotes) && 'run npm run build first'},
+  () => {
+    const plain = (html) =>
+      html
+        .replace(/<[^>]+>/g, '')
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+    const summary = (line) => /^- \*\*(.+?)\*\*/.exec(line)[1].replace(/`/g, '');
+    const html = readFileSync(builtReleaseNotes, 'utf8');
+    assert.doesNotMatch(html, /unreleased-release-note-entries/);
+    const heading = html.search(/<h2[^>]*>Unreleased\b/);
+    assert.ok(heading >= 0, 'Unreleased heading');
+    const nextHeading = html.indexOf('<h2', heading + 1);
+    const section = html.slice(heading, nextHeading);
+    const lists = section.match(/<ul[\s>]/g) ?? [];
+    const entries = releaseNoteEntries.readEntries(undefined, {warn() {}});
+    const existing = /^- .*$/m.exec(releaseNotesSource().split(releaseNoteEntries.marker)[1].split(/^## /m)[0]);
+    if (entries.length === 0 && !existing) {
+      return;
+    }
+    assert.equal(lists.length, 1, 'one list in the Unreleased section');
+    const list = plain(section.slice(section.search(/<ul[\s>]/), section.lastIndexOf('</ul>')));
+    let previous = -1;
+    for (const line of [...entries.map((entry) => entry.text), ...(existing ? [existing[0]] : [])]) {
+      const at = list.indexOf(summary(line), previous + 1);
+      assert.ok(at > previous, `${summary(line)}: listed in order`);
+      previous = at;
+    }
+    if (existsSync(builtSnapshotReleaseNotes)) {
+      const snapshot = plain(readFileSync(builtSnapshotReleaseNotes, 'utf8'));
+      for (const entry of entries) {
+        assert.ok(!snapshot.includes(summary(entry.text)), `${entry.file}: not in the released snapshot`);
+      }
+    }
+  },
+);
 
 test('release metadata and installation stay aligned', () => {
   assert.equal(release.docsVersion, versions[0]);

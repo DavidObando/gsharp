@@ -76,6 +76,13 @@ const config: Config = {
                   include: path.resolve(__dirname, '../samples'),
                   type: 'asset/source',
                 },
+                {
+                  // Rebuild the release notes when an unreleased entry file changes (issue #6501).
+                  test: /release-notes\.md$/,
+                  include: path.resolve(__dirname, 'docs'),
+                  enforce: 'pre',
+                  use: [path.resolve(__dirname, 'scripts/release-note-entries-loader.js')],
+                },
               ],
             },
           };
@@ -91,6 +98,8 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           editUrl: 'https://github.com/DavidObando/gsharp/tree/main/website/',
+          // Show the unreleased release-note entry files in the release notes (issue #6501).
+          beforeDefaultRemarkPlugins: [require('./scripts/remark-release-note-entries')],
           // The newest released snapshot uses /docs; development docs use /docs/next.
         },
         blog: false,
