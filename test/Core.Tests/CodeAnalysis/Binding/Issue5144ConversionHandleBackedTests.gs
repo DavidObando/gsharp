@@ -1888,6 +1888,36 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.True(foundGetHasValue)
         Assert.True(foundOpImplicit)
 
+        // 4905502489: decode per-method IL opcodes for every emitted function to verify exact CIL instructions.
+        let wrapOps = DecodeMethodOpcodes(peReader, reader, "WrapRaw")
+        Assert.Contains(ILOpCode.Newobj, wrapOps)
+
+        let liftWidenOps = DecodeMethodOpcodes(peReader, reader, "LiftWidenRaw")
+        Assert.Contains(ILOpCode.Call, liftWidenOps)
+        Assert.Contains(ILOpCode.Conv_i8, liftWidenOps)
+        Assert.Contains(ILOpCode.Newobj, liftWidenOps)
+        Assert.Contains(ILOpCode.Initobj, liftWidenOps)
+
+        let directMeterOps = DecodeMethodOpcodes(peReader, reader, "DirectMeter")
+        Assert.Contains(ILOpCode.Call, directMeterOps)
+        Assert.DoesNotContain(ILOpCode.Initobj, directMeterOps)
+
+        let metaWidenOps = DecodeMethodOpcodes(peReader, reader, "MetaIntToLong")
+        Assert.Contains(ILOpCode.Conv_i8, metaWidenOps)
+
+        Assert.Contains(ILOpCode.Box, DecodeMethodOpcodes(peReader, reader, "BoxPointObj"))
+        Assert.Contains(ILOpCode.Box, DecodeMethodOpcodes(peReader, reader, "BoxPointVt"))
+        Assert.Contains(ILOpCode.Box, DecodeMethodOpcodes(peReader, reader, "BoxColorEnum"))
+        Assert.Contains(ILOpCode.Unbox_any, DecodeMethodOpcodes(peReader, reader, "UnboxObjPoint"))
+        Assert.Contains(ILOpCode.Unbox_any, DecodeMethodOpcodes(peReader, reader, "UnboxVtPoint"))
+
+        let upcastOps = DecodeMethodOpcodes(peReader, reader, "UpcastDog")
+        Assert.Contains(ILOpCode.Ldarg_0, upcastOps)
+        Assert.Contains(ILOpCode.Ret, upcastOps)
+        Assert.DoesNotContain(ILOpCode.Castclass, upcastOps)
+        Assert.DoesNotContain(ILOpCode.Box, upcastOps)
+        Assert.DoesNotContain(ILOpCode.Unbox_any, upcastOps)
+
         // 4904843189: Non-SZ char arrays (`char[,]` and `char[*]`) MUST NOT classify or emit as `String(char[])`.
         let char2d = RectangularArrayTypeSymbol.Get(charMeta, 2)
         let charNonVector = set.GetNonVectorArray(charMeta)
@@ -1895,6 +1925,203 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.False(Conversion.Classify(char2d, TypeSymbol.String).Exists)
         Assert.False(Conversion.Classify(charNonVector, TypeSymbol.String).Exists)
         Assert.True(Conversion.Classify(charSz, TypeSymbol.String).IsExplicit)
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. Round-6 Copilot review regressions:
+    //     - 4905502338: TryGetSymbolicConversionReturnType recognizes ConstructedMetadataTypeSymbol owners
+    //       so `Box[LocalValue?] -> LocalValue?` does NOT emit a spurious `Nullable<LocalValue>::.ctor`
+    //     - 4905502377: BoundClrConversionCallExpression selects target specialization for nested
+    //       `WrapBox[LocalPayload] -> WrapBox[WrapBox[LocalPayload]]` with source-defined `LocalPayload`
+    //     - 4905502432: Handle-backed delegate `[AllowNull]` parameter widens input nullability
+    //     - 4905502455: Handle-backed delegate `params` parameter preserves `IsVariadic`
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round6Regressions_SymbolicReturnNullable_NestedGenericOwner_AllowNull_And_ParamsDelegate() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Diagnostics.CodeAnalysis;\n" +
+                "namespace R6Bind5144 {\n" +
+                "    public readonly struct UnwrapBox<T> {\n" +
+                "        public readonly T Value;\n" +
+                "        public UnwrapBox(T value) { Value = value; }\n" +
+                "        public static implicit operator T(UnwrapBox<T> b) => b.Value;\n" +
+                "    }\n" +
+                "    public readonly struct WrapBox<T> {\n" +
+                "        public readonly T Value;\n" +
+                "        public WrapBox(T value) { Value = value; }\n" +
+                "        public static implicit operator WrapBox<T>(T value) => new WrapBox<T>(value);\n" +
+                "    }\n" +
+                "    public delegate void AllowNullDel([AllowNull] string text);\n" +
+                "    public delegate void ParamsDel(params int[] values);\n" +
+                "}\n",
+            assemblyName: "R6Bind5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R6Bind5144Lib")!!
+        let unwrapBoxDef = RequireType(mod, "R6Bind5144.UnwrapBox`1")
+        let wrapBoxDef = RequireType(mod, "R6Bind5144.WrapBox`1")
+        let allowNullDel = RequireType(mod, "R6Bind5144.AllowNullDel")
+        let paramsDel = RequireType(mod, "R6Bind5144.ParamsDel")
+
+        // 4905502432: [AllowNull] on handle-backed delegate parameter widens input to Nullable.
+        Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(allowNullDel, out var allowNullFn))
+        Assert.Equal(1, allowNullFn.Arity)
+        Assert.Equal(ReferenceNullabilityKind.Nullable, allowNullFn.ParameterTypes[0].ReferenceNullability)
+
+        // 4905502455: `params` on handle-backed delegate parameter preserves `IsVariadic`.
+        Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(paramsDel, out var paramsFn))
+        Assert.Equal(1, paramsFn.Arity)
+        Assert.Single(paramsFn.IsVariadic)
+        Assert.True(paramsFn.IsVariadic[0])
+
+        // Build source-defined `struct LocalValue` and `class LocalPayload` in a consumer compilation.
+        let baseProgram = BindProgram(
+            "package ConsumerR6\n" +
+                "public struct LocalValue { public var X int32 }\n" +
+                "public class LocalPayload { public var Id int32 }\n" +
+                "public func Dummy() int32 -> 0\n",
+            resolver
+        )
+        let localValue = baseProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalValue")
+        let localPayload = baseProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(set)
+
+        // 4905502338: UnwrapBox[LocalValue?] -> LocalValue? via `UnwrapBox<T>.op_Implicit(UnwrapBox<T>) -> T`.
+        let nullableLocalValue = NullableTypeSymbol.Get(localValue)
+        let unwrapBoxOfNullable = importCtx.GetConstructed(
+            unwrapBoxDef,
+            ImmutableArray.Create[TypeSymbol](nullableLocalValue)
+        )
+        Assert.Null(unwrapBoxOfNullable.ClrType)
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                unwrapBoxOfNullable,
+                nullableLocalValue,
+                allowExplicit: false,
+                out var unwrapRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                unwrapRes.OwnerType,
+                unwrapRes.Method,
+                resolver,
+                out var unwrapOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                unwrapBoxOfNullable,
+                nullableLocalValue,
+                unwrapOpMethod
+            )
+        )
+        let unwrapParam = ParameterSymbol("b", unwrapBoxOfNullable)
+        let unwrapConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, unwrapParam),
+            unwrapOpMethod,
+            nullableLocalValue
+        )
+        Assert.False(unwrapConv.IsLifted)
+        Assert.True(MethodBodyEmitter.ReturnsValueTypeNullable(unwrapConv))
+
+        // 4905502377: WrapBox[LocalPayload] -> WrapBox[WrapBox[LocalPayload]] via `WrapBox<T>.op_Implicit(T) -> WrapBox<T>`.
+        let wrapOfPayload = importCtx.GetConstructed(wrapBoxDef, ImmutableArray.Create[TypeSymbol](localPayload))
+        let wrapOfWrapOfPayload = importCtx.GetConstructed(wrapBoxDef, ImmutableArray.Create[TypeSymbol](wrapOfPayload))
+        Assert.Null(wrapOfPayload.ClrType)
+        Assert.Null(wrapOfWrapOfPayload.ClrType)
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                wrapOfPayload,
+                wrapOfWrapOfPayload,
+                allowExplicit: false,
+                out var wrapRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                wrapRes.OwnerType,
+                wrapRes.Method,
+                resolver,
+                out var wrapOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                wrapOfPayload,
+                wrapOfWrapOfPayload,
+                wrapOpMethod
+            )
+        )
+        let binderCtx = BinderContext(BoundScope(parent: nil, references: resolver))
+        let classifier = ConversionClassifier(
+            binderCtx,
+            MemberLookup(binderCtx),
+            bindExpression: (s ExpressionSyntax) -> BoundErrorExpression(s),
+            bindExpressionWithTargetType: (s ExpressionSyntax, _ TypeSymbol) -> BoundErrorExpression(s),
+            isFormattableStringTargetType: (_ TypeSymbol) -> false,
+            bindInterpolatedStringAsFormattable: (
+                s InterpolatedStringExpressionSyntax,
+                _ TypeSymbol
+            ) -> BoundErrorExpression(s),
+            createErasedFunctionLiteralAdapter: (l BoundFunctionLiteralExpression, _ FunctionTypeSymbol, _ bool) -> l,
+            createClrMethodGroupAdapter: (g BoundClrMethodGroupExpression, _ FunctionTypeSymbol) -> g,
+            createUserMethodGroupAdapter: (g BoundMethodGroupExpression) -> g,
+            getMethodGroupObservableReturnType: (_ FunctionSymbol, r TypeSymbol) -> r,
+            isLvalue: (_ BoundExpression) -> false,
+            getRefKindFromModifier: (_ SyntaxToken?) -> RefKind.None,
+            refKindToString: (_ RefKind) -> string.Empty,
+            bindNativeProtocolConversion: (_ TextLocation, e BoundExpression, _ TypeSymbol) -> e,
+            canConvertNativeProtocol: (_ TypeSymbol, _ TypeSymbol) -> false,
+            getCurrentFunction: () -> default(FunctionSymbol?)
+        )
+        let wrapParam = ParameterSymbol("w", wrapOfPayload)
+        let boundWrapConv = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, wrapParam),
+            wrapOfWrapOfPayload,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+        Assert.IsType[BoundClrConversionCallExpression](boundWrapConv)
+
+        // Emit both functions into a PE and decode their IL to verify exact emitted instructions.
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(
+            FunctionSymbol("UnwrapBoxNullableLocalValue", ImmutableArray.Create(unwrapParam), nullableLocalValue),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, unwrapConv)))
+        )
+        fnMap.Add(
+            FunctionSymbol("NestWrapBoxLocalPayload", ImmutableArray.Create(wrapParam), wrapOfWrapOfPayload),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundWrapConv)))
+        )
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolver, assemblyName: "ConsumerR6Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+
+        // UnwrapBox[LocalValue?] -> LocalValue? MUST emit `call op_Implicit` and NO `newobj Nullable<LocalValue>::.ctor`.
+        let unwrapOps = DecodeMethodOpcodes(peReader, reader, "UnwrapBoxNullableLocalValue")
+        Assert.Contains(ILOpCode.Call, unwrapOps)
+        Assert.DoesNotContain(ILOpCode.Newobj, unwrapOps)
+
+        // WrapBox[LocalPayload] -> WrapBox[WrapBox[LocalPayload]] MUST emit `call op_Implicit` cleanly.
+        let nestOps = DecodeMethodOpcodes(peReader, reader, "NestWrapBoxLocalPayload")
+        Assert.Contains(ILOpCode.Call, nestOps)
     }
 
     // -------------------------------------------------------------------------
@@ -2098,6 +2325,121 @@ open class Issue5144ConversionHandleBackedTests {
             let peBlob = BlobBuilder()
             let _ = peBuilder.Serialize(peBlob)
             return peBlob.ToArray()
+        }
+
+        private func DecodeMethodOpcodes(peReader PEReader, reader MetadataReader, methodName string) List[ILOpCode] {
+            var targetHandle = default(MethodDefinitionHandle)
+            for mdHandle in reader.MethodDefinitions {
+                let md = reader.GetMethodDefinition(mdHandle)
+                if reader.GetString(md.Name) == methodName {
+                    targetHandle = mdHandle
+                    break
+                }
+            }
+            Assert.False(targetHandle.IsNil, "Emitted method '$methodName' not found in PE.")
+            let methodDef = reader.GetMethodDefinition(targetHandle)
+            let body = peReader.GetMethodBody(methodDef.RelativeVirtualAddress)
+            let il = body.GetILBytes()!!
+            let opcodes = List[ILOpCode]()
+            var offset = 0
+            while offset < il.Length {
+                let rawByte = il[offset]
+                offset++
+                var op ILOpCode
+                if rawByte == 0xFE {
+                    Assert.True(offset < il.Length)
+                    let second = il[offset]
+                    offset++
+                    op = cast[ILOpCode](0xFE00 | cast[int32](second))
+                } else {
+                    op = cast[ILOpCode](cast[int32](rawByte))
+                }
+                opcodes.Add(op)
+                offset += GetIlOperandByteLength(op, il, offset)
+            }
+            return opcodes
+        }
+
+        private func GetIlOperandByteLength(op ILOpCode, il[]uint8, offset int32) int32 {
+            if op == ILOpCode.Switch {
+                let count = BitConverter.ToInt32(il, offset)
+                return 4 + count * 4
+            }
+            return switch op {
+                case ILOpCode.Br_s,
+                ILOpCode.Brfalse_s,
+                ILOpCode.Brtrue_s,
+                ILOpCode.Beq_s,
+                ILOpCode.Bge_s,
+                ILOpCode.Bgt_s,
+                ILOpCode.Ble_s,
+                ILOpCode.Blt_s,
+                ILOpCode.Bne_un_s,
+                ILOpCode.Bge_un_s,
+                ILOpCode.Bgt_un_s,
+                ILOpCode.Ble_un_s,
+                ILOpCode.Blt_un_s,
+                ILOpCode.Leave_s,
+                ILOpCode.Ldc_i4_s,
+                ILOpCode.Ldarg_s,
+                ILOpCode.Ldarga_s,
+                ILOpCode.Starg_s,
+                ILOpCode.Ldloc_s,
+                ILOpCode.Ldloca_s,
+                ILOpCode.Stloc_s,
+                ILOpCode.Unaligned: 1
+                case ILOpCode.Ldarg, ILOpCode.Ldarga, ILOpCode.Starg, ILOpCode.Ldloc, ILOpCode.Ldloca, ILOpCode.Stloc: 2
+                case ILOpCode.Br,
+                ILOpCode.Brfalse,
+                ILOpCode.Brtrue,
+                ILOpCode.Beq,
+                ILOpCode.Bge,
+                ILOpCode.Bgt,
+                ILOpCode.Ble,
+                ILOpCode.Blt,
+                ILOpCode.Bne_un,
+                ILOpCode.Bge_un,
+                ILOpCode.Bgt_un,
+                ILOpCode.Ble_un,
+                ILOpCode.Blt_un,
+                ILOpCode.Leave,
+                ILOpCode.Ldc_i4,
+                ILOpCode.Ldc_r4,
+                ILOpCode.Call,
+                ILOpCode.Calli,
+                ILOpCode.Callvirt,
+                ILOpCode.Jmp,
+                ILOpCode.Newobj,
+                ILOpCode.Castclass,
+                ILOpCode.Isinst,
+                ILOpCode.Unbox,
+                ILOpCode.Unbox_any,
+                ILOpCode.Box,
+                ILOpCode.Newarr,
+                ILOpCode.Ldfld,
+                ILOpCode.Ldflda,
+                ILOpCode.Stfld,
+                ILOpCode.Ldsfld,
+                ILOpCode.Ldsflda,
+                ILOpCode.Stsfld,
+                ILOpCode.Ldobj,
+                ILOpCode.Stobj,
+                ILOpCode.Cpobj,
+                ILOpCode.Initobj,
+                ILOpCode.Constrained,
+                ILOpCode.Sizeof,
+                ILOpCode.Ldtoken,
+                ILOpCode.Ldstr,
+                ILOpCode.Ldelem,
+                ILOpCode.Ldelema,
+                ILOpCode.Stelem,
+                ILOpCode.Mkrefany,
+                ILOpCode.Refanyval,
+                ILOpCode.Ldftn,
+                ILOpCode.Ldvirtftn: 4
+                case ILOpCode.Ldc_i8, ILOpCode.Ldc_r8: 8
+                default: 0
+            }
         }
     }
 }

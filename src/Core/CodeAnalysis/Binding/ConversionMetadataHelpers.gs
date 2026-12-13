@@ -1588,20 +1588,34 @@ internal shared class ConversionMetadataHelpers {
             return false
         }
         let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
+        let variadicBuilder = ImmutableArray.CreateBuilder[bool](parameters.Length)
+        var anyVariadic = false
         for param in parameters {
             let stripped = StripModifiers(param.Type)
             if stripped is ByRefTypeSymbol byRef {
                 paramTypes.Add(byRef.PointeeType)
             } else {
-                paramTypes.Add(param.Type)
+                var paramType = param.Type
+                if param.HasAllowNull {
+                    paramType = NullabilityImportRule.ApplyAllowNullInput(paramType)
+                }
+                paramTypes.Add(paramType)
             }
+            let isParams = param.IsParams
+            variadicBuilder.Add(isParams)
+            anyVariadic |= isParams
         }
         let effectiveReturn = if MetadataTypeSymbolQueries.IsVoidType(returnType) {
             TypeSymbol.Void
         } else {
             returnType
         }
-        functionType = FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), effectiveReturn)
+        let variadicFlags = if anyVariadic {
+            variadicBuilder.ToImmutable()
+        } else {
+            default(ImmutableArray[bool])
+        }
+        functionType = FunctionTypeSymbol.Get(paramTypes.ToImmutable(), variadicFlags, effectiveReturn)
         return true
     }
 

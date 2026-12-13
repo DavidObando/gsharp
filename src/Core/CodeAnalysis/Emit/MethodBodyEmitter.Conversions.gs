@@ -1501,23 +1501,24 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             let owner = SymbolicConversionOwner(method, conversion.Source.Type, conversion.Type)
-            if owner is not ImportedTypeSymbol importedOwner ||
-                importedOwner.OpenDefinition is not{} openDefinition ||
-                importedOwner.TypeArguments.IsDefaultOrEmpty ||
+            let declaring = if method.DeclaringType is {IsGenericType: true} genericDeclaring {
+                genericDeclaring.GetGenericTypeDefinition()
+            } else {
+                method.DeclaringType
+            }
+            if declaring == nil ||
+                !MatchesOpenDeclaringType(owner, declaring, out var ownerTypeArguments) ||
+                ownerTypeArguments.IsDefaultOrEmpty ||
                 (
                 method.DeclaringType is not{IsGenericTypeDefinition: true} &&
-                    !ConversionClassifier.NeedsSymbolicConversion(importedOwner)
+                    !ConversionClassifier.NeedsSymbolicConversion(owner)
             ) {
                 return false
             }
-            if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(openDefinition, method) is not{} openMethod {
+            if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(declaring, method) is not{} openMethod {
                 return false
             }
-            returnType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openMethod,
-                openDefinition,
-                importedOwner.TypeArguments
-            )
+            returnType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, declaring, ownerTypeArguments)
             return true
         }
 
@@ -1528,7 +1529,9 @@ internal partial class MethodBodyEmitter {
                 return resultType.IsValueTypeNullable
             }
             if TryGetSymbolicConversionReturnType(conversion, out var symbolicReturn) {
-                return symbolicReturn.StripReferenceNullability(deep: false).IsValueTypeNullable
+                return ConversionMetadataHelpers.IsValueTypeNullable(
+                    symbolicReturn.StripReferenceNullability(deep: false)
+                )
             }
             return conversion.Method != nil && NullableLifting.IsValueTypeNullableClr(conversion.Method.ReturnType)
         }

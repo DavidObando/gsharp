@@ -212,8 +212,15 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                if !TryFindMatchingOpenOwnerTypeArguments(source, openDeclaring, out var openOwnerArgs) &&
-                    !TryFindMatchingOpenOwnerTypeArguments(target, openDeclaring, out openOwnerArgs) {
+                if !TrySelectMatchingOpenOwnerTypeArguments(
+                    source,
+                    target,
+                    openDeclaring,
+                    method,
+                    parameters[0],
+                    isLifted: false,
+                    out var openOwnerArgs
+                ) {
                     return false
                 }
                 declaredParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
@@ -253,6 +260,102 @@ class BoundClrConversionCallExpression : BoundExpression {
                 current = valueUnderlying.StripTopLevelReferenceNullability()
             }
             return current
+        }
+
+        private func TrySelectMatchingOpenOwnerTypeArguments(
+            source TypeSymbol,
+            target TypeSymbol,
+            openDeclaring Type,
+            method MethodInfo,
+            parameter ParameterInfo,
+            isLifted bool,
+            out ownerTypeArguments ImmutableArray[TypeSymbol]
+        ) bool {
+            let hasSourceArgs = TryFindMatchingOpenOwnerTypeArguments(source, openDeclaring, out var sourceArgs)
+            let hasTargetArgs = TryFindMatchingOpenOwnerTypeArguments(target, openDeclaring, out var targetArgs)
+            if hasSourceArgs && !hasTargetArgs {
+                ownerTypeArguments = sourceArgs
+                return true
+            }
+            if !hasSourceArgs && hasTargetArgs {
+                ownerTypeArguments = targetArgs
+                return true
+            }
+            if !hasSourceArgs {
+                ownerTypeArguments = ImmutableArray[TypeSymbol].Empty
+                return false
+            }
+            // When both sides instantiate `openDeclaring` (e.g. `Box[LocalPayload] -> Box[Box[LocalPayload]]`
+            // with `Box<T>.op_Implicit(T) -> Box<T>`), pick the specialization whose substituted signature
+            // matches this conversion rather than always preferring source.
+            let checkSource = if isLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                source,
+                out var liftedSrcInner
+            ) {
+                liftedSrcInner
+            } else {
+                source
+            }
+            let checkTarget = if isLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                target,
+                out var liftedTgtInner
+            ) {
+                liftedTgtInner
+            } else if isLifted && target.TryGetStatedNullableUnderlying(out var statedTgtInner) {
+                statedTgtInner
+            } else {
+                target
+            }
+            if OpenOwnerMatchesConversionShape(
+                openDeclaring,
+                method,
+                parameter,
+                sourceArgs,
+                checkSource,
+                checkTarget,
+                target
+            ) {
+                ownerTypeArguments = sourceArgs
+                return true
+            }
+            if OpenOwnerMatchesConversionShape(
+                openDeclaring,
+                method,
+                parameter,
+                targetArgs,
+                checkSource,
+                checkTarget,
+                target
+            ) {
+                ownerTypeArguments = targetArgs
+                return true
+            }
+            ownerTypeArguments = sourceArgs
+            return true
+        }
+
+        private func OpenOwnerMatchesConversionShape(
+            openDeclaring Type,
+            method MethodInfo,
+            parameter ParameterInfo,
+            ownerArgs ImmutableArray[TypeSymbol],
+            expectedSource TypeSymbol,
+            expectedTarget TypeSymbol,
+            rawTarget TypeSymbol
+        ) bool {
+            let mappedParam = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameter, openDeclaring, ownerArgs)
+                .StripToBareShape()
+            let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, ownerArgs)
+                .StripToBareShape()
+            let paramMatches = Conversion.ClassifyNonStructural(expectedSource.StripToBareShape(), mappedParam)
+                .IsIdentity ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(expectedSource, mappedParam)
+            if !paramMatches {
+                return false
+            }
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, expectedTarget) ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, rawTarget) ||
+                Conversion.ClassifyNonStructural(mappedReturn, expectedTarget.StripToBareShape()).IsIdentity
         }
 
         private func TryFindMatchingOpenOwnerTypeArguments(
@@ -371,8 +474,15 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                if !TryFindMatchingOpenOwnerTypeArguments(source, openDeclaring, out var openOwnerArgs) &&
-                    !TryFindMatchingOpenOwnerTypeArguments(target, openDeclaring, out openOwnerArgs) {
+                if !TrySelectMatchingOpenOwnerTypeArguments(
+                    source,
+                    target,
+                    openDeclaring,
+                    method,
+                    parameters[0],
+                    isLifted: false,
+                    out var openOwnerArgs
+                ) {
                     return false
                 }
                 let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
@@ -439,9 +549,14 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring &&
-                (
-                TryFindMatchingOpenOwnerTypeArguments(sourceType, openDeclaring, out var openOwnerArgs) ||
-                    TryFindMatchingOpenOwnerTypeArguments(conversionType, openDeclaring, out openOwnerArgs)
+                TrySelectMatchingOpenOwnerTypeArguments(
+                sourceType,
+                conversionType,
+                openDeclaring,
+                method,
+                parameters[0],
+                isLifted: true,
+                out var openOwnerArgs
             ) {
                 let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                     parameters[0],
