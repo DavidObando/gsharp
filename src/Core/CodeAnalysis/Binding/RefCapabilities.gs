@@ -1453,7 +1453,13 @@ internal shared class RefCapabilities {
                 } else {
                     field.FieldType
                 }
-                let fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rawFieldType)
+                var fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rawFieldType)
+                if fieldType != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                    fieldType,
+                    out var nullableFieldUnderlying
+                ) {
+                    fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableFieldUnderlying)
+                }
                 if fieldType == nil ||
                     fieldType is MissingTypeSymbol ||
                     fieldType is ByRefTypeSymbol ||
@@ -1468,6 +1474,13 @@ internal shared class RefCapabilities {
                     }
                 } else if fieldType is StructSymbol fieldStruct && !fieldStruct.IsClass {
                     if CanHoldRetargetableReferent(fieldStruct, visited: nil) {
+                        return true
+                    }
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(fieldType, out var legacyFieldClr) &&
+                    ClrTypeUtilities.SafeIsValueType(legacyFieldClr) &&
+                    !legacyFieldClr.IsPrimitive &&
+                    !legacyFieldClr.IsEnum {
+                    if CanClrTypeHoldRetargetableReferent(legacyFieldClr, visited: nil) {
                         return true
                     }
                 }

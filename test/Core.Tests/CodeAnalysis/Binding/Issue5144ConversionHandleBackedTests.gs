@@ -2626,6 +2626,121 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 18. Round-10 Copilot review regressions:
+    //     - 4906220716: Path-scoped cycle guard + memo preserves shared annotated `List<string?>` in 2nd slot
+    //     - 4906220741: Source class implementing legacy `B::IFoo` (B absent) rejected for `A::IFoo`
+    //     - 4906220756: `ConstructRankOneNonSzArray(int32)` (`int32[*]`) -> handle-backed `System.Array` succeeds
+    //     - 4906220771: Legacy annotated `string?[]` rejected for handle-backed `IEnumerable[string]` (#4321)
+    //     - 4906220786: Handle-backed `ref struct` with `PointerState?` field reports retargetable referent
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round10Regressions_MemoizedDag_SourceImplHomonym_NonSzArrayUpcast_AnnotatedArray_And_NullablePtrRefStruct() {
+        using let fixtureA = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace R10Lib {\n" +
+                "    public interface IFoo {}\n" +
+                "    public static class Signatures {\n" +
+                "        public static void TakeNullableList(List<string?> xs) {}\n" +
+                "        public static void TakeNullableArray(string?[] xs) {}\n" +
+                "    }\n" +
+                "    public unsafe struct PointerState { public int* Ptr; }\n" +
+                "    public struct PlainState { public int Val; }\n" +
+                "    public ref struct HolderWithNullablePtr { public PointerState? State; }\n" +
+                "    public ref struct HolderWithNullablePlain { public PlainState? State; }\n" +
+                "}\n",
+            assemblyName: "R10AsmA",
+            allowUnsafe: true
+        )
+        using let fixtureB = CSharpFixture("namespace R10Lib { public interface IFoo {} }\n", assemblyName: "R10AsmB")
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R10AsmA")!!
+        let ifooA = RequireType(modA, "R10Lib.IFoo")
+        let holderWithNullablePtr = RequireType(modA, "R10Lib.HolderWithNullablePtr")
+        let holderWithNullablePlain = RequireType(modA, "R10Lib.HolderWithNullablePlain")
+        let stringMeta = RequireWellKnown(setA, "System.String")
+        let arrayBaseMeta = RequireWellKnown(setA, "System.Array")
+        let listDef = RequireWellKnown(setA, "System.Collections.Generic.List`1")
+        let ienumDef = RequireWellKnown(setA, "System.Collections.Generic.IEnumerable`1")
+        let idictDef = RequireWellKnown(setA, "System.Collections.Generic.IDictionary`2")
+
+        // 4906220716: shared `NullabilityAnnotatedTypeSymbol` (`List<string?>`) in BOTH slots of
+        // `Dictionary<List<string?>, List<string?>>` must preserve `?` in the 2nd slot too.
+        Assert.True(resolverA.TryResolveType("R10Lib.Signatures", out var sigClr))
+        let sharedAnnotatedListNullStr = ClrNullability.GetParameterTypeSymbol(
+            sigClr.GetMethod("TakeNullableList")!!.GetParameters()[0]
+        )
+        Assert.True(sharedAnnotatedListNullStr.HasNullabilityAnnotation)
+        Assert.True(resolverA.TryResolveType("System.Collections.Generic.Dictionary`2", out var dictOpenClr))
+        let listStrClr = sharedAnnotatedListNullStr.ClrType!!
+        let legacyDictShared = ImportedTypeSymbol.GetConstructed(
+            dictOpenClr.MakeGenericType(listStrClr, listStrClr),
+            dictOpenClr,
+            ImmutableArray.Create[TypeSymbol](sharedAnnotatedListNullStr, sharedAnnotatedListNullStr)
+        )
+        let metaListNullStr = setA.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+        let metaListStr = setA.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let metaIDictBadSecondSlot = setA.GetConstructed(
+            idictDef,
+            ImmutableArray.Create[TypeSymbol](metaListNullStr, metaListStr)
+        )
+        let metaIDictMatchingBoth = setA.GetConstructed(
+            idictDef,
+            ImmutableArray.Create[TypeSymbol](metaListNullStr, metaListNullStr)
+        )
+        Assert.False(Conversion.Classify(legacyDictShared, metaIDictBadSecondSlot).IsImplicit)
+        Assert.True(Conversion.Classify(legacyDictShared, metaIDictMatchingBoth).IsImplicit)
+
+        // 4906220741: source class implementing legacy `B::R10Lib.IFoo` (absent from setA) MUST NOT match `A::R10Lib.IFoo`.
+        let programB = BindProgram(
+            "package ConsumerR10\n" +
+                "import R10Lib\n" +
+                "public class LocalImpl : IFoo {}\n" +
+                "public func Dummy() int32 -> 0\n",
+            resolverB
+        )
+        let localImpl = programB.Structs.Single((s StructSymbol) -> s.Name == "LocalImpl")
+        Assert.NotEmpty(localImpl.ImplementedClrInterfaces)
+        Assert.False(ConversionMetadataHelpers.IsMetadataAssignableTo(localImpl, ifooA))
+        Assert.False(Conversion.Classify(localImpl, ifooA).IsImplicit)
+
+        // 4906220756: `ConstructRankOneNonSzArray(int32)` (`int32[*]`) converts implicitly to handle-backed `System.Array`.
+        let intNonSz = MemberLookup.ConstructRankOneNonSzArray(TypeSymbol.Int32, typeof(int32))
+        Assert.True(ConversionMetadataHelpers.IsMetadataAssignableTo(intNonSz, arrayBaseMeta))
+        Assert.True(Conversion.Classify(intNonSz, arrayBaseMeta).IsImplicit)
+
+        // 4906220771: legacy annotated `string?[]` MUST NOT convert to handle-backed `IEnumerable[string]` (#4321),
+        // while converting to handle-backed `IEnumerable[string?]` succeeds.
+        let annotatedNullStrArr = ClrNullability.GetParameterTypeSymbol(
+            sigClr.GetMethod("TakeNullableArray")!!.GetParameters()[0]
+        )
+        Assert.True(annotatedNullStrArr.HasNullabilityAnnotation)
+        let metaIEnumStr = setA.GetConstructed(ienumDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let metaIEnumNullStr = setA.GetConstructed(
+            ienumDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+        Assert.False(Conversion.Classify(annotatedNullStrArr, metaIEnumStr).IsImplicit)
+        Assert.True(Conversion.Classify(annotatedNullStrArr, metaIEnumNullStr).IsImplicit)
+
+        // 4906220786: handle-backed `ref struct` containing `PointerState?` holds a retargetable referent,
+        // while `PlainState?` does not.
+        Assert.Null(holderWithNullablePtr.ClrType)
+        Assert.Null(holderWithNullablePlain.ClrType)
+        Assert.True(RefCapabilities.CanHoldRetargetableReferent(holderWithNullablePtr))
+        Assert.False(RefCapabilities.CanHoldRetargetableReferent(holderWithNullablePlain))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
