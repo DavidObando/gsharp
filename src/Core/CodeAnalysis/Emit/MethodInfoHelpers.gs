@@ -862,6 +862,11 @@ internal shared class MethodInfoHelpers {
         } else {
             MetadataTypeSubstitution.Substitute(set, mdProp.Signature.ReturnType, typeMap, context)
         }
+        let slotIsByRef = propType is ByRefTypeSymbol
+        let propIsByRef = prop.ReturnRefKind != RefKind.None
+        if slotIsByRef != propIsByRef {
+            return false
+        }
         let effectivePropType = if propType is ByRefTypeSymbol br {
             br.PointeeType
         } else {

@@ -4110,7 +4110,21 @@ internal class InterfaceImplEmitter {
                             importedOrigin
                         )
                     ) &&
-                        DeclarationBinder.ConformanceSignaturesEquivalent(slotType, candidateType) {
+                        (
+                        DeclarationBinder.ConformanceSignaturesEquivalent(slotType, candidateType) ||
+                            (
+                            (
+                                MetadataSymbolEmitter.TryGetOwnerImageSet(slotType) ??
+                                    MetadataSymbolEmitter.TryGetOwnerImageSet(candidateType)
+                            ) is {} eventOwnerSet &&
+                                MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                                eventOwnerSet,
+                                slotType,
+                                candidateType,
+                                context: nil
+                            )
+                        )
+                    ) {
                         implementation = candidate
                         declaringType = current
                         return true

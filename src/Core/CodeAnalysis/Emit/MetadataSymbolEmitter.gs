@@ -1328,7 +1328,7 @@ internal class MetadataSymbolEmitter {
             if type == nil {
                 return false
             }
-            let unwrapped = MetadataModifiers.Strip(type)
+            let unwrapped = StripModifiersAndAnnotations(type)
             if unwrapped is MetadataTypeSymbol md {
                 return md.Kinds.IsValueType
             }
@@ -1343,7 +1343,7 @@ internal class MetadataSymbolEmitter {
             if type == nil {
                 return false
             }
-            let unwrapped = MetadataModifiers.Strip(type)
+            let unwrapped = StripModifiersAndAnnotations(type)
             return unwrapped is ConstructedMetadataTypeSymbol cmd &&
                 cmd.TypeArguments.Length == 1 &&
                 cmd
@@ -1358,7 +1358,7 @@ internal class MetadataSymbolEmitter {
             if type == nil {
                 return false
             }
-            let unwrapped = MetadataModifiers.Strip(type)
+            let unwrapped = StripModifiersAndAnnotations(type)
             if unwrapped is MetadataTypeSymbol md {
                 return md.IsByRefLike
             }
@@ -1373,7 +1373,7 @@ internal class MetadataSymbolEmitter {
             if type == nil {
                 return nil
             }
-            let unwrapped = MetadataModifiers.Strip(type)
+            let unwrapped = StripModifiersAndAnnotations(type)
             if unwrapped is MetadataTypeSymbol md {
                 return md.FullName
             }
@@ -1381,6 +1381,21 @@ internal class MetadataSymbolEmitter {
                 return cmd.Definition.FullName
             }
             return nil
+        }
+
+        private func StripModifiersAndAnnotations(type TypeSymbol) TypeSymbol {
+            var current = type
+            while true {
+                if current is MetadataModifiedTypeSymbol modified {
+                    current = modified.Unmodified
+                    continue
+                }
+                if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    current = annotatedBase
+                    continue
+                }
+                return current
+            }
         }
 
         /// Finds the owning (cref:ReferenceImageSet) reachable from [`type`](paramref), or `nil`.

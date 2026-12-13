@@ -852,13 +852,7 @@ internal shared class NullableFlagsBuilder {
         let expanded = ImmutableArray.CreateBuilder[uint8](count)
         if rawFlags.IsDefaultOrEmpty {
             for var i = 0; i < count; i++ {
-                expanded.Add(
-                    if slots[i] {
-                        Oblivious
-                    } else {
-                        Annotated
-                    }
-                )
+                expanded.Add(Oblivious)
             }
             return expanded.MoveToImmutable()
         }
@@ -879,13 +873,7 @@ internal shared class NullableFlagsBuilder {
             if i < rawFlags.Length {
                 expanded.Add(rawFlags[i])
             } else {
-                expanded.Add(
-                    if slots[i] {
-                        Oblivious
-                    } else {
-                        Annotated
-                    }
-                )
+                expanded.Add(Oblivious)
             }
         }
         return expanded.MoveToImmutable()

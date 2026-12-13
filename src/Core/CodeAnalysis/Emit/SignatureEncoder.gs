@@ -270,13 +270,70 @@ internal class SignatureEncoder {
             }
             return
         }
-        if type is MetadataArrayTypeSymbol mdArray {
-            if mdArray.IsVector {
-                this.EncodeTypeSymbol(encoder.SZArray(), mdArray.ElementType)
-            } else {
-                encoder.Array(out var elementEncoder, out var shapeEncoder)
-                this.EncodeTypeSymbol(elementEncoder, mdArray.ElementType)
-                shapeEncoder.Shape(1, ImmutableArray[int32].Empty, ImmutableArray[int32].Empty)
+        if type is MetadataArrayTypeSymbol {
+            // Peel linear array prefixes iteratively so deep jagged handle-backed
+            // signatures stay stack-safe (matching MetadataSymbolEmitter.EncodeType).
+            var currentEncoder = encoder
+            var current TypeSymbol = type
+            var pendingShapes List[(Shape ArrayShapeEncoder, Rank int32)]? = nil
+            while true {
+                if current is PlatformTypeSymbol platformPrefix {
+                    current = platformPrefix.UnderlyingType
+                    continue
+                }
+                if current is NullabilityAnnotatedTypeSymbol annotatedPrefix {
+                    current = annotatedPrefix.BaseType
+                    continue
+                }
+                if current is NullableTypeSymbol nullablePrefix && !ReflectionMetadataEmitter.IsValueTypeSymbol(
+                    nullablePrefix.UnderlyingType
+                ) {
+                    current = nullablePrefix.UnderlyingType
+                    continue
+                }
+                if current is MetadataArrayTypeSymbol mdArray {
+                    if mdArray.IsVector {
+                        currentEncoder = currentEncoder.SZArray()
+                    } else {
+                        currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                        pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                        pendingShapes.Add((shapeEncoder, 1))
+                        currentEncoder = elementEncoder
+                    }
+                    current = mdArray.ElementType
+                    continue
+                }
+                if current is SliceTypeSymbol slicePrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = slicePrefix.ElementType
+                    continue
+                }
+                if current is ArrayTypeSymbol arrayPrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = arrayPrefix.ElementType
+                    continue
+                }
+                if current is RectangularArrayTypeSymbol rectPrefix {
+                    currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                    pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                    pendingShapes.Add((shapeEncoder, rectPrefix.Rank))
+                    currentEncoder = elementEncoder
+                    current = rectPrefix.ElementType
+                    continue
+                }
+                break
+            }
+            this.EncodeTypeSymbol(currentEncoder, current)
+            if pendingShapes != nil {
+                for var i = pendingShapes.Count - 1; i >= 0; i-- {
+                    let entry = pendingShapes[i]
+                    let lowerBounds = if entry.Rank == 1 {
+                        ImmutableArray[int32].Empty
+                    } else {
+                        Enumerable.Repeat(0, entry.Rank).ToImmutableArray()
+                    }
+                    entry.Shape.Shape(entry.Rank, ImmutableArray[int32].Empty, lowerBounds)
+                }
             }
             return
         }

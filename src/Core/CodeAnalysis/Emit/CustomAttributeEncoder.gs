@@ -1394,7 +1394,8 @@ internal class CustomAttributeEncoder {
 
         // 3. Enum identity (validate declared enum type before inspecting boxed numeric values).
         let paramIsEnum = encoder.TryGetEnumUnderlyingType(unwrappedParam, out var enumUnderlying)
-        let argIsEnum = argIsTyped && encoder.IsEnumType(unwrappedArg!!)
+        let argIsEnum = argIsTyped &&
+            (encoder.IsEnumType(unwrappedArg!!) || unwrappedArg?.ClrType?.IsEnumSafe() == true)
         if argIsTyped {
             if paramIsEnum != argIsEnum {
                 return AttributeArgumentConversionKind.NotApplicable
@@ -1610,6 +1611,12 @@ internal class CustomAttributeEncoder {
         }
         if TryGetMetadataArrayElementType(a, out var elemA) && TryGetMetadataArrayElementType(b, out var elemB) {
             return MetadataTypesMatchForAttribute(imageSet, importContext, elemA!!, elemB!!)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         return MetadataAssignability.AreStructurallyEqual(imageSet, a, b, importContext)
     }

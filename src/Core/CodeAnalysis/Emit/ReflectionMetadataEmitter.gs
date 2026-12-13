@@ -7660,6 +7660,11 @@ internal class ReflectionMetadataEmitter {
                     MetadataMatchesReflectionType(symNullableUnderlying, clrNullableUnderlying)
             }
             let core = MetadataModifiers.Strip(symbol.UnwrapAnyNullability())
+            if core is TypeParameterSymbol tp {
+                return clrType.IsGenericParameter &&
+                    clrType.IsGenericMethodParameter == tp.IsMethodTypeParameter &&
+                    clrType.GenericParameterPosition == tp.Ordinal
+            }
             if core.ClrType is {} directClr {
                 return ClrTypeUtilities.AreSame(clrType, directClr)
             }
@@ -7669,11 +7674,11 @@ internal class ReflectionMetadataEmitter {
                     special,
                     out var expectedSpecialFullName
                 ) {
-                    return !clrType.IsArray && !clrType.IsPointer && !clrType.IsByRef && string.Equals(
-                        clrType.FullName,
-                        expectedSpecialFullName,
-                        StringComparison.Ordinal
-                    )
+                    return !clrType.IsArray &&
+                        !clrType.IsPointer &&
+                        !clrType.IsByRef &&
+                        IsCoreLibraryAssemblyName(clrType.Assembly.GetName().Name) &&
+                        string.Equals(clrType.FullName, expectedSpecialFullName, StringComparison.Ordinal)
                 }
             }
             if core is MetadataTypeSymbol md {
@@ -7681,14 +7686,14 @@ internal class ReflectionMetadataEmitter {
                     !clrType.IsPointer &&
                     !clrType.IsByRef &&
                     !clrType.IsConstructedGenericType &&
-                    string.Equals(clrType.FullName, md.FullName, StringComparison.Ordinal)
+                    MetadataDefinitionMatchesReflectionDefinition(md, clrType)
             }
             if core is ConstructedMetadataTypeSymbol cmd {
                 if !clrType.IsGenericType || clrType.IsGenericTypeDefinition {
                     return false
                 }
                 let clrDef = clrType.GetGenericTypeDefinition()
-                if !string.Equals(clrDef.FullName, cmd.Definition.FullName, StringComparison.Ordinal) {
+                if !MetadataDefinitionMatchesReflectionDefinition(cmd.Definition, clrDef) {
                     return false
                 }
                 let clrArgs = clrType.GetGenericArguments()
@@ -7726,6 +7731,82 @@ internal class ReflectionMetadataEmitter {
             }
             return false
         }
+
+        private func MetadataDefinitionMatchesReflectionDefinition(md MetadataTypeSymbol, clrDef Type) bool {
+            if !string.Equals(clrDef.FullName, md.FullName, StringComparison.Ordinal) {
+                return false
+            }
+            let clrAsmName = clrDef.Assembly.GetName().Name
+            if string.IsNullOrEmpty(clrAsmName) {
+                return false
+            }
+            if string.Equals(clrAsmName, md.Module.Identity.Name, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            // Resolve type-forwarding facades (including System.Runtime <-> System.Private.CoreLib
+            // and user facade assemblies) against the metadata image set.
+            if md.Module.Set.TryResolveNameInAssembly(clrAsmName, md.FullName) is {} forwarded &&
+                md.Module.Set.GetTypeSymbol(forwarded) is {} forwardedDef &&
+                object.ReferenceEquals(forwardedDef, md) {
+                return true
+            }
+            if md.Module.IsCoreLibrary && IsCoreLibraryAssemblyName(clrAsmName) {
+                return true
+            }
+            // Runtime CoreLib hosts types declared in split .NET reference-pack assemblies
+            // (e.g. System.Collections!System.Collections.Generic.List`1 <-> System.Private.CoreLib).
+            if IsCoreLibraryAssemblyName(clrAsmName) && IsFrameworkBclAssembly(md.Module.Identity) {
+                return true
+            }
+            if md.Module.IsCoreLibrary && IsFrameworkBclPublicKeyToken(clrDef.Assembly.GetName().GetPublicKeyToken()) {
+                return true
+            }
+            return false
+        }
+
+        private func IsFrameworkBclAssembly(identity AssemblyIdentity) bool -> (
+            identity.Name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                IsCoreLibraryAssemblyName(identity.Name)
+        ) &&
+            IsFrameworkBclPublicKeyToken(identity.PublicKeyToken)
+
+        private func IsFrameworkBclPublicKeyToken(token ImmutableArray[uint8]) bool -> !token.IsDefault &&
+            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
+
+        private func IsFrameworkBclPublicKeyToken(token([]uint8)?) bool -> token != nil &&
+            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
+
+        private func IsFrameworkBclPublicKeyTokenSpan(token ReadOnlySpan[uint8]) bool {
+            if token.Length != 8 {
+                return false
+            }
+            // Microsoft / .NET BCL public key tokens:
+            // 7cec85d7bea7798e (CoreLib), b03f5f7f11d50a3a (System.Runtime / System.Collections),
+            // cc7b13ffcd2ddd51 (System.* contracts), b77a5c561934e089 (ECMA/netfx).
+            let hex = Convert.ToHexString(token)
+            return string.Equals(hex, "7CEC85D7BEA7798E", StringComparison.Ordinal) || string.Equals(
+                hex,
+                "B03F5F7F11D50A3A",
+                StringComparison.Ordinal
+            ) ||
+                string.Equals(hex, "CC7B13FFCD2DDD51", StringComparison.Ordinal) || string.Equals(
+                hex,
+                "B77A5C561934E089",
+                StringComparison.Ordinal
+            )
+        }
+
+        private func IsCoreLibraryAssemblyName(name string?) bool -> string.Equals(
+            name,
+            "System.Private.CoreLib",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+            name,
+            "mscorlib",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
 
         private func IsTranslatedAnonymousType(name string?) bool {
             const Prefix = "AnonymousType"

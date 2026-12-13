@@ -979,6 +979,228 @@ open class Issue5144EmitDeclHandleBackedTests {
         )
     }
 
+    // -------------------------------------------------------------------------
+    // 10. Review Round-2 regression tests (Copilot PR #6496 findings #1–#8)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func InterfaceImplEmitter_HandleBackedInheritedInstanceEvent_MatchesClrBackedBaseEventAndEmitsBridge() {
+        using let resolver = DefaultHandleResolver()
+        let ifacePe = BuildSyntheticInstanceEventAndRefPropPe()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iInstEvent = ResolveRequired(set, "Round2Lib5144.IInstanceEvent")
+
+        let source = "package Demo5144\n" +
+            "import System\n" +
+            "public open class BaseEventOwner {\n" +
+            "    public event Ping EventHandler?\n" +
+            "}\n" +
+            "public class DerivedEventOwner : BaseEventOwner {}\n"
+        let program = BindProgram(source, resolver)
+        let derived = program.Structs.Single((s StructSymbol) -> s.Name == "DerivedEventOwner")
+        derived.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iInstEvent))
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144InstEventBridge")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        let derivedDef = FindTypeDef(reader, "DerivedEventOwner")
+        let declNames = List[string]()
+        for miHandle in derivedDef.GetMethodImplementations() {
+            let mi = reader.GetMethodImplementation(miHandle)
+            let declRef = reader.GetMemberReference(MemberReferenceHandle(mi.MethodDeclaration))
+            declNames.Add(reader.GetString(declRef.Name))
+        }
+        Assert.Contains("add_Ping", declNames)
+        Assert.Contains("remove_Ping", declNames)
+    }
+
+    @Fact
+    func MethodInfoHelpers_HandleBackedPropertyByRefMismatch_RejectsByValuePropertyForRefInterfaceSlot() {
+        using let resolver = DefaultHandleResolver()
+        let ifacePe = BuildSyntheticInstanceEventAndRefPropPe()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iRefProp = ResolveRequired(set, "Round2Lib5144.IRefProp")
+        let refSlot = iRefProp.Properties.Single((p MetadataPropertySymbol) -> p.Name == "P")
+
+        let source = "package Demo5144\n" +
+            "public class ByValHolder {\n" +
+            "    shared {\n" +
+            "        public prop P int32 { get { return 1 } }\n" +
+            "    }\n" +
+            "}\n"
+        let program = BindProgram(source, resolver)
+        let holder = program.Structs.Single((s StructSymbol) -> s.Name == "ByValHolder")
+        let byValProp = holder.StaticProperties.Single((p PropertySymbol) -> p.Name == "P")
+
+        // Finding #2: by-value `prop P int32` must NOT match handle-backed `prop P ref int32`.
+        Assert.False(
+            MethodInfoHelpers.SourcePropertyMatchesMetadataSlot(
+                set,
+                byValProp,
+                refSlot,
+                iRefProp,
+                isStatic: true,
+                matchName: "P",
+                context: nil
+            )
+        )
+    }
+
+    @Fact
+    func ReflectionMetadataEmitter_FindImportedMethod_MatchesOpenGenericTypeParamAndDistinguishesAssemblies() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let listDef = ResolveRequired(set, "System.Collections.Generic.List`1")
+
+        // Finding #3: open generic parameter `List[T]` matches reflection `GenericOpenHost<T>.Accept(List<T>)`.
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let importCtx = CompilationImportContext(set, "Demo5144OpenGen")
+        let listOfT = importCtx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](tp))
+        let fnOpen = FunctionSymbol("Accept", ImmutableArray.Create(ParameterSymbol("items", listOfT)), TypeSymbol.Void)
+        let matchedOpen = ReflectionMetadataEmitter.FindImportedMethod(
+            typeof(GenericOpenHost[_]),
+            fnOpen,
+            BindingFlags.Public | BindingFlags.Instance
+        )
+        Assert.NotNull(matchedOpen)
+        Assert.Equal("Accept", matchedOpen!!.Name)
+
+        // Finding #4: same FullName in a different assembly (`ShadowLib5144`) must NOT match `Shadow5144Widget` / `Shadow5144Box`
+        // in `GSharp.Core.Tests`, for both bare and constructed generic definitions.
+        let shadowPe = BuildSyntheticShadowWidgetPe()
+        let shadowSet = BuildSetWithExtraImage(set, shadowPe)
+        let shadowWidget = ResolveRequired(shadowSet, "GSharp.Core.Tests.CodeAnalysis.Emit.Shadow5144Widget")
+        let shadowGeneric = ResolveRequired(shadowSet, "GSharp.Core.Tests.CodeAnalysis.Emit.Shadow5144Box`1")
+        let shadowBoxInt = shadowSet.GetConstructed(shadowGeneric, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Equal(typeof(Shadow5144Widget).FullName, shadowWidget.FullName)
+        Assert.Equal(typeof(Shadow5144Box[_]).FullName, shadowGeneric.FullName)
+        Assert.False(ReflectionMetadataEmitter.MetadataMatchesReflectionType(shadowWidget, typeof(Shadow5144Widget)))
+        Assert.False(
+            ReflectionMetadataEmitter.MetadataMatchesReflectionType(shadowBoxInt, typeof(Shadow5144Box[int32]))
+        )
+        // Genuine core-library match across System.Runtime <-> System.Private.CoreLib succeeds.
+        Assert.True(
+            ReflectionMetadataEmitter.MetadataMatchesReflectionType(
+                ResolveRequired(set, "System.DateTime"),
+                typeof(DateTime)
+            )
+        )
+    }
+
+    @Fact
+    func SignatureEncoder_HandleBackedDeepJaggedAndNonVectorArrays_EncodeIterativelyWithExactShapeOrder() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
+        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single()
+        let emitter = cast[ReflectionMetadataEmitter](
+            ctor.Invoke([]object? {program, resolver, "Demo5144DeepArr", false, nil})
+        )
+
+        // Finding #5: 2,500-deep jagged MetadataArrayTypeSymbol encodes iteratively through SignatureEncoder.
+        var deep TypeSymbol = TypeSymbol.Int32
+        for var i = 0; i < 2500; i++ {
+            deep = set.GetArray(deep)
+        }
+        let deepBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(BlobEncoder(deepBlob).TypeSpecificationSignature(), deep)
+        let deepBytes = deepBlob.ToArray()
+        Assert.Equal(2501, deepBytes.Length)
+        for var i = 0; i < 2500; i++ {
+            Assert.Equal(uint8(0x1D), deepBytes[i])
+        }
+        Assert.Equal(uint8(0x08), deepBytes[2500])
+
+        // Non-vector + vector shape ordering: int[*][] vs int[][*].
+        let nonVecThenVec = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(nonVecThenVec).TypeSpecificationSignature(),
+            set.GetArray(set.GetNonVectorArray(TypeSymbol.Int32))
+        )
+        Assert.Equal("1D1408010000", Convert.ToHexString(nonVecThenVec.ToArray()))
+
+        let vecThenNonVec = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(vecThenNonVec).TypeSpecificationSignature(),
+            set.GetNonVectorArray(set.GetArray(TypeSymbol.Int32))
+        )
+        Assert.Equal("141D08010000", Convert.ToHexString(vecThenNonVec.ToArray()))
+    }
+
+    @Fact
+    func CustomAttrLegacyEnum_AnnotatedValueType_And_EmptyNullabilityExpansion_MatchReflectionContracts() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let attrUsageSym = ResolveRequired(set, "System.AttributeUsageAttribute")
+        let kvpDef = ResolveRequired(set, "System.Collections.Generic.KeyValuePair`2")
+        let nullableDef = ResolveRequired(set, "System.Nullable`1")
+        let listDef = ResolveRequired(set, "System.Collections.Generic.List`1")
+        let dateTimeSym = ResolveRequired(set, "System.DateTime")
+        let stringSym = ResolveRequired(set, "System.String")
+        let intSym = ResolveRequired(set, "System.Int32")
+
+        // Finding #6: handle-backed AttributeUsageAttribute paired with legacy CLR-backed AttributeTargets enum arg.
+        let legacyTargets = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(AttributeTargets),
+            NullabilityFreeReason.TypeLiteral
+        )
+        Assert.NotNull(legacyTargets.ClrType)
+        let source = "package Demo5144\n@Obsolete(\"p\") public class LegacyEnumAttrTarget {}\n"
+        let program = BindProgram(source, resolver)
+        let targetClass = program.Structs.Single((s StructSymbol) -> s.Name == "LegacyEnumAttrTarget")
+        let syn = targetClass.Attributes.Single().Syntax
+        targetClass.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrUsageSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, int32(AttributeTargets.Class), legacyTargets, syn)
+                    ),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144LegacyEnumAttr")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+        var brUsage = ReadCustomAttrValueReader(
+            reader,
+            FindTypeDef(reader, "LegacyEnumAttrTarget"),
+            "AttributeUsageAttribute"
+        )
+        Assert.Equal(uint16(0x0001), brUsage.ReadUInt16())
+        Assert.Equal(int32(AttributeTargets.Class), brUsage.ReadInt32())
+
+        // Finding #7: NullabilityAnnotatedTypeSymbol wrapping handle-backed value types & Nullable<V>.
+        let kvpSym = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](stringSym, intSym))
+        let annotatedKvp = NullabilityAnnotatedTypeSymbol(kvpSym, ImmutableArray.Create[uint8](uint8(0), uint8(1)))
+        Assert.True(MetadataSymbolEmitter.IsHandleBackedValueType(annotatedKvp))
+        Assert.True(ReflectionMetadataEmitter.IsValueTypeSymbol(annotatedKvp))
+        Assert.True(ReflectionMetadataEmitter.IsNonNullableValueType(annotatedKvp))
+
+        let nullableDt = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](dateTimeSym))
+        let annotatedNullableDt = NullabilityAnnotatedTypeSymbol(nullableDt, ImmutableArray[uint8].Empty)
+        Assert.True(MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(annotatedNullableDt))
+        Assert.False(ReflectionMetadataEmitter.IsNonNullableValueType(annotatedNullableDt))
+
+        // Finding #8: empty / beyond-length annotation on handle-backed List[string] fills with Oblivious (0), not 2.
+        let listOfString = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringSym))
+        let emptyAnnotatedList = NullabilityAnnotatedTypeSymbol(listOfString, ImmutableArray[uint8].Empty)
+        Assert.Equal([]uint8{uint8(0), uint8(0)}, NullableFlagsBuilder.Build(emptyAnnotatedList).ToArray())
+        Assert.Equal(
+            []uint8{uint8(2), uint8(0)},
+            NullableFlagsBuilder.Build(NullableTypeSymbol.Get(emptyAnnotatedList)).ToArray()
+        )
+    }
+
+    public class GenericOpenHost[T] {
+        public func Accept(items List[T]) { }
+    }
+
     public class GenericParamOverloadHost {
         shared {
             public func Accept(items List[string]) { }
@@ -1170,6 +1392,200 @@ open class Issue5144EmitDeclHandleBackedTests {
         return peBlob.ToArray()
     }
 
+    private func BuildSyntheticInstanceEventAndRefPropPe()[]uint8 {
+        let mb = MetadataBuilder()
+        mb.AddModule(
+            0,
+            mb.GetOrAddString("Round2Lib5144.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        mb.AddAssembly(
+            mb.GetOrAddString("Round2Lib5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.None
+        )
+        let sysRuntime = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob(
+                []uint8{
+                    uint8(0xb0),
+                    uint8(0x3f),
+                    uint8(0x5f),
+                    uint8(0x7f),
+                    uint8(0x11),
+                    uint8(0xd5),
+                    uint8(0x0a),
+                    uint8(0x3a)
+                }
+            ),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let eventHandlerRef = mb.AddTypeReference(
+            sysRuntime,
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("EventHandler")
+        )
+        mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let instEvSig = BlobBuilder()
+        BlobEncoder(instEvSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
+        )
+        let instAbstractSpecial = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+        let firstEvMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
+        let addPing = mb.AddMethodDefinition(
+            instAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("add_Ping"),
+            mb.GetOrAddBlob(instEvSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let removePing = mb.AddMethodDefinition(
+            instAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("remove_Ping"),
+            mb.GetOrAddBlob(instEvSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let iInstEvDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("Round2Lib5144"),
+            mb.GetOrAddString("IInstanceEvent"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            firstEvMethod
+        )
+        let evPing = mb.AddEvent(EventAttributes.None, mb.GetOrAddString("Ping"), eventHandlerRef)
+        mb.AddEventMap(iInstEvDef, evPing)
+        mb.AddMethodSemantics(evPing, MethodSemanticsAttributes.Adder, addPing)
+        mb.AddMethodSemantics(evPing, MethodSemanticsAttributes.Remover, removePing)
+
+        let refIntMethodSig = BlobBuilder()
+        BlobEncoder(refIntMethodSig).MethodSignature(isInstanceMethod: false).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
+            (_ ParametersEncoder) -> { }
+        )
+        let refIntPropSig = BlobBuilder()
+        BlobEncoder(refIntPropSig).PropertySignature(isInstanceProperty: false).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
+            (_ ParametersEncoder) -> { }
+        )
+        let staticAbstractSpecial = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+        let firstRefMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
+        let getP = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("get_P"),
+            mb.GetOrAddBlob(refIntMethodSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let iRefPropDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("Round2Lib5144"),
+            mb.GetOrAddString("IRefProp"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            firstRefMethod
+        )
+        let propP = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("P"), mb.GetOrAddBlob(refIntPropSig))
+        mb.AddPropertyMap(iRefPropDef, propP)
+        mb.AddMethodSemantics(propP, MethodSemanticsAttributes.Getter, getP)
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    private func BuildSyntheticShadowWidgetPe()[]uint8 {
+        let mb = MetadataBuilder()
+        mb.AddModule(
+            0,
+            mb.GetOrAddString("ShadowLib5144.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        mb.AddAssembly(
+            mb.GetOrAddString("ShadowLib5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.None
+        )
+        let sysRuntime = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob(
+                []uint8{
+                    uint8(0xb0),
+                    uint8(0x3f),
+                    uint8(0x5f),
+                    uint8(0x7f),
+                    uint8(0x11),
+                    uint8(0xd5),
+                    uint8(0x0a),
+                    uint8(0x3a)
+                }
+            ),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objRef = mb.AddTypeReference(sysRuntime, mb.GetOrAddString("System"), mb.GetOrAddString("Object"))
+        mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            mb.GetOrAddString("GSharp.Core.Tests.CodeAnalysis.Emit"),
+            mb.GetOrAddString("Shadow5144Widget"),
+            objRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let boxDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            mb.GetOrAddString("GSharp.Core.Tests.CodeAnalysis.Emit"),
+            mb.GetOrAddString("Shadow5144Box`1"),
+            objRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        mb.AddGenericParameter(boxDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
     private func ReadCustomAttrCtorSigHex(reader MetadataReader, typeDef TypeDefinition, attrName string) string {
         for caHandle in typeDef.GetCustomAttributes() {
             let ca = reader.GetCustomAttribute(caHandle)
@@ -1262,3 +1678,7 @@ open class Issue5144EmitDeclHandleBackedTests {
         throw InvalidOperationException("MethodDef '$name' not found in emitted PE.")
     }
 }
+
+public class Shadow5144Widget { }
+
+public class Shadow5144Box[T] { }
