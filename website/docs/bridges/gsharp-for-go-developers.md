@@ -152,6 +152,126 @@ G# can construct CLR types, call methods and properties, subscribe to events, co
 
 Go code normally returns `error`. G# can still model results explicitly, but imported .NET APIs throw exceptions. Use `try`, `catch`, `finally`, or `using` when you are working with APIs that follow .NET conventions.
 
+## A complete example
+
+The G# program is `samples/WebsiteGo.gs`, checked with the advertised SDK:
+
+```gsharp title="counter.gs"
+package Examples.Go
+
+import System
+
+public class Counter {
+    private var hits int32
+
+    public func Add(n int32) {
+        hits += n
+    }
+
+    public func Hits() int32 {
+        return hits
+    }
+}
+
+func indexOf[T comparable](items []T, want T) int32 {
+    for i in 0 ... items.Length {
+        if items[i] == want {
+            return i
+        }
+    }
+    return -1
+}
+
+func report() {
+    defer Console.WriteLine("report done")
+    Console.WriteLine("report start")
+}
+
+let names = []string{"ada", "gopher", "grace"}
+Console.WriteLine(indexOf(names, "gopher"))
+Console.WriteLine(indexOf([]int32{3, 5, 8}, 9))
+
+let counter = Counter()
+for n in []int32{1, 2, 3} {
+    counter.Add(n)
+}
+Console.WriteLine(counter.Hits())
+
+var big int64 = int32.MaxValue
+big += 1
+Console.WriteLine(big)
+report()
+```
+
+<CodeOutput>
+
+```text
+1
+-1
+6
+2147483648
+report start
+report done
+```
+
+</CodeOutput>
+
+The corresponding Go program is checked in at `samples/GoBridge/main.go`, and `website/tests/verify-go.py` checks that it prints the same output:
+
+```go title="main.go"
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type Counter struct {
+	hits int32
+}
+
+func (c *Counter) Add(n int32) {
+	c.hits += n
+}
+
+func (c *Counter) Hits() int32 {
+	return c.hits
+}
+
+func indexOf[T comparable](items []T, want T) int32 {
+	for i, item := range items {
+		if item == want {
+			return int32(i)
+		}
+	}
+	return -1
+}
+
+func report() {
+	defer fmt.Println("report done")
+	fmt.Println("report start")
+}
+
+func main() {
+	names := []string{"ada", "gopher", "grace"}
+	fmt.Println(indexOf(names, "gopher"))
+	fmt.Println(indexOf([]int32{3, 5, 8}, 9))
+
+	counter := &Counter{}
+	for _, n := range []int32{1, 2, 3} {
+		counter.Add(n)
+	}
+	fmt.Println(counter.Hits())
+
+	var big int64 = math.MaxInt32
+	big++
+	fmt.Println(big)
+	report()
+}
+```
+
+The pair shows the usual translations: pointer-receiver methods become class methods, `for i, item := range items` becomes `for i in 0 ... items.Length`, and `math.MaxInt32` becomes `int32.MaxValue`.
+
 ## Where to go next
 
 - [Getting started](../tutorials/getting-started.md)

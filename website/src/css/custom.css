@@ -452,6 +452,11 @@ body {
   font-size: 0.85rem;
   text-decoration: underline;
 }
+.navbar.navbar-sidebar--show {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--gs-canvas);
+}
 .navbar__toggle {
   min-width: 44px;
   min-height: 44px;
@@ -668,6 +673,9 @@ td {
 @media (max-width: 996px) {
   .navbar {
     padding-inline: 1rem;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--gs-canvas);
   }
   .gs-container {
     width: calc(100% - 3rem);

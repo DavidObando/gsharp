@@ -409,6 +409,8 @@ test('narrow navigation and command copying stay usable', async ({page}) => {
   await page.goto('./');
   await page.getByRole('button', {name: 'Toggle navigation bar'}).click();
   await expect(page.locator('.navbar-sidebar')).toBeVisible();
+  const sidebarBox = await page.locator('.navbar-sidebar').boundingBox();
+  expect(sidebarBox?.height ?? 0).toBeGreaterThanOrEqual(800);
   await page.locator('.navbar-sidebar').getByRole('link', {name: 'Learn', exact: true}).click();
   await expect(page).toHaveURL(/\/learn$/);
   await page.goto('./');
