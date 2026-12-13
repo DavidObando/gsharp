@@ -182,9 +182,11 @@ internal shared class UnionTypeOperations {
     }
 
     /// Computes all substituted case types for an imported union using ADR-0186/ADR-0193 nullability readers.
-    internal func GetUnionCases(unionType TypeSymbol, info UnionTypeMetadata.ReflectionUnionInfo?) ImmutableArray[
-        UnionCaseInfo
-    ] {
+    internal func GetUnionCases(
+        unionType TypeSymbol,
+        info UnionTypeMetadata.ReflectionUnionInfo?,
+        references ReferenceResolver? = nil
+    ) ImmutableArray[UnionCaseInfo] {
         if info != nil && info.IsUnion {
             let builder = ImmutableArray.CreateBuilder[UnionCaseInfo](info.CreationMembers.Length)
             for creation in info.CreationMembers {
@@ -193,7 +195,8 @@ internal shared class UnionTypeOperations {
                     info,
                     creation.DeclaringType,
                     creation.Member,
-                    creation.Parameter
+                    creation.Parameter,
+                    references
                 )
                 let canBeNull = CanCaseTypeBeNull(paramType)
                 let underlying = StripNullabilityWrappers(paramType)
@@ -304,7 +307,7 @@ internal shared class UnionTypeOperations {
         } else {
             nil
         }
-        let cases = GetUnionCases(targetUnionType, info)
+        let cases = GetUnionCases(targetUnionType, info, references)
         let candidates = List[(Case UnionCaseInfo, IsIdentity bool)]()
         for unionCase in cases {
             let conv = Conversion.ClassifyNonStructural(sourceType, unionCase.ParameterType)
@@ -450,7 +453,8 @@ internal shared class UnionTypeOperations {
         selectedCase UnionCaseInfo,
         targetUnionType TypeSymbol,
         info UnionTypeMetadata.ReflectionUnionInfo,
-        wrapTargetNullableValue bool
+        wrapTargetNullableValue bool,
+        references ReferenceResolver? = nil
     ) BoundExpression {
         let convertedArg = conversions.BindConversion(
             diagnosticLocation,
@@ -477,7 +481,7 @@ internal shared class UnionTypeOperations {
         )
         var created BoundExpression
         if creation.Member is ConstructorInfo openCtor {
-            let unionClr = GetUnionReflectionTypeOrNull(targetUnionType) ??
+            let unionClr = GetUnionReflectionTypeOrNull(targetUnionType, references) ??
                 throw InvalidOperationException("Imported union '${targetUnionType.Name}' has no CLR type.")
             let resolvedCtor = ResolveClosedConstructor(unionClr, openCtor)
             created = BoundClrConstructorCallExpression(
@@ -489,7 +493,12 @@ internal shared class UnionTypeOperations {
                 refKinds
             )
         } else if creation.Member is MethodInfo openFactory {
-            let containerSymbol = ResolveMemberDeclaringContainerSymbol(targetUnionType, info, creation.DeclaringType)
+            let containerSymbol = ResolveMemberDeclaringContainerSymbol(
+                targetUnionType,
+                info,
+                creation.DeclaringType,
+                references
+            )
             let closedDeclaringClr = containerSymbol.Type ?? creation.DeclaringType
             let resolvedMethod = ResolveClosedMethod(closedDeclaringClr, openFactory)
             let isConstructedGenericContainer = containerSymbol.OpenDefinition != nil &&
@@ -561,7 +570,7 @@ internal shared class UnionTypeOperations {
             }
         ) ??
             info.UnionDefinition
-        let containerSymbol = ResolveMemberDeclaringContainerSymbol(unionType, info, memberDeclaringInUnion)
+        let containerSymbol = ResolveMemberDeclaringContainerSymbol(unionType, info, memberDeclaringInUnion, references)
         let isInterfaceDecl = if useHasValue {
             info.HasValueGetterDeclaringInterface != nil
         } else {
@@ -577,7 +586,9 @@ internal shared class UnionTypeOperations {
         } else {
             info.ValueProperty
         }
-        let targetClr = containerSymbol.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
+        let targetClr = containerSymbol.Type ??
+            GetUnionReflectionTypeOrNull(unionType, references) ??
+            info.UnionDefinition
         let resolvedMethod = ResolveClosedMethod(targetClr, openMethod)
         let inputLocal = LocalVariableSymbol("<union-null-input>", isReadOnly: true, discriminantType)
         let unwrappedLocal = if isNullableValueWrapper {
@@ -632,7 +643,14 @@ internal shared class UnionTypeOperations {
         if info == nil || !info.IsUnion {
             return nil
         }
-        return BuildUnwrapPlanForTargetType(discriminantType, unionType, isNullableValueWrapper, info, targetType)
+        return BuildUnwrapPlanForTargetType(
+            discriminantType,
+            unionType,
+            isNullableValueWrapper,
+            info,
+            targetType,
+            references
+        )
     }
 
     /// Creates an unwrap plan for a constant or relational pattern targeting `matchedCaseType`.
@@ -653,7 +671,54 @@ internal shared class UnionTypeOperations {
             !info.IsUnion {
             return nil
         }
-        return BuildUnwrapPlanForTargetType(discriminantType, unionType, isNullableValueWrapper, info, matchedCaseType)
+        return BuildUnwrapPlanForTargetType(
+            discriminantType,
+            unionType,
+            isNullableValueWrapper,
+            info,
+            matchedCaseType,
+            references
+        )
+    }
+
+    /// Clones a previously resolved (cref:UnionPatternUnwrapPlan) with fresh scratch locals for async spilling.
+    internal func CloneWithFreshLocals(plan UnionPatternUnwrapPlan) UnionPatternUnwrapPlan {
+        let inputLocal = if plan.InputLocal is {} srcInput {
+            LocalVariableSymbol(srcInput.Name, isReadOnly: srcInput.IsReadOnly, srcInput.Type)
+        } else {
+            default(LocalVariableSymbol?)
+        }
+        let unwrappedLocal = if plan.UnwrappedLocal is {} srcUnwrapped {
+            LocalVariableSymbol(srcUnwrapped.Name, isReadOnly: srcUnwrapped.IsReadOnly, srcUnwrapped.Type)
+        } else {
+            default(LocalVariableSymbol?)
+        }
+        let outLocal = if plan.OutLocal is {} srcOut {
+            LocalVariableSymbol(srcOut.Name, isReadOnly: srcOut.IsReadOnly, srcOut.Type)
+        } else {
+            default(LocalVariableSymbol?)
+        }
+        let valueLocal = if plan.ValueLocal is {} srcValue {
+            LocalVariableSymbol(srcValue.Name, isReadOnly: srcValue.IsReadOnly, srcValue.Type)
+        } else {
+            default(LocalVariableSymbol?)
+        }
+        return UnionPatternUnwrapPlan(
+            plan.Kind,
+            plan.UnionType,
+            plan.IsNullableValueWrapper,
+            plan.IsReferenceUnion,
+            plan.DeclaringContainerType,
+            plan.DeclaringInterfaceType,
+            plan.AccessProperty,
+            plan.AccessMethod,
+            plan.OutValueType,
+            plan.MatchedCaseType,
+            inputLocal,
+            unwrappedLocal,
+            outLocal,
+            valueLocal
+        )
     }
 
     /// Finds a compatible union case type for a non-nil constant pattern expression.
@@ -832,7 +897,8 @@ internal shared class UnionTypeOperations {
         unionType TypeSymbol,
         isNullableValueWrapper bool,
         info UnionTypeMetadata.ReflectionUnionInfo,
-        targetType TypeSymbol
+        targetType TypeSymbol,
+        references ReferenceResolver? = nil
     ) UnionPatternUnwrapPlan? {
         let strippedTarget = StripNullabilityWrappers(targetType)
         var bestTryGet UnionTypeMetadata.ReflectionUnionTryGetMethod? = nil
@@ -844,7 +910,8 @@ internal shared class UnionTypeOperations {
                 info,
                 candidate.DeclaringType,
                 candidate.Method,
-                candidate.OutParameter
+                candidate.OutParameter,
+                references
             )
             // Preserve Nullable<T> value types so TryGetValue(out int?) never aliases an int32 local (#6366).
             let strippedOut = outType.StripToBareShape()
@@ -862,13 +929,20 @@ internal shared class UnionTypeOperations {
             default(LocalVariableSymbol?)
         }
         if bestTryGet != nil && bestOutType != nil {
-            let containerSymbol = ResolveMemberDeclaringContainerSymbol(unionType, info, bestTryGet.DeclaringType)
+            let containerSymbol = ResolveMemberDeclaringContainerSymbol(
+                unionType,
+                info,
+                bestTryGet.DeclaringType,
+                references
+            )
             let declaringIfaceSymbol = if bestTryGet.DeclaringInterface != nil {
                 cast[TypeSymbol?](containerSymbol)
             } else {
                 default(TypeSymbol?)
             }
-            let targetClr = containerSymbol.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
+            let targetClr = containerSymbol.Type ??
+                GetUnionReflectionTypeOrNull(unionType, references) ??
+                info.UnionDefinition
             let resolvedMethod = ResolveClosedMethod(targetClr, bestTryGet.Method)
             let outLocal = LocalVariableSymbol("<union-tryget-out>", isReadOnly: false, bestOutType)
             let narrowedLocal = if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -900,13 +974,15 @@ internal shared class UnionTypeOperations {
             return nil
         }
         let valueDeclaring = info.ValueGetterDeclaringType ?? info.UnionDefinition
-        let valueContainer = ResolveMemberDeclaringContainerSymbol(unionType, info, valueDeclaring)
+        let valueContainer = ResolveMemberDeclaringContainerSymbol(unionType, info, valueDeclaring, references)
         let valueIfaceSymbol = if info.ValueGetterDeclaringInterface != nil {
             cast[TypeSymbol?](valueContainer)
         } else {
             default(TypeSymbol?)
         }
-        let targetClr = valueContainer.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
+        let targetClr = valueContainer.Type ??
+            GetUnionReflectionTypeOrNull(unionType, references) ??
+            info.UnionDefinition
         let resolvedValueGetter = ResolveClosedMethod(targetClr, openValueGetter)
         let valueLocal = LocalVariableSymbol("<union-value>", isReadOnly: true, TypeSymbol.Object)
         let outLocal = LocalVariableSymbol("<union-unboxed>", isReadOnly: false, strippedTarget)
@@ -1014,10 +1090,11 @@ internal shared class UnionTypeOperations {
         info UnionTypeMetadata.ReflectionUnionInfo,
         memberDeclaringInUnion Type,
         openMember MethodBase,
-        parameter ParameterInfo
+        parameter ParameterInfo,
+        references ReferenceResolver? = nil
     ) TypeSymbol {
-        let definingImported = GetDefiningImportedTypeSymbol(unionType, info)
-        let closedDeclaringHint = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion)
+        let definingImported = GetDefiningImportedTypeSymbol(unionType, info, references)
+        let closedDeclaringHint = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion, references)
         if definingImported != nil && MemberLookup.TryGetSymbolicDeclaringContext(
             definingImported,
             closedDeclaringHint,
@@ -1289,15 +1366,16 @@ internal shared class UnionTypeOperations {
 
     private func GetDefiningImportedTypeSymbol(
         unionType TypeSymbol,
-        info UnionTypeMetadata.ReflectionUnionInfo
+        info UnionTypeMetadata.ReflectionUnionInfo,
+        references ReferenceResolver? = nil
     ) ImportedTypeSymbol? {
         if info.UsesMemberProvider && info.MemberProviderDefinition is {} providerDef {
-            return BuildConstructedMemberOwnerSymbol(unionType, providerDef)
+            return BuildConstructedMemberOwnerSymbol(unionType, providerDef, references)
         }
         if unionType is ImportedTypeSymbol imp {
             return imp
         }
-        if TryGetUnionReflectionType(unionType, out var clrType) {
+        if TryGetUnionReflectionType(unionType, references, out var clrType) {
             if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(unionType) is ConstructedMetadataTypeSymbol con &&
                 clrType.IsGenericType &&
                 !clrType.IsGenericTypeDefinition {
@@ -1308,8 +1386,12 @@ internal shared class UnionTypeOperations {
         return nil
     }
 
-    private func SubstituteUnionClrArgs(unionType TypeSymbol, typeInUnionContext Type) Type {
-        let unionClr = GetUnionReflectionTypeOrNull(unionType)
+    private func SubstituteUnionClrArgs(
+        unionType TypeSymbol,
+        typeInUnionContext Type,
+        references ReferenceResolver? = nil
+    ) Type {
+        let unionClr = GetUnionReflectionTypeOrNull(unionType, references)
         if unionClr == nil || !unionClr.IsGenericType || unionClr.IsGenericTypeDefinition {
             return typeInUnionContext
         }
@@ -1319,10 +1401,11 @@ internal shared class UnionTypeOperations {
     private func ResolveMemberDeclaringContainerSymbol(
         unionType TypeSymbol,
         info UnionTypeMetadata.ReflectionUnionInfo,
-        memberDeclaringInUnion Type
+        memberDeclaringInUnion Type,
+        references ReferenceResolver? = nil
     ) ImportedTypeSymbol {
-        let closedDeclaring = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion)
-        let definingImported = GetDefiningImportedTypeSymbol(unionType, info)
+        let closedDeclaring = SubstituteUnionClrArgs(unionType, memberDeclaringInUnion, references)
+        let definingImported = GetDefiningImportedTypeSymbol(unionType, info, references)
         if definingImported != nil && MemberLookup.TryGetSymbolicDeclaringContext(
             definingImported,
             closedDeclaring,
@@ -1336,8 +1419,12 @@ internal shared class UnionTypeOperations {
         return ImportedTypeSymbol.GetWithoutNullability(closedDeclaring, NullabilityFreeReason.TypeStructure)
     }
 
-    private func BuildConstructedMemberOwnerSymbol(unionType TypeSymbol, openMemberOwner Type) ImportedTypeSymbol {
-        let unionClr = GetUnionReflectionTypeOrNull(unionType)
+    private func BuildConstructedMemberOwnerSymbol(
+        unionType TypeSymbol,
+        openMemberOwner Type,
+        references ReferenceResolver? = nil
+    ) ImportedTypeSymbol {
+        let unionClr = GetUnionReflectionTypeOrNull(unionType, references)
         var closedClr = openMemberOwner
         if openMemberOwner.IsGenericTypeDefinition &&
             unionClr != nil &&

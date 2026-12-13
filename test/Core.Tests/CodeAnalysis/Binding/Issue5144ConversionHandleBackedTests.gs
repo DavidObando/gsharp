@@ -976,6 +976,343 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 11. Round-3 Copilot review regressions:
+    //     - Non-generic WithReferences lifted conversion (`ComputeIsLifted` + emit)
+    //     - Handle-backed named delegate literal materialization & PE emission
+    //     - Mixed-model handle-backed `List[string?]` vs legacy `IList[string]` (#4321)
+    //     - By-ref `op_Implicit(in S) -> int32` rejection
+    //     - WithReferences handle-backed union `BindUnionConversion` + pattern unwrap plans + async clone
+    //     - Raw handle-backed `ConstructedMetadataTypeSymbol(Nullable<int32>)` liftability
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Emit_HandleBacked_NamedDelegateLiteral_And_LiftedWithReferencesOperator() {
+        using let fixture = CSharpFixture(
+            "namespace R3Emit5144 {\n" +
+                "    public delegate int IntProducer();\n" +
+                "    public readonly struct Token {\n" +
+                "        public readonly int Id;\n" +
+                "        public Token(int id) { Id = id; }\n" +
+                "        public static implicit operator int(Token t) => t.Id;\n" +
+                "        public static implicit operator Box(Token t) => new Box(t.Id);\n" +
+                "    }\n" +
+                "    public sealed class Box {\n" +
+                "        public readonly int Id;\n" +
+                "        public Box(int id) { Id = id; }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R3Emit5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R3Emit5144Lib")!!
+        let intProducer = RequireType(mod, "R3Emit5144.IntProducer")
+        let token = RequireType(mod, "R3Emit5144.Token")
+        let box = RequireType(mod, "R3Emit5144.Box")
+        let nullableDef = RequireWellKnown(set, "System.Nullable`1")
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let metaNullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+
+        Assert.Null(intProducer.ClrType)
+        Assert.Null(token.ClrType)
+        Assert.Null(box.ClrType)
+        Assert.Null(metaNullableInt32.ClrType)
+
+        // Finding 1 (PRRT_kwDOCzQNb87DeMy8): non-generic WithReferences Token? -> int32? and Token? -> Box?
+        // compute IsLifted == true without host-AppDomain loading.
+        let nullableToken = NullableTypeSymbol.Get(token)
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let nullableBox = NullableTypeSymbol.Get(box)
+
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableToken,
+                nullableInt32,
+                allowExplicit: false,
+                out var intRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                intRes.OwnerType,
+                intRes.Method,
+                resolver,
+                out var intOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(nullableToken, nullableInt32, intOpMethod)
+        )
+        let tokParam = ParameterSymbol("tok", nullableToken)
+        let liftedIntConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, tokParam),
+            intOpMethod,
+            nullableInt32
+        )
+        Assert.True(liftedIntConv.IsLifted)
+
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableToken,
+                nullableBox,
+                allowExplicit: false,
+                out var boxRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                boxRes.OwnerType,
+                boxRes.Method,
+                resolver,
+                out var boxOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(nullableToken, nullableBox, boxOpMethod)
+        )
+        let liftedBoxConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, tokParam),
+            boxOpMethod,
+            nullableBox
+        )
+        Assert.True(liftedBoxConv.IsLifted)
+
+        // Finding 7 (PRRT_kwDOCzQNb87DeM0R): raw ConstructedMetadataTypeSymbol(Nullable<int32>) target is liftable.
+        Assert.True(BoundClrConversionCallExpression.CanLiftTo(metaNullableInt32))
+        Assert.True(BoundClrConversionCallExpression.CanLiftImplicitlyTo(metaNullableInt32))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableToken, metaNullableInt32))
+
+        // Finding 2 (PRRT_kwDOCzQNb87DeMzE): function literal -> handle-backed named delegate `IntProducer`
+        // classifies as implicit AND emits a PE with `IntProducer::.ctor(object, IntPtr)`.
+        let fnType = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Int32)
+        Assert.True(Conversion.Classify(fnType, intProducer).IsImplicit)
+
+        let baseProgram = BindProgram("package ConsumerR3\npublic func Make() () -> int32 -> () -> 42\n", resolver)
+        let origFn = baseProgram.Functions.Keys.Single((f FunctionSymbol) -> f.Name == "Make")
+        let origBody = baseProgram.Functions[origFn]
+        let origRet = cast[BoundReturnStatement](origBody.Statements.Single())
+        let literalExpr = origRet.Expression!!
+
+        let makeDelFn = FunctionSymbol("MakeProducer", ImmutableArray[ParameterSymbol].Empty, intProducer)
+        let delConvExpr = BoundConversionExpression(nil, intProducer, literalExpr)
+        let makeDelBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, delConvExpr))
+        )
+        let liftFn = FunctionSymbol("LiftToken", ImmutableArray.Create(tokParam), nullableInt32)
+        let liftBody = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, liftedIntConv))
+        )
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(makeDelFn, makeDelBody)
+        fnMap.Add(liftFn, liftBody)
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolver, assemblyName: "ConsumerR3Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+
+        var foundIntProducerCtor = false
+        var foundTokenOpImplicit = false
+        for mrHandle in reader.MemberReferences {
+            let mr = reader.GetMemberReference(mrHandle)
+            let name = reader.GetString(mr.Name)
+            if name == ".ctor" && mr.Parent.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(TypeReferenceHandle(mr.Parent))
+                if reader.GetString(tr.Name) == "IntProducer" {
+                    foundIntProducerCtor = true
+                }
+            }
+            if name == "op_Implicit" && mr.Parent.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(TypeReferenceHandle(mr.Parent))
+                if reader.GetString(tr.Name) == "Token" {
+                    foundTokenOpImplicit = true
+                }
+            }
+        }
+        Assert.True(foundIntProducerCtor)
+        Assert.True(foundTokenOpImplicit)
+    }
+
+    @Fact
+    func ConversionAndUnion_Round3Regressions_MixedInvariance_ByRefOperator_And_WithReferencesUnionPlans() {
+        // Finding 3 (PRRT_kwDOCzQNb87DeMzR): handle-backed List[string?] vs legacy ImportedTypeSymbol(IList[string]).
+        let set = BuildImageSetWithLibraries([][]uint8{})
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let stringMeta = RequireWellKnown(set, "System.String")
+        let metaListStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let metaListNullableStr = set.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+        let legacyIListStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[string]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let legacyIEnumStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let legacyIEnumNullableStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+
+        Assert.Null(metaListNullableStr.ClrType)
+        Assert.NotNull(legacyIListStr.ClrType)
+        Assert.False(Conversion.Classify(metaListNullableStr, legacyIListStr).IsImplicit)
+        Assert.False(Conversion.Classify(metaListNullableStr, legacyIListStr).Exists)
+        Assert.False(Conversion.Classify(metaListNullableStr, legacyIEnumStr).IsImplicit)
+        Assert.True(Conversion.Classify(metaListStr, legacyIListStr).IsImplicit)
+        Assert.True(Conversion.Classify(metaListStr, legacyIEnumNullableStr).IsImplicit)
+
+        // Finding 4 (PRRT_kwDOCzQNb87DeMzl): reject by-ref `op_Implicit(in S) -> int32`.
+        using let inOpFixture = CSharpFixture(
+            "namespace InOp5144 {\n" +
+                "    public readonly struct InVal {\n" +
+                "        public readonly int X;\n" +
+                "        public InVal(int x) { X = x; }\n" +
+                "        public static implicit operator int(in InVal v) => v.X;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "InOp5144Lib"
+        )
+        using let inOpMode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let inOpResolver = ReferenceResolver.WithReferences([]string{inOpFixture.AssemblyPath})
+        let inOpMod = inOpResolver.ImageSet!!.FindModule("InOp5144Lib")!!
+        let inValSym = RequireType(inOpMod, "InOp5144.InVal")
+        Assert.Null(inValSym.ClrType)
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(inValSym, TypeSymbol.Int32))
+        Assert.False(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                inValSym,
+                TypeSymbol.Int32,
+                allowExplicit: true,
+                out _
+            )
+        )
+
+        // Findings 5 & 6 (PRRT_kwDOCzQNb87DeMz4, PRRT_kwDOCzQNb87DeM0G):
+        // WithReferences handle-backed union BindUnionConversion + null/type/value unwrap plans + CloneWithFreshLocals.
+        using let unionFixture = CSharpFixture(
+            "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace System.Runtime.CompilerServices {\n" +
+                "    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]\n" +
+                "    public sealed class UnionAttribute : Attribute {}\n" +
+                "    public interface IUnion { object? Value { get; } }\n" +
+                "}\n" +
+                "namespace UnionR35144 {\n" +
+                "    [Union]\n" +
+                "    public readonly struct ResultUnion : IUnion {\n" +
+                "        public object? Value { get; }\n" +
+                "        public ResultUnion(int code) { Value = code; }\n" +
+                "        public ResultUnion(string text) { Value = text; }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "UnionR35144Lib"
+        )
+        using let unionMode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let unionResolver = ReferenceResolver.WithReferences([]string{unionFixture.AssemblyPath})
+        let unionMod = unionResolver.ImageSet!!.FindModule("UnionR35144Lib")!!
+        let resultUnion = RequireType(unionMod, "UnionR35144.ResultUnion")
+        Assert.Null(resultUnion.ClrType)
+
+        let intLiteral = BoundLiteralExpression(nil, 7)
+        Assert.True(
+            UnionTypeOperations.TryResolveUnionConversion(
+                TypeSymbol.Int32,
+                resultUnion,
+                intLiteral,
+                out var selectedCase,
+                out var status,
+                out var targetUnionType,
+                out var unionInfo,
+                out var wrapNullable,
+                unionResolver
+            )
+        )
+        Assert.Equal(UnionConversionStatus.Unique, status)
+        Assert.NotNull(selectedCase)
+        Assert.NotNull(unionInfo)
+
+        let binderCtx = BinderContext(BoundScope(parent: nil))
+        let memberLookup = MemberLookup(binderCtx)
+        let classifier = ConversionClassifier(
+            binderCtx,
+            memberLookup,
+            bindExpression: (s ExpressionSyntax) -> BoundErrorExpression(s),
+            bindExpressionWithTargetType: (s ExpressionSyntax, _ TypeSymbol) -> BoundErrorExpression(s),
+            isFormattableStringTargetType: (_ TypeSymbol) -> false,
+            bindInterpolatedStringAsFormattable: (
+                s InterpolatedStringExpressionSyntax,
+                _ TypeSymbol
+            ) -> BoundErrorExpression(s),
+            createErasedFunctionLiteralAdapter: (l BoundFunctionLiteralExpression, _ FunctionTypeSymbol, _ bool) -> l,
+            createClrMethodGroupAdapter: (g BoundClrMethodGroupExpression, _ FunctionTypeSymbol) -> g,
+            createUserMethodGroupAdapter: (g BoundMethodGroupExpression) -> g,
+            getMethodGroupObservableReturnType: (_ FunctionSymbol, r TypeSymbol) -> r,
+            isLvalue: (_ BoundExpression) -> false,
+            getRefKindFromModifier: (_ SyntaxToken?) -> RefKind.None,
+            refKindToString: (_ RefKind) -> string.Empty,
+            bindNativeProtocolConversion: (_ TextLocation, e BoundExpression, _ TypeSymbol) -> e,
+            canConvertNativeProtocol: (_ TypeSymbol, _ TypeSymbol) -> false,
+            getCurrentFunction: () -> default(FunctionSymbol?)
+        )
+        let boundCtor = UnionTypeOperations.BindUnionConversion(
+            classifier,
+            default(TextLocation),
+            intLiteral,
+            resultUnion,
+            selectedCase,
+            targetUnionType,
+            unionInfo,
+            wrapNullable,
+            unionResolver
+        )
+        let clrCtorCall = Assert.IsType[BoundClrConstructorCallExpression](boundCtor)
+        Assert.Same(resultUnion, clrCtorCall.Type)
+        Assert.Single(clrCtorCall.Arguments)
+
+        let nullPlan = UnionTypeOperations.TryCreateNullCheckPlan(resultUnion, unionResolver)
+        Assert.NotNull(nullPlan)
+        Assert.Equal(UnionUnwrapKind.NullCheck, nullPlan!!.Kind)
+
+        let typePlan = UnionTypeOperations.TryCreateTypePatternPlan(
+            resultUnion,
+            TypeSymbol.Int32,
+            out var isSelfMatch,
+            unionResolver
+        )
+        Assert.False(isSelfMatch)
+        Assert.NotNull(typePlan)
+        Assert.NotNull(typePlan!!.AccessMethod)
+
+        let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(resultUnion, TypeSymbol.Int32, unionResolver)
+        Assert.NotNull(valuePlan)
+        let resolvedValuePlan = valuePlan!!
+        let clonedPlan = UnionTypeOperations.CloneWithFreshLocals(resolvedValuePlan)
+        Assert.NotSame(resolvedValuePlan.InputLocal, clonedPlan.InputLocal)
+        Assert.Same(resolvedValuePlan.AccessMethod, clonedPlan.AccessMethod)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

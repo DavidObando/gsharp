@@ -122,19 +122,27 @@ class BoundClrConversionCallExpression : BoundExpression {
 
     shared {
         internal func CanLiftTo(target TypeSymbol) bool ->
-        if target.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+        if ConversionMetadataHelpers.TryGetValueNullableUnderlying(target, out _) {
+            true
+        } else if target.TryGetStatedNullableUnderlying(out var targetUnderlying) {
             target.IsValueTypeNullable || Conversion.IsReferenceLikeTarget(targetUnderlying)
         } else {
             Conversion.IsReferenceLikeTarget(target)
         }
 
         internal func CanLiftImplicitlyTo(target TypeSymbol) bool -> CanLiftTo(target) &&
-            Conversion.ClassifyNonStructural(NullableTypeSymbol.Get(target), target).IsImplicit
+            (
+            ConversionMetadataHelpers.IsValueTypeNullable(target) || Conversion.ClassifyNonStructural(
+                NullableTypeSymbol.Get(target),
+                target
+            )
+                .IsImplicit
+        )
 
         internal func CanApplyImplicitClrConversion(source TypeSymbol, target TypeSymbol, method MethodInfo) bool {
             let effectiveSource = GetEffectiveOperandType(source, method)
             let isLifted = ComputeIsLifted(effectiveSource, target, method, nil, nil)
-            if effectiveSource.IsValueTypeNullable &&
+            if ConversionMetadataHelpers.IsValueTypeNullable(effectiveSource) &&
                 !isLifted &&
                 !AcceptsNullableValueSource(effectiveSource, target, method, out _) {
                 return false
@@ -146,14 +154,16 @@ class BoundClrConversionCallExpression : BoundExpression {
                 out var declaredParameter,
                 out var declaredResult
             ) {
-                let operandType = if isLifted && effectiveSource.TryGetStatedNullableUnderlying(
+                let operandType = if isLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                    effectiveSource,
                     out var liftedOperandUnderlying
                 ) {
                     liftedOperandUnderlying
                 } else {
                     effectiveSource
                 }
-                let narrowingOperandType = if isLifted && effectiveSource.TryGetStatedNullableUnderlying(
+                let narrowingOperandType = if isLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                    effectiveSource,
                     out var liftedOriginalUnderlying
                 ) {
                     liftedOriginalUnderlying
@@ -367,7 +377,7 @@ class BoundClrConversionCallExpression : BoundExpression {
                 declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
                 return true
             }
-            if !ClrTypeUtilities.AreSame(parameters[0].ParameterType, NullableLifting.GetEffectiveClrType(source)) {
+            if !ConversionMetadataHelpers.SymbolMatchesReflectionType(source, parameters[0].ParameterType) {
                 return false
             }
             declaredResult = ClrNullability.GetReturnTypeSymbol(method)
@@ -437,44 +447,13 @@ class BoundClrConversionCallExpression : BoundExpression {
                         TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, conversionType)
                 )
             }
-            let sourceUnderlyingClr = if MetadataTypeSymbolQueries.TryGetReflectionType(
+            return ConversionMetadataHelpers.SymbolMatchesReflectionType(
                 sourceUnderlying,
-                references: nil,
-                out var resolvedSrcClr,
-                allowSymbolicErasure: true
-            ) {
-                resolvedSrcClr
-            } else {
-                nil
-            }
-            let targetClr = if MetadataTypeSymbolQueries.TryGetReflectionType(
-                target,
-                references: nil,
-                out var resolvedTgtClr,
-                allowSymbolicErasure: true
-            ) {
-                resolvedTgtClr
-            } else {
-                nil
-            }
-            let effectiveConvClr = NullableLifting.GetEffectiveClrType(conversionType) ??
-                if MetadataTypeSymbolQueries.TryGetReflectionType(
-                conversionType,
-                references: nil,
-                out var resolvedConvClr,
-                allowSymbolicErasure: true
-            ) {
-                resolvedConvClr
-            } else {
-                nil
-            }
-            return sourceUnderlyingClr != nil && ClrTypeUtilities.AreSame(
-                parameters[0].ParameterType,
-                sourceUnderlyingClr
+                parameters[0].ParameterType
             ) &&
                 (
-                (targetClr != nil && ClrTypeUtilities.AreSame(method.ReturnType, targetClr)) ||
-                    (effectiveConvClr != nil && ClrTypeUtilities.AreSame(method.ReturnType, effectiveConvClr))
+                ConversionMetadataHelpers.SymbolMatchesReflectionType(target, method.ReturnType) ||
+                    ConversionMetadataHelpers.SymbolMatchesReflectionType(conversionType, method.ReturnType)
             )
         }
     }

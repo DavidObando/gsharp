@@ -226,6 +226,27 @@ internal partial class MethodBodyEmitter {
             )
             return
         }
+        // ADR-0209 PR 6e-i: GSharp function value → handle-backed imported delegate
+        // (`MetadataTypeSymbol` or `ConstructedMetadataTypeSymbol` with `ClrType == nil`).
+        if delegateSourceType is FunctionTypeSymbol metaDelegateSource && ConversionMetadataHelpers.IsHandleBackedType(
+            delegateTargetType
+        ) &&
+            ConversionMetadataHelpers.IsDelegateType(delegateTargetType) {
+            if ConversionMetadataHelpers.IsSystemDelegateBaseType(delegateTargetType) {
+                this.EmitFunctionToDelegateConversion(conv.Expression, metaDelegateSource, typeof(Delegate))
+            } else {
+                let targetTypeHandle = this.outer.memberRefs.GetElementTypeToken(delegateTargetType)
+                let targetCtorHandle = this.GetMetadataDelegateCtorRef(targetTypeHandle)
+                this.EmitFunctionToDelegateConversion(
+                    conv.Expression,
+                    metaDelegateSource,
+                    typeof(Delegate),
+                    targetCtorHandle,
+                    targetTypeHandle
+                )
+            }
+            return
+        }
         // Issue #295: GSharp function value → CLR delegate. This is the
         // general materialization that previously only happened in
         // argument position; routing it through EmitConversion makes
@@ -251,10 +272,12 @@ internal partial class MethodBodyEmitter {
             delegateSourceType,
             delegateTargetType
         ) &&
-            !IsSystemDelegateHostType(delegateTargetType.ClrType) &&
-            (delegateTargetType is DelegateTypeSymbol || ClrTypeUtilities.IsDelegateType(delegateTargetType.ClrType)) {
+            !ConversionMetadataHelpers.IsSystemDelegateBaseType(delegateTargetType) &&
+            ConversionMetadataHelpers.IsDelegateType(delegateTargetType) {
             let ctor = if delegateTargetType is DelegateTypeSymbol namedTarget {
                 this.outer.userTokens.ResolveDelegateCtorToken(namedTarget)
+            } else if ConversionMetadataHelpers.IsHandleBackedType(delegateTargetType) {
+                this.GetMetadataDelegateCtorRef(this.outer.memberRefs.GetElementTypeToken(delegateTargetType))
             } else if delegateTargetType is ImportedTypeSymbol{OpenDefinition: not nil} importedTarget {
                 this.outer.memberRefs.GetConstructedDelegateCtorRef(importedTarget)
             } else {
@@ -1389,6 +1412,27 @@ internal partial class MethodBodyEmitter {
                     }
                 )
             }
+        )
+    }
+
+    private func GetMetadataDelegateCtorRef(parent EntityHandle) EntityHandle {
+        let sigBlob = BlobBuilder()
+        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            returnType: (r ReturnTypeEncoder) -> r.Void(),
+            parameters: (ps ParametersEncoder) -> {
+                ps.AddParameter().Type().Object()
+                ps.AddParameter().Type().IntPtr()
+            }
+        )
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
     }
 

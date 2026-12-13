@@ -1650,7 +1650,8 @@ internal class ConversionClassifier {
                     unionCase,
                     targetUnionType,
                     unionInfo,
-                    wrapUnionNullable
+                    wrapUnionNullable,
+                    binderCtx.References
                 )
             }
             if unionStatus == UnionConversionStatus.Ambiguous &&
@@ -1880,7 +1881,8 @@ internal class ConversionClassifier {
                     projectionUnionCase,
                     projectionTargetUnionType,
                     projectionUnionInfo,
-                    projectionWrapUnionNullable
+                    projectionWrapUnionNullable,
+                    binderCtx.References
                 )
             }
             // Issue #3218: a nullable annotation over a reference-like target
@@ -3218,7 +3220,8 @@ internal class ConversionClassifier {
                 argUnionCase,
                 argTargetUnionType,
                 argUnionInfo,
-                argWrapNullable
+                argWrapNullable,
+                binderCtx.References
             )
             recordConvertedArgument?(argument, converted)
             return true

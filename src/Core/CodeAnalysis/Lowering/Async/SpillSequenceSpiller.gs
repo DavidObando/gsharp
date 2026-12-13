@@ -2568,7 +2568,8 @@ shared class SpillSequenceSpiller {
                         // skips the operand and successful matches run the accessor first (#6366).
                         let caseLocal = LocalVariableSymbol("<union-const-case>", isReadOnly: true, matchedCaseType)
                         locals.Add(caseLocal)
-                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType) ??
+                            UnionTypeOperations.CloneWithFreshLocals(unionUnwrap)
                         let unwrapPattern = BoundTypePattern(
                             cp.Syntax,
                             input.Type,
@@ -2671,7 +2672,8 @@ shared class SpillSequenceSpiller {
                         // and retaining rp.Test (overloaded == / != operator and operand conversions) (#6366).
                         let caseLocal = LocalVariableSymbol("<union-rel-case>", isReadOnly: true, matchedCaseType)
                         locals.Add(caseLocal)
-                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType) ??
+                            UnionTypeOperations.CloneWithFreshLocals(unionUnwrap)
                         let unwrapPattern = BoundTypePattern(
                             rp.Syntax,
                             input.Type,

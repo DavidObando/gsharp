@@ -1211,6 +1211,66 @@ internal shared class ConversionMetadataHelpers {
         )
     }
 
+    /// Tells whether [`symbol`](paramref) denotes the same runtime type as [`reflectionType`](paramref)
+    /// without requiring host-AppDomain loading for `ReferenceResolver.WithReferences` handle-backed types.
+    internal func SymbolMatchesReflectionType(symbol TypeSymbol?, reflectionType Type?) bool {
+        if symbol == nil || reflectionType == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(symbol)
+        if bare == nil {
+            return false
+        }
+        if TryGetValueNullableUnderlying(bare, out var symbolValueUnderlying) {
+            return NullableLifting.GetValueTypeNullableUnderlyingClr(reflectionType) is {} clrValueUnderlying &&
+                SymbolMatchesReflectionType(symbolValueUnderlying, clrValueUnderlying)
+        }
+        if NullableLifting.GetValueTypeNullableUnderlyingClr(reflectionType) != nil {
+            return false
+        }
+        if bare is MetadataTypeSymbol metaDef {
+            return MetadataDefinitionMatchesReflectionType(metaDef, reflectionType)
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            if !reflectionType.IsGenericType || reflectionType.IsGenericTypeDefinition {
+                return false
+            }
+            let openReflection = reflectionType.GetGenericTypeDefinition()
+            if !MetadataDefinitionMatchesReflectionType(constructed.Definition, openReflection) {
+                return false
+            }
+            let reflectionArgs = reflectionType.GetGenericArguments()
+            if constructed.TypeArguments.Length != reflectionArgs.Length {
+                return false
+            }
+            for var i = 0; i < reflectionArgs.Length; i++ {
+                if !SymbolMatchesReflectionType(constructed.TypeArguments[i], reflectionArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if bare is MetadataArrayTypeSymbol metaArr {
+            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+                reflectionType.IsSZArray == metaArr.IsVector &&
+                reflectionType.GetElementType() is {} elemReflection &&
+                SymbolMatchesReflectionType(metaArr.ElementType, elemReflection)
+        }
+        if bare is SliceTypeSymbol slice {
+            return reflectionType.IsSZArray && reflectionType.GetElementType() is {} sliceElemReflection &&
+                SymbolMatchesReflectionType(slice.ElementType, sliceElemReflection)
+        }
+        if MetadataTypeSymbolQueries.TryGetReflectionType(
+            bare,
+            references: nil,
+            out var legacyClr,
+            allowSymbolicErasure: true
+        ) {
+            return ClrTypeUtilities.AreSame(legacyClr, reflectionType)
+        }
+        return false
+    }
+
     /// Tells whether [`left`](paramref) and [`right`](paramref) denote the same type across handle-backed,
     /// built-in, and legacy representations while preserving cross-assembly MVID isolation.
     internal func AreSameTypeIdentity(left TypeSymbol?, right TypeSymbol?) bool {
@@ -1682,11 +1742,13 @@ internal shared class ConversionMetadataHelpers {
                     continue
                 }
                 let rawParam = StripModifiers(declaredParams[0].Type)
-                var declaredParam = if rawParam is ByRefTypeSymbol byRefParam {
-                    byRefParam.PointeeType
-                } else {
-                    declaredParams[0].Type
+                let rawReturn = StripModifiers(declaredReturn)
+                // EmitClrConversionCall passes conversion operands by value without taking an address,
+                // so reject by-ref operator parameters and returns (matching ClrOperatorResolution / ComputeIsLifted).
+                if rawParam is ByRefTypeSymbol || rawReturn is ByRefTypeSymbol {
+                    continue
                 }
+                var declaredParam = declaredParams[0].Type
                 if !declaredParams[0].Handle.IsNil && MetadataAttributes.HasAttribute(
                     candidate.Owner.Module.Reader,
                     declaredParams[0].Handle,
