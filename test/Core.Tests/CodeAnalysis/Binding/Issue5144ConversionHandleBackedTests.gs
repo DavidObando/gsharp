@@ -1,0 +1,668 @@
+// <copyright file="Issue5144ConversionHandleBackedTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
+import System.Text
+import System.Text.RegularExpressions
+import System.Threading
+import Xunit
+
+/// ADR-0209 PR 6e-i (#5144): source-level regression guard and handle-backed (`ClrType == nil`)
+/// behavioral tests for `Conversion`, `ConversionClassifier`, `RefCapabilities`, and
+/// `UnionTypeOperations`.
+open class Issue5144ConversionHandleBackedTests {
+    // -------------------------------------------------------------------------
+    // 1. Source-level `.ClrType` regression guard across all migrated files
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func No_ClrType_References_In_Migrated_6ei_Binding_Files() {
+        let offenders = List[string]()
+        let targets = []string{
+            "src/Core/CodeAnalysis/Binding/RefCapabilities",
+            "src/Core/CodeAnalysis/Binding/UnionTypeOperations",
+            "src/Core/CodeAnalysis/Binding/Conversion",
+            "src/Core/CodeAnalysis/Binding/ConversionClassifier",
+            "src/Core/CodeAnalysis/Binding/ConversionMetadataHelpers"
+        }
+        for rel in targets {
+            let fullPath = TestSource.SourcePath(rel)
+            Assert.True(File.Exists(fullPath), "Expected source file not found: $fullPath")
+            ScanFile(fullPath, offenders)
+        }
+        if offenders.Count > 0 {
+            let sb = StringBuilder()
+            sb.AppendLine(
+                "ADR-0209 PR 6e-i regression: found ${offenders.Count} `.ClrType` reference(s) in migrated binding files:"
+            )
+            for offender in offenders {
+                sb.AppendLine("  $offender")
+            }
+            Assert.Fail(sb.ToString())
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Conversion.Classify: inheritance, interfaces, generic variance,
+    //    and non-generic IEnumerable on handle-backed symbols
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Conversion_HandleBacked_Inheritance_Interfaces_And_GenericVariance() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoConv\n" +
+                "public interface IBase {}\n" +
+                "public open class Animal : IBase {}\n" +
+                "public class Dog : Animal {}\n" +
+                "public class Cat : Animal {}\n" +
+                "public class SealedOther {}\n",
+            "DemoConvLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoConvLib")!!
+        let iBase = RequireType(demoModule, "DemoConv.IBase")
+        let animal = RequireType(demoModule, "DemoConv.Animal")
+        let dog = RequireType(demoModule, "DemoConv.Dog")
+        let cat = RequireType(demoModule, "DemoConv.Cat")
+        let sealedOther = RequireType(demoModule, "DemoConv.SealedOther")
+
+        let iEnumerableDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let iEnumerableNonGen = RequireWellKnown(set, "System.Collections.IEnumerable")
+        let iListDef = RequireWellKnown(set, "System.Collections.Generic.IList`1")
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let actionDef = RequireWellKnown(set, "System.Action`1")
+        let objMeta = RequireWellKnown(set, "System.Object")
+
+        Assert.Null(iBase.ClrType)
+        Assert.Null(animal.ClrType)
+        Assert.Null(dog.ClrType)
+        Assert.Null(iEnumerableDef.ClrType)
+
+        // Inheritance & checked downcasts
+        Assert.True(Conversion.Classify(dog, animal).IsImplicit)
+        Assert.True(Conversion.Classify(dog, iBase).IsImplicit)
+        Assert.True(Conversion.Classify(dog, objMeta).IsImplicit)
+        Assert.True(Conversion.Classify(dog, TypeSymbol.Object).IsImplicit)
+        let downcast = Conversion.Classify(animal, dog)
+        Assert.True(downcast.Exists && downcast.IsExplicit)
+        Assert.False(Conversion.Classify(dog, cat).Exists)
+        Assert.False(Conversion.Classify(sealedOther, iBase).Exists)
+
+        // Covariant IEnumerable<Dog> -> IEnumerable<Animal> & IEnumerable<T> -> IEnumerable
+        let enumDog = set.GetConstructed(iEnumerableDef, ImmutableArray.Create[TypeSymbol](dog))
+        let enumAnimal = set.GetConstructed(iEnumerableDef, ImmutableArray.Create[TypeSymbol](animal))
+        let listDog = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](dog))
+        let iListDog = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](dog))
+        let iListAnimal = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](animal))
+        let actionAnimal = set.GetConstructed(actionDef, ImmutableArray.Create[TypeSymbol](animal))
+        let actionDog = set.GetConstructed(actionDef, ImmutableArray.Create[TypeSymbol](dog))
+
+        Assert.Null(enumDog.ClrType)
+        Assert.Null(actionAnimal.ClrType)
+
+        Assert.True(Conversion.Classify(enumDog, enumAnimal).IsImplicit)
+        Assert.False(Conversion.Classify(enumAnimal, enumDog).IsImplicit)
+        Assert.True(Conversion.Classify(enumDog, iEnumerableNonGen).IsImplicit)
+        Assert.True(Conversion.Classify(listDog, iListDog).IsImplicit)
+        Assert.True(Conversion.Classify(listDog, enumAnimal).IsImplicit)
+
+        // Invariant IList<Dog> -> IList<Animal> is NOT implicit
+        Assert.False(Conversion.Classify(iListDog, iListAnimal).IsImplicit)
+
+        // Contravariant Action<Animal> -> Action<Dog> is implicit, reverse is not
+        Assert.True(Conversion.Classify(actionAnimal, actionDog).IsImplicit)
+        Assert.False(Conversion.Classify(actionDog, actionAnimal).IsImplicit)
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Conversion.Classify: arrays, array covariance, and #4321 inner-nullability
+    //    invariance on handle-backed symbols
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Conversion_HandleBacked_Arrays_And_InnerNullabilityInvariance() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoArr\n" + "public open class Base {}\n" + "public class Derived : Base {}\n",
+            "DemoArrLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoArrLib")!!
+        let baseType = RequireType(demoModule, "DemoArr.Base")
+        let derivedType = RequireType(demoModule, "DemoArr.Derived")
+        let stringMeta = RequireWellKnown(set, "System.String")
+        let iEnumerableDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let iListDef = RequireWellKnown(set, "System.Collections.Generic.IList`1")
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let arrayBase = RequireWellKnown(set, "System.Array")
+
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let nullableStringMeta = NullableTypeSymbol.Get(stringMeta)
+        let sliceStr = SliceTypeSymbol.Get(TypeSymbol.String)
+        let sliceNullableStr = SliceTypeSymbol.Get(nullableString)
+        let metaArrStr = set.GetArray(stringMeta)
+        let metaArrNullableStr = set.GetArray(nullableStringMeta)
+        let metaArrDerived = set.GetArray(derivedType)
+        let metaArrBase = set.GetArray(baseType)
+        let metaNonVecInt = set.GetNonVectorArray(TypeSymbol.Int32)
+        let metaVecInt = set.GetArray(TypeSymbol.Int32)
+
+        Assert.Null(metaArrStr.ClrType)
+        Assert.Null(metaArrDerived.ClrType)
+        Assert.Null(metaNonVecInt.ClrType)
+
+        // #4321: []string -> []string? and handle-backed T[] -> T?[] MUST be rejected
+        Assert.False(Conversion.Classify(sliceStr, sliceNullableStr).Exists)
+        Assert.False(Conversion.Classify(metaArrStr, metaArrNullableStr).Exists)
+        Assert.False(Conversion.Classify(sliceStr, metaArrNullableStr).Exists)
+
+        // Exact-element slice <-> handle-backed SZ-array is implicit; T[] vs T[*] is rejected
+        Assert.True(Conversion.Classify(sliceStr, metaArrStr).IsImplicit)
+        Assert.True(Conversion.Classify(metaArrStr, sliceStr).IsImplicit)
+        Assert.False(Conversion.Classify(metaVecInt, metaNonVecInt).Exists)
+        Assert.False(Conversion.Classify(metaNonVecInt, metaVecInt).Exists)
+
+        // Array covariance: Derived[] -> Base[] is explicit-only, while Derived[] -> IEnumerable<Base> is implicit
+        let arrCov = Conversion.Classify(metaArrDerived, metaArrBase)
+        Assert.True(arrCov.Exists && arrCov.IsExplicit)
+        let enumBase = set.GetConstructed(iEnumerableDef, ImmutableArray.Create[TypeSymbol](baseType))
+        let iListBase = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](baseType))
+        Assert.True(Conversion.Classify(metaArrDerived, enumBase).IsImplicit)
+        Assert.True(Conversion.Classify(metaArrDerived, arrayBase).IsImplicit)
+        Assert.False(Conversion.Classify(metaArrDerived, iListBase).IsImplicit)
+
+        // #4321 on handle-backed constructed generics:
+        // List<string> -> List<string?> is rejected (invariant), IEnumerable<string> -> IEnumerable<string?> is implicit (covariant)
+        let listStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let listNullableStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nullableStringMeta))
+        let enumStr = set.GetConstructed(iEnumerableDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let enumNullableStr = set.GetConstructed(iEnumerableDef, ImmutableArray.Create[TypeSymbol](nullableStringMeta))
+
+        Assert.False(Conversion.Classify(listStr, listNullableStr).IsImplicit)
+        Assert.False(Conversion.Classify(listStr, listNullableStr).Exists)
+        Assert.True(Conversion.Classify(enumStr, enumNullableStr).IsImplicit)
+        Assert.False(Conversion.Classify(enumNullableStr, enumStr).IsImplicit)
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Conversion.Classify: value-type boxing/unboxing, Nullable<V> lifting,
+    //    custom modifiers (modreq/modopt), and enums on handle-backed symbols
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Conversion_HandleBacked_ValueTypes_NullableLifting_Modifiers_And_Enums() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoVal\n" +
+                "public struct Point {\n" +
+                "    public var X int32\n" +
+                "}\n" +
+                "public enum Color {\n" +
+                "    Red = 1,\n" +
+                "    Green = 2\n" +
+                "}\n" +
+                "public enum Kind {\n" +
+                "    A = 0,\n" +
+                "    B = 1\n" +
+                "}\n",
+            "DemoValLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoValLib")!!
+        let point = RequireType(demoModule, "DemoVal.Point")
+        let color = RequireType(demoModule, "DemoVal.Color")
+        let kind = RequireType(demoModule, "DemoVal.Kind")
+
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let int64Meta = RequireWellKnown(set, "System.Int64")
+        let objMeta = RequireWellKnown(set, "System.Object")
+        let valueTypeBase = RequireWellKnown(set, "System.ValueType")
+        let enumBase = RequireWellKnown(set, "System.Enum")
+        let nullableDef = RequireWellKnown(set, "System.Nullable`1")
+        let kvpDef = RequireWellKnown(set, "System.Collections.Generic.KeyValuePair`2")
+        let stringMeta = RequireWellKnown(set, "System.String")
+        let iComparable = RequireWellKnown(set, "System.IComparable")
+        let isVolatile = RequireWellKnown(set, "System.Runtime.CompilerServices.IsVolatile")
+
+        Assert.Null(point.ClrType)
+        Assert.Null(color.ClrType)
+        Assert.Null(int32Meta.ClrType)
+
+        // Handle-backed primitive identity & numeric widening
+        Assert.True(Conversion.Classify(int32Meta, TypeSymbol.Int32).IsIdentity)
+        Assert.True(Conversion.Classify(int32Meta, int64Meta).IsImplicit)
+        let narrow = Conversion.Classify(int64Meta, int32Meta)
+        Assert.True(narrow.Exists && narrow.IsExplicit)
+
+        // Boxing & unboxing
+        Assert.True(Conversion.Classify(point, objMeta).IsImplicit)
+        Assert.True(Conversion.Classify(point, valueTypeBase).IsImplicit)
+        Assert.True(Conversion.Classify(objMeta, point).IsExplicit)
+        Assert.True(Conversion.Classify(valueTypeBase, point).IsExplicit)
+        Assert.True(Conversion.Classify(int32Meta, iComparable).IsImplicit)
+        Assert.True(Conversion.Classify(iComparable, int32Meta).IsExplicit)
+
+        // Handle-backed Nullable<V> lifting & unwrapping
+        let nullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let nullableInt64 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int64Meta))
+        let gsharpNullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        Assert.Null(nullableInt32.ClrType)
+        Assert.True(Conversion.Classify(int32Meta, nullableInt32).IsImplicit)
+        Assert.True(Conversion.Classify(nullableInt32, gsharpNullableInt32).IsIdentity)
+        Assert.True(Conversion.Classify(nullableInt32, nullableInt64).IsImplicit)
+        let narrowNullable = Conversion.Classify(nullableInt64, nullableInt32)
+        Assert.True(narrowNullable.Exists && narrowNullable.IsExplicit)
+        Assert.True(Conversion.Classify(nullableInt32, objMeta).IsImplicit)
+        Assert.True(Conversion.Classify(objMeta, nullableInt32).IsExplicit)
+
+        // Custom modifier unwrapping while preserving Nullable<V> and #4321 inner nullability
+        let modReq = ImmutableArray.Create(MetadataCustomModifier(isVolatile, isRequired: true))
+        let modNullableInt32 = set.GetModified(nullableInt32, modReq)
+        Assert.Null(modNullableInt32.ClrType)
+        Assert.True(Conversion.Classify(modNullableInt32, gsharpNullableInt32).IsIdentity)
+        Assert.False(Conversion.Classify(modNullableInt32, int32Meta).IsImplicit)
+
+        let kvpStrInt = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](stringMeta, int32Meta))
+        let kvpNullStrInt = set.GetConstructed(
+            kvpDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta), int32Meta)
+        )
+        let modKvpStrInt = set.GetModified(kvpStrInt, modReq)
+        Assert.True(Conversion.Classify(modKvpStrInt, kvpStrInt).IsIdentity)
+        Assert.False(Conversion.Classify(modKvpStrInt, kvpNullStrInt).Exists)
+
+        // Handle-backed enums
+        Assert.True(Conversion.Classify(color, enumBase).IsImplicit)
+        Assert.True(Conversion.Classify(enumBase, color).IsExplicit)
+        Assert.False(Conversion.Classify(enumBase, point).Exists)
+        Assert.True(Conversion.Classify(color, int32Meta).IsExplicit)
+        Assert.True(Conversion.Classify(int32Meta, color).IsExplicit)
+        Assert.True(Conversion.Classify(color, kind).IsExplicit)
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Cross-assembly homonym non-equivalence (`A::N.Widget` vs `B::N.Widget`)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Conversion_HandleBacked_CrossAssemblyHomonyms_AreNotEquivalent() {
+        let asmA = EmitLibraryBytes("package N\npublic class Widget {}\n", "HomonymAsmA")
+        let asmB = EmitLibraryBytes("package N\npublic class Widget {}\n", "HomonymAsmB")
+        let set = BuildImageSetWithLibraries([][]uint8{asmA, asmB})
+        let modA = set.FindModule("HomonymAsmA")!!
+        let modB = set.FindModule("HomonymAsmB")!!
+        let widgetA = RequireType(modA, "N.Widget")
+        let widgetB = RequireType(modB, "N.Widget")
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let iListDef = RequireWellKnown(set, "System.Collections.Generic.IList`1")
+        let isVolatile = RequireWellKnown(set, "System.Runtime.CompilerServices.IsVolatile")
+        let modReq = ImmutableArray.Create(MetadataCustomModifier(isVolatile, isRequired: true))
+        let listA = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](widgetA))
+        let listB = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](widgetB))
+        let iListA = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](widgetA))
+        let iListB = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](widgetB))
+        let modWidgetA = set.GetModified(widgetA, modReq)
+
+        Assert.Null(widgetA.ClrType)
+        Assert.Null(widgetB.ClrType)
+        Assert.NotEqual(
+            modA.Reader.GetGuid(modA.Reader.GetModuleDefinition().Mvid),
+            modB.Reader.GetGuid(modB.Reader.GetModuleDefinition().Mvid)
+        )
+
+        Assert.True(Conversion.Classify(widgetA, widgetA).IsIdentity)
+        Assert.True(Conversion.Classify(modWidgetA, widgetA).IsIdentity)
+        Assert.False(Conversion.Classify(modWidgetA, widgetB).Exists)
+        Assert.False(Conversion.Classify(widgetA, widgetB).Exists)
+        Assert.False(Conversion.Classify(widgetB, widgetA).Exists)
+        Assert.False(Conversion.Classify(listA, listB).Exists)
+        Assert.True(Conversion.Classify(listA, iListA).IsImplicit)
+        Assert.False(Conversion.Classify(listA, iListB).IsImplicit)
+        Assert.False(UnionTypeOperations.IsSameUnionCarrier(widgetA, widgetB))
+        Assert.True(UnionTypeOperations.IsSameUnionCarrier(widgetA, widgetA))
+        Assert.False(ConversionClassifier.IsSameSymbolicType(listA, listB))
+        Assert.True(ConversionClassifier.IsSameSymbolicType(listA, listA))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. User-defined `op_Implicit` / `op_Explicit` on handle-backed types
+    //    including Span<T>/ReadOnlySpan<T>/ReadOnlyMemory<T> and source structs
+    //    via CompilationImportContext
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func ConversionClassifier_HandleBacked_UserDefinedOperators_And_SpanOverSourceStruct() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoOps\n" +
+                "public struct Meter {\n" +
+                "    public let Value int32\n" +
+                "    public init(value int32) {\n" +
+                "        Value = value\n" +
+                "    }\n" +
+                "}\n" +
+                "public func operator implicit (v int32) Meter -> Meter(v)\n" +
+                "public func operator explicit (m Meter) int32 -> m.Value\n" +
+                "public class StrictTarget {}\n" +
+                "public func operator implicit (text string) StrictTarget -> StrictTarget()\n",
+            "DemoOpsLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoOpsLib")!!
+        let meter = RequireType(demoModule, "DemoOps.Meter")
+        let strictTarget = RequireType(demoModule, "DemoOps.StrictTarget")
+        let spanDef = RequireWellKnown(set, "System.Span`1")
+        let roSpanDef = RequireWellKnown(set, "System.ReadOnlySpan`1")
+        let roMemoryDef = RequireWellKnown(set, "System.ReadOnlyMemory`1")
+        let charMeta = RequireWellKnown(set, "System.Char")
+        let stringMeta = RequireWellKnown(set, "System.String")
+
+        Assert.Null(meter.ClrType)
+        Assert.Null(strictTarget.ClrType)
+        Assert.Null(spanDef.ClrType)
+
+        // Synthetic handle-backed op_Implicit & op_Explicit (never loaded in AppDomain!)
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.Int32, meter))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(meter, TypeSymbol.Int32))
+        Assert.True(ConversionClassifier.HasUserDefinedConversionForTypes(meter, TypeSymbol.Int32, allowExplicit: true))
+
+        // Nullability-contract rejection on handle-backed op_Implicit(string -> StrictTarget)
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.String, strictTarget))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableString, strictTarget))
+        Assert.True(
+            ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(nullableString, strictTarget)
+        )
+
+        // BCL Span<T> -> ReadOnlySpan<T>, string -> ReadOnlySpan<char>, []T -> ReadOnlyMemory<T>
+        // over a same-compilation source struct via CompilationImportContext!
+        using let localResolver = ReferenceResolver.Default()
+        let localProgram = BindProgram(
+            "package LocalSrc\npublic struct LocalPayload { public var V int32 }\n",
+            localResolver
+        )
+        let localSourceStruct = localProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(set)
+        let spanLocal = importCtx.GetConstructed(spanDef, ImmutableArray.Create[TypeSymbol](localSourceStruct))
+        let roSpanLocal = importCtx.GetConstructed(roSpanDef, ImmutableArray.Create[TypeSymbol](localSourceStruct))
+        let roMemLocal = importCtx.GetConstructed(roMemoryDef, ImmutableArray.Create[TypeSymbol](localSourceStruct))
+        let sliceLocal = SliceTypeSymbol.Get(localSourceStruct)
+        let roSpanChar = set.GetConstructed(roSpanDef, ImmutableArray.Create[TypeSymbol](charMeta))
+
+        Assert.Null(spanLocal.ClrType)
+        Assert.Null(roSpanLocal.ClrType)
+        Assert.Null(roMemLocal.ClrType)
+        Assert.Null(roSpanChar.ClrType)
+
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(spanLocal, roSpanLocal))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(roSpanLocal, spanLocal))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sliceLocal, roSpanLocal))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sliceLocal, roMemLocal))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(stringMeta, roSpanChar))
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. RefCapabilities: handle-backed ref structs, readonly structs, and
+    //    byref-like referent / ref-field escape queries
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func RefCapabilities_HandleBacked_RefStructs_ReadOnlyStructs_And_EscapeQueries() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoRef\n" +
+                "import System\n" +
+                "import System.Runtime.CompilerServices\n" +
+                "public ref struct ScalarOnlyRefStruct {\n" +
+                "    public var Count int32\n" +
+                "}\n" +
+                "public ref struct SpanHoldingRefStruct {\n" +
+                "    public var Data Span[int32]\n" +
+                "}\n" +
+                "@IsReadOnly\n" +
+                "public struct ImmutablePair {\n" +
+                "    public let A int32\n" +
+                "    public init(a int32) { A = a }\n" +
+                "}\n" +
+                "public struct MutablePair {\n" +
+                "    public var A int32\n" +
+                "}\n",
+            "DemoRefLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoRefLib")!!
+        let scalarRef = RequireType(demoModule, "DemoRef.ScalarOnlyRefStruct")
+        let spanHoldingRef = RequireType(demoModule, "DemoRef.SpanHoldingRefStruct")
+        let readonlyStruct = RequireType(demoModule, "DemoRef.ImmutablePair")
+        let mutableStruct = RequireType(demoModule, "DemoRef.MutablePair")
+        let spanDef = RequireWellKnown(set, "System.Span`1")
+        let roSpanDef = RequireWellKnown(set, "System.ReadOnlySpan`1")
+        let spanInt = set.GetConstructed(spanDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let roSpanInt = set.GetConstructed(roSpanDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        Assert.Null(scalarRef.ClrType)
+        Assert.Null(spanHoldingRef.ClrType)
+        Assert.Null(readonlyStruct.ClrType)
+        Assert.Null(spanInt.ClrType)
+        Assert.Null(roSpanInt.ClrType)
+
+        Assert.True(TypeSymbol.IsByRefLike(scalarRef))
+        Assert.True(TypeSymbol.IsByRefLike(spanHoldingRef))
+        Assert.True(TypeSymbol.IsByRefLike(spanInt))
+        Assert.True(TypeSymbol.IsByRefLike(roSpanInt))
+        Assert.False(TypeSymbol.IsByRefLike(readonlyStruct))
+
+        // Retargetable referent tracking over handle-backed ref struct fields
+        Assert.False(RefCapabilities.CanHoldRetargetableReferent(scalarRef))
+        Assert.True(RefCapabilities.CanHoldRetargetableReferent(spanHoldingRef))
+        Assert.True(RefCapabilities.CanHoldRetargetableReferent(spanInt))
+        Assert.True(RefCapabilities.CanHoldRetargetableReferent(roSpanInt))
+
+        // IsReadOnlyType over handle-backed readonly structs (System.Span<T> is also `readonly ref struct` in .NET)
+        Assert.True(RefCapabilities.IsReadOnlyType(readonlyStruct))
+        Assert.True(RefCapabilities.IsReadOnlyType(roSpanInt))
+        Assert.True(RefCapabilities.IsReadOnlyType(spanInt))
+        Assert.False(RefCapabilities.IsReadOnlyType(mutableStruct))
+        Assert.False(RefCapabilities.IsReadOnlyType(scalarRef))
+
+        // MayContainByRefLikeRefField over handle-backed ref structs without ref-to-ref-struct fields
+        Assert.False(RefCapabilities.MayContainByRefLikeRefField(scalarRef))
+        Assert.False(RefCapabilities.MayContainByRefLikeRefField(spanInt))
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. UnionTypeOperations & ConversionClassifier handle-backed delegates /
+    //    value-type / constant comparison helpers
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func UnionTypeOperations_And_ConversionClassifier_HandleBacked_Queries() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoMisc\n" +
+                "public struct PlainStruct {\n" +
+                "    public var X int32\n" +
+                "}\n" +
+                "public class PlainClass {}\n" +
+                "public enum Status {\n" +
+                "    Ok = 0,\n" +
+                "    Err = 1\n" +
+                "}\n" +
+                "public delegate RefCallback(in a int32, ref b int32, out c int32) int32;\n",
+            "DemoMiscLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoMiscLib")!!
+        let plainStruct = RequireType(demoModule, "DemoMisc.PlainStruct")
+        let plainClass = RequireType(demoModule, "DemoMisc.PlainClass")
+        let statusEnum = RequireType(demoModule, "DemoMisc.Status")
+        let refCallback = RequireType(demoModule, "DemoMisc.RefCallback")
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let stringMeta = RequireWellKnown(set, "System.String")
+        let decimalMeta = RequireWellKnown(set, "System.Decimal")
+        let nullableDef = RequireWellKnown(set, "System.Nullable`1")
+        let nullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+
+        Assert.Null(plainStruct.ClrType)
+        Assert.Null(plainClass.ClrType)
+        Assert.Null(statusEnum.ClrType)
+        Assert.Null(refCallback.ClrType)
+
+        // UnionTypeOperations.SupportsDirectConstantComparison & IsValueTypeCase
+        Assert.True(UnionTypeOperations.SupportsDirectConstantComparison(int32Meta))
+        Assert.True(UnionTypeOperations.SupportsDirectConstantComparison(stringMeta))
+        Assert.True(UnionTypeOperations.SupportsDirectConstantComparison(decimalMeta))
+        Assert.True(UnionTypeOperations.SupportsDirectConstantComparison(statusEnum))
+        Assert.False(UnionTypeOperations.SupportsDirectConstantComparison(plainStruct))
+        Assert.False(UnionTypeOperations.SupportsDirectConstantComparison(nullableInt32))
+        Assert.False(UnionTypeOperations.SupportsDirectConstantComparison(NullableTypeSymbol.Get(stringMeta)))
+
+        Assert.True(UnionTypeOperations.IsValueTypeCase(plainStruct))
+        Assert.True(UnionTypeOperations.IsValueTypeCase(statusEnum))
+        Assert.True(UnionTypeOperations.IsValueTypeCase(nullableInt32))
+        Assert.False(UnionTypeOperations.IsValueTypeCase(plainClass))
+        Assert.False(UnionTypeOperations.IsValueTypeCase(NullableTypeSymbol.Get(plainClass)))
+
+        // ConversionClassifier.GetMethodGroupTargetRefKinds on handle-backed delegate
+        let refKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(refCallback, 3, out var retRefKind)
+        Assert.Equal(3, refKinds.Length)
+        Assert.Equal(RefKind.In, refKinds[0])
+        Assert.Equal(RefKind.Ref, refKinds[1])
+        Assert.Equal(RefKind.Out, refKinds[2])
+        Assert.Equal(RefKind.None, retRefKind)
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    shared {
+        private let ForbiddenPattern Regex = Regex("\\.ClrType\\b", RegexOptions.Compiled)
+
+        private func BindProgram(source string, resolver ReferenceResolver) BoundProgram {
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Test5144.gs"))
+            let syntaxErrors = tree
+                .Diagnostics
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToArray()
+            Assert.True(
+                syntaxErrors.Length == 0,
+                "Failed to parse fixture: ${string.Join("; ", syntaxErrors.Select((d Diagnostic) -> d.ToString()))}"
+            )
+            let compilation = Compilation(resolver, tree){IsLibrary = true}
+            let program = compilation.GetBoundProgram(default(CancellationToken))
+            let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.True(
+                errors.Length == 0,
+                "Failed to bind fixture: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+            )
+            return program
+        }
+
+        private func EmitLibraryBytes(source string, assemblyName string)[]uint8 {
+            using let resolver = ReferenceResolver.Default()
+            let program = BindProgram(source, resolver)
+            using let ms = MemoryStream()
+            ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: assemblyName)
+            return ms.ToArray()
+        }
+
+        private func BuildImageSetWithLibraries(libraryBytes[][]uint8) ReferenceImageSet {
+            using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+            using let defaultResolver = SampleReferences.CreateResolver()
+            let hostSet = defaultResolver.ImageSet!!
+            let images = ImmutableArray.CreateBuilder[ReferenceImage](libraryBytes.Length + hostSet.Modules.Length)
+            for var i = 0; i < libraryBytes.Length; i++ {
+                images.Add(ReferenceImage(libraryBytes[i], "synthetic-$i.dll", isSearched: true))
+            }
+            for module in hostSet.Modules {
+                images.Add(ReferenceImage(module.Image, module.Path, module.IsSearched))
+            }
+            return ReferenceImageSet(images.ToImmutable())
+        }
+
+        private func RequireType(module MetadataModule, fullName string) MetadataTypeSymbol {
+            for handle in module.Reader.TypeDefinitions {
+                if string.Equals(module.GetFullName(handle), fullName, StringComparison.Ordinal) {
+                    return module.GetTypeSymbol(handle)
+                }
+            }
+            throw InvalidOperationException("Type '$fullName' not found in module '${module.Identity.Name}'.")
+        }
+
+        private func RequireWellKnown(set ReferenceImageSet, fullName string) MetadataTypeSymbol {
+            let resolved = set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)
+            Assert.NotNull(resolved)
+            let sym = set.GetTypeSymbol(resolved!!)
+            Assert.NotNull(sym)
+            return sym!!
+        }
+
+        private func ScanFile(file string, offenders List[string]) {
+            let relative = TestSource.RelativeStem(file)
+            let lines = File.ReadAllLines(file)
+            for var i = 0; i < lines.Length; i++ {
+                let code = StripCommentsAndStrings(lines[i])
+                if ForbiddenPattern.IsMatch(code) {
+                    offenders.Add("$relative:${i + 1}: ${lines[i].Trim()}")
+                }
+            }
+        }
+
+        private func StripCommentsAndStrings(line string) string {
+            let sb = StringBuilder(line.Length)
+            var i = 0
+            while i < line.Length {
+                if i + 1 < line.Length && line[i] == '/' && line[i + 1] == '/' {
+                    break
+                }
+                if line[i] == '"' {
+                    i++
+                    while i < line.Length {
+                        if line[i] == '\\' && i + 1 < line.Length {
+                            i += 2
+                            continue
+                        }
+                        if line[i] == '"' {
+                            i++
+                            break
+                        }
+                        i++
+                    }
+                    continue
+                }
+                if line[i] == '\'' {
+                    i++
+                    while i < line.Length {
+                        if line[i] == '\\' && i + 1 < line.Length {
+                            i += 2
+                            continue
+                        }
+                        if line[i] == '\'' {
+                            i++
+                            break
+                        }
+                        i++
+                    }
+                    continue
+                }
+                sb.Append(line[i])
+                i++
+            }
+            return sb.ToString()
+        }
+    }
+}

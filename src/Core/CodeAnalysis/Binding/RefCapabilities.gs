@@ -307,9 +307,10 @@ internal shared class RefCapabilities {
                 requireRefReturn && method.ReturnRefKind != RefKind.None
             ) ||
                 (
-                !requireRefReturn &&
-                    baseClass.BaseClass.ClrType == nil &&
-                    (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+                !requireRefReturn && !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass) &&
+                    !MetadataTypeSymbolQueries.IsImportedAggregate(
+                    baseClass.BaseClass.Definition ?? baseClass.BaseClass
+                ) &&
                     IsVerifiedNativeFunction(method)
             ) {
                 receiver = baseClass.Receiver
@@ -332,10 +333,12 @@ internal shared class RefCapabilities {
                 requireRefReturn && property.ReturnRefKind != RefKind.None
             ) ||
                 (
-                !requireRefReturn &&
-                    !baseClass.IsSetterAccessor &&
-                    baseClass.BaseClass.ClrType == nil &&
-                    (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+                !requireRefReturn && !baseClass.IsSetterAccessor && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                    baseClass.BaseClass
+                ) &&
+                    !MetadataTypeSymbolQueries.IsImportedAggregate(
+                    baseClass.BaseClass.Definition ?? baseClass.BaseClass
+                ) &&
                     IsVerifiedNativeProperty(property)
             ) {
                 receiver = baseClass.Receiver
@@ -603,11 +606,15 @@ internal shared class RefCapabilities {
         case prop is BoundPropertyAccessExpression: HasVerifiedNativePropertyAccessBody(prop)
         case propAssign is BoundPropertyAssignmentExpression: HasVerifiedNativePropertyAssignmentBody(propAssign)
         case baseInterface is BoundBaseInterfaceCallExpression: HasVerifiedNativeBody(baseInterface.Method)
-        case BoundBaseClassCallExpression{Method: {} method} baseClass: baseClass.BaseClass.ClrType == nil &&
-            (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+        case BoundBaseClassCallExpression{Method: {} method} baseClass: !MetadataTypeSymbolQueries.IsImportedAggregate(
+            baseClass.BaseClass
+        ) &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass.Definition ?? baseClass.BaseClass) &&
             HasVerifiedNativeBody(method)
-        case BoundBaseClassCallExpression{Property: {} property} baseClass: baseClass.BaseClass.ClrType == nil &&
-            (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+        case BoundBaseClassCallExpression{
+            Property: {} property
+        } baseClass: !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass) &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(baseClass.BaseClass.Definition ?? baseClass.BaseClass) &&
             HasVerifiedNativePropertyBody(property)
         case ctor is BoundConstructorCallExpression: IsVerifiedNativeConstructor(ctor, rejectUnscopedRef: false, out _)
         case chain is BoundConstructorChainingExpression: IsVerifiedNativeConstructorSymbol(
@@ -736,14 +743,24 @@ internal shared class RefCapabilities {
         if receiverType == nil {
             return false
         }
-        let bare = receiverType.StripToBareShape()
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType.StripToBareShape())
         if bare is StructSymbol structType {
             return !structType.IsClass || (!structType.IsOpen && !structType.IsSealedHierarchy)
         }
         if bare is InterfaceSymbol || bare is TypeParameterSymbol {
             return false
         }
-        if bare.ClrType is {} clrType {
+        if bare is MetadataTypeSymbol metaType {
+            return !metaType.IsInterface && (metaType.Kinds.IsValueType || metaType.Kinds.IsSealed)
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            return !constructed.Definition.IsInterface &&
+                (constructed.Definition.Kinds.IsValueType || constructed.Definition.Kinds.IsSealed)
+        }
+        if bare is MetadataArrayTypeSymbol {
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clrType) {
             return !clrType.IsInterface && !clrType.IsGenericParameter && (clrType.IsValueType || clrType.IsSealed)
         }
         return false
@@ -765,7 +782,8 @@ internal shared class RefCapabilities {
 
     internal func HasVerifiedNativeStructLiteralConstruction(lit BoundStructLiteralExpression) bool {
         let def = lit.StructType.Definition ?? lit.StructType
-        if lit.StructType.ClrType != nil || def.ClrType != nil || def.ImportedBaseType != nil {
+        if MetadataTypeSymbolQueries.IsImportedAggregate(lit.StructType) ||
+            MetadataTypeSymbolQueries.IsImportedAggregate(def) || def.ImportedBaseType != nil {
             return false
         }
         for explicitCtor in def.EffectiveExplicitConstructors {
@@ -995,7 +1013,8 @@ internal shared class RefCapabilities {
     ) bool {
         parameters = ImmutableArray[ParameterSymbol].Empty
         let def = ctor.StructType.Definition ?? ctor.StructType
-        if ctor.StructType.ClrType != nil || def.ClrType != nil || def.ImportedBaseType != nil {
+        if MetadataTypeSymbolQueries.IsImportedAggregate(ctor.StructType) ||
+            MetadataTypeSymbolQueries.IsImportedAggregate(def) || def.ImportedBaseType != nil {
             return false
         }
         if ctor.SelectedConstructor is {} selected {
@@ -1225,17 +1244,7 @@ internal shared class RefCapabilities {
         }
     }
 
-    private func IsConcreteValueType(type TypeSymbol) bool {
-        let bare = type.StripToBareShape()
-        if bare is StructSymbol s {
-            return !s.IsClass
-        }
-        if bare is TypeParameterSymbol || bare is InterfaceSymbol {
-            return false
-        }
-        let clr = bare.ClrType
-        return clr != nil && clr.IsValueType && !clr.IsInterface && !clr.IsGenericParameter
-    }
+    private func IsConcreteValueType(type TypeSymbol) bool -> ConversionMetadataHelpers.IsConcreteValueType(type)
 
     private func HasPointerArgument(arguments ImmutableArray[BoundExpression]) bool {
         if arguments.IsDefaultOrEmpty {
@@ -1388,7 +1397,85 @@ internal shared class RefCapabilities {
         if !TypeSymbol.IsByRefLike(bare) {
             return false
         }
-        return bare.ClrType is not{} clrType || CanClrTypeHoldRetargetableReferent(clrType, visited: nil)
+        let unwrappedBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(bare)
+        if unwrappedBare != nil &&
+            (unwrappedBare is MetadataTypeSymbol || unwrappedBare is ConstructedMetadataTypeSymbol) {
+            return CanMetadataTypeHoldRetargetableReferent(unwrappedBare, visited: nil)
+        }
+        return !MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrappedBare, out var clrType) ||
+            CanClrTypeHoldRetargetableReferent(clrType, visited: nil)
+    }
+
+    private func CanMetadataTypeHoldRetargetableReferent(type TypeSymbol, visited HashSet[TypeSymbol]?) bool {
+        let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if unwrapped == nil || unwrapped is MissingTypeSymbol {
+            return true
+        }
+        if unwrapped is ByRefTypeSymbol || unwrapped is PointerTypeSymbol || unwrapped is TypeParameterSymbol {
+            return true
+        }
+        var def MetadataTypeSymbol? = nil
+        var typeArgs = ImmutableArray[TypeSymbol].Empty
+        var context CompilationImportContext? = nil
+        if unwrapped is MetadataTypeSymbol metaDef {
+            def = metaDef
+            context = CompilationImportContext(metaDef.Module.Set)
+        } else if unwrapped is ConstructedMetadataTypeSymbol con {
+            def = con.Definition
+            typeArgs = con.TypeArguments
+            context = MetadataTypeSymbolQueries.GetOrCreateImportContext(
+                con.OwnerImageSet ?? con.Definition.Module.Set,
+                con
+            )
+        } else {
+            return false
+        }
+        let set = def.Module.Set
+        if !def.Kinds.IsValueType || def.Kinds.IsEnum || ConversionMetadataHelpers.IsClrPrimitiveSpecialType(
+            MetadataTypeSubstitution.TryGetSpecialType(set, unwrapped)
+        ) {
+            return false
+        }
+        if ConversionMetadataHelpers.IsReferenceAssembly(def.Module) {
+            return true
+        }
+        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        if !seen.Add(unwrapped) {
+            return false
+        }
+        try {
+            for field in def.Fields {
+                if (field.Flags & FieldAttributes.Static) != 0 {
+                    continue
+                }
+                let rawFieldType = if !typeArgs.IsDefaultOrEmpty {
+                    MetadataTypeSubstitution.SubstituteFieldType(set, field, typeArgs, context)
+                } else {
+                    field.FieldType
+                }
+                let fieldType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rawFieldType)
+                if fieldType == nil ||
+                    fieldType is MissingTypeSymbol ||
+                    fieldType is ByRefTypeSymbol ||
+                    fieldType is PointerTypeSymbol ||
+                    fieldType is TypeParameterSymbol ||
+                    TypeSymbol.IsByRefLike(fieldType) {
+                    return true
+                }
+                if fieldType is MetadataTypeSymbol || fieldType is ConstructedMetadataTypeSymbol {
+                    if CanMetadataTypeHoldRetargetableReferent(fieldType, seen) {
+                        return true
+                    }
+                } else if fieldType is StructSymbol fieldStruct && !fieldStruct.IsClass {
+                    if CanHoldRetargetableReferent(fieldStruct, visited: nil) {
+                        return true
+                    }
+                }
+            }
+            return false
+        } finally {
+            seen.Remove(unwrapped)
+        }
     }
 
     private func CanClrTypeHoldRetargetableReferent(clrType Type, visited HashSet[Type]?) bool {
@@ -1446,12 +1533,17 @@ internal shared class RefCapabilities {
     }
 
     /// Returns whether [`type`](paramref) is an imported `readonly struct`.
-    internal func IsReadOnlyType(type TypeSymbol?) bool -> type?.StripToBareShape().ClrType is {} clrType &&
-        SafeGetCustomAttributesData(clrType).Any(
-        (attribute CustomAttributeData) -> attribute
-            .AttributeType
-            .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-    )
+    internal func IsReadOnlyType(type TypeSymbol?) bool {
+        if ConversionMetadataHelpers.IsReadOnlyMetadataType(type) {
+            return true
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type?.StripToBareShape(), out var clrType) &&
+            SafeGetCustomAttributesData(clrType).Any(
+            (attribute CustomAttributeData) -> attribute
+                .AttributeType
+                .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+        )
+    }
 
     internal func IsReadOnlyMethod(method MethodInfo) bool {
         let metadataMethod = UnwrapMetadataMethod(method)
@@ -1988,12 +2080,48 @@ internal shared class RefCapabilities {
     }
 
     internal func MayContainByRefLikeRefField(type TypeSymbol) bool {
-        if type is StructSymbol {
+        let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if unwrapped is StructSymbol {
             // G# forbids byref fields in native structs (GS9006).
             return false
         }
-        let clrType = type.ClrType
-        if clrType == nil {
+        if unwrapped is MetadataTypeSymbol || unwrapped is ConstructedMetadataTypeSymbol {
+            var def MetadataTypeSymbol
+            var typeArgs = ImmutableArray[TypeSymbol].Empty
+            var context CompilationImportContext? = nil
+            if unwrapped is MetadataTypeSymbol metaDef {
+                def = metaDef
+                context = CompilationImportContext(metaDef.Module.Set)
+            } else {
+                let con = cast[ConstructedMetadataTypeSymbol](unwrapped)
+                def = con.Definition
+                typeArgs = con.TypeArguments
+                context = MetadataTypeSymbolQueries.GetOrCreateImportContext(
+                    con.OwnerImageSet ?? con.Definition.Module.Set,
+                    con
+                )
+            }
+            let set = def.Module.Set
+            for field in def.Fields {
+                if (field.Flags & FieldAttributes.Static) != 0 {
+                    continue
+                }
+                let rawFieldType = if !typeArgs.IsDefaultOrEmpty {
+                    MetadataTypeSubstitution.SubstituteFieldType(set, field, typeArgs, context)
+                } else {
+                    field.FieldType
+                }
+                if MetadataTypeKeys.ContainsMissing(rawFieldType) {
+                    return true
+                }
+                let fieldType = ConversionMetadataHelpers.StripModifiers(rawFieldType)
+                if fieldType is ByRefTypeSymbol byRef && TypeSymbol.IsByRefLike(byRef.PointeeType) {
+                    return true
+                }
+            }
+            return false
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var clrType) {
             return true
         }
         try {

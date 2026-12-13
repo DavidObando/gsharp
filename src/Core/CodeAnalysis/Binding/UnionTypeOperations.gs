@@ -118,6 +118,10 @@ internal shared class UnionTypeOperations {
         var current = type
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         while visited.Add(current) {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
             if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                 current = annotatedBase
                 continue
@@ -135,6 +139,12 @@ internal shared class UnionTypeOperations {
                 current = nullableUnderlying
                 continue
             }
+            if ConversionMetadataHelpers.TryGetValueNullableUnderlying(current, out var metaNullableUnderlying) {
+                isNullableOrPlatform = true
+                isNullableValueWrapper = true
+                current = metaNullableUnderlying
+                continue
+            }
             break
         }
         if current is TypeParameterSymbol || current is InterfaceSymbol || current is EnumSymbol {
@@ -143,7 +153,7 @@ internal shared class UnionTypeOperations {
         if current is StructSymbol structSym && structSym.Declaration != nil {
             return false
         }
-        if current.ClrType is not{} clrType {
+        if !TryGetUnionReflectionType(current, out var clrType) {
             return false
         }
         if !UnionTypeMetadata.TryGetUnionInfo(clrType, out info) {
@@ -397,7 +407,7 @@ internal shared class UnionTypeOperations {
         }
         var created BoundExpression
         if selectedCase.Creation.Member is ConstructorInfo openCtor {
-            let unionClr = targetUnionType.ClrType ??
+            let unionClr = GetUnionReflectionTypeOrNull(targetUnionType) ??
                 throw InvalidOperationException("Imported union '${targetUnionType.Name}' has no CLR type.")
             let resolvedCtor = ResolveClosedConstructor(unionClr, openCtor)
             created = BoundClrConstructorCallExpression(
@@ -414,7 +424,7 @@ internal shared class UnionTypeOperations {
                 info,
                 selectedCase.Creation.DeclaringType
             )
-            let closedDeclaringClr = containerSymbol.ClrType ?? selectedCase.Creation.DeclaringType
+            let closedDeclaringClr = containerSymbol.Type ?? selectedCase.Creation.DeclaringType
             let resolvedMethod = ResolveClosedMethod(closedDeclaringClr, openFactory)
             let isConstructedGenericContainer = containerSymbol.OpenDefinition != nil &&
                 !containerSymbol.TypeArguments.IsDefaultOrEmpty
@@ -489,7 +499,7 @@ internal shared class UnionTypeOperations {
         } else {
             info.ValueProperty
         }
-        let targetClr = containerSymbol.ClrType ?? unionType.ClrType ?? info.UnionDefinition
+        let targetClr = containerSymbol.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
         let resolvedMethod = ResolveClosedMethod(targetClr, openMethod)
         let inputLocal = LocalVariableSymbol("<union-null-input>", isReadOnly: true, discriminantType)
         let unwrappedLocal = if isNullableValueWrapper {
@@ -759,7 +769,7 @@ internal shared class UnionTypeOperations {
             } else {
                 default(TypeSymbol?)
             }
-            let targetClr = containerSymbol.ClrType ?? unionType.ClrType ?? info.UnionDefinition
+            let targetClr = containerSymbol.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
             let resolvedMethod = ResolveClosedMethod(targetClr, bestTryGet.Method)
             let outLocal = LocalVariableSymbol("<union-tryget-out>", isReadOnly: false, bestOutType)
             let narrowedLocal = if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -797,7 +807,7 @@ internal shared class UnionTypeOperations {
         } else {
             default(TypeSymbol?)
         }
-        let targetClr = valueContainer.ClrType ?? unionType.ClrType ?? info.UnionDefinition
+        let targetClr = valueContainer.Type ?? GetUnionReflectionTypeOrNull(unionType) ?? info.UnionDefinition
         let resolvedValueGetter = ResolveClosedMethod(targetClr, openValueGetter)
         let valueLocal = LocalVariableSymbol("<union-value>", isReadOnly: true, TypeSymbol.Object)
         let outLocal = LocalVariableSymbol("<union-unboxed>", isReadOnly: false, strippedTarget)
@@ -847,27 +857,38 @@ internal shared class UnionTypeOperations {
 
     /// Reports whether `EmitConstantPatternCore` can compare two values of `type` directly without boxing through `Object.Equals` (#6366).
     internal func SupportsDirectConstantComparison(type TypeSymbol) bool {
-        if type == TypeSymbol.String || type == TypeSymbol.Decimal {
+        let stripped = ConversionMetadataHelpers.StripModifiers(type) ?? type
+        if stripped.IsStatedNullable {
+            return false
+        }
+        if stripped == TypeSymbol.String || stripped == TypeSymbol.Decimal {
             return true
         }
-        if type == TypeSymbol.Bool ||
-            type == TypeSymbol.Char ||
-            type == TypeSymbol.Int8 ||
-            type == TypeSymbol.UInt8 ||
-            type == TypeSymbol.Int16 ||
-            type == TypeSymbol.UInt16 ||
-            type == TypeSymbol.Int32 ||
-            type == TypeSymbol.UInt32 ||
-            type == TypeSymbol.Int64 ||
-            type == TypeSymbol.UInt64 ||
-            type == TypeSymbol.NInt ||
-            type == TypeSymbol.NUInt ||
-            type == TypeSymbol.Float32 ||
-            type == TypeSymbol.Float64 ||
-            type is EnumSymbol {
+        if stripped is MetadataTypeSymbol metaType &&
+            (
+            metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.String) ||
+                metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.Decimal)
+        ) {
             return true
         }
-        return type.ClrType is {} clr && (clr.IsPrimitive || clr.IsEnum)
+        if stripped == TypeSymbol.Bool ||
+            stripped == TypeSymbol.Char ||
+            stripped == TypeSymbol.Int8 ||
+            stripped == TypeSymbol.UInt8 ||
+            stripped == TypeSymbol.Int16 ||
+            stripped == TypeSymbol.UInt16 ||
+            stripped == TypeSymbol.Int32 ||
+            stripped == TypeSymbol.UInt32 ||
+            stripped == TypeSymbol.Int64 ||
+            stripped == TypeSymbol.UInt64 ||
+            stripped == TypeSymbol.NInt ||
+            stripped == TypeSymbol.NUInt ||
+            stripped == TypeSymbol.Float32 ||
+            stripped == TypeSymbol.Float64 ||
+            stripped is EnumSymbol {
+            return true
+        }
+        return ConversionMetadataHelpers.IsPrimitiveOrEnumWithoutUnwrappingStatedNullable(stripped)
     }
 
     internal func IsSameUnionCarrier(candidate TypeSymbol, unionType TypeSymbol) bool -> AreSameUnionCarrier(
@@ -876,16 +897,17 @@ internal shared class UnionTypeOperations {
     )
 
     private func IsValueTypeForConversion(type TypeSymbol) bool {
-        if type is StructSymbol s {
+        let stripped = ConversionMetadataHelpers.StripModifiers(type) ?? type
+        if stripped is StructSymbol s {
             return !s.IsClass
         }
-        if type is EnumSymbol || type is TupleTypeSymbol {
+        if stripped is EnumSymbol || stripped is TupleTypeSymbol {
             return true
         }
-        if type.IsStatedNullable {
-            return type.IsValueTypeNullable
+        if stripped.IsStatedNullable {
+            return stripped.IsValueTypeNullable
         }
-        return type.ClrType is {IsValueType: true}
+        return ConversionMetadataHelpers.IsValueType(stripped)
     }
 
     private func GetSubstitutedParameterPointeeType(
@@ -1127,6 +1149,23 @@ internal shared class UnionTypeOperations {
         return type
     }
 
+    private func TryGetUnionReflectionType(
+        type TypeSymbol?,
+        @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out clrType Type?
+    ) bool -> MetadataTypeSymbolQueries.TryGetReflectionType(
+        type,
+        references: nil,
+        out clrType,
+        allowSymbolicErasure: true
+    )
+
+    private func GetUnionReflectionTypeOrNull(type TypeSymbol?) Type? ->
+    if TryGetUnionReflectionType(type, out var clrType) {
+        clrType
+    } else {
+        nil
+    }
+
     private func GetDefiningImportedTypeSymbol(
         unionType TypeSymbol,
         info UnionTypeMetadata.ReflectionUnionInfo
@@ -1137,14 +1176,19 @@ internal shared class UnionTypeOperations {
         if unionType is ImportedTypeSymbol imp {
             return imp
         }
-        if unionType.ClrType is {} clrType {
+        if TryGetUnionReflectionType(unionType, out var clrType) {
+            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(unionType) is ConstructedMetadataTypeSymbol con &&
+                clrType.IsGenericType &&
+                !clrType.IsGenericTypeDefinition {
+                return ImportedTypeSymbol.GetConstructed(clrType, clrType.GetGenericTypeDefinition(), con.TypeArguments)
+            }
             return ImportedTypeSymbol.GetWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
         return nil
     }
 
     private func SubstituteUnionClrArgs(unionType TypeSymbol, typeInUnionContext Type) Type {
-        let unionClr = unionType.ClrType
+        let unionClr = GetUnionReflectionTypeOrNull(unionType)
         if unionClr == nil || !unionClr.IsGenericType || unionClr.IsGenericTypeDefinition {
             return typeInUnionContext
         }
@@ -1172,7 +1216,7 @@ internal shared class UnionTypeOperations {
     }
 
     private func BuildConstructedMemberOwnerSymbol(unionType TypeSymbol, openMemberOwner Type) ImportedTypeSymbol {
-        let unionClr = unionType.ClrType
+        let unionClr = GetUnionReflectionTypeOrNull(unionType)
         var closedClr = openMemberOwner
         if openMemberOwner.IsGenericTypeDefinition &&
             unionClr != nil &&
@@ -1191,6 +1235,11 @@ internal shared class UnionTypeOperations {
             !imported.TypeArguments.IsDefaultOrEmpty &&
             openMemberOwner.IsGenericTypeDefinition {
             return ImportedTypeSymbol.GetConstructed(closedClr, openMemberOwner, imported.TypeArguments)
+        }
+        if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(unionType) is ConstructedMetadataTypeSymbol con &&
+            !con.TypeArguments.IsDefaultOrEmpty &&
+            openMemberOwner.IsGenericTypeDefinition {
+            return ImportedTypeSymbol.GetConstructed(closedClr, openMemberOwner, con.TypeArguments)
         }
         return ImportedTypeSymbol.GetWithoutNullability(closedClr, NullabilityFreeReason.TypeStructure)
     }
