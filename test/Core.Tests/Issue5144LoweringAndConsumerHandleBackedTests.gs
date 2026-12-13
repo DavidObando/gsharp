@@ -7,6 +7,7 @@ package GSharp.Core.Tests
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Lowering.Iterators
 import GSharp.Core.CodeAnalysis.Symbols
@@ -17,6 +18,8 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Runtime.InteropServices
 import System.Text
 import System.Text.RegularExpressions
@@ -515,6 +518,270 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
         Assert.NotNull(firstBase)
         Assert.Same(firstBase, secondBase)
         Assert.Same(canonicalBase, firstBase)
+
+        // Round-2 Finding 2: reference-nullable handle-backed `Widget?` unwraps to `Widget` in reflection bridging
+        // and static-owner matching, while value-type `DateTime?` / `int32?` stays `Nullable<V>`.
+        let taskDef = RequireType(coreLib, "System.Threading.Tasks.Task`1")
+        let dateTimeType = RequireType(coreLib, "System.DateTime")
+        let nullableWidget = NullableTypeSymbol.Get(widgetA)
+        let nullableDateTime = NullableTypeSymbol.Get(dateTimeType)
+        let taskOfNullableWidget = set.GetConstructed(taskDef, ImmutableArray.Create[TypeSymbol](nullableWidget))
+        let taskOfNullableDateTime = set.GetConstructed(taskDef, ImmutableArray.Create[TypeSymbol](nullableDateTime))
+
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(taskOfNullableWidget, resolver, out var clrTaskWidget)
+        )
+        Assert.Equal("N5144Review.Widget", clrTaskWidget.GetGenericArguments()[0].FullName)
+        Assert.Equal("ReviewDupA5144", clrTaskWidget.GetGenericArguments()[0].Assembly.GetName().Name)
+        let resolvedWidgetTaskShape = AwaitableShape.Resolve(taskOfNullableWidget, resolver)
+        Assert.NotNull(resolvedWidgetTaskShape)
+        Assert.Equal("N5144Review.Widget", resolvedWidgetTaskShape!!.ResultType.FullName)
+
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(taskOfNullableDateTime, resolver, out var clrTaskDateTime)
+        )
+        let dtTaskArg = clrTaskDateTime.GetGenericArguments()[0]
+        Assert.Equal("System.Nullable`1", dtTaskArg.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.DateTime", dtTaskArg.GetGenericArguments()[0].FullName)
+
+        let comparerNullableWidget = set.GetConstructed(comparerDef, ImmutableArray.Create[TypeSymbol](nullableWidget))
+        Assert.True(resolver.TryResolveMetadataType(comparerDef, out var comparerOpenClr))
+        let clrComparerWidget = comparerOpenClr.MakeGenericType(clrWidgetA)
+        let clrComparerWidgetDefault = clrComparerWidget.GetProperty(
+            "Default",
+            BindingFlags.Public | BindingFlags.Static
+        )!!
+        Assert.True(
+            MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(
+                comparerNullableWidget,
+                "Default",
+                clrComparerWidgetDefault
+            )
+        )
+        let comparerNullableInt = set.GetConstructed(
+            comparerDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
+        )
+        Assert.False(
+            MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(
+                comparerNullableInt,
+                "Default",
+                comparerIntDefault
+            )
+        )
+    }
+
+    @Fact
+    func Round2_HandleBacked_SymbolicAwaiters_PreserveSubstitutedTypes_ThroughLoweringAndMemberRefEmit() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let context = CompilationImportContext(set)
+
+        let tree = SyntaxTree.Parse("package P\nstruct LocalPayload { var X int32 }\nfunc Main() {}\n")
+        let compilation = Compilation(resolver, tree)
+        let localPayload = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let sourceTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true
+        }
+
+        let taskDef = RequireType(coreLib, "System.Threading.Tasks.Task`1")
+        let valueTaskDef = RequireType(coreLib, "System.Threading.Tasks.ValueTask`1")
+        let taskOfTp = context.GetConstructed(taskDef, ImmutableArray.Create[TypeSymbol](sourceTp))
+        let valueTaskOfLocal = context.GetConstructed(valueTaskDef, ImmutableArray.Create[TypeSymbol](localPayload))
+
+        // ExpressionBinder.TryGetAwaiterTypeSymbol now preserves substituted handle-backed awaiters.
+        let taskAwaiterSym = Assert.IsType[ConstructedMetadataTypeSymbol](
+            ExpressionBinder.TryGetAwaiterTypeSymbol(taskOfTp)
+        )
+        Assert.Equal("System.Runtime.CompilerServices.TaskAwaiter`1", taskAwaiterSym.Definition.FullName)
+        Assert.Same(sourceTp, taskAwaiterSym.TypeArguments[0])
+
+        let vtAwaiterSym = Assert.IsType[ConstructedMetadataTypeSymbol](
+            ExpressionBinder.TryGetAwaiterTypeSymbol(valueTaskOfLocal)
+        )
+        Assert.Equal("System.Runtime.CompilerServices.ValueTaskAwaiter`1", vtAwaiterSym.Definition.FullName)
+        Assert.Same(localPayload, vtAwaiterSym.TypeArguments[0])
+
+        // AwaitableShape.Resolve carries SubstitutedAwaiterType even when BoundAwaitExpression.AwaiterTypeSymbol is nil.
+        let taskShape = AwaitableShape.Resolve(taskOfTp, resolver)
+        let vtShape = AwaitableShape.Resolve(valueTaskOfLocal, resolver)
+        Assert.NotNull(taskShape)
+        Assert.NotNull(vtShape)
+        let resolvedTaskAwaiter = Assert.IsType[ConstructedMetadataTypeSymbol](taskShape!!.SubstitutedAwaiterType)
+        Assert.Same(sourceTp, resolvedTaskAwaiter.TypeArguments[0])
+        let resolvedVtAwaiter = Assert.IsType[ConstructedMetadataTypeSymbol](vtShape!!.SubstitutedAwaiterType)
+        Assert.Same(localPayload, resolvedVtAwaiter.TypeArguments[0])
+
+        // State-machine lowering keeps distinct substituted awaiter fields (never object-erased).
+        let awaitTask = BoundAwaitExpression(nil, BoundDefaultExpression(nil, taskOfTp), sourceTp)
+        let awaitVt = BoundAwaitExpression(nil, BoundDefaultExpression(nil, valueTaskOfLocal), localPayload)
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(nil, awaitTask),
+                BoundExpressionStatement(nil, awaitVt)
+            )
+        )
+        let kickoff = FunctionSymbol("Run", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Void){
+            IsAsync = true,
+            TypeParameters = ImmutableArray.Create(sourceTp)
+        }
+        Assert.True(TypeSymbol.ContainsTypeParameter(taskAwaiterSym))
+        let plan = AsyncStateMachineRewriter.RewriteSingle(kickoff, body, resolver, "P")
+        Assert.NotNull(plan)
+        let awaiterFields = plan!!
+            .StateMachine
+            .Fields
+            .Where((f FieldSymbol) -> f.Type is ConstructedMetadataTypeSymbol)
+            .ToList()
+        Assert.Equal(2, awaiterFields.Count)
+        Assert.Contains(
+            awaiterFields,
+            (f FieldSymbol) -> f.Type is ConstructedMetadataTypeSymbol c &&
+                c.Definition.FullName == "System.Runtime.CompilerServices.TaskAwaiter`1" &&
+                object.ReferenceEquals(c.TypeArguments[0], sourceTp)
+        )
+        Assert.Contains(
+            awaiterFields,
+            (f FieldSymbol) -> f.Type is ConstructedMetadataTypeSymbol c &&
+                c.Definition.FullName == "System.Runtime.CompilerServices.ValueTaskAwaiter`1" &&
+                object.ReferenceEquals(c.TypeArguments[0], localPayload)
+        )
+
+        let moveNext = MoveNextBodyRewriter.Build(plan)
+        Assert.NotNull(moveNext)
+        let rewrittenCalls = moveNext.Body.Descendants().OfType[BoundImportedInstanceCallExpression]().ToList()
+        Assert.Contains(
+            rewrittenCalls,
+            (c BoundImportedInstanceCallExpression) -> c.Method.Name == "GetAwaiter" &&
+                (
+                object.ReferenceEquals(c.Receiver.Type.StripToBareShape(), valueTaskOfLocal) ||
+                    (
+                    c.Receiver is BoundAddressOfExpression addr && object.ReferenceEquals(
+                        addr.Operand.Type.StripToBareShape(),
+                        valueTaskOfLocal
+                    )
+                )
+            )
+        )
+        Assert.Contains(
+            rewrittenCalls,
+            (c BoundImportedInstanceCallExpression) -> c.Method.Name == "GetResult" &&
+                c.Receiver is BoundAddressOfExpression addr &&
+                addr.Operand.Type is ConstructedMetadataTypeSymbol cmt &&
+                cmt.Definition.FullName == "System.Runtime.CompilerServices.ValueTaskAwaiter`1" &&
+                object.ReferenceEquals(cmt.TypeArguments[0], localPayload)
+        )
+
+        // Emit-level verification: ImportedMemberRefFactory rebinds handle-backed ValueTask[LocalPayload],
+        // ValueTaskAwaiter[LocalPayload], Task[T], and TaskAwaiter[T] onto TypeSpec parents referencing
+        // the actual substituted type argument (not System.Object).
+        Assert.True(
+            ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
+                valueTaskOfLocal,
+                out var normVtDef,
+                out var normVtArgs,
+                resolver
+            )
+        )
+        Assert.Equal("System.Threading.Tasks.ValueTask`1", normVtDef.FullName)
+        Assert.Same(localPayload, normVtArgs[0])
+
+        let rme = ReflectionMetadataEmitter(compilation.BoundProgram, resolver, "Round2EmitTest", metadataOnly: false)
+        let localPayloadDef = rme
+            .emitCtx
+            .Metadata
+            .AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+            rme.emitCtx.Metadata.GetOrAddString("P"),
+            rme.emitCtx.Metadata.GetOrAddString("LocalPayload"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        rme.cache.StructTypeDefs[localPayload] = localPayloadDef
+        let erasedVtGetAwaiterRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetAwaiterMethod)
+        let erasedVtGetResultRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetResultMethod)
+        let erasedTaskGetAwaiterRef = rme.memberRefs.GetMethodEntityHandle(taskShape!!.GetAwaiterMethod)
+        let erasedTaskGetResultRef = rme.memberRefs.GetMethodEntityHandle(taskShape!!.GetResultMethod)
+        let typeSpecsBefore = rme.emitCtx.Metadata.GetRowCount(TableIndex.TypeSpec)
+        let getAwaiterRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetAwaiterMethod, valueTaskOfLocal)
+        let getResultRef = rme.memberRefs.GetMethodEntityHandle(vtShape!!.GetResultMethod, vtAwaiterSym)
+        let taskGetAwaiterRef = rme.memberRefs.GetMethodEntityHandle(taskShape!!.GetAwaiterMethod, taskOfTp)
+        let taskGetResultRef = rme.memberRefs.GetMethodEntityHandle(taskShape!!.GetResultMethod, taskAwaiterSym)
+        Assert.False(getAwaiterRef.IsNil)
+        Assert.False(getResultRef.IsNil)
+        Assert.False(taskGetAwaiterRef.IsNil)
+        Assert.False(taskGetResultRef.IsNil)
+        // None of the 4 MemberRefs may alias the object-erased MemberRefs for ValueTask<object>/Task<object>.
+        Assert.NotEqual(erasedVtGetAwaiterRef, getAwaiterRef)
+        Assert.NotEqual(erasedVtGetResultRef, getResultRef)
+        Assert.NotEqual(erasedTaskGetAwaiterRef, taskGetAwaiterRef)
+        Assert.NotEqual(erasedTaskGetResultRef, taskGetResultRef)
+        // All 4 MemberRefs must emit distinct TypeSpecs (ValueTask<LocalPayload>, ValueTaskAwaiter<LocalPayload>,
+        // Task<!!0>, TaskAwaiter<!!0>) beyond the object-erased baseline.
+        Assert.Equal(typeSpecsBefore + 4, rme.emitCtx.Metadata.GetRowCount(TableIndex.TypeSpec))
+    }
+
+    @Fact
+    func Round2_MetadataFunctionPointer_Equivalence_Distinguishes_CallingConventions_And_HeaderBits() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let callConvCdecl = RequireType(coreLib, "System.Runtime.CompilerServices.CallConvCdecl")
+        let callConvStdcall = RequireType(coreLib, "System.Runtime.CompilerServices.CallConvStdcall")
+        let retCdecl = set.GetModified(
+            TypeSymbol.Int32,
+            ImmutableArray.Create(MetadataCustomModifier(callConvCdecl, isRequired: false))
+        )
+        let retStdcall = set.GetModified(
+            TypeSymbol.Int32,
+            ImmutableArray.Create(MetadataCustomModifier(callConvStdcall, isRequired: false))
+        )
+
+        let unmanagedHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Unmanaged,
+            SignatureAttributes.None
+        )
+        let fpCdeclA = set.GetFunctionPointer(unmanagedHeader, 0, retCdecl, ImmutableArray[TypeSymbol].Empty)
+        let fpCdeclB = MetadataFunctionPointerTypeSymbol(
+            unmanagedHeader,
+            0,
+            retCdecl,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let fpStdcall = set.GetFunctionPointer(unmanagedHeader, 0, retStdcall, ImmutableArray[TypeSymbol].Empty)
+
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fpCdeclA, fpCdeclB))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fpCdeclA, fpStdcall))
+
+        let staticDefaultHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Default,
+            SignatureAttributes.None
+        )
+        let instanceDefaultHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Default,
+            SignatureAttributes.Instance
+        )
+        let fpStatic = set.GetFunctionPointer(
+            staticDefaultHeader,
+            0,
+            TypeSymbol.Int32,
+            ImmutableArray[TypeSymbol].Empty
+        )
+        let fpInstance = set.GetFunctionPointer(
+            instanceDefaultHeader,
+            0,
+            TypeSymbol.Int32,
+            ImmutableArray[TypeSymbol].Empty
+        )
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fpStatic, fpInstance))
     }
 
     @Fact

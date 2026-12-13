@@ -582,6 +582,28 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
+                    case cmt is ConstructedMetadataTypeSymbol {
+                        for arg in cmt.TypeArguments {
+                            if AnyTypeParameter(arg, match) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    case ma is MetadataArrayTypeSymbol {
+                        return AnyTypeParameter(ma.ElementType, match)
+                    }
+                    case mm is MetadataModifiedTypeSymbol {
+                        return AnyTypeParameter(mm.Unmodified, match)
+                    }
+                    case mfp is MetadataFunctionPointerTypeSymbol {
+                        for parameterType in mfp.ParameterTypes {
+                            if AnyTypeParameter(parameterType, match) {
+                                return true
+                            }
+                        }
+                        return AnyTypeParameter(mfp.ReturnType, match)
+                    }
                     default {
                         return false
                     }
@@ -1369,10 +1391,25 @@ open partial class TypeSymbol : Symbol {
             }
             if left is MetadataFunctionPointerTypeSymbol leftMetaFp &&
                 right is MetadataFunctionPointerTypeSymbol rightMetaFp {
-                return leftMetaFp.Header.CallingConvention == rightMetaFp.Header.CallingConvention &&
-                    leftMetaFp.RequiredParameterCount == rightMetaFp.RequiredParameterCount &&
-                    leftMetaFp.ParameterTypes.Length == rightMetaFp.ParameterTypes.Length &&
-                    AreRuntimeEquivalentIgnoringReferenceNullability(leftMetaFp.ReturnType, rightMetaFp.ReturnType) &&
+                if leftMetaFp.Header.RawValue != rightMetaFp.Header.RawValue ||
+                    leftMetaFp.RequiredParameterCount != rightMetaFp.RequiredParameterCount ||
+                    leftMetaFp.ParameterTypes.Length != rightMetaFp.ParameterTypes.Length {
+                    return false
+                }
+                let leftConvs = leftMetaFp.UnmanagedConventions
+                let rightConvs = rightMetaFp.UnmanagedConventions
+                if leftConvs.Length != rightConvs.Length {
+                    return false
+                }
+                for var i = 0; i < leftConvs.Length; i++ {
+                    if !AreRuntimeEquivalentIgnoringReferenceNullability(leftConvs[i], rightConvs[i]) {
+                        return false
+                    }
+                }
+                return AreRuntimeEquivalentIgnoringReferenceNullability(
+                    leftMetaFp.ReturnType,
+                    rightMetaFp.ReturnType
+                ) &&
                     leftMetaFp
                     .ParameterTypes
                     .Zip(rightMetaFp.ParameterTypes)

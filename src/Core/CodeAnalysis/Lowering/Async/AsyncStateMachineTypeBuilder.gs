@@ -68,10 +68,9 @@ shared class AsyncStateMachineTypeBuilder {
                 AwaiterTypes.Add(
                     (
                         shape.AwaiterType,
-                        node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                            shape.AwaiterType,
-                            NullabilityFreeReason.EmitShape
-                        )
+                        node.AwaiterTypeSymbol ??
+                            shape.SubstitutedAwaiterType ??
+                            TypeSymbol.FromClrTypeWithoutNullability(shape.AwaiterType, NullabilityFreeReason.EmitShape)
                     )
                 )
             }

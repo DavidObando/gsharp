@@ -54,17 +54,24 @@ shared class AsyncIteratorRewriter {
 
         init(references ReferenceResolver? = nil) {
             this.references = references
-            AwaiterTypes = List[Type]()
+            AwaiterTypes = List[(ClrType Type, TypeSymbol TypeSymbol)]()
         }
 
-        prop AwaiterTypes List[Type] {
+        prop AwaiterTypes List[(ClrType Type, TypeSymbol TypeSymbol)] {
             get;
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
             let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
             if shape != nil {
-                AwaiterTypes.Add(shape.AwaiterType)
+                AwaiterTypes.Add(
+                    (
+                        shape.AwaiterType,
+                        node.AwaiterTypeSymbol ??
+                            shape.SubstitutedAwaiterType ??
+                            TypeSymbol.FromClrTypeWithoutNullability(shape.AwaiterType, NullabilityFreeReason.EmitShape)
+                    )
+                )
             }
             base.VisitAwaitExpression(node)
         }
@@ -143,15 +150,10 @@ shared class AsyncIteratorRewriter {
         let result = ImmutableArray.CreateBuilder[(Type, TypeSymbol)]()
         let seen = HashSet[Type]()
         var hasReferenceAwaiter = false
-        for awaiterClrType in collector.AwaiterTypes {
+        for (awaiterClrType, awaiterTypeSymbol) in collector.AwaiterTypes {
             if awaiterClrType.IsValueType {
                 if seen.Add(awaiterClrType) {
-                    result.Add(
-                        (
-                            awaiterClrType,
-                            TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
-                        )
-                    )
+                    result.Add((awaiterClrType, awaiterTypeSymbol))
                 }
             } else {
                 if !hasReferenceAwaiter {

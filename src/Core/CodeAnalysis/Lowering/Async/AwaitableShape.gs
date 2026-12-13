@@ -86,6 +86,13 @@ class AwaitableShape {
         get;
     }
 
+    /// Gets the substituted symbolic awaiter type when resolved from a handle-backed awaitable,
+    /// preserving open type parameters and source types without `object` erasure.
+    internal prop SubstitutedAwaiterType TypeSymbol? {
+        get;
+        init;
+    }
+
     shared {
         /// Resolves the awaitable shape for the given type symbol, or returns
         /// `null` if the type is not awaitable.
@@ -98,7 +105,13 @@ class AwaitableShape {
             }
             if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
                 let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, awaitableType)
-                if !MetadataPatternShapes.TryResolveAwaitableShape(imageSet, awaitableType, out _, context) {
+                if !MetadataPatternShapes.TryResolveAwaitableShape(
+                    imageSet,
+                    awaitableType,
+                    out var metadataShape,
+                    context
+                ) ||
+                    metadataShape == nil {
                     return nil
                 }
                 if MetadataTypeSymbolQueries.TryGetReflectionType(
@@ -106,8 +119,17 @@ class AwaitableShape {
                     references,
                     out var resolvedClr,
                     allowSymbolicErasure: true
-                ) {
-                    return Resolve(resolvedClr)
+                ) &&
+                    Resolve(resolvedClr) is {} resolvedShape {
+                    return AwaitableShape(
+                        resolvedShape.AwaitableType,
+                        resolvedShape.AwaiterType,
+                        resolvedShape.ResultType,
+                        resolvedShape.GetAwaiterMethod,
+                        resolvedShape.IsCompletedProperty,
+                        resolvedShape.GetResultMethod,
+                        resolvedShape.ImplementsCriticalNotifyCompletion
+                    ){SubstitutedAwaiterType = metadataShape.AwaiterType}
                 }
             }
             return nil

@@ -19,8 +19,8 @@ internal shared class MetadataTypeSymbolQueries {
     BindingFlags.Static |
     BindingFlags.FlattenHierarchy
 
-    /// Unwraps custom modifiers, lazy nullability annotations, and platform wrappers.
-    /// Keeps explicit `Nullable<V>` wrappers intact.
+    /// Unwraps custom modifiers, lazy nullability annotations, platform wrappers,
+    /// and reference-type nullable wrappers while keeping value-type `Nullable<V>` intact.
     internal func UnwrapModifiersAndPlatform(type TypeSymbol?) TypeSymbol? {
         var current = type
         while current != nil {
@@ -34,6 +34,10 @@ internal shared class MetadataTypeSymbolQueries {
             }
             if current.TryGetPlatformUnderlying(out var platformUnderlying) {
                 current = platformUnderlying
+                continue
+            }
+            if current.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                current = refNullableUnderlying
                 continue
             }
             break
@@ -643,7 +647,7 @@ internal shared class MetadataTypeSymbolQueries {
         return false
     }
 
-    private func TryResolveMetadataDefinitionReflectionType(
+    internal func TryResolveMetadataDefinitionReflectionType(
         definition MetadataTypeSymbol,
         references ReferenceResolver?,
         @NotNullWhen(true) out clrType Type?
@@ -1022,19 +1026,11 @@ internal shared class MetadataTypeSymbolQueries {
         candidateParam TypeSymbol,
         context CompilationImportContext
     ) bool {
-        let left = StripReferenceNullabilityPreservingValueNullable(slotParam)
-        let right = StripReferenceNullabilityPreservingValueNullable(candidateParam)
+        let left = UnwrapModifiersAndPlatform(slotParam) ?? slotParam
+        let right = UnwrapModifiersAndPlatform(candidateParam) ?? candidateParam
         let normLeft = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, left, context)
         let normRight = MetadataTypeSubstitution.NormalizeSourceLinkedType(imageSet, right, context)
         return MetadataAssignability.AreStructurallyEqual(imageSet, normLeft, normRight, context)
-    }
-
-    private func StripReferenceNullabilityPreservingValueNullable(type TypeSymbol) TypeSymbol {
-        var current = UnwrapModifiersAndPlatform(type) ?? type
-        if current.TryGetReferenceNullableUnderlying(out var refUnderlying) {
-            current = UnwrapModifiersAndPlatform(refUnderlying) ?? refUnderlying
-        }
-        return current
     }
 
     private func MatchesLegacyClrInterfaceSlot(rootClr Type, isBaseType bool, candidate FunctionSymbol) bool {

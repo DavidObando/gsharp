@@ -793,7 +793,12 @@ internal class ImportedMemberRefFactory {
     ) bool {
         handle = default(MemberReferenceHandle)
         if method == nil ||
-            !TryNormalizeToSymbolicContainer(containingTypeSymbol, out var openDefinition, out var typeArguments) ||
+            !TryNormalizeToSymbolicContainer(
+            containingTypeSymbol,
+            out var openDefinition,
+            out var typeArguments,
+            this.emitCtx.References
+        ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
         }
@@ -812,7 +817,12 @@ internal class ImportedMemberRefFactory {
         if methodDecl != nil && methodDecl.IsGenericType && openDefinition != nil {
             let receiver = ImportedTypeSymbol.GetConstructed(openDefinition, openDefinition, typeArguments)
             let owner = MemberLookup.GetClrMemberDeclaringTypeSymbol(receiver, method)
-            if TryNormalizeToSymbolicContainer(owner, out var declaringDefinition, out var declaringArguments) {
+            if TryNormalizeToSymbolicContainer(
+                owner,
+                out var declaringDefinition,
+                out var declaringArguments,
+                this.emitCtx.References
+            ) {
                 openDefinition = declaringDefinition
                 typeArguments = declaringArguments
             }
@@ -1261,7 +1271,12 @@ internal class ImportedMemberRefFactory {
     }
 
     internal func GetFieldReference(field FieldInfo, containingTypeSymbol TypeSymbol) MemberReferenceHandle {
-        if !TryNormalizeToSymbolicContainer(containingTypeSymbol, out var openDefinition, out var typeArguments) {
+        if !TryNormalizeToSymbolicContainer(
+            containingTypeSymbol,
+            out var openDefinition,
+            out var typeArguments,
+            this.emitCtx.References
+        ) {
             return this.GetFieldReference(field)
         }
         let openField = openDefinition.GetField(
@@ -2328,19 +2343,49 @@ internal class ImportedMemberRefFactory {
         internal func TryNormalizeToSymbolicContainer(
             containingTypeSymbol TypeSymbol?,
             @NotNullWhen(true) out openDefinition Type?,
-            out typeArguments ImmutableArray[TypeSymbol]
+            out typeArguments ImmutableArray[TypeSymbol],
+            references ReferenceResolver? = nil
         ) bool {
             if MemberLookup.TryGetSymbolicOpenReceiverView(containingTypeSymbol, out var collectionView) {
-                return TryNormalizeToSymbolicContainer(collectionView, out openDefinition, out typeArguments)
+                return TryNormalizeToSymbolicContainer(
+                    collectionView,
+                    out openDefinition,
+                    out typeArguments,
+                    references
+                )
             }
             switch containingTypeSymbol {
+                case modified is MetadataModifiedTypeSymbol {
+                    return TryNormalizeToSymbolicContainer(
+                        modified.Unmodified,
+                        out openDefinition,
+                        out typeArguments,
+                        references
+                    )
+                }
+                case constructed is ConstructedMetadataTypeSymbol when !constructed.TypeArguments.IsDefaultOrEmpty {
+                    if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                        constructed.Definition,
+                        references,
+                        out var openClr
+                    ) &&
+                        openClr.IsGenericTypeDefinition {
+                        openDefinition = openClr
+                        typeArguments = constructed.TypeArguments
+                        return true
+                    }
+                    openDefinition = nil
+                    typeArguments = default(ImmutableArray[TypeSymbol])
+                    return false
+                }
                 case userType is StructSymbol {
                     for current in userType.GetHierarchy() {
                         if current.ImportedBaseType != nil &&
                             TryNormalizeToSymbolicContainer(
                             current.ImportedBaseType,
                             out openDefinition,
-                            out typeArguments
+                            out typeArguments,
+                            references
                         ) {
                             return true
                         }
@@ -2400,7 +2445,8 @@ internal class ImportedMemberRefFactory {
                             return TryNormalizeToSymbolicContainer(
                                 nullableUnderlying,
                                 out openDefinition,
-                                out typeArguments
+                                out typeArguments,
+                                references
                             )
                         }
                     }
@@ -2410,13 +2456,19 @@ internal class ImportedMemberRefFactory {
                         return TryNormalizeToSymbolicContainer(
                             platformUnderlying,
                             out openDefinition,
-                            out typeArguments
+                            out typeArguments,
+                            references
                         )
                     }
                     if containingTypeSymbol != nil && containingTypeSymbol.TryGetNullabilityAnnotationBase(
                         out var annotatedBase
                     ) {
-                        return TryNormalizeToSymbolicContainer(annotatedBase, out openDefinition, out typeArguments)
+                        return TryNormalizeToSymbolicContainer(
+                            annotatedBase,
+                            out openDefinition,
+                            out typeArguments,
+                            references
+                        )
                     }
                     openDefinition = nil
                     typeArguments = default(ImmutableArray[TypeSymbol])

@@ -551,10 +551,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     )
                 }
                 let awaiterClrType = shape.AwaiterType
-                let awaiterTypeSymbol = TypeSymbol.FromClrTypeWithoutNullability(
-                    awaiterClrType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
+                    shape.SubstitutedAwaiterType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
                 // Get the pooled awaiter field.
                 let poolKey = if awaiterClrType.IsValueType {
                     awaiterClrType

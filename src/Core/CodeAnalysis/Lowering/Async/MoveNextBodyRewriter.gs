@@ -776,10 +776,9 @@ shared class MoveNextBodyRewriter {
                     )
                 }
                 let awaiterClrType = shape.AwaiterType
-                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    awaiterClrType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
+                    shape.SubstitutedAwaiterType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
                 let awaiterLocal = LocalVariableSymbol(
                     "<>awaiter_" + resumePoint.State.ToString(),
                     isReadOnly: false,
