@@ -67,7 +67,7 @@ Go exports identifiers by capitalization. G# uses explicit modifiers:
 
 ```gsharp
 public class Customer {
-    private id string
+    private var id string
     internal func DebugId() string { return id }
 }
 ```
