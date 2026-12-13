@@ -3202,10 +3202,22 @@ internal partial class DeclarationBinder {
             if b.TryGetStatedNullableUnderlying(out var referenceNullableB) && !a.IsStatedNullable {
                 return TypeSignaturesEquivalent(a, referenceNullableB, typeParamMap)
             }
+            if a is MetadataModifiedTypeSymbol || b is MetadataModifiedTypeSymbol {
+                return TypeSignaturesEquivalent(MetadataModifiers.Strip(a), MetadataModifiers.Strip(b), typeParamMap)
+            }
             if a is PointerTypeSymbol || b is PointerTypeSymbol {
                 return a is PointerTypeSymbol leftPointer &&
                     b is PointerTypeSymbol rightPointer &&
                     TypeSignaturesEquivalent(leftPointer.PointeeType, rightPointer.PointeeType, typeParamMap)
+            }
+            if a is ByRefTypeSymbol || b is ByRefTypeSymbol {
+                return a is ByRefTypeSymbol leftByRef &&
+                    b is ByRefTypeSymbol rightByRef &&
+                    TypeSignaturesEquivalent(
+                    MetadataModifiers.Strip(leftByRef.PointeeType),
+                    MetadataModifiers.Strip(rightByRef.PointeeType),
+                    typeParamMap
+                )
             }
             if a is FunctionPointerTypeSymbol ||
                 b is FunctionPointerTypeSymbol ||

@@ -4834,7 +4834,21 @@ internal partial class DeclarationBinder {
                         break
                     }
                 }
-                if allParamsMatch {
+                if allParamsMatch &&
+                    (
+                    slotArity == 0 ||
+                        !TryFindUnsatisfiedMetadataForMetadataGenericConstraint(
+                        candidate,
+                        current,
+                        slot,
+                        slotArgs,
+                        imageSet,
+                        context,
+                        out _,
+                        out _,
+                        out _
+                    )
+                ) {
                     return true
                 }
             }
@@ -5680,11 +5694,14 @@ internal partial class DeclarationBinder {
             if owner.Definition == nil || object.ReferenceEquals(owner.Definition, owner) {
                 return method
             }
-            let returnType = owner.SubstituteMemberType(method.Type) ?? method.Type
+            let returnType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(owner, method.Type)
             var paramsChanged = false
             let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](method.Parameters.Length)
             for param in method.Parameters {
-                let substitutedParamType = owner.SubstituteMemberType(param.Type) ?? param.Type
+                let substitutedParamType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                    owner,
+                    param.Type
+                )
                 if !object.ReferenceEquals(substitutedParamType, param.Type) {
                     paramsChanged = true
                 }
@@ -5726,11 +5743,14 @@ internal partial class DeclarationBinder {
             if owner.Definition == nil || object.ReferenceEquals(owner.Definition, owner) {
                 return method
             }
-            let returnType = owner.SubstituteMemberType(method.Type) ?? method.Type
+            let returnType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(owner, method.Type)
             var paramsChanged = false
             let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](method.Parameters.Length)
             for param in method.Parameters {
-                let substitutedParamType = owner.SubstituteMemberType(param.Type) ?? param.Type
+                let substitutedParamType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                    owner,
+                    param.Type
+                )
                 if !object.ReferenceEquals(substitutedParamType, param.Type) {
                     paramsChanged = true
                 }

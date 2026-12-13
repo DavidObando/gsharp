@@ -105,11 +105,12 @@ internal shared class DeclarationBinderHandleQueries {
         return MetadataTypeSymbolQueries.HasLegacyClrType(type)
     }
 
-    /// Returns the nearest imported base type (handle-backed or legacy) in [`type`](paramref)'s hierarchy.
+    /// Returns the nearest imported base type (handle-backed or legacy) in [`type`](paramref)'s hierarchy,
+    /// with any enclosing source generic type arguments substituted.
     internal func GetNearestImportedBase(type StructSymbol) TypeSymbol? {
         for candidate in type.GetHierarchy() {
             if candidate.ImportedBaseType is {} imported && IsImportedBaseOrInterfaceCandidate(imported) {
-                return imported
+                return SubstituteTypeForStructOwner(candidate, imported)
             }
         }
         return nil
@@ -1037,6 +1038,7 @@ internal shared class DeclarationBinderHandleQueries {
     private enum AttrArgConvKind {
         Exact,
         CovariantArray,
+        NullableLift,
         BoxingPrimitive,
         BoxingEnum,
         BoxingType,
@@ -1296,13 +1298,12 @@ internal shared class DeclarationBinderHandleQueries {
         let filled = [parameters.Length]bool
         let slotIndices = [arguments.Length]int32
         let expandedTail = List[BoundAttributeArgument]()
-        var seenNamed = false
+        var sawOutOfPositionName = false
 
         for var sourceIndex = 0; sourceIndex < arguments.Length; sourceIndex++ {
             let arg = arguments[sourceIndex]
             var paramIndex = -1
             if arg.Name is {} argName {
-                seenNamed = true
                 for var i = 0; i < parameters.Length; i++ {
                     if parameters[i].Name == argName || SyntaxFacts.GetEmittedIdentifier(
                         parameters[i].Name,
@@ -1319,8 +1320,9 @@ internal shared class DeclarationBinderHandleQueries {
                 if expanded && paramIndex >= fixedCount {
                     return false
                 }
+                sawOutOfPositionName |= paramIndex != sourceIndex
             } else {
-                if seenNamed {
+                if sawOutOfPositionName {
                     return false
                 }
                 if sourceIndex < fixedCount {
@@ -1421,12 +1423,59 @@ internal shared class DeclarationBinderHandleQueries {
         parameterType TypeSymbol,
         argumentType TypeSymbol?
     ) AttrArgConvKind {
+        let argIsTyped = argumentType != nil && !object.ReferenceEquals(argumentType, TypeSymbol.Null) &&
+            !object.ReferenceEquals(argumentType, TypeSymbol.Error)
+        if MetadataAssignability.TryGetValueNullableUnderlying(imageSet, parameterType, out var nullableUnderlying) &&
+            nullableUnderlying != nil {
+            let argKeepingNullable = if argIsTyped {
+                UnwrapModifiersAndPlatformKeepingStatedNullable(argumentType)
+            } else {
+                default(TypeSymbol?)
+            }
+            if argKeepingNullable != nil && argKeepingNullable.TryGetStatedNullableUnderlying(
+                out var suppliedUnderlying
+            ) {
+                if value == nil {
+                    return if AreSameImportedType(nullableUnderlying, suppliedUnderlying) {
+                        AttrArgConvKind.Exact
+                    } else {
+                        AttrArgConvKind.NotApplicable
+                    }
+                }
+                return if ClassifyAttrArgConversion(
+                    imageSet,
+                    context,
+                    value,
+                    nullableUnderlying,
+                    suppliedUnderlying
+                ) != AttrArgConvKind.NotApplicable {
+                    AttrArgConvKind.Exact
+                } else {
+                    AttrArgConvKind.NotApplicable
+                }
+            }
+            if value == nil {
+                if argIsTyped {
+                    return AttrArgConvKind.NotApplicable
+                }
+                return AttrArgConvKind.UntypedNullToOtherReference
+            }
+            return if ClassifyAttrArgConversion(
+                imageSet,
+                context,
+                value,
+                nullableUnderlying,
+                argumentType
+            ) != AttrArgConvKind.NotApplicable {
+                AttrArgConvKind.NullableLift
+            } else {
+                AttrArgConvKind.NotApplicable
+            }
+        }
         let unwrappedParam = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(parameterType)
         if unwrappedParam == nil {
             return AttrArgConvKind.NotApplicable
         }
-        let argIsTyped = argumentType != nil && !object.ReferenceEquals(argumentType, TypeSymbol.Null) &&
-            !object.ReferenceEquals(argumentType, TypeSymbol.Error)
         let unwrappedArg = if argIsTyped {
             MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argumentType)
         } else {
@@ -1694,6 +1743,12 @@ internal shared class DeclarationBinderHandleQueries {
             return -1
         }
         if b == AttrArgConvKind.CovariantArray {
+            return 1
+        }
+        if a == AttrArgConvKind.NullableLift {
+            return -1
+        }
+        if b == AttrArgConvKind.NullableLift {
             return 1
         }
         let aIsSpecificNull = a == AttrArgConvKind.UntypedNullToOtherReference ||
@@ -2072,30 +2127,52 @@ internal shared class DeclarationBinderHandleQueries {
     }
 
     /// Substitutes [`owner`](paramref)'s generic type arguments across [`type`](paramref),
-    /// handling both source/legacy symbols and handle-backed metadata constructions.
+    /// handling both source/legacy symbols and handle-backed metadata composites
+    /// (`ConstructedMetadataTypeSymbol`, `MetadataArrayTypeSymbol`, `MetadataFunctionPointerTypeSymbol`,
+    /// `MetadataModifiedTypeSymbol`, pointers, byrefs, tuples, and nullables).
     internal func SubstituteTypeForStructOwner(owner StructSymbol, type TypeSymbol) TypeSymbol {
-        let baseSubstituted = owner.SubstituteMemberType(type) ?? type
         if owner.Definition is not{} def || object.ReferenceEquals(def, owner) {
-            return baseSubstituted
+            return type
         }
-        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(baseSubstituted, out var imageSet) {
-            return baseSubstituted
+        var current = type
+        if TryFindAnyOwnerImageSet(current, 0, out var imageSet) {
+            let effectiveParams = StructSymbol.CollectEnclosingTypeParameters(def).AddRange(def.TypeParameters)
+            let effectiveArgs = Conversion.GetEffectiveStructTypeArguments(owner)
+            if !effectiveParams.IsDefaultOrEmpty &&
+                !effectiveArgs.IsDefaultOrEmpty &&
+                effectiveParams.Length == effectiveArgs.Length {
+                let typeMap = MetadataTypeMap(
+                    effectiveParams,
+                    effectiveArgs,
+                    ImmutableArray[TypeParameterSymbol].Empty,
+                    ImmutableArray[TypeSymbol].Empty
+                )
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, current)
+                current = MetadataTypeSubstitution.Substitute(imageSet, current, typeMap, context)
+            }
         }
-        let effectiveParams = StructSymbol.CollectEnclosingTypeParameters(def).AddRange(def.TypeParameters)
-        let effectiveArgs = Conversion.GetEffectiveStructTypeArguments(owner)
-        if effectiveParams.IsDefaultOrEmpty ||
-            effectiveArgs.IsDefaultOrEmpty ||
-            effectiveParams.Length != effectiveArgs.Length {
-            return baseSubstituted
+        return owner.SubstituteMemberType(current) ?? current
+    }
+
+    private func TryFindAnyOwnerImageSet(
+        type TypeSymbol?,
+        depth int32,
+        @NotNullWhen(true) out imageSet ReferenceImageSet?
+    ) bool {
+        if type == nil || depth > MaxHierarchyDepth {
+            imageSet = nil
+            return false
         }
-        let typeMap = MetadataTypeMap(
-            effectiveParams,
-            effectiveArgs,
-            ImmutableArray[TypeParameterSymbol].Empty,
-            ImmutableArray[TypeSymbol].Empty
-        )
-        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, baseSubstituted)
-        return MetadataTypeSubstitution.Substitute(imageSet, baseSubstituted, typeMap, context)
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(type, out imageSet) {
+            return true
+        }
+        for wrapped in TypeSymbol.GetWrappedTypes(type) {
+            if TryFindAnyOwnerImageSet(wrapped, depth + 1, out imageSet) {
+                return true
+            }
+        }
+        imageSet = nil
+        return false
     }
 
     /// Tells whether [`method`](paramref) on [`ownerDef`](paramref) is an accessor of a static
@@ -2385,7 +2462,7 @@ internal shared class DeclarationBinderHandleQueries {
                 metaB.ReturnType,
                 InAttributeFullName
             ) ||
-                !equivalent(metaA.ReturnType, metaB.ReturnType) {
+                !equivalent(MetadataModifiers.Strip(metaA.ReturnType), MetadataModifiers.Strip(metaB.ReturnType)) {
                 return false
             }
             for var i = 0; i < metaA.ParameterTypes.Length; i++ {
@@ -2393,7 +2470,10 @@ internal shared class DeclarationBinderHandleQueries {
                     metaB.ParameterTypes[i],
                     InAttributeFullName
                 ) ||
-                    !equivalent(metaA.ParameterTypes[i], metaB.ParameterTypes[i]) {
+                    !equivalent(
+                    MetadataModifiers.Strip(metaA.ParameterTypes[i]),
+                    MetadataModifiers.Strip(metaB.ParameterTypes[i])
+                ) {
                     return false
                 }
             }
@@ -2449,7 +2529,7 @@ internal shared class DeclarationBinderHandleQueries {
             metaFp.ReturnType,
             InAttributeFullName
         ) ||
-            !equivalent(sourceFp.ReturnType, metaFp.ReturnType) {
+            !equivalent(MetadataModifiers.Strip(sourceFp.ReturnType), MetadataModifiers.Strip(metaFp.ReturnType)) {
             return false
         }
         for var i = 0; i < sourceFp.ParameterTypes.Length; i++ {
@@ -2457,7 +2537,10 @@ internal shared class DeclarationBinderHandleQueries {
                 metaFp.ParameterTypes[i],
                 InAttributeFullName
             ) ||
-                !equivalent(sourceFp.ParameterTypes[i], metaFp.ParameterTypes[i]) {
+                !equivalent(
+                MetadataModifiers.Strip(sourceFp.ParameterTypes[i]),
+                MetadataModifiers.Strip(metaFp.ParameterTypes[i])
+            ) {
                 return false
             }
         }

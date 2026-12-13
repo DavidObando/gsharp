@@ -1555,6 +1555,253 @@ open class Issue5144DeclarationBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-3 Copilot review regression tests (Findings 1–6)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round3_Finding1_ImportedBase_StricterGenericConstraint_Does_Not_Satisfy_HandleBacked_Interface() {
+        let libBytes = EmitGSharpLibraryImage("BaseConstraintLib5144", `
+            package BaseConstraintLib5144
+
+            interface IOp {
+                func Run[T](value T) int32;
+            }
+
+            open class StrictBase {
+                init() {}
+                func Run[T class](value T) int32 -> 1
+            }
+
+            open class OpenConstraintBase {
+                init() {}
+                func Run[T](value T) int32 -> 1
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("BaseConstraintLib5144")!!
+        let iOp = RequireType(mod, "BaseConstraintLib5144.IOp")
+        let strictBase = RequireType(mod, "BaseConstraintLib5144.StrictBase")
+        let openBase = RequireType(mod, "BaseConstraintLib5144.OpenConstraintBase")
+
+        Assert.Null(iOp.ClrType)
+        Assert.Null(strictBase.ClrType)
+        Assert.Null(openBase.ClrType)
+
+        // Inherited StrictBase.Run[T class] does NOT satisfy unconstrained IOp.Run[T] -> GS0187.
+        let derivedStrict = MakeSourceClass(
+            "DerivedStrict",
+            ImmutableArray.Create[TypeSymbol](iOp),
+            importedBase: strictBase
+        )
+        Assert.Contains(RunInterfaceVerification(derivedStrict), (d Diagnostic) -> d.Id == "GS0187")
+
+        // Inherited OpenConstraintBase.Run[T] DOES satisfy unconstrained IOp.Run[T].
+        let derivedOpen = MakeSourceClass("DerivedOpen", ImmutableArray.Create[TypeSymbol](iOp), importedBase: openBase)
+        Assert.Empty(RunInterfaceVerification(derivedOpen))
+    }
+
+    @Fact
+    func Round3_Finding2_And_6_FunctionPointer_With_ByRef_And_UnmanagedRawPointerReturn_Matches() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let int32Def = RequireType(coreLib, "System.Int32")
+        let callConvCdeclDef = RequireType(coreLib, "System.Runtime.CompilerServices.CallConvCdecl")
+
+        // Finding 2: ByRef parameter and return types on function pointers match across models.
+        let metaRefFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Default)),
+            requiredParameterCount: 1,
+            returnType: ByRefTypeSymbol.Get(int32Def),
+            parameterTypes: ImmutableArray.Create[TypeSymbol](ByRefTypeSymbol.Get(int32Def)),
+            ownerImageSet: set
+        )
+        let sourceRefFp = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](ByRefTypeSymbol.Get(TypeSymbol.Int32)),
+            ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        )
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(sourceRefFp, metaRefFp))
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(metaRefFp, sourceRefFp))
+
+        // Finding 2b: ByRef with mapped method type parameters (`ref T` -> `ref U`).
+        let tpA = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true
+        }
+        let tpB = TypeParameterSymbol("U", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true
+        }
+        let tpMap = Dictionary[TypeParameterSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+        tpMap[tpA] = tpB
+        let metaGenericRefFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Default)),
+            requiredParameterCount: 1,
+            returnType: ByRefTypeSymbol.Get(tpA),
+            parameterTypes: ImmutableArray.Create[TypeSymbol](ByRefTypeSymbol.Get(tpA)),
+            ownerImageSet: set
+        )
+        let sourceGenericRefFp = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](ByRefTypeSymbol.Get(tpB)),
+            ByRefTypeSymbol.Get(tpB)
+        )
+        Assert.True(DeclarationBinder.TypeSignaturesEquivalent(metaGenericRefFp, sourceGenericRefFp, tpMap))
+
+        // Finding 6: Unmanaged extended Cdecl function pointer returning raw pointer `int32*`.
+        let cdeclPtrReturn = MetadataModifiedTypeSymbol(
+            PointerTypeSymbol.Get(int32Def),
+            ImmutableArray.Create(MetadataCustomModifier(callConvCdeclDef, isRequired: false))
+        )
+        let metaCdeclPtrFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Unmanaged)),
+            requiredParameterCount: 1,
+            returnType: cdeclPtrReturn,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](int32Def),
+            ownerImageSet: set
+        )
+        let sourceCdeclPtrFp = FunctionPointerTypeSymbol.GetUnmanagedExtended(
+            ImmutableArray.Create("Cdecl"),
+            ImmutableArray.Create(typeof(System.Runtime.CompilerServices.CallConvCdecl)),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            PointerTypeSymbol.Get(TypeSymbol.Int32)
+        )
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(sourceCdeclPtrFp, metaCdeclPtrFp))
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(metaCdeclPtrFp, sourceCdeclPtrFp))
+    }
+
+    @Fact
+    func Round3_Finding3_Inherited_GenericBase_MetadataComposite_Parameter_And_ImportedBase_Are_Substituted() {
+        let libBytes = EmitGSharpLibraryImage("CompositeSubLib5144", `
+            package CompositeSubLib5144
+            import System.Collections.Generic
+
+            interface IListInspector {
+                func Inspect(items List[int32]) int32;
+            }
+
+            open class ImportedHolder[T] {
+                init() {}
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.FindModule("CompositeSubLib5144")!!
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let iInspector = RequireType(mod, "CompositeSubLib5144.IListInspector")
+        let importedHolderDef = RequireType(mod, "CompositeSubLib5144.ImportedHolder`1")
+
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let ctx = CompilationImportContext(set)
+        let listOfT = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](tp))
+        let holderOfT = ctx.GetConstructed(importedHolderDef, ImmutableArray.Create[TypeSymbol](tp))
+        let holderOfInt = set.GetConstructed(importedHolderDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        let genericBaseDef = MakeSourceClass(
+            "GenericListBase",
+            ImmutableArray[TypeSymbol].Empty,
+            importedBase: holderOfT,
+            typeParameters: ImmutableArray.Create(tp)
+        )
+        genericBaseDef.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod(
+                    "Inspect",
+                    ImmutableArray.Create(ParameterSymbol("items", listOfT)),
+                    TypeSymbol.Int32,
+                    Accessibility.Public
+                )
+            )
+        )
+        let constructedBase = StructSymbol.Construct(
+            genericBaseDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let derived = MakeSourceClass("DerivedListInspector", ImmutableArray.Create[TypeSymbol](iInspector))
+        derived.SetBaseClass(constructedBase)
+
+        Assert.Empty(RunInterfaceVerification(derived))
+        let nearestImported = DeclarationBinderHandleQueries.GetNearestImportedBase(derived)
+        Assert.NotNull(nearestImported)
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(nearestImported, holderOfInt))
+    }
+
+    @Fact
+    func Round3_Finding4_InPosition_Named_AttributeCtor_Arg_Before_Positional_Checks_CompilerFeatureRequired() {
+        let attrBytes = BuildInPosNamedFeatureAttrImage("InPosNamedAttrLib5144")
+        let set = BuildImageSetWithCustomImages(attrBytes)
+        let mod = set.FindModule("InPosNamedAttrLib5144")!!
+        let attrDef = RequireType(mod, "N5144.TwoIntFeatureAttr")
+        let dummyLoc = TextLocation(SourceText.From("class C {}"), TextSpan(0, 5))
+
+        // In-position named arg followed by positional arg: @TwoIntFeatureAttr(first: 1, 2) -> selects ctor & reports feature!
+        let inPosDiags = DiagnosticBag()
+        let inPosBound = MakeBoundAttr(
+            attrDef,
+            ImmutableArray.Create(
+                BoundAttributeArgument("first", 1, TypeSymbol.Int32),
+                BoundAttributeArgument(nil, 2, TypeSymbol.Int32)
+            )
+        )
+        Assert.True(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrDef,
+                inPosBound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                inPosDiags
+            )
+        )
+        Assert.Contains(
+            inPosDiags,
+            (d Diagnostic) -> d.Message.Contains("UnsupportedInPosFeature", StringComparison.Ordinal)
+        )
+
+        // Out-of-position named arg followed by positional arg: @TwoIntFeatureAttr(second: 2, 1) -> does not match ctor.
+        let outPosDiags = DiagnosticBag()
+        let outPosBound = MakeBoundAttr(
+            attrDef,
+            ImmutableArray.Create(
+                BoundAttributeArgument("second", 2, TypeSymbol.Int32),
+                BoundAttributeArgument(nil, 1, TypeSymbol.Int32)
+            )
+        )
+        Assert.True(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrDef,
+                outPosBound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                outPosDiags
+            )
+        )
+        Assert.Empty(outPosDiags)
+    }
+
+    @Fact
+    func Round3_Finding5_NullableValueType_AttributeCtor_Beats_Object_Overload_And_Reports_GS0585() {
+        let attrBytes = BuildNullableVsObjectAttrImage("NullableVsObjAttrLib5144")
+        let set = BuildImageSetWithCustomImages(attrBytes)
+        let mod = set.FindModule("NullableVsObjAttrLib5144")!!
+        let attrDef = RequireType(mod, "N5144.NullableVsObjectAttr")
+        let dummyLoc = TextLocation(SourceText.From("class C {}"), TextSpan(0, 5))
+
+        // @NullableVsObjectAttr(5) must select .ctor(int32?) over .ctor(object) and report GS0585!
+        let diags = DiagnosticBag()
+        let bound = MakeBoundAttr(attrDef, ImmutableArray.Create(BoundAttributeArgument(nil, 5, TypeSymbol.Int32)))
+        Assert.False(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrDef,
+                bound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                diags
+            )
+        )
+        Assert.Contains(
+            diags,
+            (d Diagnostic) -> d.Id == "GS0585" && d.Message.Contains("value", StringComparison.Ordinal)
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -2424,6 +2671,195 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 attrRef,
                 MetadataTokens.FieldDefinitionHandle(1),
                 optCtor
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildInPosNamedFeatureAttrImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+            let cfrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("CompilerFeatureRequiredAttribute")
+            )
+            let strCtorSig = BlobBuilder()
+            BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().String()
+            )
+            let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(strCtorSig))
+
+            let firstParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("first"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("second"), 2)
+            let twoIntSig = BlobBuilder()
+            BlobEncoder(twoIntSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    p.AddParameter().Type().Int32()
+                    p.AddParameter().Type().Int32()
+                }
+            )
+            let ctor = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(twoIntSig),
+                -1,
+                firstParam
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("TwoIntFeatureAttr"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                ctor
+            )
+            let cfrBlob = BlobBuilder()
+            cfrBlob.WriteUInt16(0x0001)
+            cfrBlob.WriteSerializedString("UnsupportedInPosFeature")
+            cfrBlob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(ctor, cfrCtorRef, mb.GetOrAddBlob(cfrBlob))
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildNullableVsObjectAttrImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+            let nullableRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("Nullable`1")
+            )
+
+            // .ctor(Nullable<int32> value)
+            let valParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("value"), 1)
+            let nullableSig = BlobBuilder()
+            BlobEncoder(nullableSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let gi = p.AddParameter().Type().GenericInstantiation(nullableRef, 1, isValueType: true)
+                    gi.AddArgument().Int32()
+                }
+            )
+            let nullableCtor = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(nullableSig),
+                -1,
+                valParam
+            )
+
+            // .ctor(object obj)
+            let objParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("obj"), 1)
+            let objSig = BlobBuilder()
+            BlobEncoder(objSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Object()
+            )
+            let _ = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(objSig),
+                -1,
+                objParam
+            )
+
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("NullableVsObjectAttr"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                nullableCtor
             )
 
             let peBuilder = ManagedPEBuilder(
