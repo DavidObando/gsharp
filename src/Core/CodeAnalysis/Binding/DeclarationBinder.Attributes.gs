@@ -668,8 +668,9 @@ internal partial class DeclarationBinder {
         // type-identity based on the resolved CLR type so renaming or
         // shadowing the source-level name cannot bypass the rule.
         if (
-            KnownAttributes.IsReservedForCompiler(attrType.ClrType) ||
-                EmbeddedAttributeSource.IsSourceNullabilityAttribute(attrType)
+            KnownAttributes.IsReservedForCompiler(attrType) || EmbeddedAttributeSource.IsSourceNullabilityAttribute(
+                attrType
+            )
         ) &&
             !EmbeddedAttributeSource.IsSyntheticTree(annotation.SyntaxTree) {
             Diagnostics.ReportAttributeReservedForCompiler(GetAnnotationNameLocation(annotation), nameText)
@@ -766,7 +767,18 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportMethodImplAsyncNotAllowed(GetAnnotationNameLocation(annotation))
             return nil
         }
-        if !hadArgumentError && attrType.ClrType is {} clrType {
+        if !hadArgumentError && DeclarationBinderHandleQueries.TryGetMetadataDefinition(attrType, out _) {
+            let attrLocation = GetAnnotationNameLocation(annotation)
+            if !DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrType,
+                bound,
+                attrLocation,
+                IsValidAttributeParameterType,
+                Diagnostics
+            ) {
+                return nil
+            }
+        } else if !hadArgumentError && MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var clrType) {
             let attrLocation = GetAnnotationNameLocation(annotation)
             let resolvedCtor = CustomAttributeEncoder.TryResolveImportedAttributeConstructor(
                 clrType,
@@ -1036,7 +1048,24 @@ internal partial class DeclarationBinder {
                     current = nested
                     continue
                 }
-                let containingType Type? = current!!.ClrType
+                if DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                    current!!,
+                    segments[i],
+                    arity,
+                    $scope.ConsumerAssemblyName,
+                    out var nestedMeta
+                ) {
+                    current = nestedMeta
+                    continue
+                }
+                let containingType Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                    current!!,
+                    out var legacyContaining
+                ) {
+                    legacyContaining
+                } else {
+                    nil
+                }
                 var nestedClrType Type? = nil
                 var nestedDeclaring Type? = nil
                 let canAccessProtected = (declaring Type) -> binderCtx.HasClrFamilyAccess(
@@ -1099,7 +1128,7 @@ internal partial class DeclarationBinder {
             case enum_ is EnumSymbol: enum_.PackageName
             case interface_ is InterfaceSymbol: interface_.PackageName
             case delegate is DelegateTypeSymbol: delegate.PackageName
-            default: type.ClrType?.Namespace
+            default: DeclarationBinderHandleQueries.GetContainingNamespace(type)
         }
         if containingNamespace == nil {
             return false
@@ -1133,19 +1162,7 @@ internal partial class DeclarationBinder {
             EnsureStructDeclarationHeaderBound(structSym)
             return structSym.DerivesFromSystemAttribute()
         }
-        let clr Type? = typeSymbol?.ClrType
-        if clr == nil {
-            return false
-        }
-        let attributeFullName = typeof(Attribute).FullName
-        var t Type? = clr
-        while t != nil {
-            if t.FullName == attributeFullName {
-                return true
-            }
-            t = t.BaseType
-        }
-        return false
+        return DeclarationBinderHandleQueries.DerivesFromSystemAttribute(typeSymbol)
     }
 
     /// Issue #4143 (C#'s CS0181): reports
@@ -1218,10 +1235,7 @@ internal partial class DeclarationBinder {
             case typeOfSyntax is TypeOfExpressionSyntax {
                 if bindTypeOfExpression(typeOfSyntax) is BoundTypeOfExpression bt &&
                     bt.OperandType is {} operandType &&
-                    (
-                    operandType.ClrType != nil ||
-                        (operandType is StructSymbol or InterfaceSymbol or EnumSymbol or DelegateTypeSymbol)
-                ) &&
+                    DeclarationBinderHandleQueries.IsBindableAttributeTypeOfOperand(operandType) &&
                     CanSerializeAttributeTypeOperand(operandType) {
                     // Issue #4073: a constructed generic over a same-compilation
                     // type ALWAYS has a non-null `ClrType` — the erased close is
@@ -1239,7 +1253,7 @@ internal partial class DeclarationBinder {
                         cast[object](operandType)
                     } else {
                         (
-                            if operandType.ClrType is {} clrType {
+                            if MetadataTypeSymbolQueries.TryGetLegacyClrType(operandType, out var clrType) {
                                 cast[object](clrType)
                             } else {
                                 cast[object](operandType)
@@ -1293,14 +1307,14 @@ internal partial class DeclarationBinder {
             bound is BoundConversionExpression ||
                 (
                 (syntax is CallExpressionSyntax || syntax is AccessorExpressionSyntax) &&
-                    constantType.ClrType?.IsPrimitive == true
+                    DeclarationBinderHandleQueries.IsPrimitiveType(constantType)
             )
         ) &&
             IsSerialisableAttributeConstant(constantType) {
             var unwrappedExpr = bound
-            while unwrappedExpr is BoundConversionExpression objConv && UnwrapAttributeConversionType(objConv.Type)
-                ?.ClrType
-                ?.IsSameAs(typeof(object)) == true {
+            while unwrappedExpr is BoundConversionExpression objConv && MetadataTypeSymbolQueries.IsObjectType(
+                UnwrapAttributeConversionType(objConv.Type)
+            ) {
                 unwrappedExpr = objConv.Expression
             }
             if !object.ReferenceEquals(unwrappedExpr, bound) &&
@@ -1418,14 +1432,11 @@ internal partial class DeclarationBinder {
         // values via Array.GetValue — so a runtime-equivalent container
         // element type is exact.
         var containerElementType Type
-        if elementType.ClrType is {} elementClrType {
-            containerElementType = ResolveRuntimeContainerElementType(elementClrType)
-        } else if IsEnumLikeType(elementType) {
-            // Issue #4144: a same-compilation enum element has no `ClrType`
-            // until it is emitted. Its underlying type is always `int32`
-            // (the fact #4097's scalar fix established), so the container
-            // can be built directly without touching `ClrType`.
-            containerElementType = typeof(int32)
+        if DeclarationBinderHandleQueries.TryResolveRuntimeContainerElementType(
+            elementType,
+            out var resolvedContainerElementType
+        ) {
+            containerElementType = resolvedContainerElementType
         } else {
             return false
         }
@@ -1485,8 +1496,7 @@ internal partial class DeclarationBinder {
                 continue
             }
             // Match the InlineDataAttribute by CLR type name (handles any xunit version).
-            let clrType = attr.AttributeType?.ClrType
-            if clrType?.FullName is not{} fullName || !fullName.EndsWith(
+            if !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) || !fullName.EndsWith(
                 "InlineDataAttribute",
                 StringComparison.Ordinal
             ) {
@@ -1835,7 +1845,9 @@ internal partial class DeclarationBinder {
         }
 
         private func IsAttributeConstructorParameterName(attributeType TypeSymbol, name string) bool {
-            if attributeType is StructSymbol{ClrType: nil} userAttribute {
+            if attributeType is StructSymbol userAttribute && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                userAttribute
+            ) {
                 if userAttribute.HasPrimaryConstructor && userAttribute.PrimaryConstructorParameters.Any(
                     (parameter ParameterSymbol) -> parameter.Name == name
                 ) {
@@ -1864,7 +1876,10 @@ internal partial class DeclarationBinder {
                 }
                 return false
             }
-            if attributeType.ClrType is not{} clrType {
+            if DeclarationBinderHandleQueries.TryGetMetadataDefinition(attributeType, out _) {
+                return DeclarationBinderHandleQueries.IsMetadataAttributeConstructorParameterName(attributeType, name)
+            }
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(attributeType, out var clrType) {
                 return false
             }
             for constructor in clrType.GetConstructors(BindingFlags.Public | BindingFlags.Instance) {
@@ -1942,18 +1957,7 @@ internal partial class DeclarationBinder {
             return annotation.Location
         }
 
-        private func IsEnumLikeType(type TypeSymbol) bool {
-            if type is EnumSymbol {
-                return true
-            }
-            // Issue #2327: `type.ClrType` may be a
-            // System.Reflection.Emit.TypeBuilderInstantiation whose `IsEnum`
-            // throws NotSupportedException. Route through the shared safe
-            // helper (generalizing the #1100/#2135 pattern established in
-            // Conversion.IsEnumLikeType / IsInterfaceLikeType) rather than
-            // probing `ClrType.IsEnum` directly.
-            return type?.ClrType is {} clrType && clrType.IsEnumSafe()
-        }
+        private func IsEnumLikeType(type TypeSymbol) bool -> DeclarationBinderHandleQueries.IsEnumLikeType(type)
 
         // Issue #2831: the CLR custom-attribute blob (ECMA-335 II.23.3) can carry
         // only primitives, `string`, `System.Type` and enums, so a folded constant
@@ -1978,8 +1982,7 @@ internal partial class DeclarationBinder {
             // pre-existing allowance kept as-is rather than folded into the
             // shared predicate below, which #4143/#4144 define against what
             // `csc`/ECMA-335 actually accept.
-            let clr Type? = unwrapped?.ClrType
-            return clr != nil && clr.IsSameAs(typeof(decimal))
+            return DeclarationBinderHandleQueries.IsDecimalType(unwrapped)
         }
 
         /// Issue #4143 / #4144: returns `true` when [`type`](paramref)
@@ -2000,13 +2003,18 @@ internal partial class DeclarationBinder {
         }
 
         /// Returns [`type`](paramref)'s element type when it is a 1-D array
-        /// shape ((cref:SliceTypeSymbol) or a fixed-length
-        /// (cref:ArrayTypeSymbol)); `null` for a scalar
-        /// type or a multi-dimensional (cref:RectangularArrayTypeSymbol)
-        /// (ECMA-335 II.23.3 permits only a 1-D array as an attribute argument).
+        /// shape ((cref:SliceTypeSymbol), (cref:ArrayTypeSymbol), or vector
+        /// (cref:MetadataArrayTypeSymbol)); `null` for a scalar type or a
+        /// multi-dimensional array (ECMA-335 II.23.3 permits only a 1-D SZ array).
         private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? {
             if type == nil {
                 return nil
+            }
+            if type is MetadataModifiedTypeSymbol modified {
+                return GetOneDimensionalArrayElementType(modified.Unmodified)
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return GetOneDimensionalArrayElementType(annotatedBase)
             }
             if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
                 return GetOneDimensionalArrayElementType(refNullableUnderlying)
@@ -2017,6 +2025,7 @@ internal partial class DeclarationBinder {
             return switch type {
                 case slice is SliceTypeSymbol: slice.ElementType
                 case array is ArrayTypeSymbol: array.ElementType
+                case metaArray is MetadataArrayTypeSymbol when metaArray.IsVector: metaArray.ElementType
                 default: default(TypeSymbol?)
             }
         }
@@ -2032,13 +2041,7 @@ internal partial class DeclarationBinder {
             if IsEnumLikeType(current) {
                 return true
             }
-            let clr Type? = current.ClrType
-            return clr != nil && !clr.IsSameAs(typeof(nint)) && !clr.IsSameAs(typeof(nuint)) &&
-                (
-                clr.IsPrimitive || clr.IsSameAs(typeof(string)) || clr.IsSameAs(typeof(Type)) || clr.IsSameAs(
-                    typeof(object)
-                )
-            )
+            return DeclarationBinderHandleQueries.IsValidScalarNonEnumAttributeParameterType(current)
         }
 
         private func TryParseTargetKind(text string, out kind AttributeTargetKind) bool {
@@ -2156,7 +2159,9 @@ internal partial class DeclarationBinder {
         /// correct blob for no gain.
         /// @param type The bound `typeof` operand.
         /// @returns `true` when the CLR projection is a surrogate.
-        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> type.ClrType == nil ||
+        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> !MetadataTypeSymbolQueries.HasLegacyClrType(
+            type
+        ) ||
             TypeSymbol.ContainsSameCompilationUserType(type)
 
         /// Issue #4095: returns `true` when a `typeof` operand
@@ -2202,7 +2207,7 @@ internal partial class DeclarationBinder {
             if IsEnumLikeType(unwrapped) {
                 return true
             }
-            if value == nil && unwrapped?.ClrType is {} nullScalarClr && nullScalarClr.IsSameAs(typeof(Type)) {
+            if value == nil && DeclarationBinderHandleQueries.IsSystemType(unwrapped) {
                 return true
             }
             let arrayElementType TypeSymbol? = GetOneDimensionalArrayElementType(unwrapped)
@@ -2213,8 +2218,11 @@ internal partial class DeclarationBinder {
                 return true
             }
             return value is Array array && array.GetType().GetElementType() is {} runtimeElementType &&
-                arrayElementType.ClrType is {} declaredElementType &&
-                !runtimeElementType.IsSameAs(ResolveRuntimeContainerElementType(declaredElementType))
+                DeclarationBinderHandleQueries.TryResolveRuntimeContainerElementType(
+                arrayElementType,
+                out var declaredRuntimeElementType
+            ) &&
+                !runtimeElementType.IsSameAs(declaredRuntimeElementType)
         }
 
         /// Maps a possibly-MetadataLoadContext array element type onto the
