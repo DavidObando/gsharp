@@ -14,7 +14,7 @@ public class Counter {
     }
 }
 
-func indexOf[T comparable](items []T, want T) int32 {
+func indexOf[T comparable](items[]T, want T) int32 {
     for i in 0 ... items.Length {
         if items[i] == want {
             return i
@@ -33,7 +33,7 @@ Console.WriteLine(indexOf(names, "gopher"))
 Console.WriteLine(indexOf([]int32{3, 5, 8}, 9))
 
 let counter = Counter()
-for n in []int32{1, 2, 3} {
+for n in[]int32{1, 2, 3} {
     counter.Add(n)
 }
 Console.WriteLine(counter.Hits())

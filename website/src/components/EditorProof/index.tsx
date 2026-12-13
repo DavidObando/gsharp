@@ -1,10 +1,10 @@
 import type {ReactNode} from 'react';
 import useBaseUrl from '@docusaurus/useBaseUrl';
-import capture from '@site/static/img/trail-editor.json';
+import capture from '@site/static/img/trail-editor-0.5.767.json';
 
 export default function EditorProof(): ReactNode {
-  const completion = useBaseUrl('/img/trail-completion.png');
-  const output = useBaseUrl('/img/trail-output.png');
+  const completion = useBaseUrl('/img/trail-completion-0.5.767.png');
+  const output = useBaseUrl('/img/trail-output-0.5.767.png');
   return (
     <div className="gs-editor-proof">
       <figure>

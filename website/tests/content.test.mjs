@@ -383,7 +383,9 @@ test('active control-flow documentation describes supported explicit fallthrough
 test('Trail uses the release and editor captures match the current SDK and source', () => {
   const source = readFileSync(path.join(site, '../samples/Trail/Program.gs'), 'utf8').replace(/\r\n/g, '\n');
   const project = readFileSync(path.join(site, '../samples/Trail/Trail.gsproj'), 'utf8');
-  const capture = JSON.parse(readFileSync(path.join(site, 'static/img/trail-editor.json'), 'utf8'));
+  const capture = JSON.parse(
+    readFileSync(path.join(site, `static/img/trail-editor-${release.version}.json`), 'utf8'),
+  );
   assert.ok(project.includes(`Gsharp.NET.Sdk/${release.version}`));
   assert.equal(capture.applicationSdk, release.version);
   assert.equal(capture.extension, `gsharplang.vscode-gsharp ${release.version}`);
