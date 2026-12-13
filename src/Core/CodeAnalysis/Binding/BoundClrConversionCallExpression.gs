@@ -259,48 +259,13 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return true
             }
             if ConversionMetadataHelpers.TryGetMetadataConstructedShape(unwrapped, out var metaDef, out var metaArgs) &&
-                !metaArgs.IsDefaultOrEmpty {
-                if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-                    metaDef,
-                    references: nil,
-                    out var resolvedOpenClr
-                ) &&
-                    ClrTypeUtilities.AreSame(resolvedOpenClr, openDeclaring) {
-                    typeArguments = metaArgs
-                    return true
-                }
-                if string.Equals(metaDef.FullName, openDeclaring.FullName, StringComparison.Ordinal) &&
-                    MetadataModuleMatchesReflectionType(metaDef.Module, openDeclaring) {
-                    typeArguments = metaArgs
-                    return true
-                }
+                !metaArgs.IsDefaultOrEmpty &&
+                ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(metaDef, openDeclaring) {
+                typeArguments = metaArgs
+                return true
             }
             typeArguments = ImmutableArray[TypeSymbol].Empty
             return false
-        }
-
-        private func MetadataModuleMatchesReflectionType(module MetadataModule, clrType Type) bool {
-            let metaMvid = module.Reader.GetGuid(module.Reader.GetModuleDefinition().Mvid)
-            try {
-                if metaMvid != Guid.Empty && clrType.Module.ModuleVersionId == metaMvid {
-                    return true
-                }
-            } catch (Exception) { }
-            if module.IsCoreLibrary {
-                let asmName = clrType.Assembly.GetName().Name
-                return string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(asmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                    asmName,
-                    "mscorlib",
-                    StringComparison.OrdinalIgnoreCase
-                ) ||
-                    string.Equals(asmName, "netstandard", StringComparison.OrdinalIgnoreCase)
-            }
-            return string.Equals(
-                module.Identity.Name,
-                clrType.Assembly.GetName().Name,
-                StringComparison.OrdinalIgnoreCase
-            )
         }
 
         private func TryFindMatchingClosedOwner(candidate TypeSymbol, closedDeclaring Type) TypeSymbol? {

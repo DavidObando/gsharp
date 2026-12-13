@@ -1637,7 +1637,8 @@ internal class ConversionClassifier {
                 out var unionStatus,
                 out var targetUnionType,
                 out var unionInfo,
-                out var wrapUnionNullable
+                out var wrapUnionNullable,
+                binderCtx.References
             ) &&
                 unionCase != nil &&
                 unionInfo != nil {
@@ -1866,7 +1867,8 @@ internal class ConversionClassifier {
                 out _,
                 out var projectionTargetUnionType,
                 out var projectionUnionInfo,
-                out var projectionWrapUnionNullable
+                out var projectionWrapUnionNullable,
+                binderCtx.References
             ) &&
                 projectionUnionCase != nil &&
                 projectionUnionInfo != nil {
@@ -3203,7 +3205,8 @@ internal class ConversionClassifier {
             out _,
             out var argTargetUnionType,
             out var argUnionInfo,
-            out var argWrapNullable
+            out var argWrapNullable,
+            binderCtx.References
         ) &&
             argUnionCase != nil &&
             argUnionInfo != nil {

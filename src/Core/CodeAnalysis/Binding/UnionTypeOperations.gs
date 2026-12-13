@@ -80,33 +80,41 @@ internal enum UnionConversionStatus {
 /// Describes one case of a closed or non-generic imported C# 15 union type (#6366).
 internal class UnionCaseInfo {
     internal init(
-        creation UnionTypeMetadata.ReflectionUnionCreationMember,
+        creation UnionTypeMetadata.ReflectionUnionCreationMember?,
         parameterType TypeSymbol,
         underlyingCaseType TypeSymbol,
-        canBeNull bool
+        canBeNull bool,
+        metadataCreation UnionTypeMetadata.MetadataUnionCreationMember? = nil
     ) {
         Creation = creation
+        MetadataCreation = metadataCreation
         ParameterType = parameterType
         UnderlyingCaseType = underlyingCaseType
         CanBeNull = canBeNull
     }
 
-    internal prop Creation UnionTypeMetadata.ReflectionUnionCreationMember
+    internal prop Creation UnionTypeMetadata.ReflectionUnionCreationMember?
+    internal prop MetadataCreation UnionTypeMetadata.MetadataUnionCreationMember?
     internal prop ParameterType TypeSymbol
     internal prop UnderlyingCaseType TypeSymbol
     internal prop CanBeNull bool
+    internal prop IsInParameter bool -> Creation?.IsInParameter ?? MetadataCreation?.IsInParameter ?? false
 }
 
 /// Centralizes conversion, pattern-unwrapping, and case-type queries for imported C# 15 unions (#6366).
 internal shared class UnionTypeOperations {
     /// Resolves an imported C# 15 union type from a potentially nullable or platform-wrapped type symbol.
     /// Type parameters are never treated as union types per the C# 15 specification.
+    /// Handle-backed metadata unions (`ReferenceResolver.WithReferences` or synthetic PEs) are decoded directly
+    /// via (cref:UnionTypeMetadata.TryGetUnionInfo(MetadataTypeSymbol?, out UnionTypeMetadata.MetadataUnionInfo))
+    /// without requiring host-AppDomain reflection.
     internal func TryGetUnionType(
         type TypeSymbol?,
         out unionType TypeSymbol,
         out isNullableValueWrapper bool,
         out isNullableOrPlatform bool,
-        out info UnionTypeMetadata.ReflectionUnionInfo
+        out info UnionTypeMetadata.ReflectionUnionInfo,
+        references ReferenceResolver? = nil
     ) bool {
         unionType = TypeSymbol.Error
         isNullableValueWrapper = false
@@ -153,7 +161,17 @@ internal shared class UnionTypeOperations {
         if current is StructSymbol structSym && structSym.Declaration != nil {
             return false
         }
-        if !TryGetUnionReflectionType(current, out var clrType) {
+        if TryGetMetadataUnionInfo(current, out var metaInfo, out _) {
+            if !metaInfo.IsUnion {
+                return false
+            }
+            if TryGetUnionReflectionType(current, references, out var metaClrType) {
+                let _ = UnionTypeMetadata.TryGetUnionInfo(metaClrType, out info)
+            }
+            unionType = current
+            return true
+        }
+        if !TryGetUnionReflectionType(current, references, out var clrType) {
             return false
         }
         if !UnionTypeMetadata.TryGetUnionInfo(clrType, out info) {
@@ -164,23 +182,52 @@ internal shared class UnionTypeOperations {
     }
 
     /// Computes all substituted case types for an imported union using ADR-0186/ADR-0193 nullability readers.
-    internal func GetUnionCases(unionType TypeSymbol, info UnionTypeMetadata.ReflectionUnionInfo) ImmutableArray[
+    internal func GetUnionCases(unionType TypeSymbol, info UnionTypeMetadata.ReflectionUnionInfo?) ImmutableArray[
         UnionCaseInfo
     ] {
-        let builder = ImmutableArray.CreateBuilder[UnionCaseInfo](info.CreationMembers.Length)
-        for creation in info.CreationMembers {
-            let paramType = GetSubstitutedParameterPointeeType(
-                unionType,
-                info,
-                creation.DeclaringType,
-                creation.Member,
-                creation.Parameter
-            )
-            let canBeNull = CanCaseTypeBeNull(paramType)
-            let underlying = StripNullabilityWrappers(paramType)
-            builder.Add(UnionCaseInfo(creation, paramType, underlying, canBeNull))
+        if info != nil && info.IsUnion {
+            let builder = ImmutableArray.CreateBuilder[UnionCaseInfo](info.CreationMembers.Length)
+            for creation in info.CreationMembers {
+                let paramType = GetSubstitutedParameterPointeeType(
+                    unionType,
+                    info,
+                    creation.DeclaringType,
+                    creation.Member,
+                    creation.Parameter
+                )
+                let canBeNull = CanCaseTypeBeNull(paramType)
+                let underlying = StripNullabilityWrappers(paramType)
+                builder.Add(UnionCaseInfo(creation, paramType, underlying, canBeNull))
+            }
+            return builder.MoveToImmutable()
         }
-        return builder.MoveToImmutable()
+        if TryGetMetadataUnionInfo(unionType, out var metaInfo, out var unionTypeArgs) && metaInfo.IsUnion {
+            let set = metaInfo.UnionDefinition.Module.Set
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, unionType)
+            let builder = ImmutableArray.CreateBuilder[UnionCaseInfo](metaInfo.CreationMembers.Length)
+            for creation in metaInfo.CreationMembers {
+                let ownerArgs = if creation.Method.Owner.GenericParameters.Length == unionTypeArgs.Length {
+                    unionTypeArgs
+                } else {
+                    ImmutableArray[TypeSymbol].Empty
+                }
+                let (_, appliedParams) = MetadataNullability.ApplyMethodSignature(creation.Method, ownerArgs, context)
+                if appliedParams.Length != 1 {
+                    continue
+                }
+                let rawParam = ConversionMetadataHelpers.StripModifiers(appliedParams[0].Type) ?? appliedParams[0].Type
+                let paramType = if rawParam is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    appliedParams[0].Type
+                }
+                let canBeNull = CanCaseTypeBeNull(paramType)
+                let underlying = StripNullabilityWrappers(paramType)
+                builder.Add(UnionCaseInfo(creation: nil, paramType, underlying, canBeNull, metadataCreation: creation))
+            }
+            return builder.MoveToImmutable()
+        }
+        return ImmutableArray[UnionCaseInfo].Empty
     }
 
     /// Checks whether any case type or the discriminant itself requires `nil` coverage in an exhaustive switch.
@@ -213,7 +260,8 @@ internal shared class UnionTypeOperations {
         out status UnionConversionStatus,
         out targetUnionType TypeSymbol,
         out info UnionTypeMetadata.ReflectionUnionInfo?,
-        out wrapTargetNullableValue bool
+        out wrapTargetNullableValue bool,
+        references ReferenceResolver? = nil
     ) bool {
         selectedCase = nil
         status = UnionConversionStatus.None
@@ -228,7 +276,14 @@ internal shared class UnionTypeOperations {
             sourceType == TypeSymbol.Never {
             return false
         }
-        if !TryGetUnionType(targetType, out targetUnionType, out var isNullableValueWrapper, out _, out var unionInfo) {
+        if !TryGetUnionType(
+            targetType,
+            out targetUnionType,
+            out var isNullableValueWrapper,
+            out _,
+            out var unionInfo,
+            references
+        ) {
             return false
         }
         // Do not apply union conversion if source is already the same union type.
@@ -236,9 +291,20 @@ internal shared class UnionTypeOperations {
             return false
         }
         // Per C# 15 spec, nullable struct union target U? wraps U after creating U.
-        wrapTargetNullableValue = isNullableValueWrapper && unionInfo.IsValueType
-        info = unionInfo
-        let cases = GetUnionCases(targetUnionType, unionInfo)
+        let isUnionValueType = if unionInfo != nil && unionInfo.IsUnion {
+            unionInfo.IsValueType
+        } else if TryGetMetadataUnionInfo(targetUnionType, out var metaUnionInfo, out _) {
+            metaUnionInfo.IsValueType
+        } else {
+            false
+        }
+        wrapTargetNullableValue = isNullableValueWrapper && isUnionValueType
+        info = if unionInfo != nil && unionInfo.IsUnion {
+            unionInfo
+        } else {
+            nil
+        }
+        let cases = GetUnionCases(targetUnionType, info)
         let candidates = List[(Case UnionCaseInfo, IsIdentity bool)]()
         for unionCase in cases {
             let conv = Conversion.ClassifyNonStructural(sourceType, unionCase.ParameterType)
@@ -395,18 +461,22 @@ internal shared class UnionTypeOperations {
         if convertedArg is BoundErrorExpression {
             return convertedArg
         }
-        let finalArg = if selectedCase.Creation.IsInParameter {
+        let finalArg = if selectedCase.IsInParameter {
             conversions.CreateImplicitInReference(convertedArg, selectedCase.ParameterType)
         } else {
             convertedArg
         }
-        let refKinds = if selectedCase.Creation.IsInParameter {
+        let refKinds = if selectedCase.IsInParameter {
             ImmutableArray.Create(RefKind.In)
         } else {
             default(ImmutableArray[RefKind])
         }
+        let creation = selectedCase.Creation ??
+            throw InvalidOperationException(
+            "Imported union '${targetUnionType.Name}' has no reflection creation member."
+        )
         var created BoundExpression
-        if selectedCase.Creation.Member is ConstructorInfo openCtor {
+        if creation.Member is ConstructorInfo openCtor {
             let unionClr = GetUnionReflectionTypeOrNull(targetUnionType) ??
                 throw InvalidOperationException("Imported union '${targetUnionType.Name}' has no CLR type.")
             let resolvedCtor = ResolveClosedConstructor(unionClr, openCtor)
@@ -418,13 +488,9 @@ internal shared class UnionTypeOperations {
                 targetUnionType,
                 refKinds
             )
-        } else if selectedCase.Creation.Member is MethodInfo openFactory {
-            let containerSymbol = ResolveMemberDeclaringContainerSymbol(
-                targetUnionType,
-                info,
-                selectedCase.Creation.DeclaringType
-            )
-            let closedDeclaringClr = containerSymbol.Type ?? selectedCase.Creation.DeclaringType
+        } else if creation.Member is MethodInfo openFactory {
+            let containerSymbol = ResolveMemberDeclaringContainerSymbol(targetUnionType, info, creation.DeclaringType)
+            let closedDeclaringClr = containerSymbol.Type ?? creation.DeclaringType
             let resolvedMethod = ResolveClosedMethod(closedDeclaringClr, openFactory)
             let isConstructedGenericContainer = containerSymbol.OpenDefinition != nil &&
                 !containerSymbol.TypeArguments.IsDefaultOrEmpty
@@ -466,8 +532,20 @@ internal shared class UnionTypeOperations {
     }
 
     /// Creates a null-check unwrap plan for `nil` patterns against an imported union scrutinee.
-    internal func TryCreateNullCheckPlan(discriminantType TypeSymbol) UnionPatternUnwrapPlan? {
-        if !TryGetUnionType(discriminantType, out var unionType, out var isNullableValueWrapper, out _, out var info) {
+    internal func TryCreateNullCheckPlan(
+        discriminantType TypeSymbol,
+        references ReferenceResolver? = nil
+    ) UnionPatternUnwrapPlan? {
+        if !TryGetUnionType(
+            discriminantType,
+            out var unionType,
+            out var isNullableValueWrapper,
+            out _,
+            out var info,
+            references
+        ) ||
+            info == nil ||
+            !info.IsUnion {
             return nil
         }
         let useHasValue = info.HasValueGetter != nil
@@ -530,17 +608,28 @@ internal shared class UnionTypeOperations {
     internal func TryCreateTypePatternPlan(
         discriminantType TypeSymbol,
         targetType TypeSymbol,
-        out isUnionSelfMatch bool
+        out isUnionSelfMatch bool,
+        references ReferenceResolver? = nil
     ) UnionPatternUnwrapPlan? {
         isUnionSelfMatch = false
         if targetType == TypeSymbol.Error {
             return nil
         }
-        if !TryGetUnionType(discriminantType, out var unionType, out var isNullableValueWrapper, out _, out var info) {
+        if !TryGetUnionType(
+            discriminantType,
+            out var unionType,
+            out var isNullableValueWrapper,
+            out _,
+            out var info,
+            references
+        ) {
             return nil
         }
         if AreSameUnionCarrier(targetType, unionType) {
             isUnionSelfMatch = true
+            return nil
+        }
+        if info == nil || !info.IsUnion {
             return nil
         }
         return BuildUnwrapPlanForTargetType(discriminantType, unionType, isNullableValueWrapper, info, targetType)
@@ -549,9 +638,19 @@ internal shared class UnionTypeOperations {
     /// Creates an unwrap plan for a constant or relational pattern targeting `matchedCaseType`.
     internal func TryCreateValuePatternPlan(
         discriminantType TypeSymbol,
-        matchedCaseType TypeSymbol
+        matchedCaseType TypeSymbol,
+        references ReferenceResolver? = nil
     ) UnionPatternUnwrapPlan? {
-        if !TryGetUnionType(discriminantType, out var unionType, out var isNullableValueWrapper, out _, out var info) {
+        if !TryGetUnionType(
+            discriminantType,
+            out var unionType,
+            out var isNullableValueWrapper,
+            out _,
+            out var info,
+            references
+        ) ||
+            info == nil ||
+            !info.IsUnion {
             return nil
         }
         return BuildUnwrapPlanForTargetType(discriminantType, unionType, isNullableValueWrapper, info, matchedCaseType)
@@ -1014,8 +1113,8 @@ internal shared class UnionTypeOperations {
             return signTie
         }
         // Prefer by-value over `in` when `in` is omitted at the conversion site (matches ClrOverloadResolution).
-        if left.Case.Creation.IsInParameter != right.Case.Creation.IsInParameter {
-            return if !left.Case.Creation.IsInParameter {
+        if left.Case.IsInParameter != right.Case.IsInParameter {
+            return if !left.Case.IsInParameter {
                 -1
             } else {
                 1
@@ -1149,18 +1248,40 @@ internal shared class UnionTypeOperations {
         return type
     }
 
+    private func TryGetMetadataUnionInfo(
+        type TypeSymbol?,
+        out metaInfo UnionTypeMetadata.MetadataUnionInfo,
+        out typeArguments ImmutableArray[TypeSymbol]
+    ) bool {
+        typeArguments = ImmutableArray[TypeSymbol].Empty
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        var def MetadataTypeSymbol? = nil
+        if bare is MetadataTypeSymbol metaType {
+            def = metaType
+        } else if bare is ConstructedMetadataTypeSymbol constructed {
+            def = constructed.Definition
+            typeArguments = constructed.TypeArguments
+        }
+        if def != nil && UnionTypeMetadata.TryGetUnionInfo(def, out metaInfo) {
+            return true
+        }
+        metaInfo = default(UnionTypeMetadata.MetadataUnionInfo)
+        return false
+    }
+
+    private func TryGetUnionReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out clrType Type?
+    ) bool -> MetadataTypeSymbolQueries.TryGetReflectionType(type, references, out clrType, allowSymbolicErasure: true)
+
     private func TryGetUnionReflectionType(
         type TypeSymbol?,
         @System.Diagnostics.CodeAnalysis.NotNullWhen(true) out clrType Type?
-    ) bool -> MetadataTypeSymbolQueries.TryGetReflectionType(
-        type,
-        references: nil,
-        out clrType,
-        allowSymbolicErasure: true
-    )
+    ) bool -> TryGetUnionReflectionType(type, references: nil, out clrType)
 
-    private func GetUnionReflectionTypeOrNull(type TypeSymbol?) Type? ->
-    if TryGetUnionReflectionType(type, out var clrType) {
+    private func GetUnionReflectionTypeOrNull(type TypeSymbol?, references ReferenceResolver? = nil) Type? ->
+    if TryGetUnionReflectionType(type, references, out var clrType) {
         clrType
     } else {
         nil

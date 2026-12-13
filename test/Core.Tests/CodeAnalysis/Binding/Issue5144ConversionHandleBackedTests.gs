@@ -729,6 +729,253 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 10. Round-2 Copilot review regressions:
+    //     - Emit regression for source-declared Box[LocalPayload] -> int32 operator
+    //     - Lifted int32? -> Meter? (AreSameTypeIdentity distinguishes Nullable<V> vs V)
+    //     - SequenceTypeSymbol / AsyncSequenceTypeSymbol variance to handle-backed IEnumerable/IAsyncEnumerable
+    //     - Mixed legacy ImportedTypeSymbol + handle-backed MetadataTypeSymbol operator lookup
+    //     - Handle-backed C# 15 [Union] loaded solely via ReferenceResolver.WithReferences
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Emit_HandleBacked_SourceDeclaredGenericOperator_EmitsClosedTypeSpecMemberRef() {
+        using let fixture = CSharpFixture(
+            "namespace BoxOp5144 {\n" +
+                "    public readonly struct SourceBox<T> {\n" +
+                "        public readonly int Tag;\n" +
+                "        public SourceBox(int tag) { Tag = tag; }\n" +
+                "        public static implicit operator int(SourceBox<T> box) => box.Tag;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "BoxOp5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let boxMod = set.FindModule("BoxOp5144Lib")!!
+        let sourceBoxDef = RequireType(boxMod, "BoxOp5144.SourceBox`1")
+        Assert.Null(sourceBoxDef.ClrType)
+
+        let program = BindProgram(
+            "package Consumer5144\n" +
+                "public struct LocalPayload { public var V int32 }\n" +
+                "public func Dummy() int32 -> 0\n",
+            resolver
+        )
+        let localPayload = program.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(set)
+        let boxOfLocal = importCtx.GetConstructed(sourceBoxDef, ImmutableArray.Create[TypeSymbol](localPayload))
+        Assert.Null(boxOfLocal.ClrType)
+
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                boxOfLocal,
+                TypeSymbol.Int32,
+                allowExplicit: false,
+                out var opRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                opRes.OwnerType,
+                opRes.Method,
+                resolver,
+                out var openOpMethod
+            )
+        )
+        Assert.True(openOpMethod.DeclaringType!!.IsGenericTypeDefinition)
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(boxOfLocal, TypeSymbol.Int32, openOpMethod)
+        )
+
+        // Build a synthetic function `ReadTag(box SourceBox[LocalPayload]) int32` returning the
+        // BoundClrConversionCallExpression and emit a real PE image.
+        let boxParam = ParameterSymbol("box", boxOfLocal)
+        let fn = FunctionSymbol("ReadTag", ImmutableArray.Create(boxParam), TypeSymbol.Int32)
+        let convExpr = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, boxParam),
+            openOpMethod,
+            TypeSymbol.Int32
+        )
+        let body = BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, convExpr)))
+        let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        functions.Add(fn, body)
+        let emitProgram = BoundProgram(
+            program.EntryPointPackage,
+            program.Packages,
+            program.Diagnostics,
+            functions.ToImmutable(),
+            entryPoint: nil,
+            program.Statement,
+            program.Structs
+        )
+
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolver, assemblyName: "Consumer5144Emit")
+        let peBytes = ms.ToArray()
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        var foundClosedSourceBoxMemberRef = false
+        for mrHandle in reader.MemberReferences {
+            let mr = reader.GetMemberReference(mrHandle)
+            if reader.GetString(mr.Name) != "op_Implicit" {
+                continue
+            }
+            // Parent MUST be a closed TypeSpec `SourceBox`1<LocalPayload>`, never open TypeRef or Int32.
+            Assert.Equal(HandleKind.TypeSpecification, mr.Parent.Kind)
+            let ts = reader.GetTypeSpecification(TypeSpecificationHandle(mr.Parent))
+            var sig = reader.GetBlobReader(ts.Signature)
+            Assert.Equal(SignatureTypeCode.GenericTypeInstance, sig.ReadSignatureTypeCode())
+            Assert.Equal(SignatureTypeCode.TypeHandle, sig.ReadSignatureTypeCode())
+            let openHandle = sig.ReadTypeHandle()
+            Assert.Equal(HandleKind.TypeReference, openHandle.Kind)
+            let openRef = reader.GetTypeReference(TypeReferenceHandle(openHandle))
+            Assert.Equal("SourceBox`1", reader.GetString(openRef.Name))
+            Assert.Equal(1, sig.ReadCompressedInteger())
+            Assert.Equal(SignatureTypeCode.TypeHandle, sig.ReadSignatureTypeCode())
+            let argHandle = sig.ReadTypeHandle()
+            Assert.Equal(HandleKind.TypeDefinition, argHandle.Kind)
+            let argDef = reader.GetTypeDefinition(TypeDefinitionHandle(argHandle))
+            Assert.Equal("LocalPayload", reader.GetString(argDef.Name))
+            foundClosedSourceBoxMemberRef = true
+        }
+        Assert.True(foundClosedSourceBoxMemberRef)
+    }
+
+    @Fact
+    func ConversionMetadataHelpers_Round2Regressions_LiftedInt32_Sequences_MixedLegacy_And_WithReferencesUnion() {
+        // Finding 2 (PRRT_kwDOCzQNb87DdkCo): AreSameTypeIdentity distinguishes int32? vs int32,
+        // so lifted int32? -> Meter? is resolved cleanly.
+        let meterBytes = EmitLibraryBytes(
+            "package DemoMeterR2\n" +
+                "public struct Meter {\n" +
+                "    public let Value int32\n" +
+                "    public init(value int32) { Value = value }\n" +
+                "}\n" +
+                "public func operator implicit (v int32) Meter -> Meter(v)\n" +
+                "public func operator explicit (m Meter) int32 -> m.Value\n",
+            "DemoMeterR2Lib"
+        )
+        let hierarchyBytes = EmitLibraryBytes(
+            "package DemoSeqR2\n" + "public open class Animal {}\n" + "public class Dog : Animal {}\n",
+            "DemoSeqR2Lib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{meterBytes, hierarchyBytes})
+        let meterMod = set.FindModule("DemoMeterR2Lib")!!
+        let meterMeta = RequireType(meterMod, "DemoMeterR2.Meter")
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let nullableMeter = NullableTypeSymbol.Get(meterMeta)
+
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(nullableInt32, TypeSymbol.Int32))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableInt32, nullableMeter))
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableInt32,
+                nullableMeter,
+                allowExplicit: false,
+                out var liftedMeterRes
+            )
+        )
+        Assert.True(liftedMeterRes.IsLifted)
+        Assert.False(liftedMeterRes.FailsNullabilityContract)
+
+        // Finding 3 (PRRT_kwDOCzQNb87DdkCx): SequenceTypeSymbol / AsyncSequenceTypeSymbol variance
+        // against handle-backed IEnumerable<T> / IAsyncEnumerable<T>.
+        let seqMod = set.FindModule("DemoSeqR2Lib")!!
+        let animal = RequireType(seqMod, "DemoSeqR2.Animal")
+        let dog = RequireType(seqMod, "DemoSeqR2.Dog")
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let iAsyncEnumDef = RequireWellKnown(set, "System.Collections.Generic.IAsyncEnumerable`1")
+        let stringMeta = RequireWellKnown(set, "System.String")
+
+        let enumAnimal = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](animal))
+        let enumDog = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](dog))
+        let asyncEnumAnimal = set.GetConstructed(iAsyncEnumDef, ImmutableArray.Create[TypeSymbol](animal))
+        let asyncEnumDog = set.GetConstructed(iAsyncEnumDef, ImmutableArray.Create[TypeSymbol](dog))
+        let enumStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let enumNullableStr = set.GetConstructed(
+            iEnumDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+
+        Assert.True(Conversion.Classify(SequenceTypeSymbol.Get(dog), enumAnimal).IsImplicit)
+        Assert.False(Conversion.Classify(SequenceTypeSymbol.Get(animal), enumDog).IsImplicit)
+        Assert.True(Conversion.Classify(AsyncSequenceTypeSymbol.Get(dog), asyncEnumAnimal).IsImplicit)
+        Assert.False(Conversion.Classify(AsyncSequenceTypeSymbol.Get(animal), asyncEnumDog).IsImplicit)
+        Assert.True(Conversion.Classify(SequenceTypeSymbol.Get(TypeSymbol.String), enumNullableStr).IsImplicit)
+        Assert.False(
+            Conversion.Classify(SequenceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String)), enumStr).IsImplicit
+        )
+
+        // Finding 4 (PRRT_kwDOCzQNb87DdkC3): mixed legacy ImportedTypeSymbol(Meter) + handle-backed System.Int32.
+        using let mixedFixture = CSharpFixture(
+            "namespace MixedMeter5144 {\n" +
+                "    public readonly struct Meter {\n" +
+                "        public readonly int Value;\n" +
+                "        public Meter(int v) { Value = v; }\n" +
+                "        public static implicit operator Meter(int v) => new Meter(v);\n" +
+                "        public static explicit operator int(Meter m) => m.Value;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "MixedMeter5144Lib"
+        )
+        using let compareMode = MetadataModel.Override(MetadataModelMode.Compare)
+        using let mixedResolver = ReferenceResolver.WithReferences([]string{mixedFixture.AssemblyPath})
+        Assert.True(mixedResolver.TryResolveType("MixedMeter5144.Meter", out var legacyMeterClr))
+        let legacyMeterSym = ImportedTypeSymbol.GetWithoutNullability(
+            legacyMeterClr,
+            NullabilityFreeReason.TypeStructure
+        )
+        let mixedSet = mixedResolver.ImageSet!!
+        let int32Meta = RequireWellKnown(mixedSet, "System.Int32")
+        Assert.Null(int32Meta.ClrType)
+        Assert.NotNull(legacyMeterSym.ClrType)
+        Assert.True(
+            ConversionClassifier.HasUserDefinedConversionForTypes(legacyMeterSym, int32Meta, allowExplicit: true)
+        )
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(int32Meta, legacyMeterSym))
+
+        // Finding 5 (PRRT_kwDOCzQNb87DdkC_): handle-backed C# 15 [Union] loaded solely via WithReferences
+        // (not in host AppDomain) is recognized directly from metadata.
+        using let unionFixture = CSharpFixture(
+            "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace System.Runtime.CompilerServices {\n" +
+                "    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]\n" +
+                "    public sealed class UnionAttribute : Attribute {}\n" +
+                "    public interface IUnion { object? Value { get; } }\n" +
+                "}\n" +
+                "namespace Union5144 {\n" +
+                "    [Union]\n" +
+                "    public readonly struct PetUnion : IUnion {\n" +
+                "        public object? Value { get; }\n" +
+                "        public PetUnion(int count) { Value = count; }\n" +
+                "        public PetUnion(string name) { Value = name; }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "Union5144Lib"
+        )
+        using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let unionResolver = ReferenceResolver.WithReferences([]string{unionFixture.AssemblyPath})
+        let unionSet = unionResolver.ImageSet!!
+        let unionMod = unionSet.FindModule("Union5144Lib")!!
+        let petUnion = RequireType(unionMod, "Union5144.PetUnion")
+        Assert.Null(petUnion.ClrType)
+
+        Assert.True(
+            UnionTypeOperations.TryGetUnionType(petUnion, out var resolvedUnion, out _, out _, out var unionInfo)
+        )
+        Assert.Same(petUnion, resolvedUnion)
+        let unionCases = UnionTypeOperations.GetUnionCases(resolvedUnion, unionInfo)
+        Assert.Equal(2, unionCases.Length)
+        Assert.True(UnionTypeOperations.HasImplicitUnionConversion(TypeSymbol.Int32, petUnion))
+        Assert.True(UnionTypeOperations.HasImplicitUnionConversion(TypeSymbol.String, petUnion))
+        Assert.False(UnionTypeOperations.HasImplicitUnionConversion(TypeSymbol.Float64, petUnion))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
