@@ -231,17 +231,10 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(giNullableEnum.AddArgument(), nestedEnum)
                 return
             }
-            let strippedInner = MetadataModifiers.Strip(inner)
-            if strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType {
-                this
-                    .outer
-                    .memberRefs
-                    .GetSymbolEmitter(mdInner.Module.Set)
-                    .EncodeType(encoder, nullable, applyRemaps: true)
-                return
-            }
-            if strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType {
-                let ownerSet = cmdInner.OwnerImageSet ?? cmdInner.Definition.Module.Set
+            let strippedInner = MetadataSymbolEmitter.StripModifiersAndAnnotations(inner)
+            if (strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType) ||
+                (strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType) {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
                 let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
                 let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
                     SpecialType.Nullable,

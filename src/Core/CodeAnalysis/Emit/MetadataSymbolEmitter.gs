@@ -1383,7 +1383,7 @@ internal class MetadataSymbolEmitter {
             return nil
         }
 
-        private func StripModifiersAndAnnotations(type TypeSymbol) TypeSymbol {
+        internal func StripModifiersAndAnnotations(type TypeSymbol) TypeSymbol {
             var current = type
             while true {
                 if current is MetadataModifiedTypeSymbol modified {

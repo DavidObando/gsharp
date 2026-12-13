@@ -1371,6 +1371,63 @@ open class Issue5144EmitDeclHandleBackedTests {
         Assert.Equal(expectedBlob.ToArray(), sigBlob.ToArray())
     }
 
+    @Fact
+    func SignatureEncoder_AnnotatedHandleBackedValueTypesInsideNullable_EmitNullableGenericInst() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let kvpDef = ResolveRequired(set, "System.Collections.Generic.KeyValuePair`2")
+        let dateTimeSym = ResolveRequired(set, "System.DateTime")
+        let mdString = ResolveRequired(set, "System.String")
+        let mdInt32 = ResolveRequired(set, "System.Int32")
+
+        let kvpSym = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](mdString, mdInt32))
+        let annotatedKvp = NullabilityAnnotatedTypeSymbol(kvpSym, ImmutableArray.Create[uint8](uint8(0), uint8(1)))
+        let annotatedDateTime = NullabilityAnnotatedTypeSymbol(dateTimeSym, ImmutableArray[uint8].Empty)
+        Assert.Null(annotatedKvp.ClrType)
+        Assert.Null(annotatedDateTime.ClrType)
+
+        let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
+        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single()
+        let emitter = cast[ReflectionMetadataEmitter](
+            ctor.Invoke([]object? {program, resolver, "Demo5144NullableAnnotatedVt", false, nil})
+        )
+
+        // Constructed handle-backed value type (KeyValuePair<string, int32>) wrapped in annotation + `?`
+        // must encode byte-identically to Nullable<KeyValuePair<string, int32>>, NOT bare KeyValuePair.
+        let actualKvpBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(actualKvpBlob).TypeSpecificationSignature(),
+            NullableTypeSymbol.Get(annotatedKvp)
+        )
+        let expectedKvpBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(expectedKvpBlob).TypeSpecificationSignature(),
+            NullableTypeSymbol.Get(kvpSym)
+        )
+        let bareKvpBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(BlobEncoder(bareKvpBlob).TypeSpecificationSignature(), kvpSym)
+        Assert.Equal(expectedKvpBlob.ToArray(), actualKvpBlob.ToArray())
+        Assert.NotEqual(bareKvpBlob.ToArray(), actualKvpBlob.ToArray())
+
+        // Non-constructed handle-backed value type (DateTime) wrapped in annotation + `?`
+        // must encode byte-identically to Nullable<DateTime>, NOT bare DateTime.
+        let actualDtBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(actualDtBlob).TypeSpecificationSignature(),
+            NullableTypeSymbol.Get(annotatedDateTime)
+        )
+        let expectedDtBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(
+            BlobEncoder(expectedDtBlob).TypeSpecificationSignature(),
+            NullableTypeSymbol.Get(dateTimeSym)
+        )
+        let bareDtBlob = BlobBuilder()
+        emitter.signatures.EncodeTypeSymbol(BlobEncoder(bareDtBlob).TypeSpecificationSignature(), dateTimeSym)
+        Assert.Equal(expectedDtBlob.ToArray(), actualDtBlob.ToArray())
+        Assert.NotEqual(bareDtBlob.ToArray(), actualDtBlob.ToArray())
+    }
+
     public class GenericOpenHost[T] {
         public func Accept(items List[T]) { }
     }
