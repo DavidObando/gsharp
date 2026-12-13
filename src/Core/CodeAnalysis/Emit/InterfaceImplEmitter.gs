@@ -4085,6 +4085,57 @@ internal class InterfaceImplEmitter {
             @NotNullWhen(true) out implementation EventSymbol?,
             @NotNullWhen(true) out declaringType StructSymbol?
         ) bool {
+            // Do not bind an implicit/inherited event when the implementing type already
+            // declares an explicit implementation for this exact interface slot.
+            if !type.Events.IsDefaultOrEmpty {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(slotOwner) ??
+                    MetadataSymbolEmitter.TryGetOwnerImageSet(slotType)
+                for explicitCandidate in type.Events {
+                    if !explicitCandidate.HasExplicitInterfaceClause &&
+                        explicitCandidate.ExplicitInterfaceClauseTarget == nil {
+                        continue
+                    }
+                    if explicitCandidate.Name != name {
+                        continue
+                    }
+                    let explicitTarget = explicitCandidate.ExplicitInterfaceSlotContainingType ??
+                        explicitCandidate.ExplicitInterfaceClauseTarget
+                    if explicitTarget == nil {
+                        continue
+                    }
+                    let ownerMatches = DeclarationBinder.ExactInterfaceTypeMatches(explicitTarget, slotOwner) ||
+                        (
+                        ownerSet != nil && MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                            ownerSet,
+                            slotOwner,
+                            explicitTarget,
+                            context: nil
+                        )
+                    )
+                    if !ownerMatches {
+                        continue
+                    }
+                    let explicitCandidateType = type.SubstituteMemberType(explicitCandidate.Type) ??
+                        explicitCandidate.Type
+                    let typeMatches = DeclarationBinder.ConformanceSignaturesEquivalent(
+                        slotType,
+                        explicitCandidateType
+                    ) ||
+                        (
+                        ownerSet != nil && MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                            ownerSet,
+                            slotType,
+                            explicitCandidateType,
+                            context: nil
+                        )
+                    )
+                    if typeMatches {
+                        implementation = nil
+                        declaringType = nil
+                        return false
+                    }
+                }
+            }
             let originDef = sourceOrigin?.Definition ?? sourceOrigin
             let importedOrigin Type? = if reimplementsClr &&
                 sourceOrigin == nil &&

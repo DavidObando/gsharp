@@ -795,17 +795,11 @@ internal shared class MethodInfoHelpers {
             return false
         }
         for var i = 0; i < sourceParams.Length; i++ {
-            let slotParamType = substituted.Parameters[i].Type
-            let slotIsByRef = slotParamType is ByRefTypeSymbol
-            let sourceIsByRef = sourceParams[i].RefKind != RefKind.None
-            if slotIsByRef != sourceIsByRef {
+            let slotParam = substituted.Parameters[i]
+            if ExtractMetadataParameterRefKind(slotParam) != sourceParams[i].RefKind {
                 return false
             }
-            let effectiveSlotType = if slotParamType is ByRefTypeSymbol br {
-                br.PointeeType
-            } else {
-                slotParamType
-            }
+            let effectiveSlotType = PeelMetadataByRef(slotParam.Type)
             if !MetadataTypeMatchesSourceType(set, effectiveSlotType, sourceParams[i].Type, context) {
                 return false
             }
@@ -862,26 +856,36 @@ internal shared class MethodInfoHelpers {
         } else {
             MetadataTypeSubstitution.Substitute(set, mdProp.Signature.ReturnType, typeMap, context)
         }
-        let slotIsByRef = propType is ByRefTypeSymbol
-        let propIsByRef = prop.ReturnRefKind != RefKind.None
-        if slotIsByRef != propIsByRef {
-            return false
-        }
-        let effectivePropType = if propType is ByRefTypeSymbol br {
-            br.PointeeType
+        // In ECMA-335/C#/G#, `ref readonly` places modreq(InAttribute) on the getter's
+        // return signature (and optionally on the PropertyDef signature). Consult the
+        // getter return when the PropertyDef return has no InAttribute modreq.
+        let refKindSource = if getterValid && !HasRequiredInModifier(propType) {
+            if typeMap.IsEmpty {
+                getter!!.Signature.ReturnType
+            } else {
+                MetadataTypeSubstitution.Substitute(set, getter!!.Signature.ReturnType, typeMap, context)
+            }
         } else {
             propType
         }
+        if ExtractMetadataReturnRefKind(refKindSource) != prop.ReturnRefKind {
+            return false
+        }
+        let effectivePropType = PeelMetadataByRef(propType)
         if !MetadataTypeMatchesSourceType(set, effectivePropType, prop.Type, context) {
             return false
         }
         for var i = 0; i < indexParams.Length; i++ {
+            let idxParam = indexParams[i]
             let idxType = if typeMap.IsEmpty {
-                indexParams[i].Type
+                idxParam.Type
             } else {
-                MetadataTypeSubstitution.Substitute(set, indexParams[i].Type, typeMap, context)
+                MetadataTypeSubstitution.Substitute(set, idxParam.Type, typeMap, context)
             }
-            if !MetadataTypeMatchesSourceType(set, idxType, prop.Parameters[i].Type, context) {
+            if ExtractMetadataParameterRefKind(idxParam, idxType) != prop.Parameters[i].RefKind {
+                return false
+            }
+            if !MetadataTypeMatchesSourceType(set, PeelMetadataByRef(idxType), prop.Parameters[i].Type, context) {
                 return false
             }
         }
@@ -935,14 +939,10 @@ internal shared class MethodInfoHelpers {
         sourceMethod FunctionSymbol,
         context CompilationImportContext?
     ) bool {
-        let effectiveSlotReturn = if slotReturn is ByRefTypeSymbol br {
-            br.PointeeType
-        } else {
-            slotReturn
-        }
-        if (slotReturn is ByRefTypeSymbol) != (sourceMethod.ReturnRefKind != RefKind.None) {
+        if ExtractMetadataReturnRefKind(slotReturn) != sourceMethod.ReturnRefKind {
             return false
         }
+        let effectiveSlotReturn = PeelMetadataByRef(slotReturn)
         if sourceMethod.IsAsyncOrSuspending {
             if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(effectiveSlotReturn, out var awaited) {
                 return MetadataTypeMatchesSourceType(set, awaited, sourceMethod.Type, context)
@@ -955,6 +955,77 @@ internal shared class MethodInfoHelpers {
             }
         }
         return MetadataTypeMatchesSourceType(set, effectiveSlotReturn, sourceMethod.Type, context)
+    }
+
+    private func ExtractMetadataParameterRefKind(
+        parameter MetadataParameter
+    ) RefKind -> ExtractMetadataParameterRefKind(parameter, parameter.Type)
+
+    private func ExtractMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind {
+        let stripped = MetadataModifiers.Strip(parameterType)
+        if stripped is not ByRefTypeSymbol {
+            return RefKind.None
+        }
+        if parameter.IsOut {
+            return RefKind.Out
+        }
+        if parameter.IsIn || HasRequiredInModifier(parameterType) {
+            return RefKind.In
+        }
+        return RefKind.Ref
+    }
+
+    private func ExtractMetadataReturnRefKind(returnType TypeSymbol) RefKind {
+        let stripped = MetadataModifiers.Strip(returnType)
+        if stripped is not ByRefTypeSymbol {
+            return RefKind.None
+        }
+        return if HasRequiredInModifier(returnType) {
+            RefKind.RefReadOnly
+        } else {
+            RefKind.Ref
+        }
+    }
+
+    private func HasRequiredInModifier(type TypeSymbol) bool {
+        const InAttributeFullName = "System.Runtime.InteropServices.InAttribute"
+        for modifier in MetadataModifiers.Of(type) {
+            if modifier.IsRequired && IsModifierFullName(modifier.Type, InAttributeFullName) {
+                return true
+            }
+        }
+        if MetadataModifiers.Strip(type) is ByRefTypeSymbol byRef {
+            for modifier in MetadataModifiers.Of(byRef.PointeeType) {
+                if modifier.IsRequired && IsModifierFullName(modifier.Type, InAttributeFullName) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsModifierFullName(type TypeSymbol, expectedFullName string) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if stripped is MetadataTypeSymbol defSym {
+            return string.Equals(defSym.FullName, expectedFullName, StringComparison.Ordinal)
+        }
+        let key = MetadataTypeKeys.Of(stripped)
+        let sep = key.IndexOf('!')
+        let fullName = if sep >= 0 {
+            key.Substring(sep + 1)
+        } else {
+            key
+        }
+        return string.Equals(fullName, expectedFullName, StringComparison.Ordinal)
+    }
+
+    private func PeelMetadataByRef(type TypeSymbol) TypeSymbol {
+        let stripped = MetadataModifiers.Strip(type)
+        return if stripped is ByRefTypeSymbol byRef {
+            MetadataModifiers.Strip(byRef.PointeeType)
+        } else {
+            stripped
+        }
     }
 
     internal func MetadataTypeMatchesSourceType(

@@ -1428,6 +1428,108 @@ open class Issue5144EmitDeclHandleBackedTests {
         Assert.NotEqual(bareDtBlob.ToArray(), actualDtBlob.ToArray())
     }
 
+    // -------------------------------------------------------------------------
+    // 12. Review Round-5 regression tests (Copilot PR #6496 findings #1–#2)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func InterfaceImplEmitter_HandleBackedExplicitEvent_SuppressesCompetingInheritedImplicitEventBridgeAndMethodImpl() {
+        using let resolver = DefaultHandleResolver()
+        let ifacePe = BuildSyntheticInstanceEventAndRefPropPe()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iInstEvent = ResolveRequired(set, "Round2Lib5144.IInstanceEvent")
+
+        let source = "package Demo5144\n" +
+            "import System\n" +
+            "public interface ILocalPing { event Ping EventHandler? }\n" +
+            "public open class BaseEventOwner {\n" +
+            "    public event Ping EventHandler?\n" +
+            "}\n" +
+            "public class DerivedExplicitEventOwner : BaseEventOwner, ILocalPing {\n" +
+            "    event (ILocalPing) Ping EventHandler? { add {} remove {} }\n" +
+            "}\n"
+        let program = BindProgram(source, resolver)
+        let derived = program.Structs.Single((s StructSymbol) -> s.Name == "DerivedExplicitEventOwner")
+        // Replace ILocalPing with handle-backed Round2Lib5144.IInstanceEvent while keeping BaseEventOwner.Ping inherited.
+        derived.SetInterfaces(ImmutableArray[InterfaceSymbol].Empty)
+        derived.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iInstEvent))
+        let explicitEv = derived.Events.Single((e EventSymbol) -> e.Name == "Ping")
+        explicitEv.ExplicitInterfaceMember = nil
+        explicitEv.ExplicitInterfaceAddSlot = nil
+        explicitEv.ExplicitInterfaceRemoveSlot = nil
+        explicitEv.ExplicitInterfaceClauseTarget = iInstEvent
+        explicitEv.ExplicitInterfaceSlotContainingType = iInstEvent
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144ExplicitEventNoDup")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        let derivedDef = FindTypeDef(reader, "DerivedExplicitEventOwner")
+        var addImplCount = 0
+        var removeImplCount = 0
+        for miHandle in derivedDef.GetMethodImplementations() {
+            let mi = reader.GetMethodImplementation(miHandle)
+            let declRef = reader.GetMemberReference(MemberReferenceHandle(mi.MethodDeclaration))
+            let declName = reader.GetString(declRef.Name)
+            if declName == "add_Ping" {
+                addImplCount++
+            } else if declName == "remove_Ping" {
+                removeImplCount++
+            }
+        }
+        // Only the explicit implementation's MethodImpl rows may exist — never competing inherited implicit rows.
+        Assert.Equal(1, addImplCount)
+        Assert.Equal(1, removeImplCount)
+        for mHandle in derivedDef.GetMethods() {
+            let mName = reader.GetString(reader.GetMethodDefinition(mHandle).Name)
+            Assert.DoesNotContain("EventBridge", mName, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func MethodInfoHelpers_HandleBackedModifiedByRefInParamAndRefReadOnlyReturn_MatchAndPromoteVirtualSlots() {
+        using let resolver = DefaultHandleResolver()
+        let ifacePe = BuildSyntheticRefReadOnlyInterfacePe()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iRefRo = ResolveRequired(set, "RefRoLib5144.IRefReadOnly")
+
+        let source = "package Demo5144\n" +
+            "public class RefRoImpl {\n" +
+            "    private var field int32 = 42\n" +
+            "    public func Read(in x int32) ref readonly int32 { return ref field }\n" +
+            "    public prop Item ref readonly int32 { get { return ref field } }\n" +
+            "}\n" +
+            "public class MutableRefMismatch {\n" +
+            "    private var field int32 = 42\n" +
+            "    public func Read(ref x int32) ref int32 { return ref field }\n" +
+            "    public prop Item ref int32 { get { return ref field } }\n" +
+            "}\n"
+        let program = BindProgram(source, resolver)
+        let impl = program.Structs.Single((s StructSymbol) -> s.Name == "RefRoImpl")
+        impl.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iRefRo))
+        let mismatch = program.Structs.Single((s StructSymbol) -> s.Name == "MutableRefMismatch")
+        mismatch.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iRefRo))
+
+        let readMethod = impl.Methods.Single((m FunctionSymbol) -> m.Name == "Read")
+        let itemProp = impl.Properties.Single((p PropertySymbol) -> p.Name == "Item")
+        Assert.True(MethodInfoHelpers.MethodImplicitlyImplementsInterface(impl, readMethod))
+        Assert.True(MemberDefEmitter.PropertyImplicitlyImplementsInterface(impl, itemProp))
+
+        // Mutable `ref` parameter / return must NOT match `in` / `ref readonly`.
+        let wrongRead = mismatch.Methods.Single((m FunctionSymbol) -> m.Name == "Read")
+        let wrongItem = mismatch.Properties.Single((p PropertySymbol) -> p.Name == "Item")
+        Assert.False(MethodInfoHelpers.MethodImplicitlyImplementsInterface(mismatch, wrongRead))
+        Assert.False(MemberDefEmitter.PropertyImplicitlyImplementsInterface(mismatch, wrongItem))
+
+        // Emitted PE promotes RefRoImpl::Read and RefRoImpl::get_Item to Virtual.
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144RefRoVirtual")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+        let implDef = FindTypeDef(reader, "RefRoImpl")
+        Assert.True((FindMethodDef(reader, implDef, "Read").Attributes & MethodAttributes.Virtual) != 0)
+        Assert.True((FindMethodDef(reader, implDef, "get_Item").Attributes & MethodAttributes.Virtual) != 0)
+    }
+
     public class GenericOpenHost[T] {
         public func Accept(items List[T]) { }
     }
@@ -1742,6 +1844,125 @@ open class Issue5144EmitDeclHandleBackedTests {
         let propP = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("P"), mb.GetOrAddBlob(refIntPropSig))
         mb.AddPropertyMap(iRefPropDef, propP)
         mb.AddMethodSemantics(propP, MethodSemanticsAttributes.Getter, getP)
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    private func BuildSyntheticRefReadOnlyInterfacePe()[]uint8 {
+        let mb = MetadataBuilder()
+        mb.AddModule(
+            0,
+            mb.GetOrAddString("RefRoLib5144.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        mb.AddAssembly(
+            mb.GetOrAddString("RefRoLib5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.None
+        )
+        let sysRuntime = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob(
+                []uint8{
+                    uint8(0xb0),
+                    uint8(0x3f),
+                    uint8(0x5f),
+                    uint8(0x7f),
+                    uint8(0x11),
+                    uint8(0xd5),
+                    uint8(0x0a),
+                    uint8(0x3a)
+                }
+            ),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let inAttrRef = mb.AddTypeReference(
+            sysRuntime,
+            mb.GetOrAddString("System.Runtime.InteropServices"),
+            mb.GetOrAddString("InAttribute")
+        )
+        mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Read(modreq(InAttribute) int32&) -> modreq(InAttribute) int32&
+        let readSig = BlobBuilder()
+        BlobEncoder(readSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> {
+                r.CustomModifiers().AddModifier(inAttrRef, isOptional: false)
+                r.Type(isByRef: true).Int32()
+            },
+            (ps ParametersEncoder) -> {
+                let p = ps.AddParameter()
+                p.CustomModifiers().AddModifier(inAttrRef, isOptional: false)
+                p.Type(isByRef: true).Int32()
+            }
+        )
+        let getItemSig = BlobBuilder()
+        BlobEncoder(getItemSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> {
+                r.CustomModifiers().AddModifier(inAttrRef, isOptional: false)
+                r.Type(isByRef: true).Int32()
+            },
+            (_ ParametersEncoder) -> { }
+        )
+        let propItemSig = BlobBuilder()
+        BlobEncoder(propItemSig).PropertySignature(isInstanceProperty: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> {
+                r.CustomModifiers().AddModifier(inAttrRef, isOptional: false)
+                r.Type(isByRef: true).Int32()
+            },
+            (_ ParametersEncoder) -> { }
+        )
+        let instAbstract = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot
+        let instAbstractSpecial = instAbstract | MethodAttributes.SpecialName
+        let firstParam = mb.AddParameter(ParameterAttributes.In, mb.GetOrAddString("x"), 1)
+        let firstMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
+        let _ = mb.AddMethodDefinition(
+            instAbstract,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("Read"),
+            mb.GetOrAddBlob(readSig),
+            -1,
+            firstParam
+        )
+        let getItem = mb.AddMethodDefinition(
+            instAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("get_Item"),
+            mb.GetOrAddBlob(getItemSig),
+            -1,
+            MetadataTokens.ParameterHandle(mb.GetRowCount(TableIndex.Param) + 1)
+        )
+        let iRefRoDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("RefRoLib5144"),
+            mb.GetOrAddString("IRefReadOnly"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            firstMethod
+        )
+        let propItem = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("Item"), mb.GetOrAddBlob(propItemSig))
+        mb.AddPropertyMap(iRefRoDef, propItem)
+        mb.AddMethodSemantics(propItem, MethodSemanticsAttributes.Getter, getItem)
 
         let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
         let peBlob = BlobBuilder()
