@@ -315,9 +315,10 @@ internal class MethodBodyPlanner {
         // shape zero-inits the storage uniformly (null for ref types, zeroed
         // bytes for value types) and IL-verifies for every closed argument.
         for def in this.CollectDefaultExpressions(body, scratch) {
-            let needsSlot = ReflectionMetadataEmitter.IsValueTypeSymbol(def.Type) ||
+            let needsSlot = MethodBodyHandleQueries.IsValueType(def.Type) ||
                 def.Type is TypeParameterSymbol ||
                 (def.Type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
+                (def.Type is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
                 (def.Type.TryGetStatedNullableUnderlying(out var nullableDef) && nullableDef is TypeParameterSymbol)
             if !needsSlot {
                 continue

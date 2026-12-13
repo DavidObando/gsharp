@@ -232,6 +232,25 @@ internal class SignatureEncoder {
                 return
             }
             let strippedInner = MetadataSymbolEmitter.StripModifiersAndAnnotations(inner)
+            if strippedInner is MetadataFunctionPointerTypeSymbol {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
+                let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
+                let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
+                    SpecialType.Nullable,
+                    out var nullableRef
+                ) {
+                    nullableRef
+                } else {
+                    this.outer.memberRefs.GetTypeReference(typeof(System.Nullable[_]))
+                }
+                let giNullableFnPtr = encoder.GenericInstantiation(
+                    nullableHandle,
+                    genericArgumentCount: 1,
+                    isValueType: true
+                )
+                giNullableFnPtr.AddArgument().IntPtr()
+                return
+            }
             if (strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType) ||
                 (strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType) {
                 let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
