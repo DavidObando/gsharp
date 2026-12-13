@@ -9,6 +9,63 @@ description: "Bring your Go experience to G#: understand the familiar syntax and
 
 G# brings Go-style ergonomics — packages, `func`, `defer`, `for`, slices — to the .NET runtime alongside Kotlin- and Swift-style modern affordances. You will recognize packages, `func`, `defer`, `go`, channels, `select`, `for`, and slices, while the type system and runtime are intentionally CLR-shaped.
 
+## At a glance: G# vs Go
+
+<Tabs groupId="go-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Workers.gs"
+package Acme.Workers
+
+import System
+
+func send(value int32, results chan[int32]) {
+    results <- value
+}
+
+let results = chan[int32](2)
+
+scope {
+    go send(10, results)
+    go send(32, results)
+}
+
+Console.WriteLine(<-results + <-results)
+```
+
+</TabItem>
+<TabItem value="go" label="Go">
+
+```go title="workers.go"
+package main
+
+import (
+    "fmt"
+    "sync"
+)
+
+func send(value int32, results chan int32) {
+    results <- value
+}
+
+func main() {
+    results := make(chan int32, 2)
+    var wg sync.WaitGroup
+    for _, v := range []int32{10, 32} {
+        wg.Add(1)
+        go func(n int32) {
+            defer wg.Done()
+            send(n, results)
+        }(v)
+    }
+    wg.Wait()
+    fmt.Println(<-results + <-results)
+}
+```
+
+</TabItem>
+</Tabs>
+
 ## Quick comparison
 
 | Go construct | G# equivalent | Notes |

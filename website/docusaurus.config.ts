@@ -145,6 +145,12 @@ const config: Config = {
           label: 'Tooling',
         },
         {
+          to: '/showcase',
+          activeBaseRegex: '/showcase(/|$)',
+          position: 'left',
+          label: 'Showcase',
+        },
+        {
           to: '/project',
           activeBaseRegex:
             '/(project|docs/(next/|[0-9.]+/)?(release-notes|design-decisions|contributing))(/|$)',
@@ -200,6 +206,7 @@ const config: Config = {
           title: 'Project',
           items: [
             {label: 'About the project', to: '/project'},
+            {label: 'Built with G#', to: '/showcase'},
             {label: 'FAQ', to: '/docs/faq'},
             {label: 'Release notes', to: '/docs/release-notes'},
             {label: 'Design decisions', to: '/docs/design-decisions'},

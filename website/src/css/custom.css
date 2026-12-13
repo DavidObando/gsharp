@@ -489,6 +489,99 @@ body {
 .menu__link {
   padding: 0.5rem 0.75rem;
   border-radius: 7px;
+  font-weight: 500;
+}
+.menu__link--active:not(.menu__link--sublist) {
+  background: rgba(201, 51, 22, 0.08);
+  font-weight: 600;
+}
+[data-theme='dark'] .menu__link--active:not(.menu__link--sublist) {
+  background: rgba(56, 189, 248, 0.12);
+}
+.gs-doc-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0 2.25rem;
+}
+.gs-doc-card {
+  display: flex;
+  flex-direction: column;
+  padding: 1.35rem 1.45rem;
+  background: var(--gs-surface);
+  border: 1px solid var(--gs-border);
+  border-radius: 12px;
+  box-shadow: var(--gs-shadow-sm);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+.gs-doc-card:hover {
+  border-color: var(--ifm-color-primary);
+  box-shadow: var(--gs-shadow-md);
+  transform: translateY(-2px);
+}
+.gs-doc-card-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gs-accent-secondary);
+  margin-bottom: 0.45rem;
+}
+.theme-doc-markdown .gs-doc-card h3,
+.gs-doc-card h3 {
+  margin: 0.1rem 0 0.5rem;
+  font-size: 1.2rem;
+}
+.gs-doc-card p:first-of-type {
+  margin-top: 0;
+}
+.gs-doc-card p:last-child {
+  margin-bottom: 0;
+}
+.gs-doc-card p {
+  font-size: 0.9rem;
+  color: var(--gs-muted);
+  margin-bottom: 0.5rem;
+}
+.gs-doc-card strong,
+.gs-doc-card a {
+  color: var(--gs-text);
+}
+.gs-doc-card a {
+  color: var(--ifm-color-primary);
+  font-weight: 600;
+}
+.gs-code-output {
+  margin: -0.75rem 0 1.5rem;
+  padding: 0.85rem 1.15rem;
+  border: 1px solid var(--gs-border);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--gs-surface-alt);
+}
+.gs-code-output-label {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gs-accent-secondary);
+  margin-bottom: 0.35rem;
+}
+.gs-code-output pre {
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  border: 0;
+  box-shadow: none !important;
+}
+@media (max-width: 767px) {
+  .gs-doc-cards {
+    grid-template-columns: 1fr;
+  }
 }
 .theme-doc-markdown {
   max-width: 76ch;

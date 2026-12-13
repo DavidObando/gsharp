@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
@@ -7,10 +7,159 @@ import CodeBlock from '@theme/CodeBlock';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 import InstallCommands from '@site/src/components/InstallCommands';
-import {examples, languageExamples} from '@site/src/data/examples';
+import {examples, languageExamples, type LanguageExample} from '@site/src/data/examples';
 import EditorProof from '@site/src/components/EditorProof';
 import release from '@site/src/data/release.json';
 import styles from './index.module.css';
+
+type CompareMode = 'gsharp' | 'csharp' | 'go';
+
+const pillars = [
+  {
+    title: 'Concise & expressive',
+    description:
+      'Data classes, copy-with-update, top-level statements, and type inference keep focus on intent instead of ceremony.',
+    icon: (
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Null-safe by default',
+    description:
+      'Explicit T? types, if let narrowing, and platform-type CLR interop make missing values visible at compile time.',
+    icon: (
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Structured concurrency',
+    description:
+      'Channels, go, select, and scope join child work cleanly and propagate cancellation and errors over .NET tasks.',
+    icon: (
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="6" cy="6" r="3" />
+        <circle cx="18" cy="6" r="3" />
+        <circle cx="12" cy="18" r="3" />
+        <path d="M6 9v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9" />
+        <path d="M12 15v0" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Full .NET ecosystem',
+    description:
+      'Compile ordinary managed assemblies, use NuGet and LINQ directly, and mix G# with C# or F# in the same solution.',
+    icon: (
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+        <path d="m12 12 8-4.5M12 12v9M12 12 4 7.5" />
+      </svg>
+    ),
+  },
+];
+
+const showcaseHighlights = [
+  {
+    tag: 'Self-hosting',
+    title: 'G# Compiler & Toolchain',
+    description:
+      'The compiler, language server, formatter, and migration tools are written in G# and built with the N-1 release.',
+    to: '/showcase#g-the-language-builds-its-own-toolchain',
+  },
+  {
+    tag: 'C# migration · Desktop + CLI',
+    title: 'Oahu',
+    description:
+      'An Audible library manager with desktop and terminal clients over shared G# libraries, migrated from 15 C# projects.',
+    to: '/showcase#oahu-an-existing-application-takes-the-migration-route',
+  },
+  {
+    tag: 'Desktop application',
+    title: 'Waikiki',
+    description:
+      'Resumable audiobook and music uploader for Yoto players with chapter extraction, auth, and persistent job state.',
+    to: '/showcase#waikiki-from-an-audio-folder-to-a-yoto-playlist',
+  },
+  {
+    tag: 'GUI framework · Vulkan',
+    title: 'Goo',
+    description:
+      'A declarative, Vulkan-rendered desktop UI framework authored in G# and consumable from C#, F#, and G#.',
+    to: '/showcase#goo-a-g-framework-with-a-multilingual-audience',
+  },
+];
+
+function ExamplePanel({example}: {example: LanguageExample}): ReactNode {
+  const [compare, setCompare] = useState<CompareMode>('gsharp');
+  const activeComparison = compare === 'gsharp' ? null : example.comparisons[compare];
+
+  return (
+    <div className={styles.exampleGrid}>
+      <div className={styles.exampleText}>
+        <Heading as="h3">{example.title}</Heading>
+        <p>{example.description}</p>
+        <Link className="gs-text-link" to={example.to}>
+          {example.link} <span aria-hidden="true">&rarr;</span>
+        </Link>
+        <p className="gs-small">Complete, verified G# sample.</p>
+      </div>
+      <div className={styles.exampleCode}>
+        <div className={styles.compareBar} role="group" aria-label={`Compare ${example.label} code`}>
+          <button
+            type="button"
+            className={compare === 'gsharp' ? styles.compareActive : undefined}
+            aria-pressed={compare === 'gsharp'}
+            onClick={() => setCompare('gsharp')}>
+            G#
+          </button>
+          <button
+            type="button"
+            className={compare === 'csharp' ? styles.compareActive : undefined}
+            aria-pressed={compare === 'csharp'}
+            onClick={() => setCompare('csharp')}>
+            vs C#
+          </button>
+          <button
+            type="button"
+            className={compare === 'go' ? styles.compareActive : undefined}
+            aria-pressed={compare === 'go'}
+            onClick={() => setCompare('go')}>
+            vs Go
+          </button>
+        </div>
+        {activeComparison ? (
+          <div className={styles.comparePair}>
+            <div className={styles.comparePane}>
+              <CodeBlock language="gsharp" title={`G# — ${example.file}`}>
+                {example.source}
+              </CodeBlock>
+            </div>
+            <div className={styles.comparePane}>
+              <CodeBlock
+                language={activeComparison.language}
+                title={`${activeComparison.label} — ${activeComparison.file}`}>
+                {activeComparison.source}
+              </CodeBlock>
+            </div>
+          </div>
+        ) : (
+          <CodeBlock language="gsharp" title={example.file}>
+            {example.source}
+          </CodeBlock>
+        )}
+        <div className={styles.exampleOutput}>
+          <span>Expected output</span>
+          <pre>{example.output}</pre>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function Home(): ReactNode {
   const artworkLight = useBaseUrl('/img/ember-facets.svg');
@@ -90,6 +239,48 @@ export default function Home(): ReactNode {
           </div>
         </header>
 
+        <section className={`gs-section ${styles.pillarsSection}`} aria-labelledby="why-heading">
+          <div className="gs-container">
+            <p className="gs-eyebrow">Why G#?</p>
+            <Heading as="h2" id="why-heading">
+              Modern ergonomics. Proven runtime.
+            </Heading>
+            <div className={styles.pillarsGrid}>
+              {pillars.map((pillar) => (
+                <div className={styles.pillarCard} key={pillar.title}>
+                  <span className={styles.pillarIcon}>{pillar.icon}</span>
+                  <Heading as="h3">{pillar.title}</Heading>
+                  <p>{pillar.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className={`gs-section ${styles.language}`} aria-labelledby="language-heading">
+          <div className="gs-container">
+            <div className={styles.sectionIntro}>
+              <p className="gs-eyebrow">The language, in practice</p>
+              <Heading as="h2" id="language-heading">
+                Less ceremony.
+                <br />
+                More of what you mean.
+              </Heading>
+              <p>
+                Ideas from Go, Kotlin, and Swift, shaped for .NET. Explore the G# snippets or
+                compare them side by side with C# and Go.
+              </p>
+            </div>
+            <Tabs groupId="homepage-examples" queryString="example" defaultValue="concurrency">
+              {languageExamples.map((example) => (
+                <TabItem key={example.id} value={example.id} label={example.label}>
+                  <ExamplePanel example={example} />
+                </TabItem>
+              ))}
+            </Tabs>
+          </div>
+        </section>
+
         <section className="gs-section" aria-labelledby="start-heading">
           <div className={`gs-container ${styles.installGrid}`}>
             <div>
@@ -111,46 +302,31 @@ export default function Home(): ReactNode {
           </div>
         </section>
 
-        <section className={`gs-section ${styles.language}`} aria-labelledby="language-heading">
+        <section className={`gs-section ${styles.showcase}`} aria-labelledby="showcase-heading">
           <div className="gs-container">
-            <div className={styles.sectionIntro}>
-              <p className="gs-eyebrow">The language, in practice</p>
-              <Heading as="h2" id="language-heading">
-                Less ceremony.
-                <br />
-                More of what you mean.
-              </Heading>
-              <p>
-                Ideas from Go, Kotlin, and Swift, shaped for .NET. See what that looks like in code.
-              </p>
+            <div className={styles.showcaseHeader}>
+              <div>
+                <p className="gs-eyebrow">Built with G#</p>
+                <Heading as="h2" id="showcase-heading">
+                  Real software, running on .NET.
+                </Heading>
+              </div>
+              <Link className="gs-button gs-button-outline" to="/showcase">
+                Explore the showcase <span aria-hidden="true">&rarr;</span>
+              </Link>
             </div>
-            <Tabs groupId="homepage-examples" queryString="example" defaultValue="concurrency">
-              {languageExamples.map((example) => (
-                <TabItem key={example.id} value={example.id} label={example.label}>
-                  <div className={styles.exampleGrid}>
-                    <div className={styles.exampleText}>
-                      <Heading as="h3">{example.title}</Heading>
-                      <p>{example.description}</p>
-                      <Link className="gs-text-link" to={example.to}>
-                        {example.link} <span aria-hidden="true">&rarr;</span>
-                      </Link>
-                      <p className="gs-small">
-                        Complete source. Verified output. No simulated execution.
-                      </p>
-                    </div>
-                    <div className={styles.exampleCode}>
-                      <CodeBlock language="gsharp" title={example.file}>
-                        {example.source}
-                      </CodeBlock>
-                      <div className={styles.exampleOutput}>
-                        <span>Expected output</span>
-                        <pre>{example.output}</pre>
-                      </div>
-                    </div>
-                  </div>
-                </TabItem>
+            <div className={styles.showcaseGrid}>
+              {showcaseHighlights.map((item) => (
+                <Link className="gs-card" key={item.title} to={item.to}>
+                  <span className="gs-card-number">{item.tag}</span>
+                  <Heading as="h3">{item.title}</Heading>
+                  <p>{item.description}</p>
+                  <span className="gs-text-link">
+                    Read story <span aria-hidden="true">&rarr;</span>
+                  </span>
+                </Link>
               ))}
-            </Tabs>
+            </div>
           </div>
         </section>
 
@@ -189,7 +365,7 @@ export default function Home(): ReactNode {
             </Heading>
             <div className={`gs-card-grid ${styles.audienceGrid}`}>
               <Link className="gs-card" to="/docs/tour">
-                <span className="gs-card-number">01 / Discover</span>
+                <span className={styles.langBadge}>Tour</span>
                 <Heading as="h3">New to G#?</Heading>
                 <p>
                   Start with small, complete programs. Get a feel for the language one idea at a
@@ -200,7 +376,7 @@ export default function Home(): ReactNode {
                 </span>
               </Link>
               <Link className="gs-card" to="/docs/bridges/gsharp-for-csharp-developers">
-                <span className="gs-card-number">02 / Connect</span>
+                <span className={styles.langBadge}>C#</span>
                 <Heading as="h3">Coming from C#?</Heading>
                 <p>
                   Keep your .NET knowledge. Learn the syntax, data shapes, and conventions that
@@ -211,7 +387,7 @@ export default function Home(): ReactNode {
                 </span>
               </Link>
               <Link className="gs-card" to="/docs/bridges/gsharp-for-go-developers">
-                <span className="gs-card-number">03 / Translate</span>
+                <span className={styles.langBadge}>Go</span>
                 <Heading as="h3">Coming from Go?</Heading>
                 <p>
                   Recognize packages and channels. Get oriented to nullable types, exceptions, and
@@ -222,7 +398,7 @@ export default function Home(): ReactNode {
                 </span>
               </Link>
               <Link className="gs-card" to="/docs/bridges/gsharp-for-kotlin-developers">
-                <span className="gs-card-number">04 / Reframe</span>
+                <span className={styles.langBadge}>Kt</span>
                 <Heading as="h3">Coming from Kotlin?</Heading>
                 <p>
                   Bring your data-class and nullable-flow intuition. Learn the .NET runtime and the
@@ -233,7 +409,7 @@ export default function Home(): ReactNode {
                 </span>
               </Link>
               <Link className="gs-card" to="/docs/bridges/gsharp-for-swift-developers">
-                <span className="gs-card-number">05 / Connect runtimes</span>
+                <span className={styles.langBadge}>Sw</span>
                 <Heading as="h3">Coming from Swift?</Heading>
                 <p>
                   Start with familiar optionals and value types. Learn where .NET lifetime,
@@ -250,15 +426,15 @@ export default function Home(): ReactNode {
         <section className="gs-section" aria-labelledby="project-heading">
           <div className={`gs-container ${styles.projectGrid}`}>
             <div>
-              <p className="gs-eyebrow">Open by design</p>
+              <p className="gs-eyebrow">Open source</p>
               <Heading as="h2" id="project-heading">
-                A work in progress.
+                Built in the open.
                 <br />
-                Not a black box.
+                Transparent by default.
               </Heading>
               <p>
-                G# is pre-1.0 and evolving. Read the support matrix, inspect the compiler, and
-                explore the tests behind the language before choosing it for your project.
+                G# is MIT-licensed and actively evolving toward 1.0. Explore the feature matrix,
+                design decisions, and benchmarked concurrency patterns alongside the compiler source.
               </p>
               <Link className="gs-text-link" to="/project">
                 Get to know the project <span aria-hidden="true">&rarr;</span>

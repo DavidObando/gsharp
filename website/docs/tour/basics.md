@@ -19,9 +19,13 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 Hello, world!
 ```
+
+</CodeOutput>
 
 `Console` comes from the .NET `System` namespace. The compiler also has an implicit `System` import by default; `/noimplicitimports` disables it.
 
@@ -67,10 +71,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 x=0 flag=False text=[]
 x=42 flag=True text=[set]
 ```
+
+</CodeOutput>
 
 ## Functions
 
@@ -96,10 +104,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 5
 10
 ```
+
+</CodeOutput>
 
 ### Variadic parameters
 
@@ -127,11 +139,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 15
 0
 60
 ```
+
+</CodeOutput>
 
 The emitted method carries `[System.ParamArrayAttribute]` so it is consumable from C# / F# / VB as if it had been declared with `params T[]`.
 
@@ -155,11 +171,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 Hello, world!
 answer = 42
 $ stays literal
 ```
+
+</CodeOutput>
 
 ## Nullable fallback with `??`
 

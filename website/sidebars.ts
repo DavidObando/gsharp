@@ -7,13 +7,13 @@ const sidebars: SidebarsConfig = {
     'intro',
     {
       type: 'category',
-      label: 'Getting started',
+      label: 'Get started',
       collapsed: false,
       items: ['getting-started/install', 'getting-started/quickstart'],
     },
     {
       type: 'category',
-      label: 'A Tour of G#',
+      label: '15-minute Tour',
       link: {type: 'doc', id: 'tour/index'},
       items: [
         'tour/basics',
@@ -25,7 +25,25 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Tutorials',
+      label: 'Core language guide',
+      items: [
+        'guide/effective-gsharp',
+        'guide/lexical-structure',
+        'guide/declarations-and-packages',
+        'guide/types-and-values',
+        'guide/expressions-and-statements',
+        'guide/concurrency',
+        'guide/errors-and-cleanup',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Concurrency & Go extensions',
+      items: ['extensions/go-concurrency', 'extensions/go-builtins'],
+    },
+    {
+      type: 'category',
+      label: 'Hands-on tutorials',
       items: [
         'tutorials/getting-started',
         'tutorials/trail',
@@ -39,28 +57,10 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Language guide',
-      items: [
-        'guide/effective-gsharp',
-        'guide/lexical-structure',
-        'guide/declarations-and-packages',
-        'guide/types-and-values',
-        'guide/expressions-and-statements',
-        'guide/concurrency',
-        'guide/errors-and-cleanup',
-      ],
-    },
-    {
-      type: 'category',
-      label: 'Extensions',
-      items: ['extensions/go-concurrency', 'extensions/go-builtins'],
-    },
-    {
-      type: 'category',
       label: 'Coming from another language',
       items: [
-        'bridges/gsharp-for-go-developers',
         'bridges/gsharp-for-csharp-developers',
+        'bridges/gsharp-for-go-developers',
         'bridges/gsharp-for-kotlin-developers',
         'bridges/gsharp-for-swift-developers',
       ],

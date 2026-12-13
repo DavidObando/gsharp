@@ -221,8 +221,48 @@
   gap: 5rem;
   align-items: center;
 }
+.pillarsSection {
+  padding-block: 4.5rem;
+}
+.pillarsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-top: 2.25rem;
+}
+.pillarCard {
+  background: var(--gs-surface);
+  border: 1px solid var(--gs-border);
+  border-radius: 14px;
+  padding: 1.65rem;
+  box-shadow: var(--gs-shadow-sm);
+}
+.pillarIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--gs-surface-alt);
+  border: 1px solid var(--gs-border);
+  color: var(--ifm-color-primary);
+  margin-bottom: 1.15rem;
+}
+.pillarCard h3 {
+  font-size: 1.1rem;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.55rem;
+}
+.pillarCard p {
+  font-size: 0.88rem;
+  color: var(--gs-muted);
+  margin: 0;
+  line-height: 1.6;
+}
 .language,
-.paths {
+.paths,
+.showcase {
   background: var(--gs-surface-alt);
   border-block: 1px solid var(--gs-border);
 }
@@ -264,9 +304,9 @@
 }
 .exampleGrid {
   display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
-  gap: 5rem;
-  align-items: center;
+  grid-template-columns: 0.78fr 1.22fr;
+  gap: 3.5rem;
+  align-items: start;
   padding-top: 2rem;
 }
 .exampleText h3 {
@@ -275,12 +315,56 @@
   letter-spacing: -0.035em;
 }
 .exampleText :global(.gs-small) {
-  margin-top: 2rem;
+  margin-top: 1.5rem;
 }
 .exampleCode {
   min-width: 0;
 }
-.exampleCode :global(.theme-code-block) {
+.compareBar {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  margin-bottom: 0.75rem;
+  background: var(--gs-surface);
+  border: 1px solid var(--gs-border);
+  border-radius: 999px;
+}
+.compareBar button {
+  border: 0;
+  background: transparent;
+  color: var(--gs-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.35rem 0.85rem;
+  min-height: 36px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.compareBar button:hover {
+  color: var(--gs-text);
+}
+.compareBar .compareActive {
+  background: var(--gs-btn-brand-bg);
+  color: var(--gs-btn-brand-text);
+}
+.comparePair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.comparePane {
+  min-width: 0;
+}
+.comparePane :global(.theme-code-block) {
+  height: 100%;
+  margin-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+.exampleCode > :global(.theme-code-block) {
   margin-bottom: 0;
   border-radius: 14px 14px 0 0;
 }
@@ -300,6 +384,35 @@
   background: transparent;
   color: var(--gs-text);
   font-size: 0.85rem;
+}
+.showcaseHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 2rem;
+  flex-wrap: wrap;
+}
+.showcaseGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-top: 2.25rem;
+}
+.langBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 32px;
+  padding: 0 0.7rem;
+  border-radius: 8px;
+  background: var(--gs-surface-alt);
+  border: 1px solid var(--gs-border);
+  color: var(--gs-accent-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-bottom: 1.25rem;
 }
 .workflowGrid {
   display: grid;
@@ -377,6 +490,13 @@
   .hero h1 {
     font-size: 3.8rem;
   }
+  .pillarsGrid,
+  .showcaseGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .comparePair {
+    grid-template-columns: 1fr;
+  }
   .installGrid,
   .exampleGrid,
   .workflowGrid,
@@ -385,7 +505,9 @@
   }
 }
 @media (max-width: 767px) {
-  .audienceGrid {
+  .audienceGrid,
+  .pillarsGrid,
+  .showcaseGrid {
     grid-template-columns: 1fr;
   }
   .hero {

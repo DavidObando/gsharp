@@ -98,6 +98,20 @@ test('home, examples, and primary navigation', async ({page}) => {
   await page.getByRole('tab', {name: 'Structured concurrency', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('Start together. Finish together.');
   await expect(page.getByRole('tabpanel')).toContainText('42');
+  await page.getByRole('tabpanel').getByRole('button', {name: 'vs C#', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('Channel.CreateBounded');
+  await page.getByRole('tabpanel').getByRole('button', {name: 'vs Go', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('sync.WaitGroup');
+  await page.getByRole('tabpanel').getByRole('button', {name: 'G#', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).not.toContainText('sync.WaitGroup');
+  await expect(page.getByRole('link', {name: 'Showcase', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/showcase',
+  );
+  await expect(page.getByRole('link', {name: 'Explore the showcase', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/showcase',
+  );
   await page.getByRole('tab', {name: '.NET libraries', exact: true}).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', {name: 'Structured concurrency', exact: true})).toBeFocused();
