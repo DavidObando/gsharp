@@ -536,13 +536,24 @@ internal shared class MethodBodyHandleQueries {
         if srcIsVoid != tgtIsVoid || srcParams.Length != tgtParams.Length {
             return false
         }
+        var delegateImageSet ReferenceImageSet? = nil
+        if TryFindAnyOwnerImageSet(src, out var srcSet) {
+            delegateImageSet = srcSet
+        } else if TryFindAnyOwnerImageSet(tgt, out var tgtSet) {
+            delegateImageSet = tgtSet
+        }
         let allowVariance = srcVariant && tgtVariant
         for var i = 0; i < srcParams.Length; i++ {
-            if !IsDelegateSlotReusable(producer: tgtParams[i], consumer: srcParams[i], allowVariance) {
+            if !IsDelegateSlotReusable(
+                producer: tgtParams[i],
+                consumer: srcParams[i],
+                allowVariance,
+                delegateImageSet
+            ) {
                 return false
             }
         }
-        if !srcIsVoid && !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance) {
+        if !srcIsVoid && !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance, delegateImageSet) {
             return false
         }
         return true
@@ -656,13 +667,24 @@ internal shared class MethodBodyHandleQueries {
         ) != FunctionTypeSymbol.IsVoidReturn(tgtRet) {
             return false
         }
+        var delegateImageSet ReferenceImageSet? = nil
+        if TryFindAnyOwnerImageSet(src, out var srcSet) {
+            delegateImageSet = srcSet
+        } else if TryFindAnyOwnerImageSet(tgt, out var tgtSet) {
+            delegateImageSet = tgtSet
+        }
         for var i = 0; i < srcParams.Length; i++ {
-            if !IsDelegateSlotReusable(producer: tgtParams[i], consumer: srcParams[i], allowVariance: true) {
+            if !IsDelegateSlotReusable(
+                producer: tgtParams[i],
+                consumer: srcParams[i],
+                allowVariance: true,
+                delegateImageSet
+            ) {
                 return false
             }
         }
         if !FunctionTypeSymbol.IsVoidReturn(srcRet) &&
-            !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance: true) {
+            !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance: true, delegateImageSet) {
             return false
         }
         return true
@@ -708,24 +730,31 @@ internal shared class MethodBodyHandleQueries {
         return false
     }
 
-    private func IsDelegateSlotReusable(producer TypeSymbol, consumer TypeSymbol, allowVariance bool) bool {
+    private func IsDelegateSlotReusable(
+        producer TypeSymbol,
+        consumer TypeSymbol,
+        allowVariance bool,
+        delegateImageSet ReferenceImageSet? = nil
+    ) bool {
         if AreSameRuntimeType(producer, consumer) {
             return true
         }
         if !allowVariance {
             return false
         }
-        var fallbackSet ReferenceImageSet? = nil
-        if TryFindAnyOwnerImageSet(producer, out var prodSet) {
-            fallbackSet = prodSet
-        } else if TryFindAnyOwnerImageSet(consumer, out var consSet) {
-            fallbackSet = consSet
+        var fallbackSet = delegateImageSet
+        if fallbackSet == nil {
+            if TryFindAnyOwnerImageSet(producer, out var prodSet) {
+                fallbackSet = prodSet
+            } else if TryFindAnyOwnerImageSet(consumer, out var consSet) {
+                fallbackSet = consSet
+            }
         }
         if !IsReferenceTypeForDelegateVariance(producer, fallbackSet) ||
             !IsReferenceTypeForDelegateVariance(consumer, fallbackSet) {
             return false
         }
-        return IsReferenceOrInterfaceAssignable(producer, consumer)
+        return IsReferenceOrInterfaceAssignable(producer, consumer, fallbackSet)
     }
 
     private func IsReferenceTypeForDelegateVariance(type TypeSymbol?, fallbackImageSet ReferenceImageSet?) bool {
@@ -746,6 +775,24 @@ internal shared class MethodBodyHandleQueries {
         if imageSet != nil {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, runtime)
             return MetadataAssignability.IsReferenceTypeForVariance(imageSet, runtime, context)
+        }
+        if runtime is TypeParameterSymbol tp {
+            return !tp.HasValueTypeConstraint && tp.ProvesNonUniversalReferenceConstraint
+        }
+        if runtime is StructSymbol s {
+            return s.IsClass
+        }
+        if runtime is InterfaceSymbol or
+            DelegateTypeSymbol or
+            FunctionTypeSymbol or
+            SliceTypeSymbol or
+            ArrayTypeSymbol or
+            RectangularArrayTypeSymbol or
+            MapTypeSymbol or
+            SequenceTypeSymbol or
+            AsyncSequenceTypeSymbol or
+            ChannelTypeSymbol {
+            return true
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(runtime, out var clr) {
             return ClrTypeUtilities.IsReferenceTypeForVariance(clr)
@@ -1298,7 +1345,11 @@ internal shared class MethodBodyHandleQueries {
 
     /// Tells whether reference type [`source`](paramref) widens to [`target`](paramref) via base
     /// class or interface assignability across handle-backed and legacy symbols.
-    internal func IsReferenceOrInterfaceAssignable(source TypeSymbol?, target TypeSymbol?) bool {
+    internal func IsReferenceOrInterfaceAssignable(
+        source TypeSymbol?,
+        target TypeSymbol?,
+        fallbackImageSet ReferenceImageSet? = nil
+    ) bool {
         let srcBare = UnwrapModifiersAndAnnotations(source)
         let dstBare = UnwrapModifiersAndAnnotations(target)
         if srcBare == nil || dstBare == nil || IsValueType(srcBare) || IsValueType(dstBare) {
@@ -1314,8 +1365,15 @@ internal shared class MethodBodyHandleQueries {
         } else {
             dstBare
         }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(src, out var imageSet) ||
-            MetadataTypeSymbolQueries.TryGetOwnerImageSet(dst, out imageSet) {
+        var imageSet ReferenceImageSet? = nil
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(src, out var srcSet) {
+            imageSet = srcSet
+        } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(dst, out var dstSet) {
+            imageSet = dstSet
+        } else {
+            imageSet = fallbackImageSet
+        }
+        if imageSet != nil {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, src)
             return MetadataAssignability.IsAssignableTo(imageSet, src, dst, context)
         }
@@ -1328,7 +1386,7 @@ internal shared class MethodBodyHandleQueries {
                 return true
             }
         }
-        return false
+        return Conversion.IsRepresentationPreservingImplicit(src, dst)
     }
 
     /// Tells whether [`symbol`](paramref) matches [`reflectionType`](paramref) by assembly/type identity.

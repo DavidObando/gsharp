@@ -1792,6 +1792,147 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         )
     }
 
+    @Fact
+    func SourceClass_And_BuiltInObject_HandleBacked_Delegate_Covariance_Reuses_Delegate() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let func1Def = RequireType(coreLib, "System.Func`1")
+        let comparableType = RequireType(coreLib, "System.IComparable")
+
+        let pkg = PackageSymbol("SrcCov5144", declaration: nil)
+        let baseClass = StructSymbol(
+            "Base5144",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "SrcCov5144",
+            false,
+            false,
+            true,
+            ImmutableArray[ParameterSymbol].Empty,
+            true,
+            nil
+        )
+        let derivedClass = StructSymbol(
+            "Derived5144",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "SrcCov5144",
+            false,
+            false,
+            true,
+            ImmutableArray[ParameterSymbol].Empty,
+            false,
+            baseClass
+        )
+        let valueStruct = StructSymbol(
+            "Val5144",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "SrcCov5144",
+            false,
+            false,
+            false
+        )
+
+        let classConstrainedT = TypeParameterSymbol(
+            "TClass",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        classConstrainedT.HasReferenceTypeConstraint = true
+        let unconstrainedT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let ifaceConstrainedT = TypeParameterSymbol(
+            "TIface",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        ifaceConstrainedT.ClrInterfaceConstraint = comparableType
+
+        // Handle-backed Func<TResult> closed over built-in TypeSymbol.Object and source classes (NO metadata-owned slots!).
+        let importCtx = CompilationImportContext(set, "SrcCov5144")
+        let handleFuncBuiltInObj = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.Object))
+        let handleFuncBase = importCtx.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](baseClass))
+        let handleFuncDerived = importCtx.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](derivedClass))
+
+        let arrowDerived = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, derivedClass)
+        let arrowBase = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, baseClass)
+        let arrowVal = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, valueStruct)
+        let arrowClassT = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, classConstrainedT)
+        let arrowUnconstrainedT = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, unconstrainedT)
+        let arrowIfaceT = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, ifaceConstrainedT)
+
+        // Valid source-class and class-constrained-T covariance MUST reuse without throwing or wrapping.
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowDerived, handleFuncBuiltInObj))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowDerived, handleFuncBase))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowClassT, handleFuncBuiltInObj))
+        Assert.True(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowDerived, handleFuncBuiltInObj))
+        Assert.True(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowDerived, handleFuncBase))
+        Assert.True(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowClassT, handleFuncBuiltInObj))
+
+        // Unconstrained T, interface-only T, value structs, and reverse Base -> Derived MUST stay rejected.
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowUnconstrainedT, handleFuncBuiltInObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowIfaceT, handleFuncBuiltInObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowVal, handleFuncBuiltInObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowBase, handleFuncDerived))
+        Assert.False(
+            MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowUnconstrainedT, handleFuncBuiltInObj)
+        )
+        Assert.False(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowIfaceT, handleFuncBuiltInObj))
+        Assert.False(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowVal, handleFuncBuiltInObj))
+
+        // Emit complete PE assembly verifying ZERO newobj/ldvirtftn wrapper for () -> Derived => Func<object> and Func<Base>.
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+        let derivedParam = ParameterSymbol("f", arrowDerived)
+        let toObjFn = FunctionSymbol(
+            "DerivedArrowToHandleFuncObj",
+            ImmutableArray.Create(derivedParam),
+            handleFuncBuiltInObj,
+            $package: pkg
+        )
+        functions[toObjFn] = ReturnBlock(
+            BoundConversionExpression(nil, handleFuncBuiltInObj, BoundVariableExpression(nil, derivedParam))
+        )
+        let toBaseFn = FunctionSymbol(
+            "DerivedArrowToHandleFuncBase",
+            ImmutableArray.Create(derivedParam),
+            handleFuncBase,
+            $package: pkg
+        )
+        functions[toBaseFn] = ReturnBlock(
+            BoundConversionExpression(nil, handleFuncBase, BoundVariableExpression(nil, derivedParam))
+        )
+
+        let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            functions.ToImmutableDictionary(),
+            entryPoint: nil,
+            statement: emptyBlock,
+            structs: ImmutableArray.Create(baseClass, derivedClass),
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
+        )
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: "SrcCov5144")
+        let peBytes = ms.ToArray()
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        for methodName in[]string{"DerivedArrowToHandleFuncObj", "DerivedArrowToHandleFuncBase"} {
+            let instrs = DecodeMethodIl(pe, reader, methodName)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldvirtftn)
+        }
+    }
+
     // -------------------------------------------------------------------------
     // 12. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------
