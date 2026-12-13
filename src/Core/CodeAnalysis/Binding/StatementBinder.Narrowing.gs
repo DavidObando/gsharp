@@ -233,6 +233,8 @@ internal partial class StatementBinder {
             deferredArgumentSnapshots[current] = snapshot
             if current is ParenthesizedExpressionSyntax paren {
                 current = paren.Expression
+            } else if current is CheckedExpressionSyntax checkedExpr {
+                current = checkedExpr.Expression
             } else {
                 break
             }

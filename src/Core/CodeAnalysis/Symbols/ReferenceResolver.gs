@@ -2011,7 +2011,10 @@ class ReferenceResolver : IDisposable {
             hostType,
             ClrOverloadResolution.DefaultLiteralArgumentType
         ) ||
-            object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) {
+            object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) || object.ReferenceEquals(
+            hostType,
+            ClrOverloadResolution.DeferredBranchyArgumentType
+        ) {
             throw InvalidOperationException(
                 "Internal compiler error: the overload-resolution sentinel '${hostType.FullName}' escaped the " +
                     "binder and reached type projection. An inline `out var`/`out let`/`out _` or `default` argument " +

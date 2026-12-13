@@ -132,7 +132,16 @@ internal partial class ExpressionBinder {
                 let id = nextExpressionFrameId
                 expressionNarrowingFrames.Add((id, topFrame, initialAliases, savedStatementAliases))
                 try {
-                    let bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var bound BoundExpression
+                    try {
+                        bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(syntax.ThenBlock, bound)
                     trueExitNarrowing = CaptureNarrowingBindSnapshot()
                     RestoreNarrowingBindSnapshot(postHeaderNarrowing!!)
@@ -170,7 +179,7 @@ internal partial class ExpressionBinder {
         for initExit in afterBindingInitializers {
             MergeBranchExpressionNarrowingFrames(initExit)
         }
-        var whenFalse = BindIfLetElseBranch(syntax.ElseExpression!!, canBeVoid, targetType)
+        var whenFalse = BindIfLetElseBranch(syntax.ElseExpression!!, canBeVoid, targetType, deferOnFailure)
         ApplySubExpressionNarrowingEffects(syntax.ElseExpression!!, whenFalse)
         let falseExitNarrowing = CaptureNarrowingBindSnapshot()
         TruncateBranchSiblingExpressions(afterHeader)
@@ -184,6 +193,20 @@ internal partial class ExpressionBinder {
             whenFalse.Type,
             falseExitNarrowing
         )
+        if deferOnFailure &&
+            !anyInvalid &&
+            clauses.Length > 0 &&
+            guard_ is not BoundErrorExpression &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+        ) &&
+            (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
+            (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
+            Diagnostics.TruncateTo(diagMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+        }
         if anyInvalid ||
             clauses.Length == 0 ||
             guard_ is BoundErrorExpression ||
@@ -216,7 +239,7 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
             return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
@@ -227,7 +250,7 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
             ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
             return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
@@ -253,7 +276,7 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
             return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
@@ -297,6 +320,7 @@ internal partial class ExpressionBinder {
     private func BindIfLetElseBranch(
         elseSyntax ExpressionSyntax,
         canBeVoid bool,
-        targetType TypeSymbol? = nil
-    ) BoundExpression -> BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType)
+        targetType TypeSymbol? = nil,
+        deferOnFailure bool = false
+    ) BoundExpression -> BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType, deferOnFailure)
 }

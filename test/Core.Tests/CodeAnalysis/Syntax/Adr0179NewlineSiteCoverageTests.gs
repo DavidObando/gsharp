@@ -40,6 +40,7 @@ class Adr0179NewlineSiteCoverageTests {
             "Parser.Expressions.Creation: !IsTokenOnNewLineAfter(Peek(1), Current)",
             "Parser.Expressions.Creation: !IsTokenOnNewLineAfter(Peek(1), Current)",
             "Parser.Expressions.Creation: IsTokenOnNewLineAfter(Peek(pos), Peek(pos - 1))",
+            "Parser.Expressions.Literals: IsTokenOnNewLineAfter(Peek(braceOffset), Current)",
             "Parser.Expressions.Literals: IsTokenOnNewLineAfter(continuation, closeBrace)",
             "Parser.Expressions: !IsCurrentOnNewLineAfter(current)",
             "Parser.Expressions: !IsCurrentOnNewLineAfter(left)",

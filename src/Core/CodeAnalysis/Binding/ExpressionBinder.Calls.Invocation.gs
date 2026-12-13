@@ -4499,7 +4499,29 @@ internal partial class ExpressionBinder {
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
             if !hasUnresolvedTypeArguments {
+                var ordinaryBlockConflictBlocksStaticExtension = false
+                if ordinaryTargetTypedBlockSlots != nil && ordinaryTargetTypedBlockSlots.Count > 0 {
+                    let blockSlotSet = HashSet[int32]()
+                    var anyConflict = false
+                    for entry in ordinaryTargetTypedBlockSlots {
+                        blockSlotSet.Add(entry.Slot)
+                        if entry.HadConflict {
+                            anyConflict = true
+                        }
+                    }
+                    if anyConflict &&
+                        HasOrdinaryStaticCandidateApplicableOnNonBlockArguments(
+                        classSymbol,
+                        methodName,
+                        arguments,
+                        argumentNames,
+                        blockSlotSet
+                    ) {
+                        ordinaryBlockConflictBlocksStaticExtension = true
+                    }
+                }
                 if !hasPriorArgumentError &&
+                    !ordinaryBlockConflictBlocksStaticExtension &&
                     TryBindImportedStaticExtensionCall(
                     classSymbol,
                     methodName,
@@ -4649,6 +4671,23 @@ internal partial class ExpressionBinder {
                 ce.Location.Text
             )
             let staticReceiverType = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver ?? receiver?.Type
+            let staticDeferredCandidates = ClrTypeUtilities
+                .SafeGetMethods(
+                classSymbol.ClassType,
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
+            )
+                .Where((m MethodInfo) -> string.Equals(m.Name, methodName, StringComparison.Ordinal))
+                .ToList()
+            if TryReportDeferredBranchyClrCallFailure(
+                staticDeferredCandidates,
+                arguments,
+                ce,
+                argumentNames,
+                staticReceiverType,
+                typeArgSymbols
+            ) {
+                return BoundErrorExpression(nil)
+            }
             Diagnostics.ReportUnableToFindFunction(
                 ce.Location,
                 methodName,
@@ -5392,6 +5431,166 @@ internal partial class ExpressionBinder {
             }
         )
             .ToList()
+        // Issue #6480: when a deferred or naturally-unified branchy argument
+        // (`if`/`else`, `?:`, `switch`, `??`) is passed to a class receiver
+        // (such as `List[IBlob]`), never let an abstract non-generic interface
+        // member that widens that slot to `System.Object` (such as
+        // `IList.Add(object)`) absorb an incompatible branch while the
+        // receiver's own surface exposes a same-arity non-widening member.
+        // Keep typed explicit interface members (such as `IExplicitBag.Add(IBlob)`)
+        // and preserve #2918/#4036 erasure fallbacks when a non-widening
+        // candidate already symbolically accepts the unified branchy argument.
+        let IsBranchyGuardArgument = func (argument BoundExpression) bool {
+            return IsDeferredBranchyArgumentPlaceholder(argument, out _) || TryGetUnifiedBranchySyntax(argument, out _)
+        }
+        if clrType != nil && !clrType.IsInterface && arguments.Any(IsBranchyGuardArgument) {
+            let IsNonGenericInterfaceMember = func (candidate MethodInfo) bool {
+                return candidate is {IsAbstract: true, DeclaringType: {IsInterface: true, IsGenericType: false}}
+            }
+            let hasNamedForFilter = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+            let ArgumentConvertsToTarget = func (argument BoundExpression, target TypeSymbol) bool {
+                if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                    return CanDeferredBranchyArgumentConvertTo(argument, target, conversions)
+                }
+                return conversions.ClassifyArgumentConversion(argument, target).IsImplicit ||
+                    IsImplicitConstantNarrowingArgument(argument, target) ||
+                    ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, target) ||
+                    CanRebindUnifiedBranchyArgumentTo(argument, target, conversions)
+            }
+            let NonWideningSymbolicallyAccepts = func (argIndex int32, argument BoundExpression) bool {
+                if IsDeferredBranchyArgumentPlaceholder(argument, out _) {
+                    return false
+                }
+                for own in candidates {
+                    if IsNonGenericInterfaceMember(own) {
+                        continue
+                    }
+                    if !TryMatchClrCandidateArity(
+                        own,
+                        arguments.Length,
+                        argumentNames,
+                        hasNamedForFilter,
+                        out var ownMapping,
+                        out var ownIsExpanded,
+                        out var ownParamsIndex
+                    ) {
+                        continue
+                    }
+                    let ownParams = own.GetParameters()
+                    var ownSlot = ownMapping?[argIndex] ?? argIndex
+                    var useOwnParamsElement = false
+                    if ownParamsIndex >= 0 && ownIsExpanded && ownSlot >= ownParamsIndex {
+                        ownSlot = ownParamsIndex
+                        useOwnParamsElement = true
+                    }
+                    if ownSlot < 0 || ownSlot >= ownParams.Length {
+                        continue
+                    }
+                    var ownTarget = if effectiveReceiverType != nil {
+                        MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, own, ownSlot)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(ownParams[ownSlot])
+                    }
+                    if useOwnParamsElement {
+                        let ownElements = ownTarget.GetElementPositions()
+                        if ownElements.IsDefaultOrEmpty {
+                            continue
+                        }
+                        ownTarget = ownElements[0]
+                    }
+                    if conversions.ClassifyArgumentConversion(argument, ownTarget).IsImplicit ||
+                        IsImplicitConstantNarrowingArgument(argument, ownTarget) ||
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, ownTarget) {
+                        return true
+                    }
+                    if !useOwnParamsElement && ownParamsIndex >= 0 && ownSlot == ownParamsIndex {
+                        let ownElements = ownTarget.GetElementPositions()
+                        if !ownElements.IsDefaultOrEmpty &&
+                            (
+                            conversions.ClassifyArgumentConversion(argument, ownElements[0]).IsImplicit ||
+                                IsImplicitConstantNarrowingArgument(argument, ownElements[0]) ||
+                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                                argument.Type,
+                                ownElements[0]
+                            )
+                        ) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            let WidensBranchySlotToObject = func (candidate MethodInfo) bool {
+                if !IsNonGenericInterfaceMember(candidate) {
+                    return false
+                }
+                if !TryMatchClrCandidateArity(
+                    candidate,
+                    arguments.Length,
+                    argumentNames,
+                    hasNamedForFilter,
+                    out var mapping,
+                    out var isExpanded,
+                    out var paramsIndex
+                ) {
+                    return false
+                }
+                let parameters = candidate.GetParameters()
+                for var i = 0; i < arguments.Length; i++ {
+                    if !IsBranchyGuardArgument(arguments[i]) || NonWideningSymbolicallyAccepts(i, arguments[i]) {
+                        continue
+                    }
+                    var slot = mapping?[i] ?? i
+                    var isParamsElement = false
+                    if paramsIndex >= 0 && isExpanded && slot >= paramsIndex {
+                        slot = paramsIndex
+                        isParamsElement = true
+                    } else if paramsIndex >= 0 && !isExpanded && slot == paramsIndex {
+                        let normalParamsTarget = if effectiveReceiverType != nil {
+                            MemberLookup.GetClrMethodParameterTypeSymbol(effectiveReceiverType, candidate, slot)
+                        } else {
+                            ClrNullability.GetParameterTypeSymbol(parameters[slot])
+                        }
+                        if !ArgumentConvertsToTarget(arguments[i], normalParamsTarget) {
+                            isParamsElement = true
+                        }
+                    }
+                    if slot < 0 || slot >= parameters.Length {
+                        continue
+                    }
+                    var paramClr = parameters[slot].ParameterType
+                    if isParamsElement && paramClr.IsArray {
+                        paramClr = paramClr.GetElementType() ?? paramClr
+                    }
+                    if paramClr.IsByRef {
+                        paramClr = paramClr.GetElementType() ?? paramClr
+                    }
+                    if ClrTypeUtilities.AreSame(paramClr, typeof(object)) {
+                        return true
+                    }
+                }
+                return false
+            }
+            var hasNonWideningCallable = false
+            for candidate in candidates {
+                if !IsNonGenericInterfaceMember(candidate) &&
+                    TryMatchClrCandidateArity(
+                    candidate,
+                    arguments.Length,
+                    argumentNames,
+                    hasNamedForFilter,
+                    out _,
+                    out _,
+                    out _
+                ) {
+                    hasNonWideningCallable = true
+                    break
+                }
+            }
+            if hasNonWideningCallable {
+                candidates.RemoveAll((candidate MethodInfo) -> WidensBranchySlotToObject(candidate))
+            }
+        }
         // Issue #4036: the filter above decided WHICH candidates survive. This
         // decides what happens to the argument once one does. When the widening
         // member was kept because the receiver's own surface would have taken
@@ -5459,6 +5658,10 @@ internal partial class ExpressionBinder {
                 // the local's type is inferred from the chosen overload below.
                 if TryGetInlineOutVarArgument(ce, i, out _) {
                     argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                    continue
+                }
+                if IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
+                    argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
                     continue
                 }
                 // Issue #530: use GetEffectiveArgumentClrType so that a
@@ -6231,6 +6434,16 @@ internal partial class ExpressionBinder {
             )
             return BoundErrorExpression(nil)
         }
+        if TryReportDeferredBranchyClrCallFailure(
+            candidates,
+            arguments,
+            ce,
+            argumentNames,
+            effectiveReceiverType,
+            typeArgSymbols
+        ) {
+            return BoundErrorExpression(nil)
+        }
         let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
             ce,
             receiverSyntax ?? receiver?.Syntax,
@@ -6248,6 +6461,247 @@ internal partial class ExpressionBinder {
             )
         )
         return BoundErrorExpression(nil)
+    }
+
+    /// Issue #6480: before an imported CLR call falls back to GS0159 ("Cannot
+    /// find function"), checks whether an arity-matching candidate exists and
+    /// at least one argument is still a deferred branchy placeholder whose own
+    /// branch mismatch diagnostic was suppressed during argument binding.
+    /// Re-binds each deferred placeholder (against the unique parameter type
+    /// when all arity-matching candidates agree on it, or without a target
+    /// otherwise) so the real branch-type/conversion error surfaces at the
+    /// `if`/`?:`/`switch`/`??` instead of GS0159.
+    private func TryReportDeferredBranchyClrCallFailure(
+        candidates IReadOnlyList[MethodInfo],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?,
+        explicitMethodTypeArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        if candidates.Count == 0 {
+            return false
+        }
+        var hasBranchy = false
+        for argument in arguments {
+            if IsDeferredBranchyArgumentPlaceholder(argument, out _) || TryGetUnifiedBranchySyntax(argument, out _) {
+                hasBranchy = true
+                break
+            }
+        }
+        if !hasBranchy {
+            return false
+        }
+        let arityMatching = List[(Method MethodInfo, Mapping[]?int32, IsExpanded bool, ParamsIndex int32)]()
+        let hasNamedArguments = !argumentNames.IsDefault && argumentNames.Any((name string) -> name != nil)
+        for candidate in candidates {
+            if TryMatchClrCandidateArity(
+                candidate,
+                arguments.Length,
+                argumentNames,
+                hasNamedArguments,
+                out var mapping,
+                out var isExpanded,
+                out var paramsIndex
+            ) {
+                arityMatching.Add((candidate, mapping, isExpanded, paramsIndex))
+            }
+        }
+        if arityMatching.Count == 0 {
+            return false
+        }
+        let IsArrayOrSliceBranchy = func (argument BoundExpression) bool {
+            if argument.Type is SliceTypeSymbol or ArrayTypeSymbol || argument.Type.ClrType?.IsArray == true {
+                return true
+            }
+            let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
+            if argument is BoundErrorExpression deferred && !deferred.DeferredBranches.IsDefaultOrEmpty {
+                for branch in deferred.DeferredBranches {
+                    CollectUnifiedBranchyLeaves(branch, stripTopLevelNullable: false, leaves)
+                }
+            } else {
+                CollectUnifiedBranchyLeaves(argument, stripTopLevelNullable: false, leaves)
+            }
+            if leaves.Count == 0 {
+                return false
+            }
+            for entry in leaves {
+                let leafType = entry.Branch.Type
+                if leafType == TypeSymbol.Null || leafType == TypeSymbol.Never {
+                    continue
+                }
+                if leafType is SliceTypeSymbol or ArrayTypeSymbol || leafType.ClrType?.IsArray == true {
+                    return true
+                }
+            }
+            return false
+        }
+        let diagMark = Diagnostics.Count
+        let methodTypeArgs = if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+            ImmutableArray.CreateRange[TypeSymbol?](explicitMethodTypeArgs)
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
+        for var i = 0; i < arguments.Length; i++ {
+            let isDeferred = IsDeferredBranchyArgumentPlaceholder(arguments[i], out var branchySyntax)
+            if !isDeferred && !TryGetUnifiedBranchySyntax(arguments[i], out branchySyntax) {
+                continue
+            }
+            let argIsArrayShaped = IsArrayOrSliceBranchy(arguments[i])
+            var commonTarget TypeSymbol? = nil
+            var targetsDisagree = false
+            for entry in arityMatching {
+                let parameters = entry.Method.GetParameters()
+                var paramIndex = entry.Mapping?[i] ?? i
+                var useParamsElement = false
+                if entry.ParamsIndex >= 0 {
+                    if entry.IsExpanded && paramIndex >= entry.ParamsIndex {
+                        paramIndex = entry.ParamsIndex
+                        useParamsElement = true
+                    } else if !entry.IsExpanded && paramIndex == entry.ParamsIndex && !argIsArrayShaped {
+                        useParamsElement = true
+                    }
+                }
+                if paramIndex < 0 || paramIndex >= parameters.Length {
+                    targetsDisagree = true
+                    break
+                }
+                var candidateTarget = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                    receiverType,
+                    entry.Method,
+                    paramIndex,
+                    methodTypeArgs
+                ) ??
+                    (
+                    if receiverType != nil {
+                        MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, entry.Method, paramIndex)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                    }
+                )
+                if useParamsElement {
+                    let elements = candidateTarget.GetElementPositions()
+                    if elements.IsDefaultOrEmpty {
+                        targetsDisagree = true
+                        break
+                    }
+                    candidateTarget = elements[0]
+                } else if !parameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                    parameters[paramIndex]
+                ) {
+                    candidateTarget = NullabilityImportRule.ApplyAllowNullInput(candidateTarget)
+                }
+                if parameters[paramIndex].ParameterType.IsByRef &&
+                    parameters[paramIndex].IsIn &&
+                    !parameters[paramIndex].IsOut &&
+                    candidateTarget is ByRefTypeSymbol byRefCandidateTarget {
+                    candidateTarget = byRefCandidateTarget.PointeeType
+                }
+                if candidateTarget == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(candidateTarget) {
+                    targetsDisagree = true
+                    break
+                }
+                if commonTarget == nil {
+                    commonTarget = candidateTarget
+                } else if !object.Equals(commonTarget, candidateTarget) {
+                    targetsDisagree = true
+                    break
+                }
+            }
+            let targetForRebind TypeSymbol? = if !targetsDisagree {
+                commonTarget
+            } else {
+                nil
+            }
+            if !isDeferred && targetForRebind == nil {
+                continue
+            }
+            if branchySyntax is not{} syntaxToBind {
+                continue
+            }
+            let rebind() -> BoundExpression = () -> if targetForRebind != nil {
+                BindExpression(syntaxToBind, targetForRebind)
+            } else {
+                BindExpression(syntaxToBind)
+            }
+            let _ = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToBind, rebind)
+            } else {
+                rebind()
+            }
+        }
+        return HasErrorDiagnosticSince(diagMark)
+    }
+
+    private func TryMatchClrCandidateArity(
+        candidate MethodInfo,
+        argumentCount int32,
+        argumentNames ImmutableArray[string],
+        hasNamedArguments bool,
+        out mapping[]?int32,
+        out isExpanded bool,
+        out paramsIndex int32
+    ) bool {
+        mapping = nil
+        isExpanded = false
+        let parameters = candidate.GetParameters()
+        let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+            parameters[parameters.Length - 1]
+        )
+        paramsIndex = if hasParams {
+            parameters.Length - 1
+        } else {
+            -1
+        }
+        if argumentCount <= parameters.Length {
+            var normalApplies = false
+            if hasNamedArguments {
+                normalApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    argumentCount,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: false,
+                    out mapping
+                )
+            } else {
+                normalApplies = true
+                for var j = argumentCount; j < parameters.Length; j++ {
+                    if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                        normalApplies = false
+                        break
+                    }
+                }
+            }
+            if normalApplies {
+                return true
+            }
+        }
+        if hasParams {
+            mapping = nil
+            var expandedApplies = false
+            if hasNamedArguments {
+                expandedApplies = ClrOverloadResolution.TryBuildNamedArgumentReordering(
+                    candidate,
+                    argumentCount,
+                    cast[IReadOnlyList[string]](argumentNames),
+                    isExpanded: true,
+                    out mapping
+                )
+            } else {
+                expandedApplies = true
+                for var j = argumentCount; j < parameters.Length - 1; j++ {
+                    if !parameters[j].IsOptional && !parameters[j].HasDefaultValue {
+                        expandedApplies = false
+                        break
+                    }
+                }
+            }
+            if expandedApplies {
+                isExpanded = true
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #4422: before an imported call falls back to "cannot find
