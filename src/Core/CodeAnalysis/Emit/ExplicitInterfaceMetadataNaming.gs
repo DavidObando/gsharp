@@ -52,16 +52,17 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 "${sourceInterface.PackageName}.$qualifiedInterfaceName.$memberName"
             }
         }
-        let interfaceName string? = if target is ConstructedMetadataTypeSymbol constructedMeta {
+        let unwrappedTarget = MetadataModifiers.Strip(target)
+        let interfaceName string? = if unwrappedTarget is ConstructedMetadataTypeSymbol constructedMeta {
             FormatConstructedMetadataInterfaceName(constructedMeta, hasSymbolicSourceProvenance)
-        } else if target is MetadataTypeSymbol metadataType {
+        } else if unwrappedTarget is MetadataTypeSymbol metadataType {
             metadataType.FullName
-        } else if target is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
+        } else if unwrappedTarget is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
             FormatTypeArgument(imported, hasSymbolicSourceProvenance: hasSymbolicSourceProvenance)
-        } else if target is ImportedTypeSymbol importedOpen && importedOpen.OpenDefinition != nil {
+        } else if unwrappedTarget is ImportedTypeSymbol importedOpen && importedOpen.OpenDefinition != nil {
             importedOpen.OpenDefinition.FullName
         } else {
-            target.ClrType?.FullName
+            unwrappedTarget.ClrType?.FullName
         }
         return "${interfaceName ?? target.Name}.$memberName"
     }

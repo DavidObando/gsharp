@@ -1120,7 +1120,8 @@ internal class ReflectionMetadataEmitter {
                 "System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute",
                 typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute),
                 NativeProtocolMetadata.FeatureName
-            )
+            ),
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-8: TypeDefEmitter wires up after MemberDefEmitter. It depends
         // on the same EmitContext/MetadataTokenCache/WellKnownReferences
@@ -1168,7 +1169,8 @@ internal class ReflectionMetadataEmitter {
             this.ctorBodies.EmitClassPrimaryConstructorBodyBytes,
             this.ctorBodies.EmitClassConstructorWithBaseInitializerBodyBytes,
             this.ctorBodies.EmitClassConstructorWithBodyBodyBytes,
-            this.ctorBodies.EmitClassDeinitializerBodyBytes
+            this.ctorBodies.EmitClassDeinitializerBodyBytes,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // Data structs reuse the owning initializer constructor rather than
         // emitting a second constructor with the same primary signature.
@@ -1194,7 +1196,8 @@ internal class ReflectionMetadataEmitter {
             this.customAttrEncoder.EmitMethodNullability,
             this.customAttrEncoder.EmitTupleElementNamesAttribute,
             this.memberRefs.GetCtorReference,
-            this.userTokens.ResolveUserPropertyAccessorToken
+            this.userTokens.ResolveUserPropertyAccessorToken,
+            this.memberRefs.TryGetSymbolEmitter
         )
         // PR-E-9: ClosureEmitter wires up after TypeDefEmitter. It depends
         // on the same EmitContext/MetadataTokenCache/WellKnownReferences
@@ -2684,7 +2687,8 @@ internal class ReflectionMetadataEmitter {
             }
             if !iface.BaseClrInterfaces.IsDefaultOrEmpty {
                 for clrBase in iface.BaseClrInterfaces {
-                    if MemberLookup.TryGetSymbolicClrGenericInterface(clrBase, out _, out _) {
+                    if MemberLookup.TryGetSymbolicClrGenericInterface(clrBase, out _, out _) ||
+                        (clrBase?.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(clrBase)) {
                         let implHandle = this
                             .emitCtx
                             .Metadata
@@ -7381,7 +7385,9 @@ internal class ReflectionMetadataEmitter {
             (function.Accessibility is Accessibility.Public or Accessibility.Internal) &&
             function.Attributes.Any(
             (attribute BoundAttribute) -> string.Equals(
-                attribute.AttributeType?.ClrType?.FullName,
+                attribute.AttributeType?.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(
+                    attribute.AttributeType?.UnwrapAnyNullability()
+                ),
                 ModuleInitializerAttributeName,
                 StringComparison.Ordinal
             )
@@ -7607,6 +7613,13 @@ internal class ReflectionMetadataEmitter {
                         matches = false
                         break
                     }
+                    if methodType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
+                        method.Parameters[i].Type
+                    ) &&
+                        !MetadataMatchesReflectionType(method.Parameters[i].Type, candidateType) {
+                        matches = false
+                        break
+                    }
                 }
                 if matches {
                     if match != nil {
@@ -7618,6 +7631,182 @@ internal class ReflectionMetadataEmitter {
             }
             return match
         }
+
+        internal func MetadataMatchesReflectionType(symbol TypeSymbol, clrType Type?) bool {
+            if clrType == nil {
+                return false
+            }
+            let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(symbol)
+            // Preserve value-type Nullable<T> distinct from non-nullable T while ignoring reference nullability.
+            let clrNullableUnderlying = NullableLifting.GetValueTypeNullableUnderlyingClr(clrType)
+            let symUnwrapped = MetadataModifiers.Strip(symbol)
+            var symNullableUnderlying TypeSymbol? = nil
+            if symUnwrapped.TryGetStatedNullableUnderlying(out var statedInner) {
+                if statedInner.IsValueType || MetadataSymbolEmitter.IsHandleBackedValueType(statedInner) {
+                    symNullableUnderlying = statedInner
+                }
+            } else if symUnwrapped is ConstructedMetadataTypeSymbol nullableCmd &&
+                nullableCmd.TypeArguments.Length == 1 &&
+                nullableCmd
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(nullableCmd.Definition.Module, nullableCmd.Definition.Handle, SpecialType.Nullable) {
+                symNullableUnderlying = nullableCmd.TypeArguments[0]
+            }
+            if clrNullableUnderlying != nil || symNullableUnderlying != nil {
+                return clrNullableUnderlying != nil &&
+                    symNullableUnderlying != nil &&
+                    MetadataMatchesReflectionType(symNullableUnderlying, clrNullableUnderlying)
+            }
+            let core = MetadataModifiers.Strip(symbol.UnwrapAnyNullability())
+            if core is TypeParameterSymbol tp {
+                return clrType.IsGenericParameter &&
+                    clrType.IsGenericMethodParameter == tp.IsMethodTypeParameter &&
+                    clrType.GenericParameterPosition == tp.Ordinal
+            }
+            if core.ClrType is {} directClr {
+                return ClrTypeUtilities.AreSame(clrType, directClr)
+            }
+            if ownerSet != nil {
+                let special = MetadataTypeSubstitution.TryGetSpecialType(ownerSet, core)
+                if special != SpecialType.None && MetadataSymbolEmitter.TryGetSpecialTypeFullName(
+                    special,
+                    out var expectedSpecialFullName
+                ) {
+                    return !clrType.IsArray &&
+                        !clrType.IsPointer &&
+                        !clrType.IsByRef &&
+                        IsCoreLibraryAssemblyName(clrType.Assembly.GetName().Name) &&
+                        string.Equals(clrType.FullName, expectedSpecialFullName, StringComparison.Ordinal)
+                }
+            }
+            if core is MetadataTypeSymbol md {
+                return !clrType.IsArray &&
+                    !clrType.IsPointer &&
+                    !clrType.IsByRef &&
+                    !clrType.IsConstructedGenericType &&
+                    MetadataDefinitionMatchesReflectionDefinition(md, clrType)
+            }
+            if core is ConstructedMetadataTypeSymbol cmd {
+                if !clrType.IsGenericType || clrType.IsGenericTypeDefinition {
+                    return false
+                }
+                let clrDef = clrType.GetGenericTypeDefinition()
+                if !MetadataDefinitionMatchesReflectionDefinition(cmd.Definition, clrDef) {
+                    return false
+                }
+                let clrArgs = clrType.GetGenericArguments()
+                if clrArgs.Length != cmd.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < clrArgs.Length; i++ {
+                    if !MetadataMatchesReflectionType(cmd.TypeArguments[i], clrArgs[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if core is MetadataArrayTypeSymbol mdArr {
+                return clrType.IsArray && clrType.GetArrayRank() == 1 &&
+                    clrType.IsSZArray == mdArr.IsVector &&
+                    MetadataMatchesReflectionType(mdArr.ElementType, clrType.GetElementType())
+            }
+            if core is SliceTypeSymbol slice {
+                return clrType.IsArray &&
+                    clrType.IsSZArray &&
+                    MetadataMatchesReflectionType(slice.ElementType, clrType.GetElementType())
+            }
+            if core is ArrayTypeSymbol fixedArr {
+                return clrType.IsArray &&
+                    clrType.IsSZArray &&
+                    MetadataMatchesReflectionType(fixedArr.ElementType, clrType.GetElementType())
+            }
+            if core is RectangularArrayTypeSymbol rect {
+                return clrType.IsArray && !clrType.IsSZArray && clrType.GetArrayRank() == rect.Rank &&
+                    MetadataMatchesReflectionType(rect.ElementType, clrType.GetElementType())
+            }
+            if core is PointerTypeSymbol ptr {
+                return clrType.IsPointer && MetadataMatchesReflectionType(ptr.PointeeType, clrType.GetElementType())
+            }
+            return false
+        }
+
+        internal func MetadataDefinitionMatchesReflectionDefinition(md MetadataTypeSymbol, clrDef Type) bool {
+            if !string.Equals(clrDef.FullName, md.FullName, StringComparison.Ordinal) {
+                return false
+            }
+            let clrAsmName = clrDef.Assembly.GetName().Name
+            if string.IsNullOrEmpty(clrAsmName) {
+                return false
+            }
+            if string.Equals(clrAsmName, md.Module.Identity.Name, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            // Resolve type-forwarding facades (including System.Runtime <-> System.Private.CoreLib
+            // and user facade assemblies) against the metadata image set.
+            if md.Module.Set.TryResolveNameInAssembly(clrAsmName, md.FullName) is {} forwarded &&
+                md.Module.Set.GetTypeSymbol(forwarded) is {} forwardedDef &&
+                object.ReferenceEquals(forwardedDef, md) {
+                return true
+            }
+            if md.Module.IsCoreLibrary && IsCoreLibraryAssemblyName(clrAsmName) {
+                return true
+            }
+            // Runtime CoreLib hosts types declared in split .NET reference-pack assemblies
+            // (e.g. System.Collections!System.Collections.Generic.List`1 <-> System.Private.CoreLib).
+            if IsCoreLibraryAssemblyName(clrAsmName) && IsFrameworkBclAssembly(md.Module.Identity) {
+                return true
+            }
+            if md.Module.IsCoreLibrary && IsFrameworkBclPublicKeyToken(clrDef.Assembly.GetName().GetPublicKeyToken()) {
+                return true
+            }
+            return false
+        }
+
+        private func IsFrameworkBclAssembly(identity AssemblyIdentity) bool -> (
+            identity.Name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                IsCoreLibraryAssemblyName(identity.Name)
+        ) &&
+            IsFrameworkBclPublicKeyToken(identity.PublicKeyToken)
+
+        private func IsFrameworkBclPublicKeyToken(token ImmutableArray[uint8]) bool -> !token.IsDefault &&
+            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
+
+        private func IsFrameworkBclPublicKeyToken(token([]uint8)?) bool -> token != nil &&
+            IsFrameworkBclPublicKeyTokenSpan(token.AsSpan())
+
+        private func IsFrameworkBclPublicKeyTokenSpan(token ReadOnlySpan[uint8]) bool {
+            if token.Length != 8 {
+                return false
+            }
+            // Microsoft / .NET BCL public key tokens:
+            // 7cec85d7bea7798e (CoreLib), b03f5f7f11d50a3a (System.Runtime / System.Collections),
+            // cc7b13ffcd2ddd51 (System.* contracts), b77a5c561934e089 (ECMA/netfx).
+            let hex = Convert.ToHexString(token)
+            return string.Equals(hex, "7CEC85D7BEA7798E", StringComparison.Ordinal) || string.Equals(
+                hex,
+                "B03F5F7F11D50A3A",
+                StringComparison.Ordinal
+            ) ||
+                string.Equals(hex, "CC7B13FFCD2DDD51", StringComparison.Ordinal) || string.Equals(
+                hex,
+                "B77A5C561934E089",
+                StringComparison.Ordinal
+            )
+        }
+
+        private func IsCoreLibraryAssemblyName(name string?) bool -> string.Equals(
+            name,
+            "System.Private.CoreLib",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+            name,
+            "mscorlib",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
 
         private func IsTranslatedAnonymousType(name string?) bool {
             const Prefix = "AnonymousType"
@@ -7697,6 +7886,9 @@ internal class ReflectionMetadataEmitter {
             if type is TypeParameterSymbol bareTp && bareTp.HasValueTypeConstraint {
                 return true
             }
+            if MetadataSymbolEmitter.IsHandleBackedValueType(type) {
+                return true
+            }
             // Issue #3764: `ClrType.IsValueType` is asked through
             // `IsValueTypeSafe`, not directly. The raw property compares the type's
             // base against the *asking context's* `System.ValueType`, so a struct
@@ -7714,7 +7906,8 @@ internal class ReflectionMetadataEmitter {
         internal func IsNonNullableValueType(type TypeSymbol?) bool -> type != nil &&
             !type.IsStatedNullable &&
             type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
-            !NullableLifting.IsValueTypeNullableClr(type.ClrType) && IsValueTypeSymbol(type)
+            !NullableLifting.IsValueTypeNullableClr(type.ClrType) &&
+            !MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(type) && IsValueTypeSymbol(type)
 
         internal func ImportedInstanceReceiverRequiresBoxing(receiverType TypeSymbol, method MethodInfo) bool {
             var receiverType = receiverType
@@ -7787,7 +7980,22 @@ internal class ReflectionMetadataEmitter {
             if arg is TupleTypeSymbol tuple && tuple.ClrType == nil {
                 return true
             }
-            return TypeSymbol.GetWrappedTypes(arg).Any(ArgIsSymbolicUserDefined)
+            var hasWrapped = false
+            for wrapped in TypeSymbol.GetWrappedTypes(arg) {
+                hasWrapped = true
+                if ArgIsSymbolicUserDefined(wrapped) {
+                    return true
+                }
+            }
+            if !hasWrapped {
+                let mdParts = MetadataTypeKeys.Parts(arg)
+                for part in mdParts {
+                    if ArgIsSymbolicUserDefined(part) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         // Issue #504: a NullableTypeSymbol whose underlying CLR type is a value

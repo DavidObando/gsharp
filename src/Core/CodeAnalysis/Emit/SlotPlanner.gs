@@ -1338,6 +1338,7 @@ internal class SlotPlanner {
                 var needsSlot = false
                 if node.Operand.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
                     needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
                 } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
@@ -1395,6 +1396,7 @@ internal class SlotPlanner {
                 var needsSlot = false
                 if node.Left.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
                     needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Left.Type)
                 } else if SlotPlanner.IsReferenceTypeParameterCoalesceProbe(node, out _) {
@@ -1552,8 +1554,16 @@ internal class SlotPlanner {
                 target TypeSymbol
             ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
                 target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
-                fromUnderlying.ClrType is {IsValueType: true} &&
-                toUnderlying.ClrType is {IsValueType: true} &&
+                (
+                fromUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    fromUnderlying
+                )
+            ) &&
+                (
+                toUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    toUnderlying
+                )
+            ) &&
                 fromUnderlying != toUnderlying
         }
     }

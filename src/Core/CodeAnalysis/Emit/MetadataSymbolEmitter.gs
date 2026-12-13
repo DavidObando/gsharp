@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Globalization
 import System.Linq
 import System.Reflection.Metadata
@@ -1283,6 +1284,202 @@ internal class MetadataSymbolEmitter {
                     return false
                 }
             }
+        }
+
+        /// Tells whether [`type`](paramref) is a handle-backed imported metadata symbol.
+        internal func IsHandleBackedImportedType(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let unwrapped = MetadataModifiers.Strip(type.UnwrapAnyNullability())
+            return unwrapped is MetadataTypeSymbol ||
+                unwrapped is ConstructedMetadataTypeSymbol ||
+                unwrapped is MetadataArrayTypeSymbol ||
+                unwrapped is MetadataFunctionPointerTypeSymbol
+        }
+
+        /// Extracts the owning (cref:MetadataTypeSymbol) definition and any constructed type
+        /// arguments from a handle-backed type symbol.
+        internal func TryGetHandleBackedDefinition(
+            type TypeSymbol?,
+            @NotNullWhen(true) out definition MetadataTypeSymbol?,
+            out typeArguments ImmutableArray[TypeSymbol]
+        ) bool {
+            definition = nil
+            typeArguments = ImmutableArray[TypeSymbol].Empty
+            if type == nil {
+                return false
+            }
+            let unwrapped = MetadataModifiers.Strip(type.UnwrapAnyNullability())
+            if unwrapped is MetadataTypeSymbol md {
+                definition = md
+                return true
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol cmd {
+                definition = cmd.Definition
+                typeArguments = cmd.TypeArguments
+                return true
+            }
+            return false
+        }
+
+        /// Tells whether [`type`](paramref) is a handle-backed imported value type (struct or enum).
+        internal func IsHandleBackedValueType(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let unwrapped = StripModifiersAndAnnotations(type)
+            if unwrapped is MetadataTypeSymbol md {
+                return md.Kinds.IsValueType
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol cmd {
+                return cmd.Definition.Kinds.IsValueType
+            }
+            return false
+        }
+
+        /// Tells whether [`type`](paramref) is a handle-backed `System.Nullable`1` instantiation.
+        internal func IsHandleBackedValueTypeNullable(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let unwrapped = StripModifiersAndAnnotations(type)
+            return unwrapped is ConstructedMetadataTypeSymbol cmd &&
+                cmd.TypeArguments.Length == 1 &&
+                cmd
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable)
+        }
+
+        /// Tells whether [`type`](paramref) is a handle-backed `ref struct` (by-ref-like) type.
+        internal func IsHandleBackedByRefLike(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let unwrapped = StripModifiersAndAnnotations(type)
+            if unwrapped is MetadataTypeSymbol md {
+                return md.IsByRefLike
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol cmd {
+                return cmd.Definition.IsByRefLike
+            }
+            return false
+        }
+
+        /// Gets the metadata full name for a handle-backed definition or constructed type, or `nil`.
+        internal func GetHandleBackedFullName(type TypeSymbol?) string? {
+            if type == nil {
+                return nil
+            }
+            let unwrapped = StripModifiersAndAnnotations(type)
+            if unwrapped is MetadataTypeSymbol md {
+                return md.FullName
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol cmd {
+                return cmd.Definition.FullName
+            }
+            return nil
+        }
+
+        internal func StripModifiersAndAnnotations(type TypeSymbol) TypeSymbol {
+            var current = type
+            while true {
+                if current is MetadataModifiedTypeSymbol modified {
+                    current = modified.Unmodified
+                    continue
+                }
+                if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    current = annotatedBase
+                    continue
+                }
+                return current
+            }
+        }
+
+        /// Finds the owning (cref:ReferenceImageSet) reachable from [`type`](paramref), or `nil`.
+        internal func TryGetOwnerImageSet(type TypeSymbol?) ReferenceImageSet? {
+            if type == nil {
+                return nil
+            }
+            let unwrapped = MetadataModifiers.Strip(type.UnwrapAnyNullability())
+            if unwrapped is MetadataTypeSymbol md {
+                return md.Module.Set
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol cmd {
+                return cmd.OwnerImageSet ?? cmd.Definition.Module.Set
+            }
+            if unwrapped is MetadataArrayTypeSymbol mdArr {
+                return mdArr.OwnerImageSet ?? TryGetOwnerImageSet(mdArr.ElementType)
+            }
+            if unwrapped is MetadataFunctionPointerTypeSymbol mdFnPtr {
+                if mdFnPtr.OwnerImageSet is {} owner {
+                    return owner
+                }
+                if TryGetOwnerImageSet(mdFnPtr.ReturnType) is {} retSet {
+                    return retSet
+                }
+                for param in mdFnPtr.ParameterTypes {
+                    if TryGetOwnerImageSet(param) is {} paramSet {
+                        return paramSet
+                    }
+                }
+            }
+            return nil
+        }
+
+        /// Maps a (cref:SpecialType) to its CLR metadata full name when it is a built-in primitive/core type.
+        internal func TryGetSpecialTypeFullName(special SpecialType, out fullName string) bool {
+            fullName = switch special {
+                case SpecialType.Boolean: "System.Boolean"
+                case SpecialType.Char: "System.Char"
+                case SpecialType.SByte: "System.SByte"
+                case SpecialType.Byte: "System.Byte"
+                case SpecialType.Int16: "System.Int16"
+                case SpecialType.UInt16: "System.UInt16"
+                case SpecialType.Int32: "System.Int32"
+                case SpecialType.UInt32: "System.UInt32"
+                case SpecialType.Int64: "System.Int64"
+                case SpecialType.UInt64: "System.UInt64"
+                case SpecialType.IntPtr: "System.IntPtr"
+                case SpecialType.UIntPtr: "System.UIntPtr"
+                case SpecialType.Single: "System.Single"
+                case SpecialType.Double: "System.Double"
+                case SpecialType.Decimal: "System.Decimal"
+                case SpecialType.String: "System.String"
+                case SpecialType.Object: "System.Object"
+                case SpecialType.Void: "System.Void"
+                default: string.Empty
+            }
+            return fullName.Length > 0
+        }
+
+        /// Tells whether [`type`](paramref) contains a legacy reflection-backed (cref:ImportedTypeSymbol).
+        internal func ContainsLegacyImportedType(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let stack = Stack[TypeSymbol]()
+            stack.Push(type)
+            while stack.Count > 0 {
+                let current = stack.Pop()
+                if current is ImportedTypeSymbol {
+                    return true
+                }
+                var hasWrapped = false
+                for wrapped in TypeSymbol.GetWrappedTypes(current) {
+                    hasWrapped = true
+                    stack.Push(wrapped)
+                }
+                if !hasWrapped {
+                    let parts = MetadataTypeKeys.Parts(current)
+                    for part in parts {
+                        stack.Push(part)
+                    }
+                }
+            }
+            return false
         }
     }
 }

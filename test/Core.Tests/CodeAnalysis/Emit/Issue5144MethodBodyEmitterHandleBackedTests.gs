@@ -619,6 +619,9 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         )
         let mapIndexSlots = Dictionary[BoundIndexExpression, int32]()
         mapIndexSlots[mapIdx] = 2
+        let defaultDateTime = BoundDefaultExpression(nil, dateTime)
+        let defaultSlots = Dictionary[BoundDefaultExpression, int32]()
+        defaultSlots[defaultDateTime] = 3
 
         let il = EmitExpressionsToIl(
             resolver,
@@ -628,10 +631,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                     nil,
                     mapType,
                     ImmutableArray.Create(
-                        BoundMapEntry(
-                            BoundLiteralExpression(nil, "k", TypeSymbol.String),
-                            BoundDefaultExpression(nil, dateTime)
-                        )
+                        BoundMapEntry(BoundLiteralExpression(nil, "k", TypeSymbol.String), defaultDateTime)
                     )
                 ),
                 mapIdx,
@@ -639,10 +639,12 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
                 BoundDefaultExpression(nil, ByRefTypeSymbol.Get(dateTime)),
                 BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, modDtVar))
             },
+            defaultSlots: defaultSlots,
             mapIndexSlots: mapIndexSlots
         )
         Assert.Contains(uint8(ILOpCode.Newobj), il)
         Assert.Contains(uint8(ILOpCode.Callvirt), il)
+        Assert.True(ContainsTwoByteOpCode(il, ILOpCode.Initobj), "Expected initobj for default(DateTime).")
         Assert.Contains(uint8(ILOpCode.Call), il)
         Assert.Contains(uint8(ILOpCode.Box), il)
     }

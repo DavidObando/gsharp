@@ -1067,11 +1067,6 @@ internal partial class MethodBodyEmitter {
             return
         }
         if !this.defaultExpressionSlots.TryGetValue(node, out var slot) {
-            if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(type) &&
-                !ReflectionMetadataEmitter.IsValueTypeSymbol(type) {
-                this.il.OpCode(ILOpCode.Ldnull)
-                return
-            }
             throw InvalidOperationException(
                 "No slot populated for ${node.Kind} of value type '${type.Name}' — " +
                     "walker pre-pass missed this child? " +

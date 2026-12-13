@@ -705,7 +705,11 @@ internal class StateMachineEmitter {
                 plan.ElementType.ClrType == nil ||
                 (
                 plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
-                    planElemUnderlying.ClrType?.IsValueType == true
+                    (
+                    planElemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                        planElemUnderlying
+                    )
+                )
             )
             let getEnumeratorType = if elementNeedsSymbolicEnumerator {
                 cast[TypeSymbol](
@@ -1307,7 +1311,11 @@ internal class StateMachineEmitter {
                     elementType.ClrType == nil ||
                     (
                     elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                        elemUnderlying.ClrType?.IsValueType == true
+                        (
+                        elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                            elemUnderlying
+                        )
+                    )
                 ) {
                     cast[TypeSymbol](
                         ImportedTypeSymbol.GetConstructed(
@@ -1846,7 +1854,10 @@ internal class StateMachineEmitter {
                 if ecAttr == nil {
                     continue
                 }
-                if userParam.Type?.ClrType.IsSameAs(typeof(CancellationToken)) != true {
+                let isCancellationToken = userParam.Type?.ClrType.IsSameAs(typeof(CancellationToken)) == true ||
+                    MetadataSymbolEmitter.GetHandleBackedFullName(userParam.Type?.UnwrapAnyNullability()) ==
+                "System.Threading.CancellationToken"
+                if !isCancellationToken {
                     // Binder already reported GS0207; skip emit-time threading.
                     continue
                 }
