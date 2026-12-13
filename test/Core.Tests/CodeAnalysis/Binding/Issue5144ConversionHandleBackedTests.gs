@@ -2315,6 +2315,217 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 16. Round-8 Copilot review regressions:
+    //     - 4905844194: Handle-backed `IEnumerable[string?] -> IList[string?]` checked cast rejected (#4321)
+    //     - 4905844231: `WithReferences`-only lifted `Token? -> Widget[,]?` recognized & emits lifted IL
+    //     - 4905844254: `A::Widget[]` vs legacy `SliceTypeSymbol(B::Widget)` rejected by `IsMetadataAssignableTo`
+    //     - 4905844279: Legacy `B::Widget` (absent from image set A) rejected for `A::Meter(A::Widget)` operator
+    //     - 4905844315: Lifted `WrapBox[LocalPayload]? -> WrapBox[WrapBox[LocalPayload]]?` selects target specialization
+    //     - 4905844340: Result-wrapped `WrapBox[LocalPayload] -> WrapBox[WrapBox[LocalPayload]]?` selects target specialization
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round8Regressions_CheckedDowncast_RectArrayLift_WrappedHomonym_And_LiftedNestedWrapBox() {
+        using let fixtureA = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace R8Lib {\n" +
+                "    public class Widget {}\n" +
+                "    public readonly struct Token {\n" +
+                "        public readonly int Id;\n" +
+                "        public Token(int id) { Id = id; }\n" +
+                "        public static implicit operator Widget[,](Token t) => new Widget[0, 0];\n" +
+                "    }\n" +
+                "    public readonly struct Meter {\n" +
+                "        public static explicit operator Meter(Widget w) => new Meter();\n" +
+                "    }\n" +
+                "    public readonly struct WrapBox<T> {\n" +
+                "        public readonly T Value;\n" +
+                "        public WrapBox(T value) { Value = value; }\n" +
+                "        public static implicit operator WrapBox<T>(T value) => new WrapBox<T>(value);\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R8AsmA"
+        )
+        using let fixtureB = CSharpFixture("namespace R8Lib { public class Widget {} }\n", assemblyName: "R8AsmB")
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R8AsmA")!!
+        let widgetA = RequireType(modA, "R8Lib.Widget")
+        let tokenA = RequireType(modA, "R8Lib.Token")
+        let meterA = RequireType(modA, "R8Lib.Meter")
+        let wrapBoxDef = RequireType(modA, "R8Lib.WrapBox`1")
+        let ienumDef = RequireWellKnown(setA, "System.Collections.Generic.IEnumerable`1")
+        let ilistDef = RequireWellKnown(setA, "System.Collections.Generic.IList`1")
+        let stringMeta = RequireWellKnown(setA, "System.String")
+
+        // 4905844194: handle-backed `IEnumerable[string?] -> IList[string?]` checked cast MUST be rejected (#4321).
+        let nullableString = NullableTypeSymbol.Get(stringMeta)
+        let metaIEnumNullStr = setA.GetConstructed(ienumDef, ImmutableArray.Create[TypeSymbol](nullableString))
+        let metaIListNullStr = setA.GetConstructed(ilistDef, ImmutableArray.Create[TypeSymbol](nullableString))
+        Assert.True(Conversion.HasIncompatibleCheckedDowncastView(metaIEnumNullStr, metaIListNullStr))
+        Assert.False(Conversion.HasCheckedReferenceConversion(metaIEnumNullStr, metaIListNullStr))
+
+        // 4905844254: `A::Widget[]` vs legacy `SliceTypeSymbol(B::Widget)` MUST NOT be assignable when B is absent.
+        Assert.True(resolverB.TryResolveType("R8Lib.Widget", out var widgetBClr))
+        let legacyWidgetB = ImportedTypeSymbol.Get(widgetBClr)
+        let widgetAArray = setA.GetArray(widgetA)
+        let legacyWidgetBSlice = SliceTypeSymbol.Get(legacyWidgetB)
+        Assert.False(ConversionMetadataHelpers.IsMetadataAssignableTo(widgetAArray, legacyWidgetBSlice))
+        Assert.False(Conversion.Classify(widgetAArray, legacyWidgetBSlice).Exists)
+
+        // 4905844279: legacy `B::Widget` MUST NOT match `A::Meter.op_Explicit(A::Widget)`.
+        Assert.False(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                legacyWidgetB,
+                meterA,
+                allowExplicit: true,
+                out _
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(widgetA, meterA, allowExplicit: true, out _)
+        )
+
+        // 4905844231: `WithReferences`-only lifted `Token? -> Widget[,]?` succeeds and emits lifted IL.
+        let nullableToken = NullableTypeSymbol.Get(tokenA)
+        let nullableWidget2D = NullableTypeSymbol.Get(RectangularArrayTypeSymbol.Get(widgetA, 2))
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableToken,
+                nullableWidget2D,
+                allowExplicit: false,
+                out var tok2DRes
+            )
+        )
+        Assert.True(tok2DRes.IsLifted)
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                tok2DRes.OwnerType,
+                tok2DRes.Method,
+                resolverA,
+                out var tok2DOp
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(nullableToken, nullableWidget2D, tok2DOp)
+        )
+        let tokParam = ParameterSymbol("t", nullableToken)
+        let liftedTok2D = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, tokParam),
+            tok2DOp,
+            nullableWidget2D
+        )
+        Assert.True(liftedTok2D.IsLifted)
+
+        // 4905844315 & 4905844340: source-defined `LocalPayload` in lifted `WrapBox[LocalPayload]? -> WrapBox[WrapBox[LocalPayload]]?`
+        // AND result-wrapped `WrapBox[LocalPayload] -> WrapBox[WrapBox[LocalPayload]]?`.
+        let baseProgram = BindProgram(
+            "package ConsumerR8\n" +
+                "public class LocalPayload { public var Id int32 }\n" +
+                "public func Dummy() int32 -> 0\n",
+            resolverA
+        )
+        let localPayload = baseProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(setA)
+        let wrapPayload = importCtx.GetConstructed(wrapBoxDef, ImmutableArray.Create[TypeSymbol](localPayload))
+        let wrapWrapPayload = importCtx.GetConstructed(wrapBoxDef, ImmutableArray.Create[TypeSymbol](wrapPayload))
+        let nullableWrapPayload = NullableTypeSymbol.Get(wrapPayload)
+        let nullableWrapWrapPayload = NullableTypeSymbol.Get(wrapWrapPayload)
+
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableWrapPayload,
+                nullableWrapWrapPayload,
+                allowExplicit: false,
+                out var liftedWrapRes
+            )
+        )
+        Assert.True(liftedWrapRes.IsLifted)
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                liftedWrapRes.OwnerType,
+                liftedWrapRes.Method,
+                resolverA,
+                out var wrapOp
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                nullableWrapPayload,
+                nullableWrapWrapPayload,
+                wrapOp
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(wrapPayload, nullableWrapWrapPayload, wrapOp)
+        )
+
+        let liftedWrapParam = ParameterSymbol("nw", nullableWrapPayload)
+        let liftedWrapConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, liftedWrapParam),
+            wrapOp,
+            nullableWrapWrapPayload
+        )
+        Assert.True(liftedWrapConv.IsLifted)
+
+        let directWrapParam = ParameterSymbol("w", wrapPayload)
+        let wrappedWrapConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, directWrapParam),
+            wrapOp,
+            nullableWrapWrapPayload
+        )
+        Assert.False(wrappedWrapConv.IsLifted)
+
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(
+            FunctionSymbol("LiftTok2D", ImmutableArray.Create(tokParam), nullableWidget2D),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, liftedTok2D)))
+        )
+        fnMap.Add(
+            FunctionSymbol("LiftNestedWrapBox", ImmutableArray.Create(liftedWrapParam), nullableWrapWrapPayload),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, liftedWrapConv)))
+        )
+        fnMap.Add(
+            FunctionSymbol("WrapNestedWrapBox", ImmutableArray.Create(directWrapParam), nullableWrapWrapPayload),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, wrappedWrapConv)))
+        )
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolverA, assemblyName: "ConsumerR8Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+
+        let tok2DOps = DecodeMethodOpcodes(peReader, reader, "LiftTok2D")
+        Assert.Contains(ILOpCode.Call, tok2DOps)
+        Assert.Contains(ILOpCode.Ldnull, tok2DOps)
+
+        let liftNestedOps = DecodeMethodOpcodes(peReader, reader, "LiftNestedWrapBox")
+        Assert.Contains(ILOpCode.Call, liftNestedOps)
+        Assert.Contains(ILOpCode.Newobj, liftNestedOps)
+        Assert.Contains(ILOpCode.Initobj, liftNestedOps)
+
+        let wrapNestedOps = DecodeMethodOpcodes(peReader, reader, "WrapNestedWrapBox")
+        Assert.Contains(ILOpCode.Call, wrapNestedOps)
+        Assert.Contains(ILOpCode.Newobj, wrapNestedOps)
+        Assert.DoesNotContain(ILOpCode.Initobj, wrapNestedOps)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

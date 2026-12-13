@@ -3382,7 +3382,7 @@ class Conversion {
         }
 
         private func HasErasedReferenceNullabilityPosition(contract TypeSymbol) bool {
-            let positions = contract.GetElementPositions()
+            let positions = ConversionMetadataHelpers.GetElementPositions(contract)
             if positions.IsDefaultOrEmpty {
                 return false
             }
@@ -3432,8 +3432,8 @@ class Conversion {
                     return GetPositionVariance(contractTo, index)
                 }
                 let openMetaViews = ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(
-                    metaFromDef,
-                    metaToDef
+                    metaToDef,
+                    metaFromDef
                 )
                 return CombineOpenSymbolSlotVariances(openMetaViews, index, defaultWhenFixed)
             }
@@ -3524,7 +3524,7 @@ class Conversion {
             if !TypeSymbol.ContainsTypeParameter(bare) {
                 return defaultWhenFixed
             }
-            let positions = bare.GetElementPositions()
+            let positions = ConversionMetadataHelpers.GetElementPositions(bare)
             if positions.IsDefaultOrEmpty {
                 return TypeParameterVariance.None
             }
