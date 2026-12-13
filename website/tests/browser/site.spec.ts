@@ -98,15 +98,26 @@ test('home, examples, and primary navigation', async ({page}) => {
   await page.getByRole('tab', {name: 'Structured concurrency', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('Start together. Finish together.');
   await expect(page.getByRole('tabpanel')).toContainText('42');
-  await page.getByRole('tabpanel').getByRole('button', {name: 'vs C#', exact: true}).click();
+  const vsCSharp = page.getByRole('tabpanel').getByRole('button', {name: 'vs C#', exact: true});
+  await vsCSharp.click();
+  await vsCSharp.hover();
+  await expect(vsCSharp).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.getByRole('tabpanel')).toContainText('Channel.CreateBounded');
   await page.getByRole('tabpanel').getByRole('button', {name: 'vs Go', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('sync.WaitGroup');
   await page.getByRole('tabpanel').getByRole('button', {name: 'G#', exact: true}).click();
   await expect(page.getByRole('tabpanel')).not.toContainText('sync.WaitGroup');
+  await expect(page.getByRole('link', {name: 'Tour', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/docs/tour',
+  );
   await expect(page.getByRole('link', {name: 'Showcase', exact: true})).toHaveAttribute(
     'href',
     '/gsharp/showcase',
+  );
+  await expect(page.getByRole('link', {name: 'Concurrency', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/concurrency',
   );
   await expect(page.getByRole('link', {name: 'Explore the showcase', exact: true})).toHaveAttribute(
     'href',
@@ -274,6 +285,7 @@ test('local search is lazy, version-aware, and keyboard accessible', async ({pag
 test('search failures provide a usable fallback', async ({page}) => {
   await page.route('**/pagefind/**', (route) => route.abort());
   await page.goto('./');
+  await expectHydrated(page);
   await page.getByRole('button', {name: 'Search documentation', exact: true}).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Search is unavailable');
   await expect(page.getByRole('dialog').getByRole('link', {name: 'Browse Learn'})).toBeVisible();

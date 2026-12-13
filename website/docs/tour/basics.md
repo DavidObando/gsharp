@@ -34,19 +34,13 @@ Hello, world!
 G# has `var`, `let`, and `const` declarations. `var` is mutable and may be declared with an explicit type and no initializer, which gives it the type's zero value. `let` is for values that are initialized once, including deconstruction forms. `const` is for compile-time constants.
 
 ```gsharp
-package Tour.Basics.Variables
+var total = 0
+let name = "G#"
+const answer = 42
 
-import System
-
-func Main() {
-    var total = 0
-    let name = "G#"
-    const answer = 42
-
-    total = total + answer
-    Console.WriteLine(name)
-    Console.WriteLine(total)
-}
+total = total + answer
+Console.WriteLine(name)
+Console.WriteLine(total)
 ```
 
 Zero values are useful when a variable will be assigned later:

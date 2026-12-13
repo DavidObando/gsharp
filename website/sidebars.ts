@@ -34,25 +34,31 @@ const sidebars: SidebarsConfig = {
         'guide/expressions-and-statements',
         'guide/concurrency',
         'guide/errors-and-cleanup',
+        {
+          type: 'category',
+          label: 'Go-style extensions',
+          items: ['extensions/go-concurrency', 'extensions/go-builtins'],
+        },
       ],
     },
     {
       type: 'category',
-      label: 'Concurrency & Go extensions',
-      items: ['extensions/go-concurrency', 'extensions/go-builtins'],
-    },
-    {
-      type: 'category',
-      label: 'Hands-on tutorials',
+      label: 'Hands-on projects',
       items: [
-        'tutorials/getting-started',
         'tutorials/trail',
+        'tutorials/getting-started',
         'tutorials/project-and-packages',
-        'tutorials/data-and-types',
-        'tutorials/control-flow',
-        'tutorials/concurrency',
-        'tutorials/async-and-sequences',
-        'tutorials/dotnet-interop',
+        {
+          type: 'category',
+          label: 'Topic walkthroughs',
+          items: [
+            'tutorials/data-and-types',
+            'tutorials/control-flow',
+            'tutorials/concurrency',
+            'tutorials/async-and-sequences',
+            'tutorials/dotnet-interop',
+          ],
+        },
       ],
     },
     {

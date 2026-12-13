@@ -1,0 +1,12 @@
+{
+  "name": "G# (.NET)",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:1-10.0",
+  "postCreateCommand": "dotnet new install Gsharp.Templates::0.5.767",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "gsharplang.vscode-gsharp"
+      ]
+    }
+  }
+}

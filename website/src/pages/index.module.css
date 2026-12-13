@@ -293,14 +293,18 @@
     background-color 0.15s ease,
     color 0.15s ease;
 }
-.language :global(.tabs__item:hover) {
+.language :global(.tabs__item:not(.tabs__item--active):hover) {
   background: var(--gs-surface-alt);
   color: var(--gs-text);
 }
 .language :global(.tabs__item--active) {
   background: var(--gs-btn-brand-bg);
-  color: var(--gs-btn-brand-text) !important;
+  color: var(--gs-btn-brand-text);
   border-bottom-color: transparent;
+}
+.language :global(.tabs__item--active:hover) {
+  background: var(--gs-btn-brand-hover);
+  color: var(--gs-btn-brand-text);
 }
 .exampleGrid {
   display: grid;
@@ -344,11 +348,15 @@
     background-color 0.15s ease,
     color 0.15s ease;
 }
-.compareBar button:hover {
+.compareBar button:not(.compareActive):hover {
   color: var(--gs-text);
 }
-.compareBar .compareActive {
+.compareBar button.compareActive {
   background: var(--gs-btn-brand-bg);
+  color: var(--gs-btn-brand-text);
+}
+.compareBar button.compareActive:hover {
+  background: var(--gs-btn-brand-hover);
   color: var(--gs-btn-brand-text);
 }
 .comparePair {

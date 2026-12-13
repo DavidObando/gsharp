@@ -52,22 +52,28 @@ using System.Linq;
 
 record User(string Name, string? Email);
 
-static string Display(User user)
+static class Program
 {
-    if (user.Email is string email)
-        return $"{user.Name} <{email}>";
-    return user.Name;
-}
+    static string Display(User user)
+    {
+        if (user.Email is string email)
+            return $"{user.Name} <{email}>";
+        return user.Name;
+    }
 
-var users = new List<User>
-{
-    new("Ada", "ada@example.com"),
-    new("Lin", null),
-};
+    static void Main()
+    {
+        var users = new List<User>
+        {
+            new("Ada", "ada@example.com"),
+            new("Lin", null),
+        };
 
-foreach (var line in users.Select(u => Display(u)))
-{
-    Console.WriteLine(line);
+        foreach (var line in users.Select(Display))
+        {
+            Console.WriteLine(line);
+        }
+    }
 }
 ```
 

@@ -128,9 +128,15 @@ const config: Config = {
         {
           to: '/learn',
           activeBaseRegex:
-            '/(learn|trail|concurrency|docs/(next/|[0-9.]+/)?(intro|getting-started|tour|tutorials|guide|bridges|extensions))(/|$)',
+            '/(learn|trail|docs/(next/|[0-9.]+/)?(intro|getting-started|tutorials|guide|bridges|extensions))(/|$)',
           position: 'left',
           label: 'Learn',
+        },
+        {
+          to: '/docs/tour',
+          activeBaseRegex: '/docs/(next/|[0-9.]+/)?tour(/|$)',
+          position: 'left',
+          label: 'Tour',
         },
         {
           to: '/reference',
@@ -140,7 +146,7 @@ const config: Config = {
         },
         {
           to: '/tooling',
-          activeBaseRegex: '/(tooling|docs/(next/|[0-9.]+/)?tooling)(/|$)',
+          activeBaseRegex: '/(tooling|docs/(next/|[0-9.]+/)?(tooling|playground))(/|$)',
           position: 'left',
           label: 'Tooling',
         },
@@ -151,11 +157,10 @@ const config: Config = {
           label: 'Showcase',
         },
         {
-          to: '/project',
-          activeBaseRegex:
-            '/(project|docs/(next/|[0-9.]+/)?(release-notes|design-decisions|contributing))(/|$)',
-          label: 'Project',
+          to: '/concurrency',
+          activeBaseRegex: '/concurrency(/|$)',
           position: 'left',
+          label: 'Concurrency',
         },
         {
           type: 'docsVersionDropdown',
