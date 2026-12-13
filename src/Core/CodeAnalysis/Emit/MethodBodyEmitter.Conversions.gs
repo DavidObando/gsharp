@@ -144,7 +144,16 @@ internal partial class MethodBodyEmitter {
                 return
             }
             if !(conv.Expression is BoundMethodGroupExpression || conv.Expression is BoundClrMethodGroupExpression) &&
-                Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) {
+                (
+                Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) ||
+                    (
+                    delegateSourceType is FunctionTypeSymbol reuseSourceFn &&
+                        (
+                        MethodBodyHandleQueries.IsSameNaturalDelegateType(reuseSourceFn, delegateTargetType) ||
+                            MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType)
+                    )
+                )
+            ) {
                 this.EmitExpression(conv.Expression)
                 return
             }
@@ -194,7 +203,8 @@ internal partial class MethodBodyEmitter {
         }
         if delegateTargetType is FunctionTypeSymbol delegateTargetFn &&
             MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateSourceType) {
-            if Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) {
+            if Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) ||
+                MethodBodyHandleQueries.IsSameNaturalDelegateType(delegateTargetFn, delegateSourceType) {
                 this.EmitExpression(conv.Expression)
                 return
             }
@@ -621,10 +631,20 @@ internal partial class MethodBodyEmitter {
         ) &&
             fromArrayIsVector &&
             MethodBodyHandleQueries.IsCharType(fromArrayElem) {
-            if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(to) &&
-                MethodBodyHandleQueries.TryFindMetadataStringCharArrayCtor(to, out var mdStringCtor) {
+            if (
+                MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(to) ||
+                    MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(from)
+            ) &&
+                MethodBodyHandleQueries.TryFindMetadataStringCharArrayCtor(
+                to,
+                from,
+                out var mdStringCtor,
+                out var mdStringOwner
+            ) {
                 this.il.OpCode(ILOpCode.Newobj)
-                this.il.Token(this.GetMetadataTokenResolverFor(to).ResolveConstructorToken(mdStringCtor, to))
+                this.il.Token(
+                    this.GetMetadataTokenResolverFor(mdStringOwner).ResolveConstructorToken(mdStringCtor, mdStringOwner)
+                )
                 return
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toStringClr) &&

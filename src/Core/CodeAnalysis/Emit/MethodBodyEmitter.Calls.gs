@@ -267,11 +267,11 @@ internal partial class MethodBodyEmitter {
         // delegate (e.g. `Func<int, int>`) resolves the MemberRef to
         // its concrete `Invoke` slot, so no `Delegate.DynamicInvoke`
         // marshalling is needed.
-        if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(call.FunctionType) {
+        if this.FunctionTypeRequiresSymbolicDelegate(call.FunctionType) {
             this.EmitExpression(call.Target)
             this.EmitImportedCallArguments(call.Arguments, call.ArgumentRefKinds)
             this.il.OpCode(ILOpCode.Callvirt)
-            this.il.Token(this.outer.memberRefs.GetFunctionDelegateInvokeRef(call.FunctionType))
+            this.il.Token(this.ResolveFunctionDelegateInvokeRef(call.FunctionType))
             return
         }
         this.EmitExpression(call.Target)

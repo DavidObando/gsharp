@@ -12,6 +12,7 @@ import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
+import System.Globalization
 import System.Reflection
 
 /// Model-agnostic type and member queries for (cref:MethodBodyEmitter) over handle-backed
@@ -170,10 +171,13 @@ internal shared class MethodBodyHandleQueries {
         if current is ConstructedMetadataTypeSymbol constructed {
             return constructed.Definition.Kinds.IsValueType
         }
-        if current is MetadataArrayTypeSymbol or MetadataFunctionPointerTypeSymbol {
+        if current is MetadataArrayTypeSymbol or PointerTypeSymbol {
             return false
         }
-        return current.IsValueType
+        if current is MetadataFunctionPointerTypeSymbol {
+            return true
+        }
+        return ReflectionMetadataEmitter.IsValueTypeSymbol(current)
     }
 
     /// Tells whether [`type`](paramref) denotes `System.ValueType` or `System.Enum`.
@@ -255,6 +259,59 @@ internal shared class MethodBodyHandleQueries {
             case cmd is ConstructedMetadataTypeSymbol: cmd.Definition.Kinds.IsDelegate
             default: false
         }
+    }
+
+    /// Tells whether [`candidate`](paramref) is the exact handle-backed core BCL natural
+    /// `System.Action` / `System.Action`N` / `System.Func`N` delegate type that [`fnType`](paramref)
+    /// materializes as, so converting an already-materialized function value preserves reference
+    /// identity without allocating a wrapper delegate.
+    internal func IsSameNaturalDelegateType(fnType FunctionTypeSymbol, candidate TypeSymbol?) bool {
+        let arity = fnType.ParameterTypes.Length
+        if arity > 16 {
+            return false
+        }
+        let bare = UnwrapModifiersAndAnnotations(candidate)?.StripReferenceNullability()
+        if bare == nil {
+            return false
+        }
+        let isVoid = FunctionTypeSymbol.IsVoidReturn(fnType.ReturnType)
+        if isVoid && arity == 0 {
+            return bare is MetadataTypeSymbol md && IsCoreBclAssemblyIdentity(md.Module.Identity) && string.Equals(
+                md.FullName,
+                "System.Action",
+                StringComparison.Ordinal
+            )
+        }
+        if bare is not ConstructedMetadataTypeSymbol constructed {
+            return false
+        }
+        let def = constructed.Definition
+        if !IsCoreBclAssemblyIdentity(def.Module.Identity) {
+            return false
+        }
+        let expectedName = if isVoid {
+            "System.Action`" + arity.ToString(CultureInfo.InvariantCulture)
+        } else {
+            "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)
+        }
+        let expectedArgCount = if isVoid {
+            arity
+        } else {
+            arity + 1
+        }
+        if !string.Equals(def.FullName, expectedName, StringComparison.Ordinal) ||
+            constructed.TypeArguments.Length != expectedArgCount {
+            return false
+        }
+        for var i = 0; i < arity; i++ {
+            if !AreSameRuntimeType(fnType.ParameterTypes[i], constructed.TypeArguments[i]) {
+                return false
+            }
+        }
+        if !isVoid && !AreSameRuntimeType(fnType.ReturnType, constructed.TypeArguments[arity]) {
+            return false
+        }
+        return true
     }
 
     /// Tells whether [`type`](paramref) is an imported delegate type (handle-backed or legacy).
@@ -646,7 +703,7 @@ internal shared class MethodBodyHandleQueries {
         if bare is EnumSymbol enumSym {
             return enumSym.UnderlyingType
         }
-        if bare is MetadataTypeSymbol md && md.Kinds.IsEnum {
+        if TryGetMetadataDefinition(bare, out var md) && md.Kinds.IsEnum {
             if LayoutHostTypes.TryGetEnumUnderlyingType(md, out var mdUnderlying) {
                 return mdUnderlying
             }
@@ -694,16 +751,21 @@ internal shared class MethodBodyHandleQueries {
         if leftNullable && rightNullable {
             return AreSameRuntimeType(leftInner, rightInner)
         }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(leftBare, out var leftSet) {
-            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(leftSet, leftBare)
-            return MetadataAssignability.AreStructurallyEqual(leftSet, leftBare, rightBare, context)
+        let leftRuntime = leftBare.StripReferenceNullability()
+        let rightRuntime = rightBare.StripReferenceNullability()
+        if object.ReferenceEquals(leftRuntime, rightRuntime) {
+            return true
         }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(rightBare, out var rightSet) {
-            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(rightSet, rightBare)
-            return MetadataAssignability.AreStructurallyEqual(rightSet, leftBare, rightBare, context)
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(leftRuntime, out var leftSet) {
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(leftSet, leftRuntime)
+            return MetadataAssignability.AreStructurallyEqual(leftSet, leftRuntime, rightRuntime, context)
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(leftBare, out var leftClr) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(rightBare, out var rightClr) {
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(rightRuntime, out var rightSet) {
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(rightSet, rightRuntime)
+            return MetadataAssignability.AreStructurallyEqual(rightSet, leftRuntime, rightRuntime, context)
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(leftRuntime, out var leftClr) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(rightRuntime, out var rightClr) {
             return ClrTypeUtilities.AreSame(leftClr, rightClr)
         }
         return false
@@ -1066,13 +1128,29 @@ internal shared class MethodBodyHandleQueries {
         return false
     }
 
-    /// Finds the `(char[])` constructor on handle-backed `System.String`.
+    /// Finds the `(char[])` constructor on handle-backed `System.String`, resolving `System.String`
+    /// from [`sourceType`](paramref)'s image set when [`stringType`](paramref) is built-in `TypeSymbol.String`.
     internal func TryFindMetadataStringCharArrayCtor(
         stringType TypeSymbol?,
-        @NotNullWhen(true) out ctor MetadataMethodSymbol?
+        sourceType TypeSymbol?,
+        @NotNullWhen(true) out ctor MetadataMethodSymbol?,
+        @NotNullWhen(true) out ownerType MetadataTypeSymbol?
     ) bool {
-        if !TryGetMetadataDefinition(stringType, out var def) {
+        var def MetadataTypeSymbol? = nil
+        if TryGetMetadataDefinition(stringType, out var directDef) {
+            def = directDef
+        } else if TryFindAnyOwnerImageSet(sourceType, out var imageSet) {
+            let resolved = imageSet.WellKnown.TryGet("System.String") ?? imageSet.TryResolveVisibleName(
+                "System.String",
+                false
+            )
+            if resolved != nil {
+                def = imageSet.GetTypeSymbol(resolved)
+            }
+        }
+        if def == nil {
             ctor = nil
+            ownerType = nil
             return false
         }
         for candidate in def.Constructors {
@@ -1084,10 +1162,12 @@ internal shared class MethodBodyHandleQueries {
                 isVector &&
                 IsCharType(elem) {
                 ctor = candidate
+                ownerType = def
                 return true
             }
         }
         ctor = nil
+        ownerType = nil
         return false
     }
 
@@ -1114,7 +1194,9 @@ internal shared class MethodBodyHandleQueries {
     }
 
     /// Resolves a user-defined `op_Implicit` / `op_Explicit` conversion operator on handle-backed
-    /// [`from`](paramref) or [`to`](paramref) types with full generic substitution.
+    /// [`from`](paramref) or [`to`](paramref) types with full generic substitution, preserving
+    /// `ClrOperatorResolution.ResolveConversionUncached`'s two-pass precedence (all `op_Implicit`
+    /// on source then target before any `op_Explicit`).
     internal func TryResolveHandleBackedConversionOperator(
         from TypeSymbol,
         to TypeSymbol,
@@ -1123,22 +1205,61 @@ internal shared class MethodBodyHandleQueries {
         @NotNullWhen(true) out method MetadataMethodSymbol?,
         @NotNullWhen(true) out declaringOwner TypeSymbol?
     ) bool {
-        let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(from)
-        let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(to)
-        if fromBare != nil &&
+        let fromOwner = UnwrapValueNullableOwner(from)
+        let toOwner = UnwrapValueNullableOwner(to)
+        // Pass 1: implicits on source then target.
+        if fromOwner != nil &&
             TryFindConversionOperatorOnOwner(
-            fromBare,
+            fromOwner,
+            "op_Implicit",
             from,
             to,
-            allowExplicit,
             context,
             out method,
             out declaringOwner
         ) {
             return true
         }
-        if toBare != nil &&
-            TryFindConversionOperatorOnOwner(toBare, from, to, allowExplicit, context, out method, out declaringOwner) {
+        if toOwner != nil &&
+            TryFindConversionOperatorOnOwner(
+            toOwner,
+            "op_Implicit",
+            from,
+            to,
+            context,
+            out method,
+            out declaringOwner
+        ) {
+            return true
+        }
+        if !allowExplicit {
+            method = nil
+            declaringOwner = nil
+            return false
+        }
+        // Pass 2: explicits on source then target.
+        if fromOwner != nil &&
+            TryFindConversionOperatorOnOwner(
+            fromOwner,
+            "op_Explicit",
+            from,
+            to,
+            context,
+            out method,
+            out declaringOwner
+        ) {
+            return true
+        }
+        if toOwner != nil &&
+            TryFindConversionOperatorOnOwner(
+            toOwner,
+            "op_Explicit",
+            from,
+            to,
+            context,
+            out method,
+            out declaringOwner
+        ) {
             return true
         }
         method = nil
@@ -1146,11 +1267,27 @@ internal shared class MethodBodyHandleQueries {
         return false
     }
 
+    private func UnwrapValueNullableOwner(type TypeSymbol?) TypeSymbol? {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return nil
+        }
+        if bare.TryGetStatedNullableUnderlying(out var inner) && IsValueType(inner) {
+            return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(inner)
+        }
+        if bare is ConstructedMetadataTypeSymbol cmd &&
+            cmd.TypeArguments.Length == 1 &&
+            cmd.Definition.Module.Set.IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable) {
+            return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cmd.TypeArguments[0])
+        }
+        return bare
+    }
+
     private func TryFindConversionOperatorOnOwner(
         owner TypeSymbol,
+        opName string,
         from TypeSymbol,
         to TypeSymbol,
-        allowExplicit bool,
         context CompilationImportContext?,
         @NotNullWhen(true) out method MetadataMethodSymbol?,
         @NotNullWhen(true) out declaringOwner TypeSymbol?
@@ -1163,35 +1300,29 @@ internal shared class MethodBodyHandleQueries {
         let set = def.Module.Set
         let effectiveContext = context ?? MetadataTypeSymbolQueries.GetOrCreateImportContext(set, owner)
         let typeArgs = MetadataUserTokenResolver.GetGenericTypeArguments(owner)
-        let opNames = if allowExplicit {
-            []string{"op_Implicit", "op_Explicit"}
-        } else {
-            []string{"op_Implicit"}
-        }
-        for opName in opNames {
-            for candidate in def.GetMethods(opName) {
-                if (candidate.Flags & MethodAttributes.Static) == 0 ||
-                    (candidate.Flags & MethodAttributes.SpecialName) == 0 ||
-                    candidate.Signature.Parameters.Length != 1 {
-                    continue
-                }
-                let substituted = if !typeArgs.IsDefaultOrEmpty {
-                    MetadataTypeSubstitution.SubstituteMethodSignature(
-                        set,
-                        candidate,
-                        typeArgs,
-                        ImmutableArray[TypeSymbol].Empty,
-                        effectiveContext
-                    )
-                } else {
-                    candidate.Signature
-                }
-                if AreSameRuntimeType(substituted.Parameters[0].Type, from) &&
-                    AreSameRuntimeType(substituted.ReturnType, to) {
-                    method = candidate
-                    declaringOwner = owner
-                    return true
-                }
+        for candidate in def.GetMethods(opName) {
+            if (candidate.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                (candidate.Flags & MethodAttributes.Static) == 0 ||
+                (candidate.Flags & MethodAttributes.SpecialName) == 0 ||
+                candidate.Signature.Parameters.Length != 1 {
+                continue
+            }
+            let substituted = if !typeArgs.IsDefaultOrEmpty {
+                MetadataTypeSubstitution.SubstituteMethodSignature(
+                    set,
+                    candidate,
+                    typeArgs,
+                    ImmutableArray[TypeSymbol].Empty,
+                    effectiveContext
+                )
+            } else {
+                candidate.Signature
+            }
+            if AreSameRuntimeType(substituted.Parameters[0].Type, from) &&
+                AreSameRuntimeType(substituted.ReturnType, to) {
+                method = candidate
+                declaringOwner = owner
+                return true
             }
         }
         method = nil

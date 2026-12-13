@@ -6561,13 +6561,34 @@ internal class ReflectionMetadataEmitter {
             collector.Visit(body)
             for awaitExpr in collector.Awaits {
                 let operandType = awaitExpr.Expression.Type
-                let bare = PlatformTypeSymbol.StripTopLevel(operandType)
-                let clr = bare.ClrType
-                if clr == nil || MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
-                    clr,
+                let bare = MethodBodyHandleQueries.UnwrapModifiersAndAnnotations(operandType) ?? operandType
+                if MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
+                    bare,
                     this.outer.emitCtx.RuntimeAsyncCapabilities,
                     out _
                 ) {
+                    continue
+                }
+                if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(bare) &&
+                    MethodBodyHandleQueries.TryFindAnyOwnerImageSet(bare, out var imageSet) {
+                    let importContext = this.outer.emitCtx.ImportContext ??
+                        MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bare)
+                    if MetadataPatternShapes.TryResolveAwaitableShape(imageSet, bare, out var mdShape, importContext) &&
+                        mdShape != nil {
+                        var awaitableSlot = -1
+                        if MethodBodyHandleQueries.IsValueType(bare) || bare is TypeParameterSymbol {
+                            awaitableSlot = this.localTypes.Count
+                            this.localTypes.Add(bare)
+                        }
+                        let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? mdShape.AwaiterType
+                        let awaiterSlot = this.localTypes.Count
+                        this.localTypes.Add(awaiterTypeSymbol)
+                        slots[awaitExpr] = (awaitableSlot, awaiterSlot)
+                        continue
+                    }
+                }
+                let clr = bare.ClrType
+                if clr == nil {
                     continue
                 }
                 let shape = AwaitableShape.Resolve(clr)

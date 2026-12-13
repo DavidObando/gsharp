@@ -19,12 +19,16 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Emit
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
+import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
 import System.Text.RegularExpressions
+import System.Threading.Tasks
 import Xunit
 
 /// ADR-0209 PR 6d-ii (#5144): regression guard and handle-backed IL-emission tests covering all
@@ -170,14 +174,154 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         Assert.True(MethodBodyEmitter.TryGetNonSzArrayShape(rectArr, out _, out var rectElem, out var rectRank))
         Assert.Same(dateTimeDef, rectElem)
         Assert.Equal(2, rectRank)
+
+        // Finding 5: MetadataFunctionPointerTypeSymbol is a value type (projected to IntPtr),
+        // while arrays remain reference types.
+        let mdFnPtr = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            0,
+            TypeSymbol.Void,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        Assert.Null(mdFnPtr.ClrType)
+        Assert.True(MethodBodyHandleQueries.IsValueType(mdFnPtr))
+        Assert.False(MethodBodyHandleQueries.IsValueType(vecArr))
+        Assert.False(MethodBodyHandleQueries.IsValueType(nonVecArr))
     }
 
     // -------------------------------------------------------------------------
-    // 3. Conversions: box, unbox.any, castclass, numeric, enum, Nullable<V> lift, char[] -> string
+    // 3. Cross-context foreign-CoreLib value type (Finding 6 / #3764 parity)
     // -------------------------------------------------------------------------
 
     @Fact
-    func Conversions_Emit_Valid_IL_For_HandleBacked_Symbols() {
+    func IsValueType_Preserves_CrossContext_ForeignCoreLib_ValueType_Safety() {
+        let fakeCoreBytes = BuildFakeCoreLibImage("FakeCoreLib5144")
+        let hostCoreLocation = typeof(object).Assembly.Location
+        let inMemoryResolver = SingleExtraAssemblyResolver("FakeCoreLib5144", fakeCoreBytes, hostCoreLocation)
+        using let mlc = MetadataLoadContext(inMemoryResolver, coreAssemblyName: "FakeCoreLib5144")
+        let hostCoreAsm = mlc.LoadFromAssemblyPath(hostCoreLocation)
+        let foreignDateTime = hostCoreAsm.GetType("System.DateTime", throwOnError: true)!!
+
+        // Anti-vacuity: raw Type.IsValueType is FALSE because the asking context's core assembly
+        // is FakeCoreLib5144, not System.Private.CoreLib — the exact #3764 failure mode.
+        Assert.False(foreignDateTime.IsValueType)
+        Assert.True(ClrTypeUtilities.IsValueTypeSafe(foreignDateTime))
+
+        let foreignSym = TypeSymbol.FromClrTypeWithoutNullability(foreignDateTime, NullabilityFreeReason.TypeStructure)
+        Assert.False(foreignSym.IsValueType)
+        Assert.True(MethodBodyHandleQueries.IsValueType(foreignSym))
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Nested enum inside constructed generic owner (Finding 7) & conversion precedence (Finding 8)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Constructed_Generic_Nested_Enum_Underlying_And_Conversion_Emit_Proper_Truncation() {
+        let nestedEnumBytes = BuildGenericNestedEnumImage("NestedEnum5144")
+        let corePath = typeof(object).Assembly.Location
+        let runtimePath = Path.Combine(Path.GetDirectoryName(corePath)!!, "System.Runtime.dll")
+        let set = ReferenceImageSet(
+            ImmutableArray.Create(
+                ReferenceImage(File.ReadAllBytes(corePath), corePath, true),
+                ReferenceImage(File.ReadAllBytes(runtimePath), runtimePath, true),
+                ReferenceImage(nestedEnumBytes, nil, true)
+            )
+        )
+        let outerDef = set.GetTypeSymbol(set.TryResolveNameInAssembly("NestedEnum5144", "N5144.Outer`1")!!)!!
+        let colorDef = set.GetTypeSymbol(set.TryResolveNameInAssembly("NestedEnum5144", "N5144.Outer`1+Color")!!)!!
+        let constructedColor = set.GetConstructed(colorDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.NotNull(outerDef)
+        Assert.Null(constructedColor.ClrType)
+        Assert.True(MethodBodyHandleQueries.IsValueType(constructedColor))
+
+        let underlying = MethodBodyHandleQueries.GetEnumUnderlyingTypeSymbol(constructedColor)
+        Assert.NotNull(underlying)
+        Assert.True(MethodBodyHandleQueries.TryGetEnumUnderlyingSpecialType(constructedColor, out var special))
+        Assert.Equal(SpecialType.Byte, special)
+
+        using let resolver = HandleResolver()
+        let p = ParameterSymbol("x", TypeSymbol.Int32)
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundReturnStatement(
+                    nil,
+                    BoundConversionExpression(nil, constructedColor, BoundVariableExpression(nil, p))
+                )
+            )
+        )
+        let (instrs, _) = EmitSingleFunctionAndDecode(
+            resolver,
+            "ToNestedByteEnum",
+            []ParameterSymbol{p},
+            constructedColor,
+            body
+        )
+        Assert.Contains(instrs, (ins DecodedInstruction) -> ins.OpCode == ILOpCode.Conv_u1)
+    }
+
+    @Fact
+    func HandleBacked_Conversion_Operator_Prefers_Target_Implicit_Over_Source_Explicit() {
+        let convBytes = BuildConversionPrecedenceImage("ConvPrec5144")
+        let corePath = typeof(object).Assembly.Location
+        let runtimePath = Path.Combine(Path.GetDirectoryName(corePath)!!, "System.Runtime.dll")
+        let set = ReferenceImageSet(
+            ImmutableArray.Create(
+                ReferenceImage(File.ReadAllBytes(corePath), corePath, true),
+                ReferenceImage(File.ReadAllBytes(runtimePath), runtimePath, true),
+                ReferenceImage(convBytes, nil, true)
+            )
+        )
+        let srcType = set.GetTypeSymbol(set.TryResolveNameInAssembly("ConvPrec5144", "N5144.ConvSource5144")!!)!!
+        let tgtType = set.GetTypeSymbol(set.TryResolveNameInAssembly("ConvPrec5144", "N5144.ConvTarget5144")!!)!!
+        Assert.Null(srcType.ClrType)
+        Assert.Null(tgtType.ClrType)
+
+        // Source defines op_Explicit(Source) -> Target; Target defines op_Implicit(Source) -> Target.
+        // Even with allowExplicit: true, op_Implicit on Target MUST win over op_Explicit on Source.
+        Assert.True(
+            MethodBodyHandleQueries.TryResolveHandleBackedConversionOperator(
+                srcType,
+                tgtType,
+                allowExplicit: true,
+                context: nil,
+                out var resolvedMethod,
+                out var resolvedOwner
+            )
+        )
+        Assert.Equal("op_Implicit", resolvedMethod.Name)
+        Assert.Same(tgtType, resolvedOwner)
+
+        using let resolver = HandleResolver()
+        let p = ParameterSymbol("s", srcType)
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundReturnStatement(nil, BoundConversionExpression(nil, tgtType, BoundVariableExpression(nil, p)))
+            )
+        )
+        let (instrs, reader) = EmitSingleFunctionAndDecode(
+            resolver,
+            "ConvertWithPrecedence",
+            []ParameterSymbol{p},
+            tgtType,
+            body
+        )
+        let calls = instrs.Where((ins DecodedInstruction) -> ins.OpCode == ILOpCode.Call).ToArray()
+        Assert.Single(calls)
+        let callDesc = DescribeToken(reader, calls[0].Token)
+        Assert.Contains("ConvTarget5144::op_Implicit", callDesc)
+        Assert.DoesNotContain("op_Explicit", callDesc)
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Conversions (real PE + decoded IL + tokens + live execution) — including Finding 3
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Conversions_Emit_Verified_IL_And_Execute_For_HandleBacked_Symbols() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!
         let coreLib = set.FindModule("System.Private.CoreLib")!!
@@ -203,85 +347,182 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         Assert.Null(dateTime.ClrType)
         Assert.Null(annotatedKvp.ClrType)
         Assert.Null(nullableDateTime.ClrType)
+        Assert.Null(charVector.ClrType)
 
-        let dtLocal = LocalVariableSymbol("dt", isReadOnly: false, dateTime)
-        let kvpLocal = LocalVariableSymbol("kvp", isReadOnly: false, annotatedKvp)
-        let objLocal = LocalVariableSymbol("obj", isReadOnly: false, objectType)
-        let i32Local = LocalVariableSymbol("i", isReadOnly: false, int32Type)
-        let i64Local = LocalVariableSymbol("l", isReadOnly: false, int64Type)
-        let dayLocal = LocalVariableSymbol("d", isReadOnly: false, dayOfWeek)
-        let charsLocal = LocalVariableSymbol("cs", isReadOnly: false, charVector)
+        let pkg = PackageSymbol("ConvSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
 
-        let locals = Dictionary[VariableSymbol, int32]()
-        locals[dtLocal] = 0
-        locals[kvpLocal] = 1
-        locals[objLocal] = 2
-        locals[i32Local] = 3
-        locals[i64Local] = 4
-        locals[dayLocal] = 5
-        locals[charsLocal] = 6
+        // Box handle-backed DateTime -> object, and annotated KeyValuePair<string, int32> -> object
+        let dtParam = ParameterSymbol("dt", dateTime)
+        let boxDtFn = FunctionSymbol("BoxDateTime", ImmutableArray.Create(dtParam), objectType, $package: pkg)
+        functions[boxDtFn] = ReturnBlock(
+            BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, dtParam))
+        )
 
-        // 1. Box handle-backed struct and annotated KeyValuePair<string, int32> to handle-backed object & interface
-        let boxStructIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, dtLocal)),
-                BoundConversionExpression(nil, comparableType, BoundVariableExpression(nil, kvpLocal))
+        let kvpParam = ParameterSymbol("kvp", annotatedKvp)
+        let boxKvpFn = FunctionSymbol("BoxAnnotatedKvp", ImmutableArray.Create(kvpParam), objectType, $package: pkg)
+        functions[boxKvpFn] = ReturnBlock(
+            BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, kvpParam))
+        )
+
+        let boxComparableFn = FunctionSymbol(
+            "BoxDateTimeComparable",
+            ImmutableArray.Create(dtParam),
+            comparableType,
+            $package: pkg
+        )
+        functions[boxComparableFn] = ReturnBlock(
+            BoundConversionExpression(nil, comparableType, BoundVariableExpression(nil, dtParam))
+        )
+
+        // Unbox handle-backed object -> DateTime & Nullable<DateTime>
+        let objParam = ParameterSymbol("obj", objectType)
+        let unboxDtFn = FunctionSymbol("UnboxDateTime", ImmutableArray.Create(objParam), dateTime, $package: pkg)
+        functions[unboxDtFn] = ReturnBlock(
+            BoundConversionExpression(nil, dateTime, BoundVariableExpression(nil, objParam))
+        )
+
+        let unboxNullDtFn = FunctionSymbol(
+            "UnboxNullableDateTime",
+            ImmutableArray.Create(objParam),
+            nullableDateTime,
+            $package: pkg
+        )
+        functions[unboxNullDtFn] = ReturnBlock(
+            BoundConversionExpression(nil, nullableDateTime, BoundVariableExpression(nil, objParam))
+        )
+
+        // Castclass object -> StringBuilder
+        let castSbFn = FunctionSymbol(
+            "CastStringBuilder",
+            ImmutableArray.Create(objParam),
+            stringBuilderType,
+            $package: pkg
+        )
+        functions[castSbFn] = ReturnBlock(
+            BoundConversionExpression(nil, stringBuilderType, BoundVariableExpression(nil, objParam))
+        )
+
+        // Numeric & checked numeric conversions + enum underlying
+        let i32Param = ParameterSymbol("i", int32Type)
+        let i64Param = ParameterSymbol("l", int64Type)
+        let dayParam = ParameterSymbol("d", dayOfWeek)
+        let widenFn = FunctionSymbol("WidenInt", ImmutableArray.Create(i32Param), int64Type, $package: pkg)
+        functions[widenFn] = ReturnBlock(
+            BoundConversionExpression(nil, int64Type, BoundVariableExpression(nil, i32Param))
+        )
+
+        let checkedNarrowFn = FunctionSymbol("CheckedNarrow", ImmutableArray.Create(i64Param), int32Type, $package: pkg)
+        functions[checkedNarrowFn] = ReturnBlock(
+            BoundConversionExpression(nil, int32Type, BoundVariableExpression(nil, i64Param), isChecked: true)
+        )
+
+        let enumWidenFn = FunctionSymbol("EnumToInt64", ImmutableArray.Create(dayParam), int64Type, $package: pkg)
+        functions[enumWidenFn] = ReturnBlock(
+            BoundConversionExpression(nil, int64Type, BoundVariableExpression(nil, dayParam))
+        )
+
+        // Lift DateTime -> Nullable<DateTime>
+        let liftDtFn = FunctionSymbol("LiftDateTime", ImmutableArray.Create(dtParam), nullableDateTime, $package: pkg)
+        functions[liftDtFn] = ReturnBlock(
+            BoundConversionExpression(nil, nullableDateTime, BoundVariableExpression(nil, dtParam))
+        )
+
+        // Finding 3: handle-backed char[] -> BOTH handle-backed System.String AND built-in TypeSymbol.String!
+        let charsParam = ParameterSymbol("cs", charVector)
+        let charsToHandleStrFn = FunctionSymbol(
+            "CharsToHandleString",
+            ImmutableArray.Create(charsParam),
+            stringType,
+            $package: pkg
+        )
+        functions[charsToHandleStrFn] = ReturnBlock(
+            BoundConversionExpression(nil, stringType, BoundVariableExpression(nil, charsParam))
+        )
+
+        let charsToBuiltInStrFn = FunctionSymbol(
+            "CharsToBuiltInString",
+            ImmutableArray.Create(charsParam),
+            TypeSymbol.String,
+            $package: pkg
+        )
+        functions[charsToBuiltInStrFn] = ReturnBlock(
+            BoundConversionExpression(nil, TypeSymbol.String, BoundVariableExpression(nil, charsParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "ConvSuite5144")
+
+        // Verify decoded IL opcodes AND resolved metadata tokens.
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let boxDtInstrs = DecodeMethodIl(pe, reader, "BoxDateTime")
+        let boxDtOp = Assert.Single(boxDtInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Box))
+        Assert.Contains("System.DateTime", DescribeToken(reader, boxDtOp.Token))
+
+        let boxKvpInstrs = DecodeMethodIl(pe, reader, "BoxAnnotatedKvp")
+        let boxKvpOp = Assert.Single(boxKvpInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Box))
+        Assert.Contains("KeyValuePair`2", DescribeToken(reader, boxKvpOp.Token))
+
+        let unboxDtInstrs = DecodeMethodIl(pe, reader, "UnboxDateTime")
+        let unboxDtOp = Assert.Single(unboxDtInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Unbox_any))
+        Assert.Contains("System.DateTime", DescribeToken(reader, unboxDtOp.Token))
+
+        let unboxNullDtInstrs = DecodeMethodIl(pe, reader, "UnboxNullableDateTime")
+        let unboxNullOp = Assert.Single(
+            unboxNullDtInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Unbox_any)
+        )
+        Assert.Contains("Nullable`1", DescribeToken(reader, unboxNullOp.Token))
+
+        let castSbInstrs = DecodeMethodIl(pe, reader, "CastStringBuilder")
+        let castSbOp = Assert.Single(castSbInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Castclass))
+        Assert.Contains("StringBuilder", DescribeToken(reader, castSbOp.Token))
+
+        Assert.Contains(DecodeMethodIl(pe, reader, "WidenInt"), (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_i8)
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "CheckedNarrow"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_ovf_i4
+        )
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "EnumToInt64"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_i8
+        )
+
+        let liftInstrs = DecodeMethodIl(pe, reader, "LiftDateTime")
+        let liftCtor = Assert.Single(liftInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        Assert.Contains("Nullable`1", DescribeToken(reader, liftCtor.Token))
+        Assert.Contains("::.ctor", DescribeToken(reader, liftCtor.Token))
+
+        for name in[]string{"CharsToHandleString", "CharsToBuiltInString"} {
+            let strInstrs = DecodeMethodIl(pe, reader, name)
+            let strCtor = Assert.Single(strInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+            Assert.Contains("System.String::.ctor", DescribeToken(reader, strCtor.Token))
+        }
+
+        // Execute representative emitted methods on the live runtime!
+        let sampleDate = DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc)
+        let sampleKvp = KeyValuePair[string, int32]("k", 7)
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "ConvSuite5144",
+            (host Type) -> {
+                Assert.Equal(object(sampleDate), host.GetMethod("BoxDateTime")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(object(sampleKvp), host.GetMethod("BoxAnnotatedKvp")!!.Invoke(nil, []object? {sampleKvp}))
+                Assert.Equal(sampleDate, host.GetMethod("UnboxDateTime")!!.Invoke(nil, []object? {object(sampleDate)}))
+                Assert.Equal(sampleDate, host.GetMethod("LiftDateTime")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(int64(3), host.GetMethod("EnumToInt64")!!.Invoke(nil, []object? {DayOfWeek.Wednesday}))
+                Assert.Equal("ok", host.GetMethod("CharsToHandleString")!!.Invoke(nil, []object? {[]char{'o', 'k'}}))
+                Assert.Equal("ok", host.GetMethod("CharsToBuiltInString")!!.Invoke(nil, []object? {[]char{'o', 'k'}}))
             }
         )
-        Assert.Contains(uint8(ILOpCode.Box), boxStructIl)
-
-        // 2. Unbox from handle-backed object to handle-backed struct and Nullable<HandleBackedStruct>
-        let unboxIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundConversionExpression(nil, dateTime, BoundVariableExpression(nil, objLocal)),
-                BoundConversionExpression(nil, nullableDateTime, BoundVariableExpression(nil, objLocal))
-            }
-        )
-        Assert.Contains(uint8(ILOpCode.Unbox_any), unboxIl)
-
-        // 3. Castclass from handle-backed object to handle-backed class
-        let castIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{BoundConversionExpression(nil, stringBuilderType, BoundVariableExpression(nil, objLocal))}
-        )
-        Assert.Contains(uint8(ILOpCode.Castclass), castIl)
-
-        // 4. Numeric and checked numeric conversions on handle-backed primitives + enum underlying
-        let numIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundConversionExpression(nil, int64Type, BoundVariableExpression(nil, i32Local)),
-                BoundConversionExpression(nil, int32Type, BoundVariableExpression(nil, i64Local), isChecked: true),
-                BoundConversionExpression(nil, int64Type, BoundVariableExpression(nil, dayLocal))
-            }
-        )
-        Assert.Contains(uint8(ILOpCode.Conv_i8), numIl)
-        Assert.Contains(uint8(ILOpCode.Conv_ovf_i4), numIl)
-
-        // 5. Value-type Nullable<HandleBackedStruct> lift + char[] -> string ctor
-        let liftAndStrIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundConversionExpression(nil, nullableDateTime, BoundVariableExpression(nil, dtLocal)),
-                BoundConversionExpression(nil, stringType, BoundVariableExpression(nil, charsLocal))
-            }
-        )
-        Assert.Contains(uint8(ILOpCode.Newobj), liftAndStrIl)
     }
 
     // -------------------------------------------------------------------------
-    // 4. Expressions & Operators: typeof, sizeof, default, newarr/ldelem/stelem, len, !!, ??
+    // 6. Expressions, Operators & MethodBodyPlanner default(DateTime) (Finding 4)
     // -------------------------------------------------------------------------
 
     @Fact
-    func Expressions_And_Operators_Emit_Valid_IL_For_HandleBacked_Symbols() {
+    func Expressions_Operators_And_Planner_DefaultDateTime_Emit_Verified_IL_And_Execute() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!
         let coreLib = set.FindModule("System.Private.CoreLib")!!
@@ -293,134 +534,455 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let vecArr = MetadataArrayTypeSymbol(dateTime, isVector: true, ownerImageSet: set)
         let nonVecArr = MetadataArrayTypeSymbol(dateTime, isVector: false, ownerImageSet: set)
 
-        let dtVar = LocalVariableSymbol("dt", isReadOnly: false, dateTime)
-        let ndtVar = LocalVariableSymbol("ndt", isReadOnly: false, nullableDateTime)
-        let vecVar = LocalVariableSymbol("vec", isReadOnly: false, vecArr)
-        let nonVecVar = LocalVariableSymbol("nonVec", isReadOnly: false, nonVecArr)
-        let sbArrVar = LocalVariableSymbol("sbs", isReadOnly: false, SliceTypeSymbol.Get(stringBuilder))
-        let dtArrVar = LocalVariableSymbol("dts", isReadOnly: false, SliceTypeSymbol.Get(dateTime))
+        let pkg = PackageSymbol("ExprSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
 
-        let locals = Dictionary[VariableSymbol, int32]()
-        locals[dtVar] = 0
-        locals[ndtVar] = 1
-        locals[vecVar] = 2
-        locals[nonVecVar] = 3
-        locals[sbArrVar] = 4
-        locals[dtArrVar] = 5
+        // Finding 4: MethodBodyPlanner MUST allocate a scratch local for default(handle-backed DateTime)
+        // and emit initobj System.DateTime (NEVER ldnull)!
+        let defaultDtFn = FunctionSymbol(
+            "DefaultDateTime",
+            ImmutableArray[ParameterSymbol].Empty,
+            dateTime,
+            $package: pkg
+        )
+        functions[defaultDtFn] = ReturnBlock(BoundDefaultExpression(nil, dateTime))
 
-        let defaultDt = BoundDefaultExpression(nil, dateTime)
-        let defaultSb = BoundDefaultExpression(nil, stringBuilder)
-        let defaultSlots = Dictionary[BoundDefaultExpression, int32]()
-        defaultSlots[defaultDt] = 6
+        let defaultSbFn = FunctionSymbol(
+            "DefaultStringBuilder",
+            ImmutableArray[ParameterSymbol].Empty,
+            stringBuilder,
+            $package: pkg
+        )
+        functions[defaultSbFn] = ReturnBlock(BoundDefaultExpression(nil, stringBuilder))
 
-        // typeof, sizeof, default(struct), default(class), newarr
-        let exprIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundTypeOfExpression(nil, dateTime, TypeSymbol.Object),
-                BoundSizeOfExpression(nil, dateTime),
-                defaultDt,
-                defaultSb,
-                BoundArrayCreationExpression(
-                    nil,
-                    SliceTypeSymbol.Get(dateTime),
-                    BoundLiteralExpression(nil, 4, TypeSymbol.Int32)
-                )
-            },
-            defaultSlots: defaultSlots
+        let typeOfDtFn = FunctionSymbol(
+            "TypeOfDateTime",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Object,
+            $package: pkg
         )
-        Assert.Contains(uint8(ILOpCode.Ldtoken), exprIl)
-        Assert.Contains(uint8(ILOpCode.Ldnull), exprIl)
-        Assert.Contains(uint8(ILOpCode.Newarr), exprIl)
-        // Two-byte opcodes: sizeof (0xFE 0x1C) and initobj (0xFE 0x15)
-        Assert.True(ContainsTwoByteOpCode(exprIl, ILOpCode.Sizeof), "Expected sizeof opcode for handle-backed struct.")
-        Assert.True(
-            ContainsTwoByteOpCode(exprIl, ILOpCode.Initobj),
-            "Expected initobj opcode for default(handle-backed struct)."
+        functions[typeOfDtFn] = ReturnBlock(BoundTypeOfExpression(nil, dateTime, TypeSymbol.Object))
+
+        let sizeOfDtFn = FunctionSymbol(
+            "SizeOfDateTime",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Int32,
+            $package: pkg
+        )
+        functions[sizeOfDtFn] = ReturnBlock(BoundSizeOfExpression(nil, dateTime))
+
+        let newArrFn = FunctionSymbol(
+            "NewDateTimeArr",
+            ImmutableArray[ParameterSymbol].Empty,
+            SliceTypeSymbol.Get(dateTime),
+            $package: pkg
+        )
+        functions[newArrFn] = ReturnBlock(
+            BoundArrayCreationExpression(
+                nil,
+                SliceTypeSymbol.Get(dateTime),
+                BoundLiteralExpression(nil, 4, TypeSymbol.Int32)
+            )
         )
 
-        // len(vec) emits ldlen; len(nonVec) emits callvirt Array::get_Length
-        let lenVecIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{BoundLenExpression(nil, BoundVariableExpression(nil, vecVar))}
-        )
-        Assert.Contains(uint8(ILOpCode.Ldlen), lenVecIl)
-        let lenNonVecIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{BoundLenExpression(nil, BoundVariableExpression(nil, nonVecVar))}
-        )
-        Assert.Contains(uint8(ILOpCode.Callvirt), lenNonVecIl)
+        let vecParam = ParameterSymbol("v", vecArr)
+        let lenVecFn = FunctionSymbol("LenVec", ImmutableArray.Create(vecParam), TypeSymbol.Int32, $package: pkg)
+        functions[lenVecFn] = ReturnBlock(BoundLenExpression(nil, BoundVariableExpression(nil, vecParam)))
 
-        // ldelem: reference element emits ldelem.ref; struct element emits ldelem <token>
-        let loadRefElemIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundIndexExpression(
-                    nil,
-                    BoundVariableExpression(nil, sbArrVar),
-                    BoundLiteralExpression(nil, 0, TypeSymbol.Int32),
-                    stringBuilder
-                )
-            }
+        let nonVecParam = ParameterSymbol("nv", nonVecArr)
+        let lenNonVecFn = FunctionSymbol(
+            "LenNonVec",
+            ImmutableArray.Create(nonVecParam),
+            TypeSymbol.Int32,
+            $package: pkg
         )
-        Assert.Contains(uint8(ILOpCode.Ldelem_ref), loadRefElemIl)
-        let loadStructElemIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundIndexExpression(
-                    nil,
-                    BoundVariableExpression(nil, dtArrVar),
-                    BoundLiteralExpression(nil, 0, TypeSymbol.Int32),
-                    dateTime
-                )
-            }
-        )
-        Assert.Contains(uint8(ILOpCode.Ldelem), loadStructElemIl)
+        functions[lenNonVecFn] = ReturnBlock(BoundLenExpression(nil, BoundVariableExpression(nil, nonVecParam)))
 
-        // Null-assert `!!` and null-coalesce `??` on Nullable<HandleBackedStruct>
-        let unwrapOperand = BoundVariableExpression(nil, ndtVar)
+        let sbArrParam = ParameterSymbol("sbs", SliceTypeSymbol.Get(stringBuilder))
+        let loadRefElemFn = FunctionSymbol(
+            "LoadRefElem",
+            ImmutableArray.Create(sbArrParam),
+            stringBuilder,
+            $package: pkg
+        )
+        functions[loadRefElemFn] = ReturnBlock(
+            BoundIndexExpression(
+                nil,
+                BoundVariableExpression(nil, sbArrParam),
+                BoundLiteralExpression(nil, 0, TypeSymbol.Int32),
+                stringBuilder
+            )
+        )
+
+        let dtArrParam = ParameterSymbol("dts", SliceTypeSymbol.Get(dateTime))
+        let loadStructElemFn = FunctionSymbol(
+            "LoadStructElem",
+            ImmutableArray.Create(dtArrParam),
+            dateTime,
+            $package: pkg
+        )
+        functions[loadStructElemFn] = ReturnBlock(
+            BoundIndexExpression(
+                nil,
+                BoundVariableExpression(nil, dtArrParam),
+                BoundLiteralExpression(nil, 0, TypeSymbol.Int32),
+                dateTime
+            )
+        )
+
+        let ndtParam = ParameterSymbol("ndt", nullableDateTime)
         let unwrapOp = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableDateTime)!!
-        let unwrapExpr = BoundUnaryExpression(nil, unwrapOp, unwrapOperand)
-        let spillSlots = Dictionary[BoundExpression, int32]()
-        spillSlots[unwrapOperand] = 7
-        let unwrapIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{unwrapExpr},
-            receiverSpillSlots: spillSlots
+        let unwrapFn = FunctionSymbol(
+            "UnwrapNullableDateTime",
+            ImmutableArray.Create(ndtParam),
+            dateTime,
+            $package: pkg
         )
-        Assert.Contains(uint8(ILOpCode.Call), unwrapIl)
+        functions[unwrapFn] = ReturnBlock(BoundUnaryExpression(nil, unwrapOp, BoundVariableExpression(nil, ndtParam)))
 
         let coalesceOp = BoundBinaryOperator.MakeNullCoalesce(nullableDateTime, objectType, objectType)
-        let coalesceExpr = BoundBinaryExpression(
-            nil,
-            BoundVariableExpression(nil, ndtVar),
-            coalesceOp,
-            BoundDefaultExpression(nil, objectType)
+        let coalesceFn = FunctionSymbol(
+            "CoalesceNullableDateTime",
+            ImmutableArray.Create(ndtParam),
+            objectType,
+            $package: pkg
         )
-        let coalesceSlots = Dictionary[BoundBinaryExpression, int32]()
-        coalesceSlots[coalesceExpr] = 8
-        let coalesceIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{coalesceExpr},
-            nullableCoalesceSlots: coalesceSlots
+        functions[coalesceFn] = ReturnBlock(
+            BoundBinaryExpression(
+                nil,
+                BoundVariableExpression(nil, ndtParam),
+                coalesceOp,
+                BoundDefaultExpression(nil, objectType)
+            )
         )
-        Assert.Contains(uint8(ILOpCode.Call), coalesceIl)
-        Assert.Contains(uint8(ILOpCode.Box), coalesceIl)
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "ExprSuite5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let defDtInstrs = DecodeMethodIl(pe, reader, "DefaultDateTime")
+        let initObjOp = Assert.Single(defDtInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj))
+        Assert.Contains("System.DateTime", DescribeToken(reader, initObjOp.Token))
+        Assert.DoesNotContain(defDtInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldnull)
+
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "DefaultStringBuilder"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldnull
+        )
+
+        let typeOfInstrs = DecodeMethodIl(pe, reader, "TypeOfDateTime")
+        let ldtokenOp = Assert.Single(typeOfInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Ldtoken))
+        Assert.Contains("System.DateTime", DescribeToken(reader, ldtokenOp.Token))
+
+        let sizeOfInstrs = DecodeMethodIl(pe, reader, "SizeOfDateTime")
+        let sizeOfOp = Assert.Single(sizeOfInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Sizeof))
+        Assert.Contains("System.DateTime", DescribeToken(reader, sizeOfOp.Token))
+
+        let newArrInstrs = DecodeMethodIl(pe, reader, "NewDateTimeArr")
+        let newArrOp = Assert.Single(newArrInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newarr))
+        Assert.Contains("System.DateTime", DescribeToken(reader, newArrOp.Token))
+
+        Assert.Contains(DecodeMethodIl(pe, reader, "LenVec"), (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldlen)
+        let lenNonVecCall = Assert.Single(
+            DecodeMethodIl(pe, reader, "LenNonVec").Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt)
+        )
+        Assert.Contains("Array::get_Length", DescribeToken(reader, lenNonVecCall.Token))
+
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "LoadRefElem"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldelem_ref
+        )
+        let ldelemOp = Assert.Single(
+            DecodeMethodIl(pe, reader, "LoadStructElem").Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Ldelem)
+        )
+        Assert.Contains("System.DateTime", DescribeToken(reader, ldelemOp.Token))
+
+        let unwrapInstrs = DecodeMethodIl(pe, reader, "UnwrapNullableDateTime")
+        Assert.Contains(
+            unwrapInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Call && DescribeToken(reader, i.Token).Contains("get_Value")
+        )
+
+        let coalesceInstrs = DecodeMethodIl(pe, reader, "CoalesceNullableDateTime")
+        Assert.Contains(
+            coalesceInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Box && DescribeToken(reader, i.Token).Contains(
+                "System.DateTime"
+            )
+        )
+
+        // Finding 4 negative guard: emitting default(DateTime) WITHOUT a planned slot must throw loudly (NEVER emit ldnull).
+        let missingSlotDefault = BoundDefaultExpression(nil, dateTime)
+        Assert.Throws[InvalidOperationException](
+            () -> EmitRawExpressions(
+                resolver,
+                Dictionary[VariableSymbol, int32](),
+                []BoundExpression{missingSlotDefault}
+            )
+        )
+
+        // Execute representative emitted methods on the live runtime!
+        let sampleDate = DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc)
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "ExprSuite5144",
+            (host Type) -> {
+                Assert.Equal(default(DateTime), host.GetMethod("DefaultDateTime")!!.Invoke(nil, nil))
+                Assert.Null(host.GetMethod("DefaultStringBuilder")!!.Invoke(nil, nil))
+                Assert.Equal(typeof(DateTime), host.GetMethod("TypeOfDateTime")!!.Invoke(nil, nil))
+                Assert.Equal(4, (cast[[]DateTime](host.GetMethod("NewDateTimeArr")!!.Invoke(nil, nil)!!)).Length)
+                Assert.Equal(
+                    2,
+                    host.GetMethod("LenVec")!!.Invoke(nil, []object? {[]DateTime{default(DateTime), sampleDate}})
+                )
+                Assert.Equal(sampleDate, host.GetMethod("UnwrapNullableDateTime")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(
+                    object(sampleDate),
+                    host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object? {sampleDate})
+                )
+                Assert.Null(host.GetMethod("CoalesceNullableDateTime")!!.Invoke(nil, []object? {nil}))
+            }
+        )
     }
 
     // -------------------------------------------------------------------------
-    // 5. Patterns, Tuples, Delegates/Closures, and Indirect Load/Store
+    // 7. Delegates: Construction + Indirect Call (Finding 2) & Identity Reuse (Finding 9)
     // -------------------------------------------------------------------------
 
     @Fact
-    func Patterns_Tuples_Delegates_And_Indirect_Access_Emit_Valid_IL_For_HandleBacked_Symbols() {
+    func HandleBacked_Delegate_Construction_IndirectCall_And_IdentityReuse_Emit_Verified_IL_And_Execute() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let dateTime = RequireType(coreLib, "System.DateTime")
+        let func1Def = RequireType(coreLib, "System.Func`1")
+        let func2Def = RequireType(coreLib, "System.Func`2")
+        let actionDef = RequireType(coreLib, "System.Action")
+        let delegateDef = RequireType(coreLib, "System.Delegate")
+        let threadStartDef = RequireType(coreLib, "System.Threading.ThreadStart")
+
+        let funcDtToInt = set.GetConstructed(func2Def, ImmutableArray.Create[TypeSymbol](dateTime, TypeSymbol.Int32))
+        let funcToDt = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](dateTime))
+        let arrowDtToInt = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](dateTime), TypeSymbol.Int32)
+        let arrowToDt = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, dateTime)
+        let voidArrow = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Void)
+
+        Assert.Null(dateTime.ClrType)
+        Assert.Null(funcDtToInt.ClrType)
+        Assert.Null(funcToDt.ClrType)
+        Assert.Null(actionDef.ClrType)
+
+        let pkg = PackageSymbol("DelSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        // Finding 2a: Construct `(DateTime) -> int32` function literal AND invoke it via BoundIndirectCallExpression!
+        let dtInput = ParameterSymbol("dt", dateTime)
+        let lambdaParam = ParameterSymbol("x", dateTime)
+        let lambdaSym = FunctionSymbol(
+            "lambdaDtToInt",
+            ImmutableArray.Create(lambdaParam),
+            TypeSymbol.Int32,
+            $package: pkg
+        )
+        let lambdaBody = ReturnBlock(BoundLiteralExpression(nil, 42, TypeSymbol.Int32))
+        let lambdaExpr = BoundFunctionLiteralExpression(
+            nil,
+            lambdaSym,
+            arrowDtToInt,
+            lambdaBody,
+            ImmutableArray[VariableSymbol].Empty
+        )
+        let fnLocal = LocalVariableSymbol("f", isReadOnly: true, arrowDtToInt)
+        let createAndInvoke1 = FunctionSymbol(
+            "CreateAndInvokeDtToInt",
+            ImmutableArray.Create(dtInput),
+            TypeSymbol.Int32,
+            $package: pkg
+        )
+        functions[createAndInvoke1] = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundVariableDeclaration(nil, fnLocal, lambdaExpr),
+                BoundReturnStatement(
+                    nil,
+                    BoundIndirectCallExpression(
+                        nil,
+                        BoundVariableExpression(nil, fnLocal),
+                        arrowDtToInt,
+                        ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, dtInput))
+                    )
+                )
+            )
+        )
+
+        // Finding 2b: Construct `() -> DateTime` function literal AND invoke it via BoundIndirectCallExpression!
+        let lambdaRetDtSym = FunctionSymbol(
+            "lambdaRetDt",
+            ImmutableArray[ParameterSymbol].Empty,
+            dateTime,
+            $package: pkg
+        )
+        let lambdaRetDtBody = ReturnBlock(BoundDefaultExpression(nil, dateTime))
+        let lambdaRetDtExpr = BoundFunctionLiteralExpression(
+            nil,
+            lambdaRetDtSym,
+            arrowToDt,
+            lambdaRetDtBody,
+            ImmutableArray[VariableSymbol].Empty
+        )
+        let fnRetDtLocal = LocalVariableSymbol("g", isReadOnly: true, arrowToDt)
+        let createAndInvoke2 = FunctionSymbol(
+            "CreateAndInvokeRetDt",
+            ImmutableArray[ParameterSymbol].Empty,
+            dateTime,
+            $package: pkg
+        )
+        functions[createAndInvoke2] = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundVariableDeclaration(nil, fnRetDtLocal, lambdaRetDtExpr),
+                BoundReturnStatement(
+                    nil,
+                    BoundIndirectCallExpression(
+                        nil,
+                        BoundVariableExpression(nil, fnRetDtLocal),
+                        arrowToDt,
+                        ImmutableArray[BoundExpression].Empty
+                    )
+                )
+            )
+        )
+
+        // Finding 9a: Already-materialized `(DateTime) -> int32` -> handle-backed `Func<DateTime, int32>` (NO wrapper!)
+        let arrowParam = ParameterSymbol("f", arrowDtToInt)
+        let reuseToFuncFn = FunctionSymbol(
+            "ReuseArrowToHandleFunc",
+            ImmutableArray.Create(arrowParam),
+            funcDtToInt,
+            $package: pkg
+        )
+        functions[reuseToFuncFn] = ReturnBlock(
+            BoundConversionExpression(nil, funcDtToInt, BoundVariableExpression(nil, arrowParam))
+        )
+
+        // Finding 9b: Already-materialized `(DateTime) -> int32` -> handle-backed `System.Delegate` (NO wrapper!)
+        let reuseToBaseFn = FunctionSymbol(
+            "ReuseArrowToHandleDelegate",
+            ImmutableArray.Create(arrowParam),
+            delegateDef,
+            $package: pkg
+        )
+        functions[reuseToBaseFn] = ReturnBlock(
+            BoundConversionExpression(nil, delegateDef, BoundVariableExpression(nil, arrowParam))
+        )
+
+        // Finding 9c: Already-materialized handle-backed `Func<DateTime, int32>` -> `(DateTime) -> int32` (NO wrapper!)
+        let funcParam = ParameterSymbol("d", funcDtToInt)
+        let reuseFromFuncFn = FunctionSymbol(
+            "ReuseHandleFuncToArrow",
+            ImmutableArray.Create(funcParam),
+            arrowDtToInt,
+            $package: pkg
+        )
+        functions[reuseFromFuncFn] = ReturnBlock(
+            BoundConversionExpression(nil, arrowDtToInt, BoundVariableExpression(nil, funcParam))
+        )
+
+        // Finding 9d: Already-materialized handle-backed `System.Action` -> `() -> void` (NO wrapper!)
+        let actionParam = ParameterSymbol("a", actionDef)
+        let reuseActionFn = FunctionSymbol(
+            "ReuseHandleActionToVoidArrow",
+            ImmutableArray.Create(actionParam),
+            voidArrow,
+            $package: pkg
+        )
+        functions[reuseActionFn] = ReturnBlock(
+            BoundConversionExpression(nil, voidArrow, BoundVariableExpression(nil, actionParam))
+        )
+
+        // Distinct named handle-backed delegate (`ThreadStart`) -> `() -> void` STILL adapts via ldvirtftn + newobj!
+        let tsParam = ParameterSymbol("ts", threadStartDef)
+        let adaptTsFn = FunctionSymbol(
+            "AdaptThreadStartToVoidArrow",
+            ImmutableArray.Create(tsParam),
+            voidArrow,
+            $package: pkg
+        )
+        functions[adaptTsFn] = ReturnBlock(
+            BoundConversionExpression(nil, voidArrow, BoundVariableExpression(nil, tsParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "DelSuite5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        // Finding 2: Both construction (.ctor) AND indirect invocation (Invoke) MUST target Func<DateTime, int32> / Func<DateTime>,
+        // NEVER erased Func<object, int32> / Func<object>!
+        let invoke1Instrs = DecodeMethodIl(pe, reader, "CreateAndInvokeDtToInt")
+        let ctor1 = Assert.Single(invoke1Instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        let call1 = Assert.Single(invoke1Instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt))
+        let ctor1Desc = DescribeToken(reader, ctor1.Token)
+        let call1Desc = DescribeToken(reader, call1.Token)
+        Assert.Contains("Func`2<System.DateTime, int32>::.ctor", ctor1Desc)
+        Assert.Contains("Func`2<System.DateTime, int32>::Invoke", call1Desc)
+
+        let invoke2Instrs = DecodeMethodIl(pe, reader, "CreateAndInvokeRetDt")
+        let ctor2 = Assert.Single(invoke2Instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        let call2 = Assert.Single(invoke2Instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt))
+        Assert.Contains("Func`1<System.DateTime>::.ctor", DescribeToken(reader, ctor2.Token))
+        Assert.Contains("Func`1<System.DateTime>::Invoke", DescribeToken(reader, call2.Token))
+
+        // Finding 9: Identity-preserving conversions MUST emit ZERO newobj / ldvirtftn instructions!
+        for reuseName in[]string{
+            "ReuseArrowToHandleFunc",
+            "ReuseArrowToHandleDelegate",
+            "ReuseHandleFuncToArrow",
+            "ReuseHandleActionToVoidArrow"
+        } {
+            let reuseInstrs = DecodeMethodIl(pe, reader, reuseName)
+            Assert.DoesNotContain(reuseInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj)
+            Assert.DoesNotContain(reuseInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldvirtftn)
+        }
+
+        // Non-natural named delegate ThreadStart -> () -> void DOES adapt via ldvirtftn + newobj.
+        let adaptInstrs = DecodeMethodIl(pe, reader, "AdaptThreadStartToVoidArrow")
+        let ldvirt = Assert.Single(adaptInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Ldvirtftn))
+        let adaptCtor = Assert.Single(adaptInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        Assert.Contains("ThreadStart::Invoke", DescribeToken(reader, ldvirt.Token))
+        Assert.Contains("Action::.ctor", DescribeToken(reader, adaptCtor.Token))
+
+        // Execute on the live runtime!
+        let sampleDate = DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc)
+        let originalFunc Func[DateTime, int32] = (d DateTime) -> d.Year
+        let originalAction Action = () -> { }
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "DelSuite5144",
+            (host Type) -> {
+                Assert.Equal(42, host.GetMethod("CreateAndInvokeDtToInt")!!.Invoke(nil, []object? {sampleDate}))
+                Assert.Equal(default(DateTime), host.GetMethod("CreateAndInvokeRetDt")!!.Invoke(nil, nil))
+                let reusedToFunc = host.GetMethod("ReuseArrowToHandleFunc")!!.Invoke(nil, []object? {originalFunc})
+                Assert.Same(originalFunc, reusedToFunc)
+                let reusedToBase = host.GetMethod("ReuseArrowToHandleDelegate")!!.Invoke(nil, []object? {originalFunc})
+                Assert.Same(originalFunc, reusedToBase)
+                let reusedFromFunc = host.GetMethod("ReuseHandleFuncToArrow")!!.Invoke(nil, []object? {originalFunc})
+                Assert.Same(originalFunc, reusedFromFunc)
+                let reusedAction = host.GetMethod("ReuseHandleActionToVoidArrow")!!.Invoke(
+                    nil,
+                    []object? {originalAction}
+                )
+                Assert.Same(originalAction, reusedAction)
+            }
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Patterns (including Finding 5: MetadataFunctionPointerTypeSymbol), Tuples, Indirect Access, Map, Custom Modifiers
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Patterns_FnPtrBoxing_Tuples_IndirectAccess_Map_And_Modifiers_Emit_Verified_IL() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!
         let coreLib = set.FindModule("System.Private.CoreLib")!!
@@ -430,122 +992,259 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         let objectType = RequireType(coreLib, "System.Object")
         let int32Type = RequireType(coreLib, "System.Int32")
         let byteType = RequireType(coreLib, "System.Byte")
-        let actionDef = RequireType(coreLib, "System.Action")
+        let isExternalInit = RequireType(coreLib, "System.Runtime.CompilerServices.IsExternalInit")
         let nullableDateTime = NullableTypeSymbol.Get(dateTime)
-
-        let objVar = LocalVariableSymbol("obj", isReadOnly: false, objectType)
-        let dtVar = LocalVariableSymbol("dt", isReadOnly: false, dateTime)
-        let sbVar = LocalVariableSymbol("sb", isReadOnly: false, stringBuilder)
-        let actionVar = LocalVariableSymbol("act", isReadOnly: false, actionDef)
-        let refIntVar = LocalVariableSymbol("ri", isReadOnly: false, ByRefTypeSymbol.Get(int32Type))
-        let refByteVar = LocalVariableSymbol("rb", isReadOnly: false, ByRefTypeSymbol.Get(byteType))
-        let refDtVar = LocalVariableSymbol("rdt", isReadOnly: false, ByRefTypeSymbol.Get(dateTime))
-        let refSbVar = LocalVariableSymbol("rsb", isReadOnly: false, ByRefTypeSymbol.Get(stringBuilder))
+        let modifiedDateTime = MetadataModifiedTypeSymbol(
+            dateTime,
+            ImmutableArray.Create(MetadataCustomModifier(isExternalInit, isRequired: true))
+        )
+        let mdFnPtr = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            0,
+            TypeSymbol.Void,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
         let tupleType = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, dateTime))
-        let tupleVar = LocalVariableSymbol("tup", isReadOnly: false, tupleType)
+        let mapType = MapTypeSymbol.Get(TypeSymbol.String, dateTime)
 
-        let locals = Dictionary[VariableSymbol, int32]()
-        locals[objVar] = 0
-        locals[dtVar] = 1
-        locals[sbVar] = 2
-        locals[actionVar] = 3
-        locals[refIntVar] = 4
-        locals[refByteVar] = 5
-        locals[refDtVar] = 6
-        locals[refSbVar] = 7
-        locals[tupleVar] = 8
+        let pkg = PackageSymbol("MiscSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
 
-        // Patterns: `obj is DateTime`, `obj as DateTime?`
-        let patternIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundIsExpression(nil, BoundVariableExpression(nil, objVar), dateTime),
-                BoundAsExpression(nil, BoundVariableExpression(nil, objVar), nullableDateTime)
-            }
+        let objParam = ParameterSymbol("obj", objectType)
+        let isDtFn = FunctionSymbol("IsDateTime", ImmutableArray.Create(objParam), TypeSymbol.Bool, $package: pkg)
+        functions[isDtFn] = ReturnBlock(BoundIsExpression(nil, BoundVariableExpression(nil, objParam), dateTime))
+
+        let asNullDtFn = FunctionSymbol(
+            "AsNullableDateTime",
+            ImmutableArray.Create(objParam),
+            nullableDateTime,
+            $package: pkg
         )
-        Assert.Contains(uint8(ILOpCode.Isinst), patternIl)
-        Assert.Contains(uint8(ILOpCode.Unbox_any), patternIl)
-
-        // Nullable<HandleBackedStruct> type pattern target must throw loudly (same guard as legacy).
-        let badPattern = BoundTypePattern(nil, objectType, nullableDateTime, dtVar)
-        let badIs = BoundIsExpression(nil, BoundVariableExpression(nil, objVar), badPattern)
-        locals[badIs.InputVariable] = 9
-        let tpSlots = Dictionary[BoundTypePattern, int32]()
-        tpSlots[badPattern] = 10
-        Assert.Throws[InvalidOperationException](
-            () -> EmitExpressionsToIl(resolver, locals, []BoundExpression{badIs}, typePatternScratchSlots: tpSlots)
+        functions[asNullDtFn] = ReturnBlock(
+            BoundAsExpression(nil, BoundVariableExpression(nil, objParam), nullableDateTime)
         )
 
-        // Tuple literal + tuple element access with handle-backed struct element
-        let tupleIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundTupleLiteralExpression(
-                    nil,
-                    tupleType,
-                    ImmutableArray.Create[BoundExpression](
-                        BoundLiteralExpression(nil, 42, TypeSymbol.Int32),
-                        BoundVariableExpression(nil, dtVar)
+        // Finding 5: MetadataFunctionPointerTypeSymbol MUST box as IntPtr before isinst!
+        let fnPtrParam = ParameterSymbol("fp", mdFnPtr)
+        let fnPtrIsFn = FunctionSymbol(
+            "FnPtrIsStringBuilder",
+            ImmutableArray.Create(fnPtrParam),
+            TypeSymbol.Bool,
+            $package: pkg
+        )
+        functions[fnPtrIsFn] = ReturnBlock(
+            BoundIsExpression(nil, BoundVariableExpression(nil, fnPtrParam), stringBuilder)
+        )
+
+        let fnPtrAsFn = FunctionSymbol(
+            "FnPtrAsStringBuilder",
+            ImmutableArray.Create(fnPtrParam),
+            stringBuilder,
+            $package: pkg
+        )
+        functions[fnPtrAsFn] = ReturnBlock(
+            BoundAsExpression(nil, BoundVariableExpression(nil, fnPtrParam), stringBuilder)
+        )
+
+        // Tuple creation & element access
+        let dtParam = ParameterSymbol("dt", dateTime)
+        let makeTupleFn = FunctionSymbol("MakeTuple", ImmutableArray.Create(dtParam), tupleType, $package: pkg)
+        functions[makeTupleFn] = ReturnBlock(
+            BoundTupleLiteralExpression(
+                nil,
+                tupleType,
+                ImmutableArray.Create[BoundExpression](
+                    BoundLiteralExpression(nil, 42, TypeSymbol.Int32),
+                    BoundVariableExpression(nil, dtParam)
+                )
+            )
+        )
+
+        let tupParam = ParameterSymbol("tup", tupleType)
+        let readTupleFn = FunctionSymbol("ReadTupleItem2", ImmutableArray.Create(tupParam), dateTime, $package: pkg)
+        functions[readTupleFn] = ReturnBlock(
+            BoundTupleElementAccessExpression(nil, BoundVariableExpression(nil, tupParam), tupleType, 1)
+        )
+
+        // Indirect dereference (`ldind.i4`, `ldind.u1`, `ldobj`, `ldind.ref`) + `Unsafe.NullRef<T>` default(ref T)
+        let derefIntFn = FunctionSymbol("DerefInt", ImmutableArray[ParameterSymbol].Empty, int32Type, $package: pkg)
+        functions[derefIntFn] = ReturnBlock(
+            BoundDereferenceExpression(nil, BoundDefaultExpression(nil, ByRefTypeSymbol.Get(int32Type)))
+        )
+        let derefByteFn = FunctionSymbol("DerefByte", ImmutableArray[ParameterSymbol].Empty, byteType, $package: pkg)
+        functions[derefByteFn] = ReturnBlock(
+            BoundDereferenceExpression(nil, BoundDefaultExpression(nil, ByRefTypeSymbol.Get(byteType)))
+        )
+        let derefDtFn = FunctionSymbol("DerefDateTime", ImmutableArray[ParameterSymbol].Empty, dateTime, $package: pkg)
+        functions[derefDtFn] = ReturnBlock(
+            BoundDereferenceExpression(nil, BoundDefaultExpression(nil, ByRefTypeSymbol.Get(dateTime)))
+        )
+        let derefSbFn = FunctionSymbol("DerefSb", ImmutableArray[ParameterSymbol].Empty, stringBuilder, $package: pkg)
+        functions[derefSbFn] = ReturnBlock(
+            BoundDereferenceExpression(nil, BoundDefaultExpression(nil, ByRefTypeSymbol.Get(stringBuilder)))
+        )
+
+        // Map literal + index + len + byref default + custom-modified struct box
+        let mapLitFn = FunctionSymbol("MakeMap", ImmutableArray[ParameterSymbol].Empty, mapType, $package: pkg)
+        functions[mapLitFn] = ReturnBlock(
+            BoundMapLiteralExpression(
+                nil,
+                mapType,
+                ImmutableArray.Create(
+                    BoundMapEntry(
+                        BoundLiteralExpression(nil, "k", TypeSymbol.String),
+                        BoundDefaultExpression(nil, dateTime)
                     )
-                ),
-                BoundTupleElementAccessExpression(nil, BoundVariableExpression(nil, tupleVar), tupleType, 1)
-            }
+                )
+            )
         )
-        Assert.Contains(uint8(ILOpCode.Newobj), tupleIl)
-        Assert.Contains(uint8(ILOpCode.Ldfld), tupleIl)
 
-        // Handle-backed delegate (`System.Action`) -> structural `() -> void` adaptation
-        let voidFnType = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Void)
-        let delegateAdaptIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{BoundConversionExpression(nil, voidFnType, BoundVariableExpression(nil, actionVar))}
+        let mapParam = ParameterSymbol("m", mapType)
+        let mapReadFn = FunctionSymbol("ReadMap", ImmutableArray.Create(mapParam), dateTime, $package: pkg)
+        functions[mapReadFn] = ReturnBlock(
+            BoundIndexExpression(
+                nil,
+                BoundVariableExpression(nil, mapParam),
+                BoundLiteralExpression(nil, "k", TypeSymbol.String),
+                dateTime
+            )
         )
-        Assert.True(
-            ContainsTwoByteOpCode(delegateAdaptIl, ILOpCode.Ldvirtftn),
-            "Expected ldvirtftn for handle-backed Action.Invoke."
-        )
-        Assert.Contains(uint8(ILOpCode.Newobj), delegateAdaptIl)
 
-        // Indirect dereference (`ldind.i4`, `ldind.u1`, `ldobj`, `ldind.ref`) over handle-backed types
-        let derefIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundDereferenceExpression(nil, BoundVariableExpression(nil, refIntVar)),
-                BoundDereferenceExpression(nil, BoundVariableExpression(nil, refByteVar)),
-                BoundDereferenceExpression(nil, BoundVariableExpression(nil, refDtVar)),
-                BoundDereferenceExpression(nil, BoundVariableExpression(nil, refSbVar))
-            }
+        let mapLenFn = FunctionSymbol("LenMap", ImmutableArray.Create(mapParam), TypeSymbol.Int32, $package: pkg)
+        functions[mapLenFn] = ReturnBlock(BoundLenExpression(nil, BoundVariableExpression(nil, mapParam)))
+
+        let modDtParam = ParameterSymbol("mdt", modifiedDateTime)
+        let boxModDtFn = FunctionSymbol(
+            "BoxModifiedDateTime",
+            ImmutableArray.Create(modDtParam),
+            objectType,
+            $package: pkg
         )
-        Assert.Contains(uint8(ILOpCode.Ldind_i4), derefIl)
-        Assert.Contains(uint8(ILOpCode.Ldind_u1), derefIl)
-        Assert.Contains(uint8(ILOpCode.Ldobj), derefIl)
-        Assert.Contains(uint8(ILOpCode.Ldind_ref), derefIl)
+        functions[boxModDtFn] = ReturnBlock(
+            BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, modDtParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "MiscSuite5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let isDtInstrs = DecodeMethodIl(pe, reader, "IsDateTime")
+        let isDtOp = Assert.Single(isDtInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Isinst))
+        Assert.Contains("System.DateTime", DescribeToken(reader, isDtOp.Token))
+
+        let asNullInstrs = DecodeMethodIl(pe, reader, "AsNullableDateTime")
+        Assert.Contains(asNullInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Isinst)
+        let asUnbox = Assert.Single(asNullInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Unbox_any))
+        Assert.Contains("Nullable`1", DescribeToken(reader, asUnbox.Token))
+
+        // Finding 5: BOTH `is` and `as` on MetadataFunctionPointerTypeSymbol emit `box IntPtr` BEFORE `isinst`!
+        for fnPtrMethod in[]string{"FnPtrIsStringBuilder", "FnPtrAsStringBuilder"} {
+            let fpInstrs = DecodeMethodIl(pe, reader, fnPtrMethod)
+            let boxIdx = Array.FindIndex(fpInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Box)
+            let isinstIdx = Array.FindIndex(fpInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Isinst)
+            Assert.True(boxIdx >= 0, "Expected box before isinst for MetadataFunctionPointerTypeSymbol in $fnPtrMethod")
+            Assert.True(isinstIdx > boxIdx, "Expected isinst after box in $fnPtrMethod")
+            Assert.Contains("IntPtr", DescribeToken(reader, fpInstrs[boxIdx].Token))
+        }
+
+        let makeTupInstrs = DecodeMethodIl(pe, reader, "MakeTuple")
+        let tupCtor = Assert.Single(makeTupInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        Assert.Contains("ValueTuple`2", DescribeToken(reader, tupCtor.Token))
+
+        let readTupInstrs = DecodeMethodIl(pe, reader, "ReadTupleItem2")
+        let tupFld = Assert.Single(readTupInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Ldfld))
+        Assert.Contains("Item2", DescribeToken(reader, tupFld.Token))
+
+        Assert.Contains(DecodeMethodIl(pe, reader, "DerefInt"), (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldind_i4)
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "DerefByte"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldind_u1
+        )
+        let ldobjOp = Assert.Single(
+            DecodeMethodIl(pe, reader, "DerefDateTime").Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Ldobj)
+        )
+        Assert.Contains("System.DateTime", DescribeToken(reader, ldobjOp.Token))
+        Assert.Contains(DecodeMethodIl(pe, reader, "DerefSb"), (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldind_ref)
+
+        let mapLitInstrs = DecodeMethodIl(pe, reader, "MakeMap")
+        Assert.Contains(
+            mapLitInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj && DescribeToken(reader, i.Token).Contains(
+                "Dictionary`2"
+            )
+        )
+        Assert.Contains(
+            mapLitInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj && DescribeToken(reader, i.Token).Contains(
+                "System.DateTime"
+            )
+        )
+        Assert.Contains(
+            mapLitInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
+                "set_Item"
+            )
+        )
+
+        let mapReadInstrs = DecodeMethodIl(pe, reader, "ReadMap")
+        Assert.Contains(
+            mapReadInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
+                "TryGetValue"
+            )
+        )
+
+        let mapLenInstrs = DecodeMethodIl(pe, reader, "LenMap")
+        Assert.Contains(
+            mapLenInstrs,
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt && DescribeToken(reader, i.Token).Contains(
+                "get_Count"
+            )
+        )
+
+        let boxModInstrs = DecodeMethodIl(pe, reader, "BoxModifiedDateTime")
+        let boxModOp = Assert.Single(boxModInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Box))
+        Assert.Contains("System.DateTime", DescribeToken(reader, boxModOp.Token))
+
+        // Negative guard: Nullable<HandleBackedStruct> type pattern target must throw loudly.
+        let objLocal = LocalVariableSymbol("obj", isReadOnly: false, objectType)
+        let dtLocal = LocalVariableSymbol("dt", isReadOnly: false, dateTime)
+        let badPattern = BoundTypePattern(nil, objectType, nullableDateTime, dtLocal)
+        let badIs = BoundIsExpression(nil, BoundVariableExpression(nil, objLocal), badPattern)
+        let rawLocals = Dictionary[VariableSymbol, int32]()
+        rawLocals[objLocal] = 0
+        rawLocals[dtLocal] = 1
+        rawLocals[badIs.InputVariable] = 2
+        let tpSlots = Dictionary[BoundTypePattern, int32]()
+        tpSlots[badPattern] = 3
+        Assert.Throws[InvalidOperationException](
+            () -> EmitRawExpressions(resolver, rawLocals, []BoundExpression{badIs}, typePatternScratchSlots: tpSlots)
+        )
     }
 
     // -------------------------------------------------------------------------
-    // 6. Runtime Async classification & duck-typed await on handle-backed symbols
+    // 9. Runtime Async: PlanRuntimeAsyncAwaits + Emit with valid AsyncHelpers (Findings 1 & 10)
     // -------------------------------------------------------------------------
 
     @Fact
-    func RuntimeAsync_Classifies_HandleBacked_CoreBcl_And_Rejects_NonCorlib_Namesakes() {
+    func RuntimeAsync_Plans_And_Emits_HandleBacked_Task_And_DuckTyped_YieldAwaitable() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!
         let coreLib = set.FindModule("System.Private.CoreLib")!!
-        let caps = CreateDummyRuntimeAsyncCapabilities()
+        let caps = CreateValidRuntimeAsyncCapabilities()
 
         let taskType = RequireType(coreLib, "System.Threading.Tasks.Task")
         let taskGenericDef = RequireType(coreLib, "System.Threading.Tasks.Task`1")
         let valueTaskType = RequireType(coreLib, "System.Threading.Tasks.ValueTask")
         let valueTaskGenericDef = RequireType(coreLib, "System.Threading.Tasks.ValueTask`1")
+        let yieldAwaitable = RequireType(coreLib, "System.Runtime.CompilerServices.YieldAwaitable")
         let taskInt = set.GetConstructed(taskGenericDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
         let valueTaskStr = set.GetConstructed(valueTaskGenericDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
 
         Assert.Null(taskType.ClrType)
         Assert.Null(taskInt.ClrType)
+        Assert.Null(yieldAwaitable.ClrType)
 
         Assert.True(MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(taskType, caps, out var kTask))
         Assert.Equal(MethodBodyEmitter.SpecializedRuntimeAwaitKind.Task, kTask)
@@ -555,6 +1254,7 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         Assert.Equal(MethodBodyEmitter.SpecializedRuntimeAwaitKind.ValueTask, kVt)
         Assert.True(MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(valueTaskStr, caps, out var kVtStr))
         Assert.Equal(MethodBodyEmitter.SpecializedRuntimeAwaitKind.GenericValueTask, kVtStr)
+        Assert.False(MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(yieldAwaitable, caps, out _))
 
         // Non-corlib namesake `System.Threading.Tasks.Task` MUST NOT classify as specialized core-BCL Task.
         let fakeTaskImage = BuildSimpleClassImage("FakeTasksLib5144", "System.Threading.Tasks", "Task")
@@ -565,92 +1265,110 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         Assert.Null(fakeTask.ClrType)
         Assert.False(MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(fakeTask, caps, out _))
 
-        // Duck-typed runtime-async await over handle-backed `System.Runtime.CompilerServices.YieldAwaitable` (ClrType == nil).
-        let yieldAwaitable = RequireType(coreLib, "System.Runtime.CompilerServices.YieldAwaitable")
-        Assert.Null(yieldAwaitable.ClrType)
-        Assert.False(MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(yieldAwaitable, caps, out _))
-
-        let yieldVar = LocalVariableSymbol("ya", isReadOnly: false, yieldAwaitable)
-        let locals = Dictionary[VariableSymbol, int32]()
-        locals[yieldVar] = 0
-        let awaitExpr = BoundAwaitExpression(nil, BoundVariableExpression(nil, yieldVar), TypeSymbol.Void)
-        let awaitSlots = Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]()
-        awaitSlots[awaitExpr] = (1, 2)
-        let awaitIl = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{awaitExpr},
-            isRuntimeAsync: true,
-            runtimeAsyncAwaitSlots: awaitSlots,
-            runtimeAsyncCapabilities: caps
+        // Finding 1: Exercise REAL ReflectionMetadataEmitter.MethodBodyEmitSession.PlanRuntimeAsyncAwaits
+        // (NO manually pre-populated runtimeAsyncAwaitSlots!) on a body with BOTH specialized handle-backed
+        // Task<int32> and duck-typed handle-backed YieldAwaitable, then emit with CreateEmitter and verify
+        // decoded IL + resolved tokens against MetadataReader!
+        let pkg = PackageSymbol("AsyncSuite5144", declaration: nil)
+        let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Empty,
+            entryPoint: nil,
+            statement: emptyBlock,
+            structs: ImmutableArray[StructSymbol].Empty,
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
         )
-        Assert.Contains(uint8(ILOpCode.Call), awaitIl)
-        Assert.True(
-            ContainsTwoByteOpCode(awaitIl, ILOpCode.Initobj),
-            "Expected initobj clearing handle-backed YieldAwaitable/YieldAwaiter slots."
-        )
-    }
+        let outer = ReflectionMetadataEmitter(program, resolver, "AsyncSuite5144", metadataOnly: false)
+        outer.emitCtx.RuntimeAsyncCapabilities = caps
 
-    @Fact
-    func HandleBacked_Map_ByRefDefault_And_CustomModified_Struct_Emit_Valid_IL() {
-        using let resolver = HandleResolver()
-        let set = resolver.ImageSet!!
-        let coreLib = set.FindModule("System.Private.CoreLib")!!
-
-        let dateTime = RequireType(coreLib, "System.DateTime")
-        let objectType = RequireType(coreLib, "System.Object")
-        let isExternalInit = RequireType(coreLib, "System.Runtime.CompilerServices.IsExternalInit")
-        let modifiedDateTime = MetadataModifiedTypeSymbol(
-            dateTime,
-            ImmutableArray.Create(MetadataCustomModifier(isExternalInit, isRequired: true))
-        )
-        let mapType = MapTypeSymbol.Get(TypeSymbol.String, dateTime)
-        let mapVar = LocalVariableSymbol("m", isReadOnly: false, mapType)
-        let modDtVar = LocalVariableSymbol("mdt", isReadOnly: false, modifiedDateTime)
-        let locals = Dictionary[VariableSymbol, int32]()
-        locals[mapVar] = 0
-        locals[modDtVar] = 1
-
-        let mapIdx = BoundIndexExpression(
+        let yieldParam = ParameterSymbol("ya", yieldAwaitable)
+        let taskIntParam = ParameterSymbol("ti", taskInt)
+        let awaitYield = BoundAwaitExpression(nil, BoundVariableExpression(nil, yieldParam), TypeSymbol.Void)
+        let awaitTaskInt = BoundAwaitExpression(nil, BoundVariableExpression(nil, taskIntParam), TypeSymbol.Int32)
+        let body = BoundBlockStatement(
             nil,
-            BoundVariableExpression(nil, mapVar),
-            BoundLiteralExpression(nil, "k", TypeSymbol.String),
-            dateTime
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(nil, awaitYield),
+                BoundReturnStatement(nil, awaitTaskInt)
+            )
         )
-        let mapIndexSlots = Dictionary[BoundIndexExpression, int32]()
-        mapIndexSlots[mapIdx] = 2
-        let defaultDateTime = BoundDefaultExpression(nil, dateTime)
-        let defaultSlots = Dictionary[BoundDefaultExpression, int32]()
-        defaultSlots[defaultDateTime] = 3
 
-        let il = EmitExpressionsToIl(
-            resolver,
-            locals,
-            []BoundExpression{
-                BoundMapLiteralExpression(
-                    nil,
-                    mapType,
-                    ImmutableArray.Create(
-                        BoundMapEntry(BoundLiteralExpression(nil, "k", TypeSymbol.String), defaultDateTime)
-                    )
-                ),
-                mapIdx,
-                BoundLenExpression(nil, BoundVariableExpression(nil, mapVar)),
-                BoundDefaultExpression(nil, ByRefTypeSymbol.Get(dateTime)),
-                BoundConversionExpression(nil, objectType, BoundVariableExpression(nil, modDtVar))
-            },
-            defaultSlots: defaultSlots,
-            mapIndexSlots: mapIndexSlots
+        let codeBuilder = BlobBuilder()
+        let il = InstructionEncoder(codeBuilder, ControlFlowBuilder())
+        using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(outer, il, pooled: false)
+        session.Plan(body, function: nil, isRuntimeAsync: true)
+        session.PlanRuntimeAsyncAwaits(body)
+        let localsSig = session.BuildLocalsSignature()
+        Assert.False(
+            localsSig.IsNil,
+            "Expected PlanRuntimeAsyncAwaits to allocate awaitable+awaiter locals for YieldAwaitable."
         )
-        Assert.Contains(uint8(ILOpCode.Newobj), il)
-        Assert.Contains(uint8(ILOpCode.Callvirt), il)
-        Assert.True(ContainsTwoByteOpCode(il, ILOpCode.Initobj), "Expected initobj for default(DateTime).")
-        Assert.Contains(uint8(ILOpCode.Call), il)
-        Assert.Contains(uint8(ILOpCode.Box), il)
+
+        let paramMap = Dictionary[ParameterSymbol, int32]()
+        paramMap[yieldParam] = 0
+        paramMap[taskIntParam] = 1
+        let emitter = session.CreateEmitter(paramMap, isRuntimeAsync: true)
+        emitter.EmitBlock(body)
+
+        // Serialize MetadataBuilder to a real PE image so MetadataReader can resolve every emitted token!
+        let mdBuilder = outer.emitCtx.Metadata
+        let _ = mdBuilder.AddModule(
+            0,
+            mdBuilder.GetOrAddString("AsyncSuite5144.dll"),
+            mdBuilder.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mdBuilder.AddAssembly(
+            mdBuilder.GetOrAddString("AsyncSuite5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.None
+        )
+        let _ = mdBuilder.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mdBuilder.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(mdBuilder),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        using let pe = PEReader(ImmutableArray.Create(peBlob.ToArray()))
+        let reader = pe.GetMetadataReader()
+
+        let instrs = DecodeIl(codeBuilder.ToArray())
+        let callDescs = instrs
+            .Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Call || i.OpCode == ILOpCode.Callvirt)
+            .Select((i DecodedInstruction) -> DescribeToken(reader, i.Token))
+            .ToArray()
+        let initObjDescs = instrs
+            .Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj)
+            .Select((i DecodedInstruction) -> DescribeToken(reader, i.Token))
+            .ToArray()
+
+        Assert.Contains(callDescs, (d string) -> d.Contains("YieldAwaitable::GetAwaiter"))
+        Assert.Contains(callDescs, (d string) -> d.Contains("YieldAwaiter::get_IsCompleted"))
+        Assert.Contains(callDescs, (d string) -> d.Contains("UnsafeAwaitAwaiter") && d.Contains("YieldAwaiter"))
+        Assert.Contains(callDescs, (d string) -> d.Contains("YieldAwaiter::GetResult"))
+        Assert.Contains(callDescs, (d string) -> d.Contains("ValidAsyncHelpersFixture::Await") && d.Contains("int32"))
+        Assert.Contains(initObjDescs, (d string) -> d.Contains("YieldAwaiter"))
+        Assert.Contains(initObjDescs, (d string) -> d.Contains("YieldAwaitable"))
     }
 
     // -------------------------------------------------------------------------
-    // 7. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
+    // 10. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------
 
     @Fact
@@ -690,9 +1408,77 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         Assert.Equal(mlcBytes, compareBytes)
     }
 
+    private struct DecodedInstruction {
+        internal var OpCode ILOpCode
+        internal var Token int32
+
+        internal init(opCode ILOpCode, token int32) {
+            OpCode = opCode
+            Token = token
+        }
+    }
+
+    /// Valid generic/non-generic AsyncHelpers surface for Runtime Async emission tests (Finding 10).
+    private class ValidAsyncHelpersFixture {
+        shared {
+            public func Await(task Task) { }
+
+            public func Await[T](task Task[T]) T -> default(T)
+
+            public func Await(task ValueTask) { }
+
+            public func Await[T](task ValueTask[T]) T -> default(T)
+
+            public func Await(awaitable ConfiguredTaskAwaitable) { }
+
+            public func Await[T](awaitable ConfiguredTaskAwaitable[T]) T -> default(T)
+
+            public func Await(awaitable ConfiguredValueTaskAwaitable) { }
+
+            public func Await[T](awaitable ConfiguredValueTaskAwaitable[T]) T -> default(T)
+
+            public func AwaitAwaiter[TAwaiter](awaiter TAwaiter) { }
+
+            public func UnsafeAwaitAwaiter[TAwaiter](awaiter TAwaiter) { }
+        }
+    }
+
+    private class SingleExtraAssemblyResolver : MetadataAssemblyResolver {
+        private let extraName string
+        private let extraBytes[]uint8
+        private let hostCorePath string
+
+        internal init(extraName string, extraBytes[]uint8, hostCorePath string) {
+            this.extraName = extraName
+            this.extraBytes = extraBytes
+            this.hostCorePath = hostCorePath
+        }
+
+        public override func Resolve(context MetadataLoadContext, assemblyName AssemblyName) Assembly? {
+            if string.Equals(assemblyName.Name, this.extraName, StringComparison.OrdinalIgnoreCase) {
+                return context.LoadFromByteArray(this.extraBytes)
+            }
+            if string.Equals(assemblyName.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(assemblyName.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+                return context.LoadFromAssemblyPath(this.hostCorePath)
+            }
+            return nil
+        }
+    }
+
+    private class CollectiblePeContext : AssemblyLoadContext {
+        internal init() : base("PeTest5144", true) { }
+
+        protected override func Load(assemblyName AssemblyName) Assembly? -> nil
+    }
+
     shared {
         private let DotClrTypePattern Regex = Regex("\\.ClrType\\b", RegexOptions.Compiled)
         private let PatternClrTypePattern Regex = Regex("\\bClrType\\s*:", RegexOptions.Compiled)
+        private let OpCodesByValue Dictionary[int16, OpCode] = typeof(OpCodes)
+            .GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Select((field FieldInfo) -> OpCode(field.GetValue(nil)!!))
+            .ToDictionary((opCode OpCode) -> opCode.Value)
 
         private func HandleResolver() ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -702,6 +1488,362 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         private func RequireType(module MetadataModule, fullName string) MetadataTypeSymbol {
             Assert.True(module.TryGetDefinition(fullName, out var handle), "Missing type '$fullName'")
             return module.GetTypeSymbol(handle)
+        }
+
+        private func ReturnBlock(expr BoundExpression) BoundBlockStatement -> BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, expr))
+        )
+
+        private func EmitProgramAssembly(
+            resolver ReferenceResolver,
+            pkg PackageSymbol,
+            functions Dictionary[FunctionSymbol, BoundBlockStatement],
+            assemblyName string
+        )[]uint8 {
+            let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+            let program = BoundProgram(
+                pkg,
+                ImmutableArray.Create(pkg),
+                ImmutableArray[Diagnostic].Empty,
+                functions.ToImmutableDictionary(),
+                entryPoint: nil,
+                statement: emptyBlock,
+                structs: ImmutableArray[StructSymbol].Empty,
+                interfaces: ImmutableArray[InterfaceSymbol].Empty
+            )
+            using let ms = MemoryStream()
+            ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: assemblyName)
+            return ms.ToArray()
+        }
+
+        private func EmitSingleFunctionAndDecode(
+            resolver ReferenceResolver,
+            name string,
+            parameters[]ParameterSymbol,
+            returnType TypeSymbol,
+            body BoundBlockStatement
+        )([]DecodedInstruction, MetadataReader) {
+            let pkg = PackageSymbol("Single5144", declaration: nil)
+            let fn = FunctionSymbol(name, ImmutableArray.CreateRange(parameters), returnType, $package: pkg)
+            let fnMap = Dictionary[FunctionSymbol, BoundBlockStatement]()
+            fnMap[fn] = body
+            let peBytes = EmitProgramAssembly(resolver, pkg, fnMap, "Single5144_" + name)
+            let pe = PEReader(ImmutableArray.Create(peBytes))
+            let reader = pe.GetMetadataReader()
+            let instrs = DecodeMethodIl(pe, reader, name)
+            return (instrs, reader)
+        }
+
+        private func ExecuteInCollectibleAssembly(peBytes[]uint8, packageName string, run(Type) -> void) {
+            let alc = CollectiblePeContext()
+            try {
+                using let ms = MemoryStream(peBytes, writable: false)
+                let asm = alc.LoadFromStream(ms)
+                let hostType = asm.GetTypes().First(
+                    (t Type) -> t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                        .Length >
+                    0
+                )
+                Assert.NotNull(packageName)
+                run(hostType)
+            } finally {
+                alc.Unload()
+            }
+        }
+
+        private func DecodeMethodIl(pe PEReader, reader MetadataReader, methodName string)[]DecodedInstruction {
+            for handle in reader.MethodDefinitions {
+                let md = reader.GetMethodDefinition(handle)
+                if reader.GetString(md.Name) == methodName {
+                    let body = pe.GetMethodBody(md.RelativeVirtualAddress)
+                    return DecodeIl(body.GetILBytes()!!)
+                }
+            }
+            throw InvalidOperationException("Method '$methodName' not found in emitted PE.")
+        }
+
+        private func DecodeIl(il[]uint8)[]DecodedInstruction {
+            let result = List[DecodedInstruction]()
+            var offset = 0
+            while offset < il.Length {
+                let rawValue = if il[offset] == uint8(0xFE) && offset + 1 < il.Length {
+                    int16(0xFE00 | int32(il[offset + 1]))
+                } else {
+                    int16(il[offset])
+                }
+                let opCode = OpCodesByValue[rawValue]
+                let ilOp = ILOpCode(uint16(rawValue) & 0xFFFF)
+                offset += opCode.Size
+                var token = 0
+                switch opCode.OperandType {
+                    case OperandType.InlineField,
+                    OperandType.InlineMethod,
+                    OperandType.InlineSig,
+                    OperandType.InlineString,
+                    OperandType.InlineTok,
+                    OperandType.InlineType {
+                        token = BitConverter.ToInt32(il, offset)
+                        offset += 4
+                    }
+                    case OperandType.InlineSwitch {
+                        offset += 4 + (4 * BitConverter.ToInt32(il, offset))
+                    }
+                    case OperandType.InlineI8, OperandType.InlineR {
+                        offset += 8
+                    }
+                    case OperandType.InlineBrTarget, OperandType.InlineI, OperandType.ShortInlineR {
+                        offset += 4
+                    }
+                    case OperandType.InlineVar {
+                        offset += 2
+                    }
+                    case OperandType.ShortInlineBrTarget, OperandType.ShortInlineI, OperandType.ShortInlineVar {
+                        offset += 1
+                    }
+                    case OperandType.InlineNone { }
+                    default {
+                        throw InvalidOperationException(
+                            "Unhandled IL operand type ${opCode.OperandType} for ${opCode.Name}."
+                        )
+                    }
+                }
+                result.Add(DecodedInstruction(ilOp, token))
+            }
+            return result.ToArray()
+        }
+
+        private func DescribeToken(reader MetadataReader, token int32) string {
+            if token == 0 {
+                return "<none>"
+            }
+            let handle = MetadataTokens.EntityHandle(token)
+            return DescribeHandle(reader, handle)
+        }
+
+        private func DescribeHandle(reader MetadataReader, handle EntityHandle) string {
+            switch handle.Kind {
+                case HandleKind.TypeReference {
+                    let tr = reader.GetTypeReference(TypeReferenceHandle(handle))
+                    let ns = reader.GetString(tr.Namespace)
+                    let name = reader.GetString(tr.Name)
+                    return if string.IsNullOrEmpty(ns) {
+                        name
+                    } else {
+                        "$ns.$name"
+                    }
+                }
+                case HandleKind.TypeDefinition {
+                    let td = reader.GetTypeDefinition(TypeDefinitionHandle(handle))
+                    let ns = reader.GetString(td.Namespace)
+                    let name = reader.GetString(td.Name)
+                    return if string.IsNullOrEmpty(ns) {
+                        name
+                    } else {
+                        "$ns.$name"
+                    }
+                }
+                case HandleKind.TypeSpecification {
+                    let ts = reader.GetTypeSpecification(TypeSpecificationHandle(handle))
+                    var blob = reader.GetBlobReader(ts.Signature)
+                    return DecodeTypeSignature(reader, ref blob)
+                }
+                case HandleKind.MemberReference {
+                    let mr = reader.GetMemberReference(MemberReferenceHandle(handle))
+                    return "${DescribeHandle(reader, mr.Parent)}::${reader.GetString(mr.Name)}"
+                }
+                case HandleKind.MethodSpecification {
+                    let ms = reader.GetMethodSpecification(MethodSpecificationHandle(handle))
+                    var blob = reader.GetBlobReader(ms.Signature)
+                    let _ = blob.ReadSignatureHeader()
+                    let count = blob.ReadCompressedInteger()
+                    let args = List[string](count)
+                    for var i = 0; i < count; i++ {
+                        args.Add(DecodeTypeSignature(reader, ref blob))
+                    }
+                    return "${DescribeHandle(reader, ms.Method)}<${string.Join(", ", args)}>"
+                }
+                case HandleKind.MethodDefinition {
+                    let md = reader.GetMethodDefinition(MethodDefinitionHandle(handle))
+                    let owner = DescribeHandle(reader, md.GetDeclaringType())
+                    return "$owner::${reader.GetString(md.Name)}"
+                }
+                default {
+                    return handle.Kind.ToString()
+                }
+            }
+        }
+
+        private func DecodeTypeSignature(reader MetadataReader, ref blob BlobReader) string {
+            let code = blob.ReadSignatureTypeCode()
+            switch code {
+                case SignatureTypeCode.Void {
+                    return "void"
+                }
+                case SignatureTypeCode.Boolean {
+                    return "bool"
+                }
+                case SignatureTypeCode.Char {
+                    return "char"
+                }
+                case SignatureTypeCode.SByte {
+                    return "int8"
+                }
+                case SignatureTypeCode.Byte {
+                    return "uint8"
+                }
+                case SignatureTypeCode.Int16 {
+                    return "int16"
+                }
+                case SignatureTypeCode.UInt16 {
+                    return "uint16"
+                }
+                case SignatureTypeCode.Int32 {
+                    return "int32"
+                }
+                case SignatureTypeCode.UInt32 {
+                    return "uint32"
+                }
+                case SignatureTypeCode.Int64 {
+                    return "int64"
+                }
+                case SignatureTypeCode.UInt64 {
+                    return "uint64"
+                }
+                case SignatureTypeCode.Single {
+                    return "float32"
+                }
+                case SignatureTypeCode.Double {
+                    return "float64"
+                }
+                case SignatureTypeCode.IntPtr {
+                    return "System.IntPtr"
+                }
+                case SignatureTypeCode.UIntPtr {
+                    return "System.UIntPtr"
+                }
+                case SignatureTypeCode.String {
+                    return "string"
+                }
+                case SignatureTypeCode.Object {
+                    return "object"
+                }
+                case SignatureTypeCode.TypeHandle {
+                    return DescribeHandle(reader, blob.ReadTypeHandle())
+                }
+                case SignatureTypeCode.SZArray {
+                    return DecodeTypeSignature(reader, ref blob) + "[]"
+                }
+                case SignatureTypeCode.GenericTypeInstance {
+                    let _ = blob.ReadSignatureTypeCode()
+                    let def = DescribeHandle(reader, blob.ReadTypeHandle())
+                    let count = blob.ReadCompressedInteger()
+                    let args = List[string](count)
+                    for var i = 0; i < count; i++ {
+                        args.Add(DecodeTypeSignature(reader, ref blob))
+                    }
+                    return "$def<${string.Join(", ", args)}>"
+                }
+                case SignatureTypeCode.RequiredModifier, SignatureTypeCode.OptionalModifier {
+                    let _ = blob.ReadTypeHandle()
+                    return DecodeTypeSignature(reader, ref blob)
+                }
+                case SignatureTypeCode.GenericTypeParameter {
+                    return "!" + blob.ReadCompressedInteger().ToString()
+                }
+                case SignatureTypeCode.GenericMethodParameter {
+                    return "!!" + blob.ReadCompressedInteger().ToString()
+                }
+                default {
+                    return code.ToString()
+                }
+            }
+        }
+
+        private func EmitRawExpressions(
+            resolver ReferenceResolver,
+            locals Dictionary[VariableSymbol, int32],
+            expressions[]BoundExpression,
+            typePatternScratchSlots Dictionary[BoundTypePattern, int32]? = nil
+        )[]uint8 {
+            let pkg = PackageSymbol("test5144", declaration: nil)
+            let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+            let program = BoundProgram(
+                pkg,
+                ImmutableArray.Create(pkg),
+                ImmutableArray[Diagnostic].Empty,
+                ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Empty,
+                entryPoint: nil,
+                statement: emptyBlock,
+                structs: ImmutableArray[StructSymbol].Empty,
+                interfaces: ImmutableArray[InterfaceSymbol].Empty
+            )
+            let outer = ReflectionMetadataEmitter(program, resolver, "HandleBodyTest5144", metadataOnly: false)
+            let codeBuilder = BlobBuilder()
+            let il = InstructionEncoder(codeBuilder, ControlFlowBuilder())
+            let bodyEmitter = MethodBodyEmitter(
+                outer,
+                il,
+                locals,
+                Dictionary[ParameterSymbol, int32](),
+                Dictionary[BoundLabel, LabelHandle](),
+                Dictionary[BoundStructLiteralExpression, int32](),
+                Dictionary[BoundDefaultExpression, int32](),
+                Dictionary[BoundIndexExpression, int32](),
+                Dictionary[BoundPatternSwitchStatement, int32](),
+                typePatternScratchSlots ?? Dictionary[BoundTypePattern, int32](),
+                Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)](),
+                Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)](),
+                Dictionary[BoundExpression, int32](),
+                Dictionary[BoundExpression, int32]()
+            )
+            let stmts = ImmutableArray.CreateBuilder[BoundStatement](expressions.Length)
+            for expr in expressions {
+                stmts.Add(BoundExpressionStatement(nil, expr))
+            }
+            bodyEmitter.EmitBlock(BoundBlockStatement(nil, stmts.ToImmutable()))
+            return codeBuilder.ToArray()
+        }
+
+        private func CreateValidRuntimeAsyncCapabilities() RuntimeAsyncCapabilities {
+            let t = typeof(ValidAsyncHelpersFixture)
+            let methods = t.GetMethods(BindingFlags.Public | BindingFlags.Static)
+            let findNonGeneric = func (name string, paramType Type) MethodInfo {
+                return methods.Single(
+                    (m MethodInfo) -> m.Name == name && !m.IsGenericMethodDefinition && m.GetParameters().Length == 1 &&
+                        m.GetParameters()[0].ParameterType == paramType
+                )
+            }
+            let findGeneric = func (name string, openParamDef Type?) MethodInfo {
+                return methods.Single(
+                    (m MethodInfo) -> m.Name == name && m.IsGenericMethodDefinition && m.GetGenericArguments()
+                        .Length == 1 &&
+                        m.GetParameters().Length == 1 &&
+                        (
+                        if openParamDef == nil {
+                            m.GetParameters()[0].ParameterType.IsGenericParameter
+                        } else {
+                            m.GetParameters()[0].ParameterType.IsGenericType &&
+                                m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == openParamDef
+                        }
+                    )
+                )
+            }
+            return RuntimeAsyncCapabilities(
+                t,
+                findNonGeneric("Await", typeof(Task)),
+                findGeneric("Await", typeof(Task[_])),
+                findNonGeneric("Await", typeof(ValueTask)),
+                findGeneric("Await", typeof(ValueTask[_])),
+                findNonGeneric("Await", typeof(ConfiguredTaskAwaitable)),
+                findGeneric("Await", typeof(ConfiguredTaskAwaitable[_])),
+                findNonGeneric("Await", typeof(ConfiguredValueTaskAwaitable)),
+                findGeneric("Await", typeof(ConfiguredValueTaskAwaitable[_])),
+                findGeneric("AwaitAwaiter", nil),
+                findGeneric("UnsafeAwaitAwaiter", nil),
+                nil,
+                nil
+            )
         }
 
         private func EmitProgramWithMode(source string, mode MetadataModelMode, out disagreements int64)[]uint8 {
@@ -725,93 +1867,219 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
             return stream.ToArray()
         }
 
-        private func EmitExpressionsToIl(
-            resolver ReferenceResolver,
-            locals Dictionary[VariableSymbol, int32],
-            expressions[]BoundExpression,
-            defaultSlots Dictionary[BoundDefaultExpression, int32]? = nil,
-            receiverSpillSlots Dictionary[BoundExpression, int32]? = nil,
-            nullableCoalesceSlots Dictionary[BoundBinaryExpression, int32]? = nil,
-            typePatternScratchSlots Dictionary[BoundTypePattern, int32]? = nil,
-            mapIndexSlots Dictionary[BoundIndexExpression, int32]? = nil,
-            isRuntimeAsync bool = false,
-            runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]? = nil,
-            runtimeAsyncCapabilities RuntimeAsyncCapabilities? = nil
-        )[]uint8 {
-            let pkg = PackageSymbol("test5144", declaration: nil)
-            let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
-            let program = BoundProgram(
-                pkg,
-                ImmutableArray.Create(pkg),
-                ImmutableArray[Diagnostic].Empty,
-                ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Empty,
-                entryPoint: nil,
-                statement: emptyBlock,
-                structs: ImmutableArray[StructSymbol].Empty,
-                interfaces: ImmutableArray[InterfaceSymbol].Empty
+        private func BuildFakeCoreLibImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
             )
-            let outer = ReflectionMetadataEmitter(program, resolver, "HandleBodyTest5144", metadataOnly: false)
-            if runtimeAsyncCapabilities != nil {
-                outer.emitCtx.RuntimeAsyncCapabilities = runtimeAsyncCapabilities
-            }
-            let codeBuilder = BlobBuilder()
-            let il = InstructionEncoder(codeBuilder, ControlFlowBuilder())
-            let bodyEmitter = MethodBodyEmitter(
-                outer,
-                il,
-                locals,
-                Dictionary[ParameterSymbol, int32](),
-                Dictionary[BoundLabel, LabelHandle](),
-                Dictionary[BoundStructLiteralExpression, int32](),
-                defaultSlots ?? Dictionary[BoundDefaultExpression, int32](),
-                mapIndexSlots ?? Dictionary[BoundIndexExpression, int32](),
-                Dictionary[BoundPatternSwitchStatement, int32](),
-                typePatternScratchSlots ?? Dictionary[BoundTypePattern, int32](),
-                Dictionary[BoundSwitchExpression, (Result int32, Discriminant int32)](),
-                Dictionary[BoundNode, (VT int32, TA int32, Result int32, Spare int32)](),
-                receiverSpillSlots ?? Dictionary[BoundExpression, int32](),
-                Dictionary[BoundExpression, int32](),
-                nullableCoalesceSpillSlots: nullableCoalesceSlots,
-                isRuntimeAsync: isRuntimeAsync,
-                runtimeAsyncAwaitSlots: runtimeAsyncAwaitSlots
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
             )
-            let stmts = ImmutableArray.CreateBuilder[BoundStatement](expressions.Length)
-            for expr in expressions {
-                stmts.Add(BoundExpressionStatement(nil, expr))
-            }
-            bodyEmitter.EmitBlock(BoundBlockStatement(nil, stmts.ToImmutable()))
-            return codeBuilder.ToArray()
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let objDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("Object"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("ValueType"),
+                objDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
         }
 
-        private func ContainsTwoByteOpCode(il[]uint8, opCode ILOpCode) bool {
-            let raw = uint16(opCode)
-            let hi = uint8(raw >> 8)
-            let lo = uint8(raw & 0xFF)
-            for var i = 0; i + 1 < il.Length; i++ {
-                if il[i] == hi && il[i + 1] == lo {
-                    return true
-                }
-            }
-            return false
+        private func BuildGenericNestedEnumImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Object"))
+            let enumRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Enum"))
+
+            let outerDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("Outer`1"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddGenericParameter(outerDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+
+            let valueSig = BlobBuilder()
+            BlobEncoder(valueSig).FieldSignature().Byte()
+            let valueField = mb.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+                mb.GetOrAddString("value__"),
+                mb.GetOrAddBlob(valueSig)
+            )
+            let colorDef = mb.AddTypeDefinition(
+                TypeAttributes.NestedPublic | TypeAttributes.Sealed,
+                default(StringHandle),
+                mb.GetOrAddString("Color"),
+                enumRef,
+                valueField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddGenericParameter(colorDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            mb.AddNestedType(colorDef, outerDef)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
         }
 
-        private func CreateDummyRuntimeAsyncCapabilities() RuntimeAsyncCapabilities {
-            let dummy = typeof(object).GetMethod("ToString", Type.EmptyTypes)!!
-            return RuntimeAsyncCapabilities(
-                typeof(object),
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                dummy,
-                nil,
-                nil
+        private func BuildConversionPrecedenceImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
             )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let vtRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("ValueType"))
+
+            let srcHandle = MetadataTokens.TypeDefinitionHandle(2)
+            let tgtHandle = MetadataTokens.TypeDefinitionHandle(3)
+
+            let convSig = BlobBuilder()
+            BlobEncoder(convSig).MethodSignature(isInstanceMethod: false).Parameters(
+                1,
+                returnType: (r ReturnTypeEncoder) -> r.Type().Type(tgtHandle, isValueType: true),
+                parameters: (ps ParametersEncoder) -> ps.AddParameter().Type().Type(srcHandle, isValueType: true)
+            )
+            let convSigBlob = mb.GetOrAddBlob(convSig)
+
+            let explicitMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("op_Explicit"),
+                convSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let implicitMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("op_Implicit"),
+                convSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ConvSource5144"),
+                vtRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                explicitMethod
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ConvTarget5144"),
+                vtRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                implicitMethod
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
         }
 
         private func BuildSimpleClassImage(assemblyName string, ns string, typeName string)[]uint8 {
