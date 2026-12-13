@@ -274,15 +274,45 @@ internal shared class ConversionMetadataHelpers {
         "System.MulticastDelegate"
     )
 
-    /// Tells whether [`type`](paramref) represents the non-generic `System.Collections.IEnumerable`.
-    internal func IsNonGenericIEnumerable(type TypeSymbol?) bool -> MetadataTypeSymbolQueries.HasFullName(
-        type,
-        "System.Collections.IEnumerable"
-    )
+    /// Tells whether [`assemblyName`](paramref) names a .NET core-library / BCL runtime facade assembly.
+    private func IsCoreLibraryAssemblyName(assemblyName string?) bool -> string.Equals(
+        assemblyName,
+        "System.Private.CoreLib",
+        StringComparison.OrdinalIgnoreCase
+    ) ||
+        string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+        assemblyName,
+        "mscorlib",
+        StringComparison.OrdinalIgnoreCase
+    ) ||
+        string.Equals(assemblyName, "netstandard", StringComparison.OrdinalIgnoreCase)
 
-    /// Tells whether [`type`](paramref) is one of the six element-independent array supertype interfaces.
+    /// Tells whether [`type`](paramref) is defined in a .NET core library (never an unrelated external assembly).
+    internal func IsCoreLibrarySymbol(type TypeSymbol?) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if bare is MetadataTypeSymbol metaDef {
+            return metaDef.Module.IsCoreLibrary || IsCoreLibraryAssemblyName(metaDef.Module.Identity.Name)
+        }
+        if bare is ConstructedMetadataTypeSymbol metaCon {
+            return metaCon.Definition.Module.IsCoreLibrary ||
+                IsCoreLibraryAssemblyName(metaCon.Definition.Module.Identity.Name)
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
+            return IsCoreLibraryAssemblyName(clr.Assembly.GetName().Name)
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) represents the core-library non-generic `System.Collections.IEnumerable`.
+    internal func IsNonGenericIEnumerable(type TypeSymbol?) bool -> IsCoreLibrarySymbol(type) &&
+        MetadataTypeSymbolQueries.HasFullName(type, "System.Collections.IEnumerable")
+
+    /// Tells whether [`type`](paramref) is one of the six core-library element-independent array supertype interfaces.
     internal func IsElementIndependentArrayInterface(type TypeSymbol?) bool {
-        if !MetadataTypeSymbolQueries.TryGetFullName(type, out var fullName) {
+        if !IsCoreLibrarySymbol(type) || !MetadataTypeSymbolQueries.TryGetFullName(type, out var fullName) {
             return false
         }
         return switch fullName {
@@ -296,14 +326,19 @@ internal shared class ConversionMetadataHelpers {
         }
     }
 
-    /// Tells whether [`type`](paramref) is one of the five generic SZ-array element interfaces by open definition name.
-    internal func IsSzArrayGenericInterfaceName(fullName string?) bool -> switch fullName {
-        case "System.Collections.Generic.IEnumerable`1",
-        "System.Collections.Generic.IReadOnlyList`1",
-        "System.Collections.Generic.IReadOnlyCollection`1",
-        "System.Collections.Generic.IList`1",
-        "System.Collections.Generic.ICollection`1": true
-        default: false
+    /// Tells whether [`definition`](paramref) is one of the five core-library generic SZ-array element interfaces.
+    internal func IsSzArrayGenericInterfaceDefinition(definition MetadataTypeSymbol?) bool {
+        if definition == nil || !IsCoreLibrarySymbol(definition) {
+            return false
+        }
+        return switch definition.FullName {
+            case "System.Collections.Generic.IEnumerable`1",
+            "System.Collections.Generic.IReadOnlyList`1",
+            "System.Collections.Generic.IReadOnlyCollection`1",
+            "System.Collections.Generic.IList`1",
+            "System.Collections.Generic.ICollection`1": true
+            default: false
+        }
     }
 
     /// Tells whether [`type`](paramref) is a CLR primitive (excluding Nullable<V> and reference-nullable wrappers).
@@ -1397,13 +1432,17 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         if TryGetSharedImageSetAndContext(a, b, out var set, out var context) {
+            if !TryNormalizeForImageSet(set, context, a, out var normA) ||
+                !TryNormalizeForImageSet(set, context, b, out var normB) {
+                return false
+            }
             if aIsHandle && bIsHandle {
-                return MetadataAssignability.AreStructurallyEqual(set, a, b, context)
+                return MetadataAssignability.AreStructurallyEqual(set, normA, normB, context)
             }
             // Mixed handle-backed + G# structural alias (e.g. TupleTypeSymbol vs ValueTuple,
             // SequenceTypeSymbol vs IEnumerable<T>, MapTypeSymbol vs Dictionary<K, V>).
             if !MetadataTypeSymbolQueries.HasLegacyClrType(a) || !MetadataTypeSymbolQueries.HasLegacyClrType(b) {
-                return MetadataAssignability.AreStructurallyEqual(set, a, b, context)
+                return MetadataAssignability.AreStructurallyEqual(set, normA, normB, context)
             }
         }
         return false
@@ -1510,24 +1549,16 @@ internal shared class ConversionMetadataHelpers {
             definition = directCon.Definition
             return true
         }
-        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, bare, out var projected, context) &&
-            projected is ConstructedMetadataTypeSymbol projCon {
-            definition = projCon.Definition
-            return true
-        }
-        if bare is ImportedTypeSymbol imp {
-            if NormalizeImportedOwnerPreservingArgs(set, context, imp) is ConstructedMetadataTypeSymbol normCon {
-                definition = normCon.Definition
-                return true
-            }
+        if !TryNormalizeForImageSet(set, context, bare, out var verifiedBare) {
             return false
         }
-        if MetadataTypeSubstitution.NormalizeSourceLinkedType(
-            set,
-            bare,
-            context
-        ) is ConstructedMetadataTypeSymbol fallbackCon {
-            definition = fallbackCon.Definition
+        if verifiedBare is ConstructedMetadataTypeSymbol normCon {
+            definition = normCon.Definition
+            return true
+        }
+        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, verifiedBare, out var projected, context) &&
+            projected is ConstructedMetadataTypeSymbol projCon {
+            definition = projCon.Definition
             return true
         }
         return false
@@ -1573,12 +1604,64 @@ internal shared class ConversionMetadataHelpers {
             normalized = type
             return true
         }
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-        if bare == nil {
-            normalized = type
+        if type is MetadataModifiedTypeSymbol modSym {
+            if !TryNormalizeForImageSetCore(set, context, modSym.Unmodified, visited, out var normUnmod) {
+                normalized = type
+                return false
+            }
+            normalized = if object.ReferenceEquals(normUnmod, modSym.Unmodified) {
+                type
+            } else {
+                context.GetModified(normUnmod, modSym.Modifiers)
+            }
             return true
         }
-        if bare is ImportedTypeSymbol imp {
+        if type.TryGetPlatformUnderlying(out var platInner) {
+            if !TryNormalizeForImageSetCore(set, context, platInner, visited, out var normPlatInner) {
+                normalized = type
+                return false
+            }
+            normalized = if object.ReferenceEquals(normPlatInner, platInner) {
+                type
+            } else {
+                PlatformTypeSymbol.Get(normPlatInner)
+            }
+            return true
+        }
+        if type.TryGetReferenceNullableUnderlying(out var refNullInner) {
+            if !TryNormalizeForImageSetCore(set, context, refNullInner, visited, out var normRefNullInner) {
+                normalized = type
+                return false
+            }
+            normalized = if object.ReferenceEquals(normRefNullInner, refNullInner) {
+                type
+            } else {
+                NullableTypeSymbol.Get(normRefNullInner)
+            }
+            return true
+        }
+        if type.IsStatedNullable && type.TryGetValueNullableUnderlying(out var valNullInner) {
+            if !TryNormalizeForImageSetCore(set, context, valNullInner, visited, out var normValNullInner) {
+                normalized = type
+                return false
+            }
+            normalized = if object.ReferenceEquals(normValNullInner, valNullInner) {
+                type
+            } else {
+                NullableTypeSymbol.Get(normValNullInner)
+            }
+            return true
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            let projectedReceiver = MemberLookup.GetProjectionReceiverImportedType(type)
+            let innerToVerify TypeSymbol = if projectedReceiver != nil {
+                cast[TypeSymbol](projectedReceiver)
+            } else {
+                annotatedBase
+            }
+            return TryNormalizeForImageSetCore(set, context, innerToVerify, visited, out normalized)
+        }
+        if type is ImportedTypeSymbol imp {
             if !TryNormalizeImportedOwnerVerified(set, context, imp, visited, out var verified) {
                 normalized = type
                 return false
@@ -1586,120 +1669,173 @@ internal shared class ConversionMetadataHelpers {
             normalized = verified
             return true
         }
-        if bare.TryGetStatedNullableUnderlying(out var statedInner) {
-            if !TryNormalizeForImageSetCore(set, context, statedInner, visited, out var verifiedInner) {
+        if type is ConstructedMetadataTypeSymbol metaCon {
+            var changed = false
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](metaCon.TypeArguments.Length)
+            for arg in metaCon.TypeArguments {
+                if !TryNormalizeForImageSetCore(set, context, arg, visited, out var normArg) {
+                    normalized = type
+                    return false
+                }
+                if !object.ReferenceEquals(normArg, arg) {
+                    changed = true
+                }
+                builder.Add(normArg)
+            }
+            normalized = if changed {
+                context.GetConstructed(metaCon.Definition, builder.MoveToImmutable())
+            } else {
+                type
+            }
+            return true
+        }
+        if type is MetadataArrayTypeSymbol metaArr {
+            if !TryNormalizeForImageSetCore(set, context, metaArr.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = if object.ReferenceEquals(verifiedInner, statedInner) {
+            normalized = if object.ReferenceEquals(normElem, metaArr.ElementType) {
+                type
+            } else if metaArr.IsVector {
+                context.GetArray(normElem)
+            } else {
+                context.GetNonVectorArray(normElem)
+            }
+            return true
+        }
+        if type is SliceTypeSymbol slice {
+            if !TryNormalizeForImageSetCore(set, context, slice.ElementType, visited, out var normElem) {
+                normalized = type
+                return false
+            }
+            normalized = if object.ReferenceEquals(normElem, slice.ElementType) {
                 type
             } else {
-                NullableTypeSymbol.Get(verifiedInner)
+                SliceTypeSymbol.Get(normElem)
             }
             return true
         }
-        if bare is ConstructedMetadataTypeSymbol metaCon {
-            for arg in metaCon.TypeArguments {
-                if !TryNormalizeForImageSetCore(set, context, arg, visited, out _) {
-                    normalized = type
-                    return false
-                }
-            }
-            normalized = type
-            return true
-        }
-        if bare is MetadataArrayTypeSymbol metaArr {
-            if !TryNormalizeForImageSetCore(set, context, metaArr.ElementType, visited, out _) {
+        if type is ArrayTypeSymbol fixedArr {
+            if !TryNormalizeForImageSetCore(set, context, fixedArr.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normElem, fixedArr.ElementType) {
+                type
+            } else {
+                ArrayTypeSymbol.Get(normElem, fixedArr.Length)
+            }
             return true
         }
-        if bare is SliceTypeSymbol slice {
-            if !TryNormalizeForImageSetCore(set, context, slice.ElementType, visited, out _) {
+        if type is RectangularArrayTypeSymbol rectArr {
+            if !TryNormalizeForImageSetCore(set, context, rectArr.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normElem, rectArr.ElementType) {
+                type
+            } else {
+                RectangularArrayTypeSymbol.Get(normElem, rectArr.Rank)
+            }
             return true
         }
-        if bare is ArrayTypeSymbol fixedArr {
-            if !TryNormalizeForImageSetCore(set, context, fixedArr.ElementType, visited, out _) {
+        if type is SequenceTypeSymbol seq {
+            if !TryNormalizeForImageSetCore(set, context, seq.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normElem, seq.ElementType) {
+                type
+            } else {
+                SequenceTypeSymbol.Get(normElem)
+            }
             return true
         }
-        if bare is RectangularArrayTypeSymbol rectArr {
-            if !TryNormalizeForImageSetCore(set, context, rectArr.ElementType, visited, out _) {
+        if type is AsyncSequenceTypeSymbol asyncSeq {
+            if !TryNormalizeForImageSetCore(set, context, asyncSeq.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normElem, asyncSeq.ElementType) {
+                type
+            } else {
+                AsyncSequenceTypeSymbol.Get(normElem)
+            }
             return true
         }
-        if bare is SequenceTypeSymbol seq {
-            if !TryNormalizeForImageSetCore(set, context, seq.ElementType, visited, out _) {
+        if type is MapTypeSymbol mapSym {
+            if !TryNormalizeForImageSetCore(set, context, mapSym.KeyType, visited, out var normKey) ||
+                !TryNormalizeForImageSetCore(set, context, mapSym.ValueType, visited, out var normVal) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normKey, mapSym.KeyType) && object.ReferenceEquals(
+                normVal,
+                mapSym.ValueType
+            ) {
+                type
+            } else {
+                MapTypeSymbol.Get(normKey, normVal)
+            }
             return true
         }
-        if bare is AsyncSequenceTypeSymbol asyncSeq {
-            if !TryNormalizeForImageSetCore(set, context, asyncSeq.ElementType, visited, out _) {
+        if type is ChannelTypeSymbol ch {
+            if !TryNormalizeForImageSetCore(set, context, ch.ElementType, visited, out var normElem) {
                 normalized = type
                 return false
             }
-            normalized = type
-            return true
-        }
-        if bare is MapTypeSymbol mapSym {
-            if !TryNormalizeForImageSetCore(set, context, mapSym.KeyType, visited, out _) ||
-                !TryNormalizeForImageSetCore(set, context, mapSym.ValueType, visited, out _) {
-                normalized = type
-                return false
+            normalized = if object.ReferenceEquals(normElem, ch.ElementType) {
+                type
+            } else {
+                ChannelTypeSymbol.Get(normElem, ch.Direction)
             }
-            normalized = type
             return true
         }
-        if bare is ChannelTypeSymbol ch {
-            if !TryNormalizeForImageSetCore(set, context, ch.ElementType, visited, out _) {
-                normalized = type
-                return false
-            }
-            normalized = type
-            return true
-        }
-        if bare is TupleTypeSymbol tuple {
+        if type is TupleTypeSymbol tuple {
+            var changed = false
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
             for elem in tuple.ElementTypes {
-                if !TryNormalizeForImageSetCore(set, context, elem, visited, out _) {
+                if !TryNormalizeForImageSetCore(set, context, elem, visited, out var normElem) {
                     normalized = type
                     return false
                 }
+                if !object.ReferenceEquals(normElem, elem) {
+                    changed = true
+                }
+                builder.Add(normElem)
             }
-            normalized = type
+            normalized = if changed {
+                TupleTypeSymbol.Get(builder.MoveToImmutable(), tuple.ElementNames)
+            } else {
+                type
+            }
             return true
         }
-        if bare is ByRefTypeSymbol byRef {
-            if !TryNormalizeForImageSetCore(set, context, byRef.PointeeType, visited, out _) {
+        if type is ByRefTypeSymbol byRef {
+            if !TryNormalizeForImageSetCore(set, context, byRef.PointeeType, visited, out var normPointee) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normPointee, byRef.PointeeType) {
+                type
+            } else {
+                ByRefTypeSymbol.Get(normPointee)
+            }
             return true
         }
-        if bare is PointerTypeSymbol ptr {
-            if !TryNormalizeForImageSetCore(set, context, ptr.PointeeType, visited, out _) {
+        if type is PointerTypeSymbol ptr {
+            if !TryNormalizeForImageSetCore(set, context, ptr.PointeeType, visited, out var normPointee) {
                 normalized = type
                 return false
             }
-            normalized = type
+            normalized = if object.ReferenceEquals(normPointee, ptr.PointeeType) {
+                type
+            } else {
+                PointerTypeSymbol.Get(normPointee)
+            }
             return true
         }
-        if bare is FunctionTypeSymbol fn {
+        if type is FunctionTypeSymbol fn {
             for pt in fn.ParameterTypes {
                 if !TryNormalizeForImageSetCore(set, context, pt, visited, out _) {
                     normalized = type
@@ -1713,7 +1849,7 @@ internal shared class ConversionMetadataHelpers {
             normalized = type
             return true
         }
-        if bare is MetadataFunctionPointerTypeSymbol metaFp {
+        if type is MetadataFunctionPointerTypeSymbol metaFp {
             for pt in metaFp.ParameterTypes {
                 if !TryNormalizeForImageSetCore(set, context, pt, visited, out _) {
                     normalized = type
@@ -1727,7 +1863,7 @@ internal shared class ConversionMetadataHelpers {
             normalized = type
             return true
         }
-        if bare is FunctionPointerTypeSymbol fp {
+        if type is FunctionPointerTypeSymbol fp {
             for pt in fp.ParameterTypes {
                 if !TryNormalizeForImageSetCore(set, context, pt, visited, out _) {
                     normalized = type
@@ -1753,9 +1889,59 @@ internal shared class ConversionMetadataHelpers {
         out normalized TypeSymbol
     ) bool {
         let candidate = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
+        let _ = MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var ownerClr)
+        if ownerClr != nil && ownerClr.IsArray {
+            let elemClr = ownerClr.GetElementType()
+            if elemClr == nil {
+                normalized = importedOwner
+                return false
+            }
+            if candidate is MetadataArrayTypeSymbol normArr {
+                if ownerClr.GetArrayRank() != 1 ||
+                    ownerClr.IsSZArray != normArr.IsVector ||
+                    !SymbolMatchesReflectionType(normArr.ElementType, elemClr) {
+                    normalized = importedOwner
+                    return false
+                }
+                normalized = normArr
+                return true
+            }
+            if candidate is RectangularArrayTypeSymbol normRect {
+                if ownerClr.IsSZArray || ownerClr.GetArrayRank() != normRect.Rank ||
+                    !SymbolMatchesReflectionType(normRect.ElementType, elemClr) {
+                    normalized = importedOwner
+                    return false
+                }
+                normalized = normRect
+                return true
+            }
+            normalized = importedOwner
+            return false
+        }
+        if ownerClr != nil && (ownerClr.IsPointer || ownerClr.IsByRef) {
+            let elemClr = ownerClr.GetElementType()
+            if elemClr == nil {
+                normalized = importedOwner
+                return false
+            }
+            if ownerClr.IsPointer &&
+                candidate is PointerTypeSymbol normPtr &&
+                SymbolMatchesReflectionType(normPtr.PointeeType, elemClr) {
+                normalized = normPtr
+                return true
+            }
+            if ownerClr.IsByRef &&
+                candidate is ByRefTypeSymbol normByRef &&
+                SymbolMatchesReflectionType(normByRef.PointeeType, elemClr) {
+                normalized = normByRef
+                return true
+            }
+            normalized = importedOwner
+            return false
+        }
         let reflectionDef Type? = if importedOwner.OpenDefinition != nil {
             importedOwner.OpenDefinition
-        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var ownerClr) {
+        } else if ownerClr != nil {
             if ownerClr.IsConstructedGenericType {
                 ownerClr.GetGenericTypeDefinition()
             } else {
@@ -1790,9 +1976,8 @@ internal shared class ConversionMetadataHelpers {
                 normalized = context.GetConstructed(normCon.Definition, verifiedArgs.MoveToImmutable())
                 return true
             }
-            if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var closedClr) &&
-                closedClr.IsConstructedGenericType {
-                let clrArgs = closedClr.GetGenericArguments()
+            if ownerClr != nil && ownerClr.IsConstructedGenericType {
+                let clrArgs = ownerClr.GetGenericArguments()
                 if clrArgs.Length != normCon.TypeArguments.Length {
                     normalized = importedOwner
                     return false
@@ -1806,6 +1991,12 @@ internal shared class ConversionMetadataHelpers {
             }
             normalized = normCon
             return true
+        }
+        // Fail closed when a legacy `ImportedTypeSymbol` could not be resolved to a verified
+        // handle-backed symbol in `set` (e.g. its declaring assembly is absent from `set`).
+        if candidate is ImportedTypeSymbol {
+            normalized = importedOwner
+            return false
         }
         normalized = candidate
         return true
@@ -1821,19 +2012,20 @@ internal shared class ConversionMetadataHelpers {
             return results
         }
         // Materialize annotated legacy generic arguments (e.g. `NullabilityAnnotatedTypeSymbol` carrying
-        // `List<string?>`) BEFORE stripping annotation wrappers so #4321 inner-nullability contracts survive.
+        // `List<string?>`) BEFORE stripping annotation wrappers, and fail closed if any legacy type or
+        // nested element/argument cannot be verified against `set` (MVID/assembly identity).
         let strippedSource = StripModifiers(source) ?? source
         let projectedReceiver = MemberLookup.GetProjectionReceiverImportedType(strippedSource)
-        let bareSource = if projectedReceiver != nil {
+        let candidateSource = if projectedReceiver != nil {
             cast[TypeSymbol](projectedReceiver)
         } else {
             MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(source)
         }
-        if bareSource == nil {
+        if candidateSource == nil || !TryNormalizeForImageSet(set, context, candidateSource, out var bareSource) {
             return results
         }
         // Preserve direct alias element contracts for sequence/async-sequence before projecting.
-        if bareSource is SequenceTypeSymbol seqSource && string.Equals(
+        if bareSource is SequenceTypeSymbol seqSource && IsCoreLibrarySymbol(targetDefinition) && string.Equals(
             targetDefinition.FullName,
             "System.Collections.Generic.IEnumerable`1",
             StringComparison.Ordinal
@@ -1841,7 +2033,9 @@ internal shared class ConversionMetadataHelpers {
             results.Add(ImmutableArray.Create(seqSource.ElementType))
             return results
         }
-        if bareSource is AsyncSequenceTypeSymbol asyncSeqSource && string.Equals(
+        if bareSource is AsyncSequenceTypeSymbol asyncSeqSource &&
+            IsCoreLibrarySymbol(targetDefinition) &&
+            string.Equals(
             targetDefinition.FullName,
             "System.Collections.Generic.IAsyncEnumerable`1",
             StringComparison.Ordinal
@@ -1849,12 +2043,9 @@ internal shared class ConversionMetadataHelpers {
             results.Add(ImmutableArray.Create(asyncSeqSource.ElementType))
             return results
         }
-        // Project G# structural aliases (seq[T], async seq[T], map[K, V], chan[T], etc.) and legacy
-        // `ImportedTypeSymbol`s onto their canonical metadata constructions while preserving symbolic
-        // type arguments and nullability contracts.
-        let effectiveSource = if bareSource is ImportedTypeSymbol importedSource {
-            NormalizeImportedOwnerPreservingArgs(set, context, importedSource)
-        } else if MetadataTypeSubstitution.TryProjectToMetadataShape(
+        // Project G# structural aliases (seq[T], async seq[T], map[K, V], chan[T], etc.) onto their
+        // canonical metadata constructions while preserving symbolic type arguments and nullability contracts.
+        let effectiveSource = if MetadataTypeSubstitution.TryProjectToMetadataShape(
             set,
             bareSource,
             out var projectedSource,
@@ -1873,8 +2064,11 @@ internal shared class ConversionMetadataHelpers {
             if unwrapped == nil {
                 break
             }
-            if unwrapped is ImportedTypeSymbol importedLevel {
-                unwrapped = NormalizeImportedOwnerPreservingArgs(set, context, importedLevel)
+            if unwrapped is ImportedTypeSymbol {
+                if !TryNormalizeForImageSet(set, context, unwrapped, out var verifiedLevel) {
+                    break
+                }
+                unwrapped = verifiedLevel
             }
             var alreadyVisited = false
             for seen in visitedBases {
@@ -2544,10 +2738,13 @@ internal shared class ConversionMetadataHelpers {
         if TryGetValueNullableUnderlying(current, out var nullableUnderlying) {
             current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableUnderlying)
         }
-        // Normalize legacy `ImportedTypeSymbol` owners into the shared image set so mixed
-        // legacy + handle-backed pairs still discover operators declared on the legacy side.
-        if current is ImportedTypeSymbol importedOwner {
-            current = NormalizeImportedOwnerPreservingArgs(set, context, importedOwner)
+        // Normalize legacy `ImportedTypeSymbol` owners into the shared image set (fail-closed on
+        // missing assemblies) so mixed legacy + handle-backed pairs discover operators safely.
+        if current is ImportedTypeSymbol {
+            if !TryNormalizeForImageSet(set, context, current, out var verifiedOwner) {
+                return
+            }
+            current = verifiedOwner
         }
         let visited = List[TypeSymbol]()
         while current != nil {
@@ -2592,23 +2789,6 @@ internal shared class ConversionMetadataHelpers {
             current = modified.Unmodified
         }
         return false
-    }
-
-    private func NormalizeImportedOwnerPreservingArgs(
-        set ReferenceImageSet,
-        context CompilationImportContext,
-        importedOwner ImportedTypeSymbol
-    ) TypeSymbol ->
-    if TryNormalizeImportedOwnerVerified(
-        set,
-        context,
-        importedOwner,
-        HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
-        out var verified
-    ) {
-        verified
-    } else {
-        importedOwner
     }
 
     private func GetSpecialType(type TypeSymbol?) SpecialType {

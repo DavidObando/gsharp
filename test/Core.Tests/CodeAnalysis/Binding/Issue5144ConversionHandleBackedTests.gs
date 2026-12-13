@@ -2526,6 +2526,106 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 17. Round-9 Copilot review regressions (both shared root causes):
+    //     - 4906003367: External fake `System.ICloneable` rejected for array conversions
+    //     - 4906003391: External fake `System.Collections.Generic.IList<T>` rejected for SZ-array conversions
+    //     - 4906003406: `IEnumerable[A::Widget]` vs `sequence[B::Widget]` (B absent) rejected
+    //     - 4906003434: Legacy `List[A::Widget?]` -> handle-backed `IList[A::Widget]` rejected (#4321)
+    //     - 4906003455: Legacy `ImportedTypeSymbol(B::Widget[])` vs `A::Widget[]` (B absent) rejected
+    //     - 4906003480: `map[B::Widget, int32]` -> handle-backed `IDictionary[A::Widget, int32]` rejected
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round9Regressions_CoreLibArrayInterfaces_And_VerifiedNullabilityPreservingNormalization() {
+        using let fixtureA = CSharpFixture("namespace R9Lib { public class Widget {} }\n", assemblyName: "R9AsmA")
+        using let fixtureB = CSharpFixture(
+            "namespace R9Lib { public class Widget {} }\n" +
+                "namespace System { public interface ICloneable {} }\n" +
+                "namespace System.Collections.Generic { public interface IList<T> {} }\n",
+            assemblyName: "R9AsmB"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R9AsmA")!!
+        let widgetA = RequireType(modA, "R9Lib.Widget")
+        let int32Meta = RequireWellKnown(setA, "System.Int32")
+        let ienumDef = RequireWellKnown(setA, "System.Collections.Generic.IEnumerable`1")
+        let ilistDef = RequireWellKnown(setA, "System.Collections.Generic.IList`1")
+        let idictDef = RequireWellKnown(setA, "System.Collections.Generic.IDictionary`2")
+        let icloneableCore = RequireWellKnown(setA, "System.ICloneable")
+
+        let setB = resolverB.ImageSet!!
+        let modB = setB.FindModule("R9AsmB")!!
+        let int32MetaB = RequireWellKnown(setB, "System.Int32")
+        let fakeICloneable = RequireType(modB, "System.ICloneable")
+        let fakeGenericIListDef = RequireType(modB, "System.Collections.Generic.IList`1")
+        let fakeGenericIListInt = setB.GetConstructed(
+            fakeGenericIListDef,
+            ImmutableArray.Create[TypeSymbol](int32MetaB)
+        )
+        let intArray = setA.GetArray(int32Meta)
+        let coreIListInt = setA.GetConstructed(ilistDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+
+        // 4906003367: external fake `System.ICloneable` MUST NOT match array supertype interfaces.
+        Assert.False(ConversionMetadataHelpers.IsElementIndependentArrayInterface(fakeICloneable))
+        Assert.False(Conversion.Classify(intArray, fakeICloneable).Exists)
+        Assert.True(ConversionMetadataHelpers.IsElementIndependentArrayInterface(icloneableCore))
+        Assert.True(Conversion.Classify(intArray, icloneableCore).IsImplicit)
+
+        // 4906003391: external fake `System.Collections.Generic.IList<T>` MUST NOT match SZ-array generic interfaces.
+        Assert.False(Conversion.Classify(intArray, fakeGenericIListInt).Exists)
+        Assert.True(Conversion.Classify(intArray, coreIListInt).IsImplicit)
+
+        // Legacy types from resolverB (absent from setA) and resolverA (present in setA).
+        Assert.True(resolverB.TryResolveType("R9Lib.Widget", out var widgetBClr))
+        let legacyWidgetB = ImportedTypeSymbol.Get(widgetBClr)
+        let legacyWidgetBArray = ImportedTypeSymbol.Get(widgetBClr.MakeArrayType())
+
+        // 4906003406: `IEnumerable[A::Widget]` vs `sequence[B::Widget]` (B absent from setA) MUST NOT be identical or implicit.
+        let metaIEnumWidgetA = setA.GetConstructed(ienumDef, ImmutableArray.Create[TypeSymbol](widgetA))
+        let seqWidgetB = SequenceTypeSymbol.Get(legacyWidgetB)
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(metaIEnumWidgetA, seqWidgetB))
+        Assert.False(Conversion.Classify(metaIEnumWidgetA, seqWidgetB).IsImplicit)
+        Assert.False(Conversion.Classify(seqWidgetB, metaIEnumWidgetA).IsImplicit)
+
+        // 4906003434: legacy `List[A::Widget?]` MUST NOT convert to handle-backed `IList[A::Widget]` (#4321),
+        // while `List[A::Widget?]` -> handle-backed `IList[A::Widget?]` succeeds.
+        Assert.True(resolverA.TryResolveType("R9Lib.Widget", out var widgetAClr))
+        Assert.True(resolverA.TryResolveType("System.Collections.Generic.List`1", out var listOpenAClr))
+        let legacyWidgetA = ImportedTypeSymbol.Get(widgetAClr)
+        let legacyListNullableWidgetA = ImportedTypeSymbol.GetConstructed(
+            listOpenAClr.MakeGenericType(widgetAClr),
+            listOpenAClr,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(legacyWidgetA))
+        )
+        let metaIListWidgetA = setA.GetConstructed(ilistDef, ImmutableArray.Create[TypeSymbol](widgetA))
+        let metaIListNullableWidgetA = setA.GetConstructed(
+            ilistDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(widgetA))
+        )
+        Assert.False(Conversion.Classify(legacyListNullableWidgetA, metaIListWidgetA).IsImplicit)
+        Assert.True(Conversion.Classify(legacyListNullableWidgetA, metaIListNullableWidgetA).IsImplicit)
+
+        // 4906003455: legacy `ImportedTypeSymbol(B::Widget[])` vs handle-backed `A::Widget[]` (B absent) MUST NOT match.
+        let metaWidgetAArray = setA.GetArray(widgetA)
+        Assert.False(ConversionMetadataHelpers.IsMetadataAssignableTo(legacyWidgetBArray, metaWidgetAArray))
+        Assert.False(ConversionMetadataHelpers.IsMetadataAssignableTo(metaWidgetAArray, legacyWidgetBArray))
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(legacyWidgetBArray, metaWidgetAArray))
+        Assert.False(Conversion.Classify(legacyWidgetBArray, metaWidgetAArray).Exists)
+        Assert.False(Conversion.Classify(metaWidgetAArray, legacyWidgetBArray).Exists)
+
+        // 4906003480: `map[B::Widget, int32]` -> handle-backed `IDictionary[A::Widget, int32]` (B absent) MUST NOT be implicit.
+        let mapWidgetB = MapTypeSymbol.Get(legacyWidgetB, TypeSymbol.Int32)
+        let metaIDictWidgetA = setA.GetConstructed(idictDef, ImmutableArray.Create[TypeSymbol](widgetA, int32Meta))
+        Assert.Empty(ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(mapWidgetB, idictDef))
+        Assert.False(Conversion.Classify(mapWidgetB, metaIDictWidgetA).IsImplicit)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

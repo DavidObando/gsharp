@@ -821,6 +821,7 @@ class Conversion {
                 ) ||
                     (
                     ConversionMetadataHelpers.TryGetMetadataConstructedShape(from, out var fromMetaEnumDef, out _) &&
+                        ConversionMetadataHelpers.IsCoreLibrarySymbol(fromMetaEnumDef) &&
                         fromMetaEnumDef.FullName == "System.Collections.Generic.IEnumerable`1"
                 )
             ) &&
@@ -2528,7 +2529,7 @@ class Conversion {
                 out var metaTargetArgs
             ) &&
                 metaTargetArgs.Length == 1 {
-                if !ConversionMetadataHelpers.IsSzArrayGenericInterfaceName(metaOpenDef.FullName) {
+                if !ConversionMetadataHelpers.IsSzArrayGenericInterfaceDefinition(metaOpenDef) {
                     return false
                 }
                 let metaTargetElement = metaTargetArgs[0]
@@ -2951,6 +2952,7 @@ class Conversion {
                 ) ||
                     (
                     ConversionMetadataHelpers.TryGetMetadataConstructedShape(sourceShape, out var metaEnumDef, out _) &&
+                        ConversionMetadataHelpers.IsCoreLibrarySymbol(metaEnumDef) &&
                         metaEnumDef.FullName == "System.Collections.Generic.IEnumerable`1"
                 )
             ) &&
@@ -6167,7 +6169,7 @@ class Conversion {
                 if metaSourceIsArray {
                     if targetArguments.Length == 1 &&
                         metaPositions.Length == 1 &&
-                        ConversionMetadataHelpers.IsSzArrayGenericInterfaceName(metaTargetDef.FullName) {
+                        ConversionMetadataHelpers.IsSzArrayGenericInterfaceDefinition(metaTargetDef) {
                         projected = metaPositions
                         return acceptProjection?.Invoke(projected) ?? true
                     }
@@ -8558,13 +8560,7 @@ class Conversion {
                     out var enumSet
                 ) &&
                     enumSet.GetTypeSymbol(enumSet.WellKnown.Get(SpecialType.Enum)) is {} enumBaseSym {
-                    return MetadataAssignability.IsAssignableTo(
-                        enumSet,
-                        enumBaseSym,
-                        to!!,
-                        CompilationImportContext(enumSet),
-                        allowNullableLift: false
-                    )
+                    return ConversionMetadataHelpers.IsMetadataAssignableTo(enumBaseSym, to!!)
                 }
                 if MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var enumInterface) &&
                     enumInterface.IsInterface &&
