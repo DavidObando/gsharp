@@ -485,7 +485,9 @@ internal class ClosureEmitter {
                 NullabilityFreeReason.TypeLiteral
             )
             let returnType = valueTaskType
-            let yieldsValueTask = go_.Expression.Type?.ClrType?.FullName == "System.Threading.Tasks.ValueTask"
+            let yieldsValueTask = go_.Expression.Type?.ClrType?.FullName == "System.Threading.Tasks.ValueTask" ||
+                MetadataSymbolEmitter.GetHandleBackedFullName(go_.Expression.Type?.UnwrapAnyNullability()) ==
+            "System.Threading.Tasks.ValueTask"
             let body = if yieldsValueTask {
                 BoundBlockStatement(
                     nil,
@@ -1059,10 +1061,15 @@ internal class ClosureEmitter {
             if type == TypeSymbol.Void {
                 return allowVoid
             }
-            if type is ByRefTypeSymbol or PointerTypeSymbol or FunctionPointerTypeSymbol {
+            if type is ByRefTypeSymbol or
+                PointerTypeSymbol or
+                FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
                 return false
             }
-            if ClrTypeUtilities.IsByRefLike(type.ClrType) {
+            if MetadataSymbolEmitter.IsHandleBackedByRefLike(type) ||
+                (type is StructSymbol s && s.IsRefStruct) ||
+                ClrTypeUtilities.IsByRefLike(type.ClrType) {
                 return false
             }
             return true
