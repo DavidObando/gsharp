@@ -1057,12 +1057,12 @@ partial class SemanticModel {
         return false
     }
 
-    private func ContainsOpenClrGenericParameter(type TypeSymbol) bool {
+    internal func ContainsOpenClrGenericParameter(type TypeSymbol) bool {
+        if MetadataTypeSymbolQueries.IsImportedGenericParameter(type) {
+            return true
+        }
         if type is TypeParameterSymbol {
             return false
-        }
-        if type is ImportedTypeSymbol imported && imported.ClrType is {} clr && clr.IsGenericParameter {
-            return true
         }
         for wrapped in TypeSymbol.GetWrappedTypes(type) {
             if ContainsOpenClrGenericParameter(wrapped) {

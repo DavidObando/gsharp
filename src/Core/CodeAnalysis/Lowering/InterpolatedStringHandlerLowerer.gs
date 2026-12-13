@@ -592,7 +592,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         continueLocal LocalVariableSymbol?,
         holeLeading ImmutableArray[BoundStatement] = default(ImmutableArray[BoundStatement])
     ) BoundStatement {
-        let returnsBool = appendCall.Type?.ClrType.IsSameAs(typeof(bool)) == true
+        let returnsBool = MetadataTypeSymbolQueries.IsBoolType(appendCall.Type)
         let leading = if holeLeading.IsDefault {
             ImmutableArray[BoundStatement].Empty
         } else {
@@ -729,6 +729,10 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         return true
     }
 
+    private func FindByRefLikeToString(
+        type TypeSymbol
+    ) MethodInfo? -> MetadataTypeSymbolQueries.FindParameterlessToString(type, this.references)
+
     shared {
         /// Lowers one body for the canonical async lifetime proof.
         /// @param body The body after suspending-call rewriting.
@@ -847,11 +851,6 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             }
             return false
         }
-
-        private func FindByRefLikeToString(type TypeSymbol) MethodInfo? -> type?.ClrType?.GetMethodSafe(
-            "ToString",
-            Type.EmptyTypes
-        )
 
         private func ToNullableTypeArguments(typeArguments ImmutableArray[TypeSymbol]) ImmutableArray[
             TypeSymbol?

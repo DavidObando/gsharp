@@ -4,7 +4,16 @@
 
 package GSharp.InternalAnalyzers.Tests
 
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.InternalAnalyzers
+import System
+import System.Collections.Immutable
+import System.IO
+import System.Linq
 import System.Threading.Tasks
 import Xunit
 
@@ -450,5 +459,113 @@ internal class NonTranslator {
 }
 `
         return AnalyzerTestHelper.AssertDiagnosticsAsync(NullabilityImportAdapterAnalyzer(), source)
+    }
+
+    @Fact
+    func ReportsArrayAndGenericWrappedForbiddenTypesWithoutClrType() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import System
+import System.Collections.Generic
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class ArrayAndGenericConsumer {
+    [|internal func AcceptArr(arr []NullableAnnotation) int32 -> arr.Length|]
+    [|internal func AcceptList(list List[NullableAnnotation]) int32 -> list.Count|]
+    [|internal func AcceptStates(states List[ClrNullabilityState]) int32 -> states.Count|]
+    [|internal func AcceptListArray(items []List[NullableAnnotation]) int32 -> items.Length|]
+    internal func CreateImportedArray() int32 {
+        let arr = [|Array.Empty[List[NullableAnnotation]]()|]
+        return arr.Length
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsImportedClrArrayOfGenericForbiddenTypeWithoutClrType() {
+        // Emit a real referenced assembly exposing `List<NullableAnnotation>[]` so the consumer
+        // binds a legacy ImportedTypeSymbol wrapping `List`1[NullableAnnotation][]` (whose
+        // ConstructedTypeArguments and GetWrappedTypes are empty).
+        let dir = Path.Combine(AppContext.BaseDirectory, "gsa0009-imported-arr-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let libPath = Path.Combine(dir, "FakeRoslyn5144.dll")
+            const libSource = `package Microsoft.CodeAnalysis
+
+import System.Collections.Generic
+
+public enum NullableAnnotation {
+    None,
+    Annotated
+}
+
+public class FakeRoslynApi {
+    shared {
+        func GetListArray() []List[NullableAnnotation] -> []List[NullableAnnotation]{}
+    }
+}
+`
+            let libTree = SyntaxTree.Parse(libSource)
+            let libComp = Compilation(libTree){IsLibrary = true, AssemblyName = "FakeRoslyn5144"}
+            {
+                using let peStream = File.Create(libPath)
+                let emitResult = libComp.Emit(peStream)
+                Assert.True(
+                    emitResult.Success,
+                    string.Join("\n", emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+                )
+            }
+
+            const consumerSource = `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+
+internal class ImportedArrayConsumer {
+    internal func ReadImportedArray() int32 {
+        let arr = FakeRoslynApi.GetListArray()
+        return arr.Length
+    }
+}
+`
+            using let refs = ReferenceResolver.WithRuntimeReferences([]string{libPath})
+            let consumerTree = SyntaxTree.Parse(consumerSource)
+            let consumerComp = Compilation(refs, consumerTree){IsLibrary = true}
+            let compileErrors = consumerComp
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.Empty(compileErrors)
+
+            let analyzerDiags = GSharpAnalyzerDriver.Run(
+                consumerComp,
+                ImmutableArray.Create[GSharpDiagnosticAnalyzer](NullabilityImportAdapterAnalyzer())
+            )
+            let gsa0009 = analyzerDiags.Where((d Diagnostic) -> d.Id == "GSA0009").ToList()
+            Assert.NotEmpty(gsa0009)
+            Assert.Contains(
+                gsa0009,
+                (d Diagnostic) -> d.Message.Contains("NullableAnnotation", StringComparison.Ordinal)
+            )
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) {
+                // Best-effort cleanup of test fixture directory.
+
+            }
+        }
     }
 }

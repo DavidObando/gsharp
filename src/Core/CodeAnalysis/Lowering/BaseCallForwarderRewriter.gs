@@ -764,11 +764,9 @@ shared class BaseCallForwarderRewriter {
                     return callType
                 }
                 let declared = substitute(method.Type)
-                if !method.IsAsyncOrSuspending ||
-                    (
-                    declared.ClrType is {IsGenericType: true} declaredClr &&
-                        callType.ClrType is {IsGenericType: true} callClr &&
-                        declaredClr.GetGenericTypeDefinition() == callClr.GetGenericTypeDefinition()
+                if !method.IsAsyncOrSuspending || MetadataTypeSymbolQueries.HaveSameGenericDefinition(
+                    declared,
+                    callType
                 ) {
                     // Not async, or the declared type already is the emitted one
                     // (an async iterator declared as the async sequence).
@@ -777,12 +775,8 @@ shared class BaseCallForwarderRewriter {
                 if method.Type == TypeSymbol.Void {
                     return callType
                 }
-                if callType.ClrType is {IsGenericType: true} taskClr && taskClr.GetGenericArguments().Length == 1 {
-                    return ImportedTypeSymbol.GetConstructed(
-                        taskClr,
-                        taskClr.GetGenericTypeDefinition(),
-                        ImmutableArray.Create(declared)
-                    )
+                if MetadataTypeSymbolQueries.TryReconstructSingleArgGeneric(callType, declared, out var reconstructed) {
+                    return reconstructed
                 }
                 return callType
             }
@@ -878,7 +872,7 @@ shared class BaseCallForwarderRewriter {
                                     clone.HasNullableInterfaceConstraint = isNullableBound
                                     clone.HasNullableClassBound = false
                                 }
-                            } else if unwrappedMappedBound.ClrType is {IsInterface: true} {
+                            } else if MetadataTypeSymbolQueries.IsImportedInterface(unwrappedMappedBound) {
                                 if clone.ClrInterfaceConstraint == nil {
                                     clone.ClrInterfaceConstraint = if isNullableBound && !mappedBound.IsStatedNullable {
                                         NullableTypeSymbol.Get(mappedBound)

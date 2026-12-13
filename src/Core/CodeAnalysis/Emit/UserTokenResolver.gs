@@ -2211,7 +2211,8 @@ internal class UserTokenResolver {
         if property == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
-            out var typeArguments
+            out var typeArguments,
+            this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
@@ -2231,7 +2232,8 @@ internal class UserTokenResolver {
             if ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
                 owner,
                 out var declaringDefinition,
-                out var declaringArguments
+                out var declaringArguments,
+                this.emitCtx.References
             ) {
                 openDef = declaringDefinition
                 typeArguments = declaringArguments
@@ -2300,7 +2302,8 @@ internal class UserTokenResolver {
         if method == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
-            out var typeArguments
+            out var typeArguments,
+            this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
@@ -2319,7 +2322,8 @@ internal class UserTokenResolver {
             if ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
                 owner,
                 out var declaringDefinition,
-                out var declaringArguments
+                out var declaringArguments,
+                this.emitCtx.References
             ) {
                 openDef = declaringDefinition
                 typeArguments = declaringArguments

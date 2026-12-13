@@ -351,6 +351,37 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
         )
     }
 
+    private func RequiredClr(type TypeSymbol) Type -> MetadataTypeSymbolQueries.GetRequiredReflectionType(
+        type,
+        this.references,
+        "the compiler-facing runtime has a CLR type"
+    )
+
+    private func OverrideBase(type TypeSymbol) Type -> if type is ImportedTypeSymbol{
+        OpenDefinition: not nil,
+        HasSubstitutableTypeArgument: true
+    } imported {
+        imported.OpenDefinition!!
+    } else if type is ConstructedMetadataTypeSymbol constructed {
+        RequiredClr(constructed.Definition)
+    } else {
+        RequiredClr(type)
+    }
+
+    private func Call(
+        receiver BoundExpression,
+        name string,
+        type TypeSymbol
+    ) BoundExpression -> BoundImportedInstanceCallExpression(
+        nil,
+        receiver,
+        RequiredClr(receiver.Type).GetMethods().Single(
+            (m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0
+        ),
+        type,
+        ImmutableArray[BoundExpression].Empty
+    )
+
     shared {
         internal func Lower(program BoundProgram, references ReferenceResolver) BoundProgram {
             let rewriter = ManagedReferenceLowerer(references, program.ConsumerAssemblyName)
@@ -397,35 +428,6 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 NativeProtocols = program.NativeProtocols
             }
         }
-
-        private func RequiredClr(type TypeSymbol) Type -> Invariant.Required(
-            type.ClrType,
-            "the compiler-facing runtime has a CLR type",
-            expression: "type.ClrType"
-        )
-
-        private func OverrideBase(type TypeSymbol) Type -> if type is ImportedTypeSymbol{
-            OpenDefinition: not nil,
-            HasSubstitutableTypeArgument: true
-        } imported {
-            imported.OpenDefinition!!
-        } else {
-            RequiredClr(type)
-        }
-
-        private func Call(
-            receiver BoundExpression,
-            name string,
-            type TypeSymbol
-        ) BoundExpression -> BoundImportedInstanceCallExpression(
-            nil,
-            receiver,
-            RequiredClr(receiver.Type).GetMethods().Single(
-                (m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0
-            ),
-            type,
-            ImmutableArray[BoundExpression].Empty
-        )
 
         private func ParametersMatch(left[]ParameterInfo, right[]ParameterInfo) bool -> left.Length == right.Length &&
             left.Zip(right).All(

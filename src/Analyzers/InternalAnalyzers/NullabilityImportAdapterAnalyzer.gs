@@ -63,6 +63,10 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             "EnclosingTypeArguments",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
         )
+        private let TypeSymbolGetWrappedTypesMethod MethodInfo? = typeof(TypeSymbol).GetMethod(
+            "GetWrappedTypes",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )
 
         private func AnalyzeBlock(context BoundBodyAnalysisContext) {
             let owner = context.OwningSymbol
@@ -532,7 +536,7 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             if owner == nil {
                 return false
             }
-            let ns string? = owner.ContainingNamespace ?? owner.ClrType?.Namespace
+            let ns string? = owner.ContainingNamespace
             return ns == RoslynNamespace
         }
 
@@ -659,8 +663,8 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 return nil
             }
             let name = current.Name
-            let ns string? = current.ContainingNamespace ?? current.ClrType?.Namespace
-            let shortName = current.ClrType?.Name ?? name
+            let ns string? = current.ContainingNamespace
+            let shortName = GetShortElementTypeName(name, ns)
             if (shortName == NullableAnnotationTypeName && ns == RoslynNamespace) ||
                 name == RoslynNamespace +
                 "." +
@@ -770,13 +774,77 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                             return found
                         }
                     }
-                } else if current.ClrType is {} clr {
-                    if TryGetForbiddenClrTypeName(clr) is {} found {
+                } else if GetWrappedTypes(current) is {} wrappedTypes {
+                    var initialized = false
+                    for wrapped in wrappedTypes {
+                        if !initialized {
+                            seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                            initialized = true
+                        }
+                        if TryGetForbiddenTypeNameCore(wrapped, seen) is {} found {
+                            return found
+                        }
+                    }
+                    if !initialized &&
+                        current is ImportedTypeSymbol imported &&
+                        TryGetForbiddenClrTypeName(imported.Type) is {} found {
                         return found
                     }
+                } else if current is ImportedTypeSymbol imported &&
+                    TryGetForbiddenClrTypeName(imported.Type) is {} found {
+                    return found
                 }
             }
             return nil
+        }
+
+        private func GetWrappedTypes(type TypeSymbol) IEnumerable[
+            TypeSymbol
+        ]? -> TypeSymbolGetWrappedTypesMethod?.Invoke(nil, []object? {type}) as IEnumerable[TypeSymbol]
+
+        private func GetShortElementTypeName(name string, ns string?) string {
+            var trimmed = name
+            while trimmed.Length > 0 {
+                if trimmed.EndsWith("[]", StringComparison.Ordinal) {
+                    trimmed = trimmed.Substring(0, trimmed.Length - 2)
+                    continue
+                }
+                if trimmed.EndsWith("[*]", StringComparison.Ordinal) {
+                    trimmed = trimmed.Substring(0, trimmed.Length - 3)
+                    continue
+                }
+                if trimmed.EndsWith("]", StringComparison.Ordinal) {
+                    let openBracket = trimmed.LastIndexOf('[')
+                    if openBracket > 0 && IsArrayRankSuffix(trimmed, openBracket) {
+                        trimmed = trimmed.Substring(0, openBracket)
+                        continue
+                    }
+                }
+                let last = trimmed[trimmed.Length - 1]
+                if last == '*' || last == '&' {
+                    trimmed = trimmed.Substring(0, trimmed.Length - 1)
+                    continue
+                }
+                break
+            }
+            if ns != nil && trimmed.Length > ns.Length + 1 && trimmed.StartsWith(ns, StringComparison.Ordinal) &&
+                trimmed[ns.Length] == '.' {
+                trimmed = trimmed.Substring(ns.Length + 1)
+            }
+            let nestedSep = trimmed.LastIndexOf('+')
+            if nestedSep >= 0 && nestedSep + 1 < trimmed.Length {
+                trimmed = trimmed.Substring(nestedSep + 1)
+            }
+            return trimmed
+        }
+
+        private func IsArrayRankSuffix(text string, openBracket int32) bool {
+            for var i = openBracket + 1; i < text.Length - 1; i++ {
+                if text[i] != ',' {
+                    return false
+                }
+            }
+            return true
         }
 
         private func TryGetForbiddenClrTypeName(clr Type) string? {

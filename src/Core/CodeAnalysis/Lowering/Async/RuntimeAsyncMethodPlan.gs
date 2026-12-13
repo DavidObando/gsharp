@@ -100,7 +100,8 @@ internal class RuntimeAsyncMethodPlan {
 
         private func ResolveInnerClrType(returnType TypeSymbol, references ReferenceResolver) Type? {
             if returnType.TryGetStatedNullableUnderlying(out var returnUnderlying) &&
-                returnUnderlying.ClrType is {IsValueType: true} innerVt {
+                MetadataTypeSymbolQueries.IsValueType(returnUnderlying) &&
+                MetadataTypeSymbolQueries.TryGetReflectionType(returnUnderlying, references, out var innerVt) {
                 if !references.TryResolveType(
                     "System.Nullable`1",
                     requireExternalVisibility: false,
@@ -109,17 +110,10 @@ internal class RuntimeAsyncMethodPlan {
                     nullableOpen == nil {
                     return nil
                 }
-                let mappedInner = references.MapClrTypeToReferences(innerVt)
-                if mappedInner == nil {
-                    return nil
-                }
+                let mappedInner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerVt, references)
                 return nullableOpen.MakeGenericType(mappedInner)
             }
-            var inner Type? = if returnType is ImportedTypeSymbol imported {
-                imported.ReifyClosedClrType()
-            } else {
-                returnType.ClrType
-            }
+            var inner Type? = MetadataTypeSymbolQueries.TryResolveAsyncInnerReflectionType(returnType, references)
             if inner == nil {
                 if TypeSymbol.RequiresSymbolicProjection(returnType) {
                     if !references.TryResolveType("System.Object", requireExternalVisibility: false, out var objType) ||
@@ -130,7 +124,7 @@ internal class RuntimeAsyncMethodPlan {
                 }
                 return nil
             }
-            return references.MapClrTypeToReferences(inner) ?? inner
+            return MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(inner, references)
         }
     }
 }

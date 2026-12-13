@@ -537,15 +537,12 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
         }
         let sourceInterfaces = Queue[InterfaceSymbol]()
         let visitedSourceInterfaces = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
-        let clrInterfaces = Queue[Type]()
-        let visitedClrInterfaces = HashSet[string](StringComparer.Ordinal)
+        let importedTargets = List[(Target TypeSymbol, IsBase bool)]()
+        let visitedImportedTargets = HashSet[(TypeSymbol, bool)]()
 
-        let enqueueClrInterface = (clr Type?) -> {
-            if clr != nil && clr.IsInterface {
-                let key = clr.AssemblyQualifiedName ?? clr.FullName ?? clr.Name
-                if visitedClrInterfaces.Add(key) {
-                    clrInterfaces.Enqueue(clr)
-                }
+        let enqueueImportedTarget = (target TypeSymbol?, isBase bool) -> {
+            if target != nil && visitedImportedTargets.Add((target, isBase)) {
+                importedTargets.Add((target, isBase))
             }
         }
 
@@ -556,12 +553,10 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 }
             }
             for clrIface in structSym.ImplementedClrInterfaces {
-                enqueueClrInterface(clrIface.ClrType)
+                enqueueImportedTarget(clrIface, isBase: false)
             }
-            if structSym.ImportedBaseType?.ClrType is {} importedBaseClr {
-                for inheritedClr in ClrTypeUtilities.SafeGetInterfaces(importedBaseClr) {
-                    enqueueClrInterface(inheritedClr)
-                }
+            if structSym.ImportedBaseType is {} importedBase {
+                enqueueImportedTarget(importedBase, isBase: true)
             }
         }
 
@@ -607,28 +602,13 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
                 }
             }
             for baseClr in iface.BaseClrInterfaces {
-                enqueueClrInterface(baseClr.ClrType)
+                enqueueImportedTarget(baseClr, isBase: false)
             }
         }
 
-        let bindingFlags = BindingFlags.Public |
-        BindingFlags.DeclaredOnly |
-        (
-            if function.IsStatic {
-                BindingFlags.Static
-            } else {
-                BindingFlags.Instance
-            }
-        )
-        while clrInterfaces.Count > 0 {
-            let clrIface = clrInterfaces.Dequeue()
-            for method in clrIface.GetMethods(bindingFlags) {
-                if MatchesClrInterfaceMethod(method, function) {
-                    return true
-                }
-            }
-            for inherited in ClrTypeUtilities.SafeGetInterfaces(clrIface) {
-                enqueueClrInterface(inherited)
+        for (target, isBase) in importedTargets {
+            if MetadataTypeSymbolQueries.MatchesImportedInterfaceSlot(target, isBase, function) {
+                return true
             }
         }
         return false
@@ -646,27 +626,6 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             let candidateType = candidate.Parameters[i].Type
             if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(slotType, candidateType) &&
                 !TypeSymbol.ContainsTypeParameter(slotType) && !TypeSymbol.ContainsTypeParameter(candidateType) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private func MatchesClrInterfaceMethod(slot MethodInfo, candidate FunctionSymbol) bool {
-        let slotParams = slot.GetParameters()
-        if slot.Name != candidate.Name || slotParams.Length != candidate.Parameters.Length || slot.GetGenericArguments()
-            .Length != candidate
-            .TypeParameters
-            .Length {
-            return false
-        }
-        for var i = 0; i < slotParams.Length; i++ {
-            let slotClr = slotParams[i].ParameterType
-            let candidateClr = candidate.Parameters[i].Type.ClrType
-            if !slotClr.ContainsGenericParameters && candidateClr != nil && !ClrTypeUtilities.AreSame(
-                slotClr,
-                candidateClr
-            ) {
                 return false
             }
         }
@@ -814,7 +773,7 @@ internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProv
             return false
         }
         let bareIndex = indexType.StripToBareShape()
-        let fullName = bareIndex.ClrType?.FullName ?? bareIndex.Name
+        let fullName = MetadataTypeSymbolQueries.GetFullNameOrName(bareIndex)
         if fullName == "System.Range" {
             return false
         }

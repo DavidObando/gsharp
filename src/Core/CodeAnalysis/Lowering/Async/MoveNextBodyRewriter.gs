@@ -769,17 +769,16 @@ shared class MoveNextBodyRewriter {
                 if !ctx.awaitResumeMap.TryGetValue(awaitExpr, out var resumePoint) {
                     throw InvalidOperationException("Await expression has no assigned resume state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type?.ClrType)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
                     )
                 }
                 let awaiterClrType = shape.AwaiterType
-                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    awaiterClrType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
+                    shape.SubstitutedAwaiterType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
                 let awaiterLocal = LocalVariableSymbol(
                     "<>awaiter_" + resumePoint.State.ToString(),
                     isReadOnly: false,
@@ -804,28 +803,17 @@ shared class MoveNextBodyRewriter {
                     )
                 )
                 var getAwaiterReceiver BoundExpression
-                let awaitableClrType Type? = awaitExpr.Expression?.Type?.ClrType
-                if awaitableClrType != nil && awaitableClrType.IsValueType {
+                let awaitableType = awaitExpr.Expression?.Type
+                if awaitableType != nil && MetadataTypeSymbolQueries.IsValueType(awaitableType) {
                     // Value-type awaitables require a managed pointer (byref) for the
                     // instance GetAwaiter() call. Spill to a temp local and take address.
-                    // Issue #2195: use the operand's SYMBOLIC type (e.g.
+                    // Issue #2195: use the operand's symbolic type (e.g.
                     // `ValueTask[Box]` / `ValueTask[T]`) for the spill temp rather
-                    // than its erased CLR type (`ValueTask<object>`). The symbolic
-                    // type argument is erased to `object` for a same-compilation
-                    // user type or an open type parameter; typing the temp with the
-                    // erased shape produced unverifiable IL (a `ValueTask<Box>`
-                    // value stored into a `ValueTask<object>` slot) that also failed
-                    // to load (`BadImageFormatException`) inside a generic async
-                    // lambda closure. The reference-type awaitable path below
-                    // already threads the symbolic operand type through unchanged.
-                    let awaitableTypeSymbol = awaitExpr.Expression?.Type ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        awaitableClrType,
-                        NullabilityFreeReason.EmitShape
-                    )
+                    // than its erased CLR type (`ValueTask<object>`).
                     let tempLocal = LocalVariableSymbol(
                         "<>awaitable_" + resumePoint.State.ToString(),
                         isReadOnly: false,
-                        awaitableTypeSymbol
+                        awaitableType
                     )
                     ctx.allLocals.Add(tempLocal)
                     // ADR-0174 P3-8: the first statement of the await sequence
@@ -955,7 +943,7 @@ shared class MoveNextBodyRewriter {
                     resultType,
                     ImmutableArray[BoundExpression].Empty
                 )
-                let hasResult = resultType != TypeSymbol.Void && !resultType.ClrType.IsSameAs(typeof(Void))
+                let hasResult = !MetadataTypeSymbolQueries.IsVoidType(resultType)
                 if resultTarget != nil && hasResult {
                     if TryGetHoistedField(resultTarget, out var targetField) {
                         stmts.Add(RewriteContext.Stmt(ctx.WriteField(targetField, getResultCall)))
