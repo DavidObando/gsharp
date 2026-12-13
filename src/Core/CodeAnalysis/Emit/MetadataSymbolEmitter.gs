@@ -1414,6 +1414,32 @@ internal class MetadataSymbolEmitter {
             return nil
         }
 
+        /// Maps a (cref:SpecialType) to its CLR metadata full name when it is a built-in primitive/core type.
+        internal func TryGetSpecialTypeFullName(special SpecialType, out fullName string) bool {
+            fullName = switch special {
+                case SpecialType.Boolean: "System.Boolean"
+                case SpecialType.Char: "System.Char"
+                case SpecialType.SByte: "System.SByte"
+                case SpecialType.Byte: "System.Byte"
+                case SpecialType.Int16: "System.Int16"
+                case SpecialType.UInt16: "System.UInt16"
+                case SpecialType.Int32: "System.Int32"
+                case SpecialType.UInt32: "System.UInt32"
+                case SpecialType.Int64: "System.Int64"
+                case SpecialType.UInt64: "System.UInt64"
+                case SpecialType.IntPtr: "System.IntPtr"
+                case SpecialType.UIntPtr: "System.UIntPtr"
+                case SpecialType.Single: "System.Single"
+                case SpecialType.Double: "System.Double"
+                case SpecialType.Decimal: "System.Decimal"
+                case SpecialType.String: "System.String"
+                case SpecialType.Object: "System.Object"
+                case SpecialType.Void: "System.Void"
+                default: string.Empty
+            }
+            return fullName.Length > 0
+        }
+
         /// Tells whether [`type`](paramref) contains a legacy reflection-backed (cref:ImportedTypeSymbol).
         internal func ContainsLegacyImportedType(type TypeSymbol?) bool {
             if type == nil {

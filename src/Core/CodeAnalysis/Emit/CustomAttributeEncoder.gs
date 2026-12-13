@@ -1123,7 +1123,7 @@ internal class CustomAttributeEncoder {
         if expanded && !hasParams {
             return false
         }
-        if (!expanded && arguments.Length > parameters.Length) || (expanded && arguments.Length < fixedCount) {
+        if !expanded && arguments.Length > parameters.Length {
             return false
         }
         let slots = [parameters.Length]object?
@@ -1326,19 +1326,60 @@ internal class CustomAttributeEncoder {
     ) AttributeArgumentConversionKind {
         let unwrappedParam = MetadataModifiers.Strip(paramType.UnwrapAnyNullability())
         let paramSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedParam)
-        if paramSpecial == SpecialType.Object {
-            if value == nil {
-                return if argumentType == nil || argumentType == TypeSymbol.Null {
-                    AttributeArgumentConversionKind.UntypedNullToOtherReference
-                } else {
-                    AttributeArgumentConversionKind.ObjectFallback
-                }
-            }
-            return AttributeArgumentConversionKind.ObjectFallback
+        let unwrappedArg = if argumentType != nil {
+            MetadataModifiers.Strip(argumentType.UnwrapAnyNullability())
+        } else {
+            default(TypeSymbol?)
         }
+        let argIsTyped = unwrappedArg != nil && unwrappedArg != TypeSymbol.Null
+        let argIsObject = argIsTyped && MetadataTypeSubstitution.TryGetSpecialType(
+            imageSet,
+            unwrappedArg!!
+        ) == SpecialType.Object
+
+        // 1. Target is System.Object: prefer Exact when argument is declared object, else ObjectFallback.
+        if paramSpecial == SpecialType.Object {
+            if !IsValidMetadataBoxedAttributeValue(encoder, imageSet, value, argumentType) {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if value == nil && !argIsTyped {
+                return AttributeArgumentConversionKind.UntypedNullToOtherReference
+            }
+            return if argIsObject {
+                AttributeArgumentConversionKind.Exact
+            } else {
+                AttributeArgumentConversionKind.ObjectFallback
+            }
+        }
+
+        // Declared object (`cast[object]("x")`) must never match a narrower parameter type.
+        if argIsObject {
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+        let paramIsValueType = IsMetadataValueTypeForAttribute(imageSet, unwrappedParam)
+        if argumentType?.IsStatedNullable == true && paramIsValueType {
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+
+        // 2. Null arguments: distinguish typed nil (`cast[string?](nil)`) from untyped `nil`.
         if value == nil {
-            if TryGetMetadataArrayElementType(unwrappedParam, out var nullElem) {
-                let elemSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, nullElem!!)
+            if paramIsValueType {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if argIsTyped {
+                if MetadataTypesMatchForAttribute(imageSet, importContext, unwrappedParam, unwrappedArg!!) {
+                    return AttributeArgumentConversionKind.Exact
+                }
+                if TryGetMetadataArrayElementType(unwrappedParam, out var nullParamElem) &&
+                    MetadataTypeSubstitution.TryGetSpecialType(imageSet, nullParamElem!!) == SpecialType.Object &&
+                    TryGetMetadataArrayElementType(unwrappedArg!!, out var nullArgElem) &&
+                    !IsMetadataValueTypeForAttribute(imageSet, nullArgElem!!) {
+                    return AttributeArgumentConversionKind.CovariantArray
+                }
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if TryGetMetadataArrayElementType(unwrappedParam, out var untypedNullElem) {
+                let elemSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, untypedNullElem!!)
                 return if elemSpecial == SpecialType.Object {
                     AttributeArgumentConversionKind.UntypedNullToObjectArray
                 } else {
@@ -1346,28 +1387,26 @@ internal class CustomAttributeEncoder {
                 }
             }
             if paramSpecial == SpecialType.String || IsMetadataSystemType(unwrappedParam) {
-                return if argumentType == nil || argumentType == TypeSymbol.Null {
-                    AttributeArgumentConversionKind.UntypedNullToOtherReference
-                } else {
-                    AttributeArgumentConversionKind.Exact
-                }
+                return AttributeArgumentConversionKind.UntypedNullToOtherReference
             }
             return AttributeArgumentConversionKind.NotApplicable
         }
-        if IsMetadataSystemType(unwrappedParam) {
-            return if value is TypeSymbol || value is Type {
-                AttributeArgumentConversionKind.Exact
-            } else {
-                AttributeArgumentConversionKind.NotApplicable
+
+        // 3. Enum identity (validate declared enum type before inspecting boxed numeric values).
+        let paramIsEnum = encoder.TryGetEnumUnderlyingType(unwrappedParam, out var enumUnderlying)
+        let argIsEnum = argIsTyped && encoder.IsEnumType(unwrappedArg!!)
+        if argIsTyped {
+            if paramIsEnum != argIsEnum {
+                return AttributeArgumentConversionKind.NotApplicable
             }
-        }
-        if encoder.TryGetEnumUnderlyingType(unwrappedParam, out var enumUnderlying) {
-            if argumentType != nil {
-                let unwrappedArg = MetadataModifiers.Strip(argumentType.UnwrapAnyNullability())
-                if MetadataAssignability.AreStructurallyEqual(imageSet, unwrappedParam, unwrappedArg, importContext) {
-                    return AttributeArgumentConversionKind.Exact
+            if paramIsEnum {
+                return if MetadataTypesMatchForAttribute(imageSet, importContext, unwrappedParam, unwrappedArg!!) {
+                    AttributeArgumentConversionKind.Exact
+                } else {
+                    AttributeArgumentConversionKind.NotApplicable
                 }
             }
+        } else if paramIsEnum {
             return if IsExactPrimitiveMatch(
                 MetadataTypeSubstitution.TryGetSpecialType(imageSet, enumUnderlying!!),
                 value
@@ -1377,34 +1416,90 @@ internal class CustomAttributeEncoder {
                 AttributeArgumentConversionKind.NotApplicable
             }
         }
+
+        // 4. Array parameters: validate declared array element type (including covariance to object[])
+        //    and read elements via System.Array so typed value-type arrays (`int32[]`) work.
         if TryGetMetadataArrayElementType(unwrappedParam, out var paramElem) {
-            if value is []object? arrVal {
-                for item in arrVal {
-                    let inner = if item is BoundAttributeArgument argItem {
-                        ClassifyMetadataAttributeArgumentConversion(
-                            encoder,
-                            imageSet,
-                            importContext,
-                            argItem.Value,
-                            paramElem!!,
-                            argItem.Type
-                        )
+            if value is not System.Array rawArray {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            let unwrappedParamElem = MetadataModifiers.Strip(paramElem!!.UnwrapAnyNullability())
+            let paramElemIsObject = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedParamElem) ==
+            SpecialType.Object
+            var arrayConversion = AttributeArgumentConversionKind.Exact
+            if argIsTyped {
+                if !TryGetMetadataArrayElementType(unwrappedArg!!, out var argElem) {
+                    return AttributeArgumentConversionKind.NotApplicable
+                }
+                let unwrappedArgElem = MetadataModifiers.Strip(argElem!!.UnwrapAnyNullability())
+                if paramElemIsObject {
+                    if MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArgElem) == SpecialType.Object {
+                        arrayConversion = AttributeArgumentConversionKind.Exact
+                    } else if !IsMetadataValueTypeForAttribute(imageSet, unwrappedArgElem) {
+                        arrayConversion = AttributeArgumentConversionKind.CovariantArray
                     } else {
-                        ClassifyMetadataAttributeArgumentConversion(
-                            encoder,
-                            imageSet,
-                            importContext,
-                            item,
-                            paramElem!!,
-                            nil
-                        )
-                    }
-                    if inner == AttributeArgumentConversionKind.NotApplicable {
                         return AttributeArgumentConversionKind.NotApplicable
                     }
+                } else if !MetadataTypesMatchForAttribute(
+                    imageSet,
+                    importContext,
+                    unwrappedParamElem,
+                    unwrappedArgElem
+                ) {
+                    return AttributeArgumentConversionKind.NotApplicable
                 }
-                return AttributeArgumentConversionKind.Exact
+            } else if paramElemIsObject {
+                let runtimeElem = rawArray.GetType().GetElementType()
+                if runtimeElem != nil && !runtimeElem.IsSameAs(typeof(object)) {
+                    if runtimeElem.IsValueType {
+                        return AttributeArgumentConversionKind.NotApplicable
+                    }
+                    arrayConversion = AttributeArgumentConversionKind.CovariantArray
+                }
             }
+            for var i = 0; i < rawArray.Length; i++ {
+                let item = rawArray.GetValue(i)
+                let inner = if item is BoundAttributeArgument argItem {
+                    ClassifyMetadataAttributeArgumentConversion(
+                        encoder,
+                        imageSet,
+                        importContext,
+                        argItem.Value,
+                        unwrappedParamElem,
+                        argItem.Type
+                    )
+                } else {
+                    ClassifyMetadataAttributeArgumentConversion(
+                        encoder,
+                        imageSet,
+                        importContext,
+                        item,
+                        unwrappedParamElem,
+                        nil
+                    )
+                }
+                if inner == AttributeArgumentConversionKind.NotApplicable {
+                    return AttributeArgumentConversionKind.NotApplicable
+                }
+            }
+            return arrayConversion
+        }
+
+        // 5. System.Type parameter.
+        if IsMetadataSystemType(unwrappedParam) {
+            if argIsTyped && !IsMetadataSystemType(unwrappedArg!!) && unwrappedArg?.ClrType?.IsSameAs(typeof(Type)) !=
+            true {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            return if value is TypeSymbol || value is Type {
+                AttributeArgumentConversionKind.Exact
+            } else {
+                AttributeArgumentConversionKind.NotApplicable
+            }
+        }
+
+        // 6. Primitive & string parameters: declared type must match when present.
+        if argIsTyped && MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArg!!) != paramSpecial {
             return AttributeArgumentConversionKind.NotApplicable
         }
         return if IsExactPrimitiveMatch(paramSpecial, value) {
@@ -1412,6 +1507,111 @@ internal class CustomAttributeEncoder {
         } else {
             AttributeArgumentConversionKind.NotApplicable
         }
+    }
+
+    private func IsValidMetadataBoxedAttributeValue(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        value object?,
+        argumentType TypeSymbol?
+    ) bool {
+        if value == nil {
+            return true
+        }
+        if value is bool or
+            char or
+            int8 or
+            uint8 or
+            int16 or
+            uint16 or
+            int32 or
+            uint32 or
+            int64 or
+            uint64 or
+            float32 or
+            float64 or
+            string or
+            TypeSymbol or
+            Type or
+            Enum {
+            return true
+        }
+        if value is System.Array rawArray {
+            if argumentType != nil {
+                let unwrappedArg = MetadataModifiers.Strip(argumentType.UnwrapAnyNullability())
+                if TryGetMetadataArrayElementType(unwrappedArg, out var elemType) &&
+                    !encoder.IsValidAttributeMemberScalarType(elemType) {
+                    return false
+                }
+            }
+            for var i = 0; i < rawArray.Length; i++ {
+                let item = rawArray.GetValue(i)
+                let itemOk = if item is BoundAttributeArgument argItem {
+                    IsValidMetadataBoxedAttributeValue(encoder, imageSet, argItem.Value, argItem.Type)
+                } else {
+                    IsValidMetadataBoxedAttributeValue(encoder, imageSet, item, nil)
+                }
+                if !itemOk {
+                    return false
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private func IsMetadataValueTypeForAttribute(imageSet ReferenceImageSet, type TypeSymbol) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if MetadataSymbolEmitter.IsHandleBackedValueType(stripped) {
+            return true
+        }
+        if stripped is EnumSymbol || (stripped is StructSymbol s && !s.IsClass) {
+            return true
+        }
+        let special = MetadataTypeSubstitution.TryGetSpecialType(imageSet, stripped)
+        return switch special {
+            case SpecialType.Boolean or
+                SpecialType.Char or
+                SpecialType.SByte or
+                SpecialType.Byte or
+                SpecialType.Int16 or
+                SpecialType.UInt16 or
+                SpecialType.Int32 or
+                SpecialType.UInt32 or
+                SpecialType.Int64 or
+                SpecialType.UInt64 or
+                SpecialType.Single or
+                SpecialType.Double or
+                SpecialType.IntPtr or
+                SpecialType.UIntPtr or
+                SpecialType.Decimal: true
+            default: stripped.ClrType?.IsValueType == true
+        }
+    }
+
+    private func MetadataTypesMatchForAttribute(
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        expected TypeSymbol,
+        actual TypeSymbol
+    ) bool {
+        let a = MetadataModifiers.Strip(expected.UnwrapAnyNullability())
+        let b = MetadataModifiers.Strip(actual.UnwrapAnyNullability())
+        if object.ReferenceEquals(a, b) {
+            return true
+        }
+        let specialA = MetadataTypeSubstitution.TryGetSpecialType(imageSet, a)
+        let specialB = MetadataTypeSubstitution.TryGetSpecialType(imageSet, b)
+        if specialA != SpecialType.None && specialA == specialB {
+            return true
+        }
+        if IsMetadataSystemType(a) && (IsMetadataSystemType(b) || b.ClrType?.IsSameAs(typeof(Type)) == true) {
+            return true
+        }
+        if TryGetMetadataArrayElementType(a, out var elemA) && TryGetMetadataArrayElementType(b, out var elemB) {
+            return MetadataTypesMatchForAttribute(imageSet, importContext, elemA!!, elemB!!)
+        }
+        return MetadataAssignability.AreStructurallyEqual(imageSet, a, b, importContext)
     }
 
     private func IsMetadataSystemType(type TypeSymbol) bool -> type is MetadataTypeSymbol md &&

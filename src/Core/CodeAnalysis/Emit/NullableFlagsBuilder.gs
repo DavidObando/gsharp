@@ -560,10 +560,8 @@ internal shared class NullableFlagsBuilder {
                 builder.AddRange(annotated.NullableFlags)
             } else if annotated.ClrType != nil {
                 builder.AddRange(ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags))
-            } else if !annotated.NullableFlags.IsDefaultOrEmpty {
-                builder.AddRange(annotated.NullableFlags)
             } else {
-                Append(annotated.BaseType, builder, isRoot)
+                builder.AddRange(ExpandMetadataNullableFlags(annotated.BaseType, annotated.NullableFlags))
             }
             return
         }
@@ -816,25 +814,14 @@ internal shared class NullableFlagsBuilder {
         allowScalarCompression bool,
         uniformFlag uint8 = 2
     ) {
-        if annotated.ClrType == nil {
-            if !annotated.NullableFlags.IsDefaultOrEmpty && annotated.NullableFlags.Length > 1 {
-                let rawTail = annotated.NullableFlags.AsSpan().Slice(1)
-                if !allowScalarCompression {
-                    builder.AddRange(rawTail.ToArray())
-                    return
-                }
-                for flag in rawTail {
-                    if flag != uniformFlag {
-                        builder.AddRange(rawTail.ToArray())
-                        return
-                    }
-                }
-            } else {
-                AppendGenericArguments(annotated.BaseType, builder)
-            }
+        let expanded = if annotated.ClrType != nil {
+            ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags)
+        } else {
+            ExpandMetadataNullableFlags(annotated.BaseType, annotated.NullableFlags)
+        }
+        if expanded.Length <= 1 {
             return
         }
-        let expanded = ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags)
         let tail = expanded.AsSpan().Slice(1)
         if !allowScalarCompression {
             builder.AddRange(tail.ToArray())
@@ -850,6 +837,304 @@ internal shared class NullableFlagsBuilder {
         // one; NullableAttribute(byte) applies that scalar to the whole type
         // tree.
 
+    }
+
+    /// Expands raw `[Nullable]` metadata flags (absent, scalar 1-byte, or full DFS array)
+    /// over a handle-backed (cref:TypeSymbol) shape, preserving oblivious `0` value-type placeholders
+    /// exactly as (cref:ClrNullability.ExpandNullableFlags) does for reflection `System.Type`.
+    private func ExpandMetadataNullableFlags(type TypeSymbol, rawFlags ImmutableArray[uint8]) ImmutableArray[uint8] {
+        let slots = ImmutableArray.CreateBuilder[bool]()
+        CollectMetadataNullabilitySlots(type, slots)
+        let count = slots.Count
+        if count == 0 {
+            return ImmutableArray[uint8].Empty
+        }
+        let expanded = ImmutableArray.CreateBuilder[uint8](count)
+        if rawFlags.IsDefaultOrEmpty {
+            for var i = 0; i < count; i++ {
+                expanded.Add(
+                    if slots[i] {
+                        Oblivious
+                    } else {
+                        Annotated
+                    }
+                )
+            }
+            return expanded.MoveToImmutable()
+        }
+        if rawFlags.Length == 1 {
+            let scalar = rawFlags[0]
+            for var i = 0; i < count; i++ {
+                expanded.Add(
+                    if slots[i] {
+                        Oblivious
+                    } else {
+                        scalar
+                    }
+                )
+            }
+            return expanded.MoveToImmutable()
+        }
+        for var i = 0; i < count; i++ {
+            if i < rawFlags.Length {
+                expanded.Add(rawFlags[i])
+            } else {
+                expanded.Add(
+                    if slots[i] {
+                        Oblivious
+                    } else {
+                        Annotated
+                    }
+                )
+            }
+        }
+        return expanded.MoveToImmutable()
+    }
+
+    /// Records DFS pre-order nullability positions for [`type`](paramref): `true` marks a
+    /// mandatory oblivious (`0`) placeholder (generic value types, pointers, function pointers,
+    /// struct-constrained type parameters), `false` marks an annotatable position.
+    private func CollectMetadataNullabilitySlots(type TypeSymbol?, isPlaceholder ImmutableArray[bool].Builder) {
+        if type == nil {
+            return
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            CollectMetadataNullabilitySlots(modified.Unmodified, isPlaceholder)
+            return
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            isPlaceholder.Add(false)
+            CollectMetadataGenericArgumentSlots(platformUnderlying, isPlaceholder)
+            return
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            CollectMetadataNullabilitySlots(annotatedBase, isPlaceholder)
+            return
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if IsValueTypeNullableLowering(nullableUnderlying) {
+                CollectMetadataNullabilitySlots(nullableUnderlying, isPlaceholder)
+                return
+            }
+            isPlaceholder.Add(false)
+            CollectMetadataGenericArgumentSlots(nullableUnderlying, isPlaceholder)
+            return
+        }
+        if type is TypeParameterSymbol tp {
+            isPlaceholder.Add(tp.HasValueTypeConstraint)
+            return
+        }
+        if type is ByRefTypeSymbol byRef {
+            CollectMetadataNullabilitySlots(byRef.PointeeType, isPlaceholder)
+            return
+        }
+        if type is PointerTypeSymbol ptr {
+            isPlaceholder.Add(true)
+            CollectMetadataNullabilitySlots(ptr.PointeeType, isPlaceholder)
+            return
+        }
+        if type is FunctionPointerTypeSymbol fnPtr {
+            isPlaceholder.Add(true)
+            CollectMetadataNullabilitySlots(fnPtr.ReturnType, isPlaceholder)
+            for p in fnPtr.ParameterTypes {
+                CollectMetadataNullabilitySlots(p, isPlaceholder)
+            }
+            return
+        }
+        if type is MetadataFunctionPointerTypeSymbol mdFnPtr {
+            isPlaceholder.Add(true)
+            CollectMetadataNullabilitySlots(mdFnPtr.ReturnType, isPlaceholder)
+            for p in mdFnPtr.ParameterTypes {
+                CollectMetadataNullabilitySlots(p, isPlaceholder)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol mdArr {
+            isPlaceholder.Add(false)
+            CollectMetadataNullabilitySlots(mdArr.ElementType, isPlaceholder)
+            return
+        }
+        if type is ArrayTypeSymbol fixedArr {
+            isPlaceholder.Add(false)
+            CollectMetadataNullabilitySlots(fixedArr.ElementType, isPlaceholder)
+            return
+        }
+        if type is RectangularArrayTypeSymbol rect {
+            isPlaceholder.Add(false)
+            CollectMetadataNullabilitySlots(rect.ElementType, isPlaceholder)
+            return
+        }
+        if type is SliceTypeSymbol slice {
+            isPlaceholder.Add(false)
+            CollectMetadataNullabilitySlots(slice.ElementType, isPlaceholder)
+            return
+        }
+        if type is TupleTypeSymbol tup {
+            var index = 0
+            while tup.ElementTypes.Length - index > 7 {
+                isPlaceholder.Add(true)
+                for var i = 0; i < 7; i++ {
+                    CollectMetadataNullabilitySlots(tup.ElementTypes[index], isPlaceholder)
+                    index++
+                }
+            }
+            isPlaceholder.Add(true)
+            while index < tup.ElementTypes.Length {
+                CollectMetadataNullabilitySlots(tup.ElementTypes[index], isPlaceholder)
+                index++
+            }
+            return
+        }
+        if type is EnumSymbol {
+            return
+        }
+        if type is StructSymbol structSym {
+            let isGeneric = !structSym.TypeArguments.IsDefaultOrEmpty || !structSym.TypeParameters.IsDefaultOrEmpty
+            if structSym.IsClass {
+                isPlaceholder.Add(false)
+            } else if isGeneric {
+                isPlaceholder.Add(true)
+            }
+            CollectMetadataGenericArgumentSlots(structSym, isPlaceholder)
+            return
+        }
+        if type is InterfaceSymbol ifaceSym {
+            isPlaceholder.Add(false)
+            CollectMetadataGenericArgumentSlots(ifaceSym, isPlaceholder)
+            return
+        }
+        if type is MapTypeSymbol ||
+            type is ChannelTypeSymbol ||
+            type is SequenceTypeSymbol ||
+            type is AsyncSequenceTypeSymbol ||
+            type is FunctionTypeSymbol ||
+            (type is DelegateTypeSymbol && !type.TypeArguments.IsDefaultOrEmpty) {
+            isPlaceholder.Add(false)
+            CollectMetadataGenericArgumentSlots(type, isPlaceholder)
+            return
+        }
+        if type is MetadataTypeSymbol mdType {
+            if !mdType.Kinds.IsValueType {
+                isPlaceholder.Add(false)
+            }
+            return
+        }
+        if type is ConstructedMetadataTypeSymbol cmd {
+            if cmd.TypeArguments.Length == 1 &&
+                cmd
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable) {
+                CollectMetadataNullabilitySlots(cmd.TypeArguments[0], isPlaceholder)
+                return
+            }
+            isPlaceholder.Add(cmd.Definition.Kinds.IsValueType)
+            for arg in cmd.TypeArguments {
+                CollectMetadataNullabilitySlots(arg, isPlaceholder)
+            }
+            return
+        }
+        if type.ClrType is {} clr {
+            let expanded = ClrNullability.ExpandNullableFlags(clr, ImmutableArray[uint8].Empty)
+            for b in expanded {
+                isPlaceholder.Add(b == Oblivious)
+            }
+            return
+        }
+        isPlaceholder.Add(false)
+    }
+
+    private func CollectMetadataGenericArgumentSlots(type TypeSymbol?, isPlaceholder ImmutableArray[bool].Builder) {
+        if type == nil {
+            return
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            CollectMetadataGenericArgumentSlots(modified.Unmodified, isPlaceholder)
+            return
+        }
+        if type is ConstructedMetadataTypeSymbol cmd {
+            for arg in cmd.TypeArguments {
+                CollectMetadataNullabilitySlots(arg, isPlaceholder)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol mdArr {
+            CollectMetadataNullabilitySlots(mdArr.ElementType, isPlaceholder)
+            return
+        }
+        if type is MetadataFunctionPointerTypeSymbol mdFnPtr {
+            CollectMetadataNullabilitySlots(mdFnPtr.ReturnType, isPlaceholder)
+            for p in mdFnPtr.ParameterTypes {
+                CollectMetadataNullabilitySlots(p, isPlaceholder)
+            }
+            return
+        }
+        if type is StructSymbol s {
+            if !s.TypeArguments.IsDefaultOrEmpty {
+                for arg in s.TypeArguments {
+                    CollectMetadataNullabilitySlots(arg, isPlaceholder)
+                }
+            } else if !s.TypeParameters.IsDefaultOrEmpty {
+                for tp in s.TypeParameters {
+                    CollectMetadataNullabilitySlots(tp, isPlaceholder)
+                }
+            }
+            return
+        }
+        if type is InterfaceSymbol iface {
+            let ifaceArgs = Conversion.GetEffectiveInterfaceTypeArguments(iface)
+            if !ifaceArgs.IsDefaultOrEmpty {
+                for arg in ifaceArgs {
+                    CollectMetadataNullabilitySlots(arg, isPlaceholder)
+                }
+            }
+            return
+        }
+        if type is FunctionTypeSymbol fn {
+            for p in fn.ParameterTypes {
+                CollectMetadataNullabilitySlots(p, isPlaceholder)
+            }
+            if fn.ReturnType != TypeSymbol.Void {
+                CollectMetadataNullabilitySlots(fn.ReturnType, isPlaceholder)
+            }
+            return
+        }
+        if type is MapTypeSymbol m {
+            CollectMetadataNullabilitySlots(m.KeyType, isPlaceholder)
+            CollectMetadataNullabilitySlots(m.ValueType, isPlaceholder)
+            return
+        }
+        if type is ChannelTypeSymbol ch {
+            CollectMetadataNullabilitySlots(ch.ElementType, isPlaceholder)
+            return
+        }
+        if type is SequenceTypeSymbol seq {
+            CollectMetadataNullabilitySlots(seq.ElementType, isPlaceholder)
+            return
+        }
+        if type is AsyncSequenceTypeSymbol aseq {
+            CollectMetadataNullabilitySlots(aseq.ElementType, isPlaceholder)
+            return
+        }
+        if type is DelegateTypeSymbol del && !del.TypeArguments.IsDefaultOrEmpty {
+            for arg in del.TypeArguments {
+                CollectMetadataNullabilitySlots(arg, isPlaceholder)
+            }
+            return
+        }
+        if type is ArrayTypeSymbol arr {
+            CollectMetadataNullabilitySlots(arr.ElementType, isPlaceholder)
+            return
+        }
+        if type is RectangularArrayTypeSymbol rect {
+            CollectMetadataNullabilitySlots(rect.ElementType, isPlaceholder)
+            return
+        }
+        if type is SliceTypeSymbol sl {
+            CollectMetadataNullabilitySlots(sl.ElementType, isPlaceholder)
+            return
+        }
     }
 
     private func AppendGenericArguments(type TypeSymbol?, builder ImmutableArray[uint8].Builder) {

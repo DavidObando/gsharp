@@ -111,24 +111,28 @@ internal shared class MethodInfoHelpers {
                                 continue
                             }
                             for candidate in implementer.GetHierarchy() {
-                                let def = candidate.Definition ?? candidate
                                 var found = false
-                                for m in def.Methods {
+                                for m in candidate.Methods {
                                     if !m.HasExplicitInterfaceClause &&
                                         !m.IsStatic &&
-                                        m.Accessibility == Accessibility.Public &&
-                                        SourceMethodMatchesMetadataSlot(
-                                        ownerSet,
-                                        m,
-                                        mdMethod,
-                                        entry,
-                                        isStatic: false,
-                                        matchName: mdMethod.Name,
-                                        context: nil
+                                        (
+                                        object.ReferenceEquals(candidate, implementer) ||
+                                            m.Accessibility == Accessibility.Public
                                     ) {
-                                        AddMethod(m)
-                                        found = true
-                                        break
+                                        let effective = DeclarationBinder.SubstituteInstanceMethodForOwner(candidate, m)
+                                        if SourceMethodMatchesMetadataSlot(
+                                            ownerSet,
+                                            effective,
+                                            mdMethod,
+                                            entry,
+                                            isStatic: false,
+                                            matchName: mdMethod.Name,
+                                            context: nil
+                                        ) {
+                                            AddMethod(m)
+                                            found = true
+                                            break
+                                        }
                                     }
                                 }
                                 if found {
@@ -147,11 +151,14 @@ internal shared class MethodInfoHelpers {
                                 continue
                             }
                             for candidate in implementer.GetHierarchy() {
-                                let def = candidate.Definition ?? candidate
                                 var found = false
-                                for p in def.Properties {
+                                for p in candidate.Properties {
                                     if !p.HasExplicitInterfaceClause &&
                                         !p.IsStatic &&
+                                        (
+                                        object.ReferenceEquals(candidate, implementer) ||
+                                            p.Accessibility == Accessibility.Public
+                                    ) &&
                                         SourcePropertyMatchesMetadataSlot(
                                         ownerSet,
                                         p,
@@ -754,7 +761,7 @@ internal shared class MethodInfoHelpers {
         matchName string,
         context CompilationImportContext?
     ) bool {
-        if slot.Name != matchName {
+        if slot.Name != matchName || sourceMethod.Name != matchName {
             return false
         }
         if ((slot.Flags & MethodAttributes.Static) != 0) != isStatic {
@@ -839,7 +846,7 @@ internal shared class MethodInfoHelpers {
         if prop.IsIndexer != !indexParams.IsEmpty {
             return false
         }
-        if !prop.IsIndexer && mdProp.Name != matchName {
+        if !prop.IsIndexer && (mdProp.Name != matchName || prop.Name != matchName) {
             return false
         }
         if prop.IsIndexer && prop.Parameters.Length != indexParams.Length {
@@ -883,9 +890,10 @@ internal shared class MethodInfoHelpers {
         slotOwner TypeSymbol,
         isStatic bool,
         matchName string,
-        context CompilationImportContext?
+        context CompilationImportContext?,
+        overrideSourceHandlerType TypeSymbol? = nil
     ) bool {
-        if mdEvent.Name != matchName {
+        if mdEvent.Name != matchName || ev.Name != matchName {
             return false
         }
         let adder = if mdEvent.Adder.IsNil {
@@ -913,7 +921,7 @@ internal shared class MethodInfoHelpers {
         } else {
             MetadataTypeSubstitution.Substitute(set, mdEvent.HandlerType, typeMap, context)
         }
-        return MetadataTypeMatchesSourceType(set, handlerType, ev.Type, context)
+        return MetadataTypeMatchesSourceType(set, handlerType, overrideSourceHandlerType ?? ev.Type, context)
     }
 
     private func MetadataReturnMatchesSourceMethod(
@@ -1007,6 +1015,50 @@ internal shared class MethodInfoHelpers {
                 }
             }
             return true
+        }
+        if a is ConstructedMetadataTypeSymbol cmdLeft &&
+            b is ImportedTypeSymbol impRight &&
+            impRight.OpenDefinition != nil &&
+            !impRight.TypeArguments.IsDefaultOrEmpty {
+            if !string.Equals(
+                impRight.OpenDefinition.FullName,
+                cmdLeft.Definition.FullName,
+                StringComparison.Ordinal
+            ) ||
+                impRight.TypeArguments.Length != cmdLeft.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < cmdLeft.TypeArguments.Length; i++ {
+                if !MetadataTypeMatchesSourceType(set, cmdLeft.TypeArguments[i], impRight.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if b is ConstructedMetadataTypeSymbol cmdRight &&
+            a is ImportedTypeSymbol impLeft &&
+            impLeft.OpenDefinition != nil &&
+            !impLeft.TypeArguments.IsDefaultOrEmpty {
+            if !string.Equals(
+                impLeft.OpenDefinition.FullName,
+                cmdRight.Definition.FullName,
+                StringComparison.Ordinal
+            ) ||
+                impLeft.TypeArguments.Length != cmdRight.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < cmdRight.TypeArguments.Length; i++ {
+                if !MetadataTypeMatchesSourceType(set, impLeft.TypeArguments[i], cmdRight.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         return false
     }

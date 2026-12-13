@@ -7613,10 +7613,10 @@ internal class ReflectionMetadataEmitter {
                         matches = false
                         break
                     }
-                    if methodType == nil && MetadataSymbolEmitter.GetHandleBackedFullName(
-                        method.Parameters[i].Type.UnwrapAnyNullability()
-                    ) is {} mdParamFullName &&
-                        !string.Equals(candidateType?.FullName, mdParamFullName, StringComparison.Ordinal) {
+                    if methodType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
+                        method.Parameters[i].Type
+                    ) &&
+                        !MetadataMatchesReflectionType(method.Parameters[i].Type, candidateType) {
                         matches = false
                         break
                     }
@@ -7630,6 +7630,101 @@ internal class ReflectionMetadataEmitter {
                 }
             }
             return match
+        }
+
+        internal func MetadataMatchesReflectionType(symbol TypeSymbol, clrType Type?) bool {
+            if clrType == nil {
+                return false
+            }
+            let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(symbol)
+            // Preserve value-type Nullable<T> distinct from non-nullable T while ignoring reference nullability.
+            let clrNullableUnderlying = NullableLifting.GetValueTypeNullableUnderlyingClr(clrType)
+            let symUnwrapped = MetadataModifiers.Strip(symbol)
+            var symNullableUnderlying TypeSymbol? = nil
+            if symUnwrapped.TryGetStatedNullableUnderlying(out var statedInner) {
+                if statedInner.IsValueType || MetadataSymbolEmitter.IsHandleBackedValueType(statedInner) {
+                    symNullableUnderlying = statedInner
+                }
+            } else if symUnwrapped is ConstructedMetadataTypeSymbol nullableCmd &&
+                nullableCmd.TypeArguments.Length == 1 &&
+                nullableCmd
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(nullableCmd.Definition.Module, nullableCmd.Definition.Handle, SpecialType.Nullable) {
+                symNullableUnderlying = nullableCmd.TypeArguments[0]
+            }
+            if clrNullableUnderlying != nil || symNullableUnderlying != nil {
+                return clrNullableUnderlying != nil &&
+                    symNullableUnderlying != nil &&
+                    MetadataMatchesReflectionType(symNullableUnderlying, clrNullableUnderlying)
+            }
+            let core = MetadataModifiers.Strip(symbol.UnwrapAnyNullability())
+            if core.ClrType is {} directClr {
+                return ClrTypeUtilities.AreSame(clrType, directClr)
+            }
+            if ownerSet != nil {
+                let special = MetadataTypeSubstitution.TryGetSpecialType(ownerSet, core)
+                if special != SpecialType.None && MetadataSymbolEmitter.TryGetSpecialTypeFullName(
+                    special,
+                    out var expectedSpecialFullName
+                ) {
+                    return !clrType.IsArray && !clrType.IsPointer && !clrType.IsByRef && string.Equals(
+                        clrType.FullName,
+                        expectedSpecialFullName,
+                        StringComparison.Ordinal
+                    )
+                }
+            }
+            if core is MetadataTypeSymbol md {
+                return !clrType.IsArray &&
+                    !clrType.IsPointer &&
+                    !clrType.IsByRef &&
+                    !clrType.IsConstructedGenericType &&
+                    string.Equals(clrType.FullName, md.FullName, StringComparison.Ordinal)
+            }
+            if core is ConstructedMetadataTypeSymbol cmd {
+                if !clrType.IsGenericType || clrType.IsGenericTypeDefinition {
+                    return false
+                }
+                let clrDef = clrType.GetGenericTypeDefinition()
+                if !string.Equals(clrDef.FullName, cmd.Definition.FullName, StringComparison.Ordinal) {
+                    return false
+                }
+                let clrArgs = clrType.GetGenericArguments()
+                if clrArgs.Length != cmd.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < clrArgs.Length; i++ {
+                    if !MetadataMatchesReflectionType(cmd.TypeArguments[i], clrArgs[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if core is MetadataArrayTypeSymbol mdArr {
+                return clrType.IsArray && clrType.GetArrayRank() == 1 &&
+                    clrType.IsSZArray == mdArr.IsVector &&
+                    MetadataMatchesReflectionType(mdArr.ElementType, clrType.GetElementType())
+            }
+            if core is SliceTypeSymbol slice {
+                return clrType.IsArray &&
+                    clrType.IsSZArray &&
+                    MetadataMatchesReflectionType(slice.ElementType, clrType.GetElementType())
+            }
+            if core is ArrayTypeSymbol fixedArr {
+                return clrType.IsArray &&
+                    clrType.IsSZArray &&
+                    MetadataMatchesReflectionType(fixedArr.ElementType, clrType.GetElementType())
+            }
+            if core is RectangularArrayTypeSymbol rect {
+                return clrType.IsArray && !clrType.IsSZArray && clrType.GetArrayRank() == rect.Rank &&
+                    MetadataMatchesReflectionType(rect.ElementType, clrType.GetElementType())
+            }
+            if core is PointerTypeSymbol ptr {
+                return clrType.IsPointer && MetadataMatchesReflectionType(ptr.PointeeType, clrType.GetElementType())
+            }
+            return false
         }
 
         private func IsTranslatedAnonymousType(name string?) bool {

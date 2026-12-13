@@ -595,8 +595,614 @@ open class Issue5144EmitDeclHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Review regression tests (Copilot PR #6496 findings #1–#12)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func CustomAttributeEncoder_HandleBackedOverloadRanking_RespectsDeclaredTypesEnumsTypedNilAndCovariance() {
+        using let resolver = DefaultHandleResolver()
+        let fixtureSource = "package AttrLib5144\n" +
+            "import System\n" +
+            "public enum EnumA { First = 1 }\n" +
+            "public enum EnumB { Second = 2 }\n" +
+            "public class OverloadAttr : Attribute {\n" +
+            "    public init(s string) {}\n" +
+            "    public init(o object) {}\n" +
+            "    public init(sa []string) {}\n" +
+            "    public init(oa []object) {}\n" +
+            "    public init(e EnumA) {}\n" +
+            "    public init(n int32) {}\n" +
+            "}\n"
+        let fixturePe = EmitPeBytes(BindProgram(fixtureSource, resolver), resolver, "AttrLib5144")
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, fixturePe)
+        let attrSym = ResolveRequired(set, "AttrLib5144.OverloadAttr")
+        let enumASym = ResolveRequired(set, "AttrLib5144.EnumA")
+        let enumBSym = ResolveRequired(set, "AttrLib5144.EnumB")
+
+        let targetSource = "package Demo5144\n" +
+            "@Obsolete(\"p\") public class CObject {}\n" +
+            "@Obsolete(\"p\") public class CTypedNil {}\n" +
+            "@Obsolete(\"p\") public class CStringArray {}\n" +
+            "@Obsolete(\"p\") public class CEnumB {}\n"
+        let program = BindProgram(targetSource, resolver)
+        let cObj = program.Structs.Single((s StructSymbol) -> s.Name == "CObject")
+        let cNil = program.Structs.Single((s StructSymbol) -> s.Name == "CTypedNil")
+        let cArr = program.Structs.Single((s StructSymbol) -> s.Name == "CStringArray")
+        let cEnumB = program.Structs.Single((s StructSymbol) -> s.Name == "CEnumB")
+        let syn = cObj.Attributes.Single().Syntax
+
+        // 1. cast[object]("x") must select .ctor(object), NOT .ctor(string).
+        cObj.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, "x", TypeSymbol.Object, syn)
+                    ),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+        // 2. Typed nil (cast[string?](nil)) must select .ctor(string) unambiguously.
+        cNil.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(TypeSymbol.String), syn)
+                    ),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+        // 3. []string{"a"} must select .ctor(string[]) over .ctor(object[]).
+        cArr.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, []string{"a"}, SliceTypeSymbol.Get(TypeSymbol.String), syn)
+                    ),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+        // 4. EnumB must NOT match .ctor(EnumA) or .ctor(int32); it falls back to .ctor(object).
+        cEnumB.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    attrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](BoundAttributeArgument(nil, int32(2), enumBSym, syn)),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144AttrRank")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        Assert.Equal("2001011C", ReadCustomAttrCtorSigHex(reader, FindTypeDef(reader, "CObject"), "OverloadAttr"))
+        Assert.Equal("2001010E", ReadCustomAttrCtorSigHex(reader, FindTypeDef(reader, "CTypedNil"), "OverloadAttr"))
+        Assert.Equal(
+            "2001011D0E",
+            ReadCustomAttrCtorSigHex(reader, FindTypeDef(reader, "CStringArray"), "OverloadAttr")
+        )
+        Assert.Equal("2001011C", ReadCustomAttrCtorSigHex(reader, FindTypeDef(reader, "CEnumB"), "OverloadAttr"))
+        Assert.NotNull(enumASym)
+    }
+
+    @Fact
+    func CustomAttributeEncoder_HandleBackedOptionalParamsAndTypedValueArrays_ResolveAndEmitExactBlobs() {
+        using let resolver = DefaultHandleResolver()
+        let fixtureSource = "package AttrLib5144B\n" +
+            "import System\n" +
+            "public class OptionalParamsAttr : Attribute {\n" +
+            "    public init(message string = \"default\", values ...string) {}\n" +
+            "}\n" +
+            "public class IntArrayAttr : Attribute {\n" +
+            "    public init(values []int32) {}\n" +
+            "}\n"
+        let fixturePe = EmitPeBytes(BindProgram(fixtureSource, resolver), resolver, "AttrLib5144B")
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, fixturePe)
+        let optParamsSym = ResolveRequired(set, "AttrLib5144B.OptionalParamsAttr")
+        let intArrSym = ResolveRequired(set, "AttrLib5144B.IntArrayAttr")
+
+        let targetSource = "package Demo5144\n" +
+            "@Obsolete(\"p\") public class CZeroArgs {}\n" +
+            "@Obsolete(\"p\") public class CIntArray {}\n"
+        let program = BindProgram(targetSource, resolver)
+        let cZero = program.Structs.Single((s StructSymbol) -> s.Name == "CZeroArgs")
+        let cIntArr = program.Structs.Single((s StructSymbol) -> s.Name == "CIntArray")
+        let syn = cZero.Attributes.Single().Syntax
+
+        // Finding #2: 0 arguments to (string message = "default", params string[] values).
+        cZero.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    optParamsSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray[BoundAttributeArgument].Empty,
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+        // Finding #3: typed int32[] (value-type System.Array, NOT object[]) to (int32[] values).
+        cIntArr.SetAttributes(
+            ImmutableArray.Create[BoundAttribute](
+                BoundAttribute(
+                    syn,
+                    intArrSym,
+                    AttributeTargetKind.Type,
+                    ImmutableArray.Create[BoundAttributeArgument](
+                        BoundAttributeArgument(nil, []int32{1, 2}, SliceTypeSymbol.Get(TypeSymbol.Int32), syn)
+                    ),
+                    ImmutableArray[BoundAttributeArgument].Empty
+                )
+            )
+        )
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144OptParamsIntArr")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        // Verify OptionalParamsAttr emitted ("default", string[0]).
+        var brZero = ReadCustomAttrValueReader(reader, FindTypeDef(reader, "CZeroArgs"), "OptionalParamsAttr")
+        Assert.Equal(uint16(0x0001), brZero.ReadUInt16())
+        Assert.Equal("default", brZero.ReadSerializedString())
+        Assert.Equal(0, brZero.ReadInt32())
+        Assert.Equal(uint16(0), brZero.ReadUInt16())
+
+        // Verify IntArrayAttr emitted int32[]{1, 2}.
+        var brInt = ReadCustomAttrValueReader(reader, FindTypeDef(reader, "CIntArray"), "IntArrayAttr")
+        Assert.Equal(uint16(0x0001), brInt.ReadUInt16())
+        Assert.Equal(2, brInt.ReadInt32())
+        Assert.Equal(1, brInt.ReadInt32())
+        Assert.Equal(2, brInt.ReadInt32())
+        Assert.Equal(uint16(0), brInt.ReadUInt16())
+    }
+
+    @Fact
+    func InterfaceImplEmitter_HandleBackedStaticVirtual_InheritedBridgesExplicitPrecedenceAndNameMatching() {
+        using let resolver = DefaultHandleResolver()
+        let ifacePe = BuildSyntheticStaticVirtualInterfacesPe()
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iStaticA = ResolveRequired(set, "StaticIfaceLib5144.IStaticA")
+        let iStaticB = ResolveRequired(set, "StaticIfaceLib5144.IStaticB")
+
+        let source = "package Demo5144\n" +
+            "import System\n" +
+            "public open class BaseProvider {\n" +
+            "    shared {\n" +
+            "        public func A() int32 { return 1 }\n" +
+            "        public func B() int32 { return 2 }\n" +
+            "        public prop AProp int32 { get { return 10 } }\n" +
+            "        public prop P int32 { get { return 20 } }\n" +
+            "        public event AEv EventHandler?\n" +
+            "        public event E EventHandler?\n" +
+            "    }\n" +
+            "}\n" +
+            "public class DerivedInherited : BaseProvider {}\n" +
+            "public class ExplicitOwner {\n" +
+            "    shared {\n" +
+            "        public prop P int32 { get { return 1 } }\n" +
+            "        public event E EventHandler?\n" +
+            "        public func B() int32 { return 99 }\n" +
+            "    }\n" +
+            "}\n"
+        let program = BindProgram(source, resolver)
+
+        // Finding #4 + #8/#9/#10: DerivedInherited inherits static B, P, E from BaseProvider
+        // (while BaseProvider also declares earlier same-typed A, AProp, AEv that must NOT match!).
+        let derived = program.Structs.Single((s StructSymbol) -> s.Name == "DerivedInherited")
+        derived.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iStaticA))
+
+        // Finding #5: ExplicitOwner has a property P targeting IStaticB (via ExplicitInterfaceClauseTarget)
+        // which MUST NOT be selected as an implicit implementation of IStaticA.P.
+        let explicitOwner = program.Structs.Single((s StructSymbol) -> s.Name == "ExplicitOwner")
+        explicitOwner.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iStaticA, iStaticB))
+        let ownerPropP = explicitOwner.StaticProperties.Single((p PropertySymbol) -> p.Name == "P")
+        ownerPropP.ExplicitInterfaceClauseTarget = iStaticB
+        let ownerEvE = explicitOwner.StaticEvents.Single((e EventSymbol) -> e.Name == "E")
+        ownerEvE.ExplicitInterfaceClauseTarget = iStaticB
+
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144StaticVirt")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+
+        // 1. DerivedInherited emits MethodImpls targeting IStaticA::{B, get_P, add_E, remove_E}
+        //    and every bridge body forwards the matching name (never A / AProp / AEv).
+        let derivedDef = FindTypeDef(reader, "DerivedInherited")
+        let derivedImpls = List[(BodyName string, DeclName string)]()
+        for miHandle in derivedDef.GetMethodImplementations() {
+            let mi = reader.GetMethodImplementation(miHandle)
+            let bodyName = reader.GetString(reader.GetMethodDefinition(MethodDefinitionHandle(mi.MethodBody)).Name)
+            let declName = reader.GetString(reader.GetMemberReference(MemberReferenceHandle(mi.MethodDeclaration)).Name)
+            derivedImpls.Add((bodyName, declName))
+        }
+        Assert.Contains(
+            derivedImpls,
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "B" && entry.BodyName.EndsWith(
+                "_B",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            derivedImpls,
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "get_P" && entry.BodyName.EndsWith(
+                "_get_P",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            derivedImpls,
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "add_E" && entry.BodyName.EndsWith(
+                "_add_E",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            derivedImpls,
+            (entry(BodyName string, DeclName string)) -> entry.DeclName == "remove_E" && entry.BodyName.EndsWith(
+                "_remove_E",
+                StringComparison.Ordinal
+            )
+        )
+
+        // 2. ExplicitOwner's P & E (marked explicit for IStaticB) bind ONLY to IStaticB, NOT IStaticA!
+        let explicitDef = FindTypeDef(reader, "ExplicitOwner")
+        let boundOwners = List[(ParentName string, DeclName string)]()
+        for miHandle in explicitDef.GetMethodImplementations() {
+            let mi = reader.GetMethodImplementation(miHandle)
+            let declRef = reader.GetMemberReference(MemberReferenceHandle(mi.MethodDeclaration))
+            let parentName = reader.GetString(reader.GetTypeReference(TypeReferenceHandle(declRef.Parent)).Name)
+            boundOwners.Add((parentName, reader.GetString(declRef.Name)))
+        }
+        Assert.Contains(("IStaticB", "get_P"), boundOwners)
+        Assert.Contains(("IStaticB", "add_E"), boundOwners)
+        Assert.DoesNotContain(("IStaticA", "get_P"), boundOwners)
+        Assert.DoesNotContain(("IStaticA", "add_E"), boundOwners)
+    }
+
+    @Fact
+    func MethodInfoHelpers_HandleBackedInheritedGenericBase_PromotesSubstitutedMethodAndPropertyDefinitions() {
+        using let resolver = DefaultHandleResolver()
+        let ifaceSource = "package GenIfaceLib5144\n" +
+            "public interface IValue[T] {\n" +
+            "    prop Value T { get; }\n" +
+            "    func Match(item T) int32\n" +
+            "}\n"
+        let ifacePe = EmitPeBytes(BindProgram(ifaceSource, resolver), resolver, "GenIfaceLib5144")
+        let set = BuildSetWithExtraImage(resolver.ImageSet!!, ifacePe)
+        let iValueDef = ResolveRequired(set, "GenIfaceLib5144.IValue`1")
+        let iValueInt = set.GetConstructed(iValueDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        let source = "package Demo5144\n" +
+            "public open class GenericBase[T] {\n" +
+            "    public prop Value T { get { return default(T) } }\n" +
+            "    public func Match(item T) int32 { return 0 }\n" +
+            "}\n" +
+            "public class DerivedInt : GenericBase[int32] {}\n"
+        let program = BindProgram(source, resolver)
+        let derived = program.Structs.Single((s StructSymbol) -> s.Name == "DerivedInt")
+        derived.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](iValueInt))
+
+        // Findings #6 & #7: GetInheritedInterfaceImplementations must match substituted Base[int32]
+        // methods & properties while retaining the emitted open definitions on GenericBase[T].
+        let (promotedMethods, promotedAccessors) = MethodInfoHelpers.GetInheritedInterfaceImplementations(program)
+        let baseDef = program.Structs.Single((s StructSymbol) -> s.Name == "GenericBase")
+        let baseMatch = baseDef.Methods.Single((m FunctionSymbol) -> m.Name == "Match")
+        let baseValueProp = baseDef.Properties.Single((p PropertySymbol) -> p.Name == "Value")
+        Assert.Contains(baseMatch, promotedMethods)
+        Assert.Contains((baseValueProp, true), promotedAccessors)
+
+        // Emitted PE must promote GenericBase`1::Match and GenericBase`1::get_Value to Virtual.
+        let peBytes = EmitPeBytes(program, resolver, "Demo5144GenBase")
+        using let peReader = PEReader(ImmutableArray.Create(peBytes))
+        let reader = peReader.GetMetadataReader()
+        let baseTypeDef = FindTypeDef(reader, "GenericBase`1")
+        Assert.True((FindMethodDef(reader, baseTypeDef, "Match").Attributes & MethodAttributes.Virtual) != 0)
+        Assert.True((FindMethodDef(reader, baseTypeDef, "get_Value").Attributes & MethodAttributes.Virtual) != 0)
+    }
+
+    @Fact
+    func ReflectionMetadataEmitter_FindImportedMethod_MatchesHandleBackedConstructedGenericParameter() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let listDef = ResolveRequired(set, "System.Collections.Generic.List`1")
+        let listOfString = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let listOfInt = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Null(listOfString.ClrType)
+
+        let fnStr = FunctionSymbol(
+            "Accept",
+            ImmutableArray.Create(ParameterSymbol("items", listOfString)),
+            TypeSymbol.Void
+        )
+        let fnInt = FunctionSymbol(
+            "Accept",
+            ImmutableArray.Create(ParameterSymbol("items", listOfInt)),
+            TypeSymbol.Void
+        )
+
+        let flags = BindingFlags.Public | BindingFlags.Static
+        let matchedStr = ReflectionMetadataEmitter.FindImportedMethod(typeof(GenericParamOverloadHost), fnStr, flags)
+        let matchedInt = ReflectionMetadataEmitter.FindImportedMethod(typeof(GenericParamOverloadHost), fnInt, flags)
+        Assert.NotNull(matchedStr)
+        Assert.NotNull(matchedInt)
+        Assert.Equal(typeof(List[string]), matchedStr!!.GetParameters()[0].ParameterType)
+        Assert.Equal(typeof(List[int32]), matchedInt!!.GetParameters()[0].ParameterType)
+    }
+
+    @Fact
+    func NullableFlagsBuilder_HandleBackedScalarAnnotation_ExpandsOverMetadataShapeAndPreservesPlaceholders() {
+        using let resolver = DefaultHandleResolver()
+        let set = resolver.ImageSet!!
+        let listDef = ResolveRequired(set, "System.Collections.Generic.List`1")
+        let kvpDef = ResolveRequired(set, "System.Collections.Generic.KeyValuePair`2")
+        let stringSym = ResolveRequired(set, "System.String")
+        let intSym = ResolveRequired(set, "System.Int32")
+        let listOfString = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringSym))
+        let kvpStrInt = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](stringSym, intSym))
+
+        // Scalar [2] on handle-backed List[string] wrapped in `?`:
+        // root compresses [2, 2] -> [2]; nested keeps [1, 2, 2] (NEVER [2, 1] or [1, 2, 1]).
+        let annotatedList = NullabilityAnnotatedTypeSymbol(listOfString, ImmutableArray.Create[uint8](uint8(2)))
+        let nullableList = NullableTypeSymbol.Get(annotatedList)
+        Assert.Equal([]uint8{uint8(2)}, NullableFlagsBuilder.Build(nullableList).ToArray())
+        Assert.Equal(
+            []uint8{uint8(1), uint8(2), uint8(2)},
+            NullableFlagsBuilder.Build(SliceTypeSymbol.Get(nullableList)).ToArray()
+        )
+
+        // Scalar [1] on handle-backed List[string] wrapped in `?` must produce [2, 1].
+        let nonNullAnnotatedList = NullabilityAnnotatedTypeSymbol(listOfString, ImmutableArray.Create[uint8](uint8(1)))
+        Assert.Equal(
+            []uint8{uint8(2), uint8(1)},
+            NullableFlagsBuilder.Build(NullableTypeSymbol.Get(nonNullAnnotatedList)).ToArray()
+        )
+
+        // Scalar [2] on generic value type KeyValuePair[string, int32] preserves leading 0 placeholder: [1, 0, 2].
+        let annotatedKvp = NullabilityAnnotatedTypeSymbol(kvpStrInt, ImmutableArray.Create[uint8](uint8(2)))
+        Assert.Equal(
+            []uint8{uint8(1), uint8(0), uint8(2)},
+            NullableFlagsBuilder.Build(SliceTypeSymbol.Get(annotatedKvp)).ToArray()
+        )
+    }
+
+    public class GenericParamOverloadHost {
+        shared {
+            public func Accept(items List[string]) { }
+
+            public func Accept(items List[int32]) { }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func BuildSetWithExtraImage(baseSet ReferenceImageSet, extraPe[]uint8) ReferenceImageSet {
+        let builder = ImmutableArray.CreateBuilder[ReferenceImage](baseSet.Modules.Length + 1)
+        for m in baseSet.Modules {
+            builder.Add(ReferenceImage(m.Image, m.Path, m.IsSearched))
+        }
+        builder.Add(ReferenceImage(extraPe, nil, true))
+        return ReferenceImageSet(builder.MoveToImmutable())
+    }
+
+    private func BuildSyntheticStaticVirtualInterfacesPe()[]uint8 {
+        let mb = MetadataBuilder()
+        mb.AddModule(
+            0,
+            mb.GetOrAddString("StaticIfaceLib5144.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        mb.AddAssembly(
+            mb.GetOrAddString("StaticIfaceLib5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.None
+        )
+        let sysRuntime = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob(
+                []uint8{
+                    uint8(0xb0),
+                    uint8(0x3f),
+                    uint8(0x5f),
+                    uint8(0x7f),
+                    uint8(0x11),
+                    uint8(0xd5),
+                    uint8(0x0a),
+                    uint8(0x3a)
+                }
+            ),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let eventHandlerRef = mb.AddTypeReference(
+            sysRuntime,
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("EventHandler")
+        )
+        // <Module> TypeDef
+        mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let intMethodSig = BlobBuilder()
+        BlobEncoder(intMethodSig).MethodSignature(isInstanceMethod: false).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Type().Int32(),
+            (_ ParametersEncoder) -> { }
+        )
+        let intPropSig = BlobBuilder()
+        BlobEncoder(intPropSig).PropertySignature(isInstanceProperty: false).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Type().Int32(),
+            (_ ParametersEncoder) -> { }
+        )
+        let evAccessorSig = BlobBuilder()
+        BlobEncoder(evAccessorSig).MethodSignature(isInstanceMethod: false).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
+        )
+        let staticAbstract = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot
+        let staticAbstractSpecial = staticAbstract | MethodAttributes.SpecialName
+
+        // IStaticA: static abstract B() int32, prop P int32, event E EventHandler
+        let firstMethodA = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
+        let methodB = mb.AddMethodDefinition(
+            staticAbstract,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("B"),
+            mb.GetOrAddBlob(intMethodSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let getPA = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("get_P"),
+            mb.GetOrAddBlob(intMethodSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let addEA = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("add_E"),
+            mb.GetOrAddBlob(evAccessorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let removeEA = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("remove_E"),
+            mb.GetOrAddBlob(evAccessorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let iStaticADef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("StaticIfaceLib5144"),
+            mb.GetOrAddString("IStaticA"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            firstMethodA
+        )
+        let propPA = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("P"), mb.GetOrAddBlob(intPropSig))
+        mb.AddPropertyMap(iStaticADef, propPA)
+        mb.AddMethodSemantics(propPA, MethodSemanticsAttributes.Getter, getPA)
+        let evEA = mb.AddEvent(EventAttributes.None, mb.GetOrAddString("E"), eventHandlerRef)
+        mb.AddEventMap(iStaticADef, evEA)
+        mb.AddMethodSemantics(evEA, MethodSemanticsAttributes.Adder, addEA)
+        mb.AddMethodSemantics(evEA, MethodSemanticsAttributes.Remover, removeEA)
+
+        // IStaticB: static abstract prop P int32, event E EventHandler
+        let firstMethodB = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
+        let getPB = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("get_P"),
+            mb.GetOrAddBlob(intMethodSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let addEB = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("add_E"),
+            mb.GetOrAddBlob(evAccessorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let removeEB = mb.AddMethodDefinition(
+            staticAbstractSpecial,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("remove_E"),
+            mb.GetOrAddBlob(evAccessorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let iStaticBDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("StaticIfaceLib5144"),
+            mb.GetOrAddString("IStaticB"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            firstMethodB
+        )
+        let propPB = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("P"), mb.GetOrAddBlob(intPropSig))
+        mb.AddPropertyMap(iStaticBDef, propPB)
+        mb.AddMethodSemantics(propPB, MethodSemanticsAttributes.Getter, getPB)
+        let evEB = mb.AddEvent(EventAttributes.None, mb.GetOrAddString("E"), eventHandlerRef)
+        mb.AddEventMap(iStaticBDef, evEB)
+        mb.AddMethodSemantics(evEB, MethodSemanticsAttributes.Adder, addEB)
+        mb.AddMethodSemantics(evEB, MethodSemanticsAttributes.Remover, removeEB)
+        let _ = methodB
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    private func ReadCustomAttrCtorSigHex(reader MetadataReader, typeDef TypeDefinition, attrName string) string {
+        for caHandle in typeDef.GetCustomAttributes() {
+            let ca = reader.GetCustomAttribute(caHandle)
+            if ca.Constructor.Kind != HandleKind.MemberReference {
+                continue
+            }
+            let ctorRef = reader.GetMemberReference(MemberReferenceHandle(ca.Constructor))
+            if ctorRef.Parent.Kind != HandleKind.TypeReference {
+                continue
+            }
+            if reader.GetString(reader.GetTypeReference(TypeReferenceHandle(ctorRef.Parent)).Name) == attrName {
+                return Convert.ToHexString(reader.GetBlobBytes(ctorRef.Signature))
+            }
+        }
+        throw InvalidOperationException("CustomAttribute '$attrName' not found.")
+    }
+
+    private func ReadCustomAttrValueReader(reader MetadataReader, typeDef TypeDefinition, attrName string) BlobReader {
+        for caHandle in typeDef.GetCustomAttributes() {
+            let ca = reader.GetCustomAttribute(caHandle)
+            if ca.Constructor.Kind != HandleKind.MemberReference {
+                continue
+            }
+            let ctorRef = reader.GetMemberReference(MemberReferenceHandle(ca.Constructor))
+            if ctorRef.Parent.Kind != HandleKind.TypeReference {
+                continue
+            }
+            if reader.GetString(reader.GetTypeReference(TypeReferenceHandle(ctorRef.Parent)).Name) == attrName {
+                return reader.GetBlobReader(ca.Value)
+            }
+        }
+        throw InvalidOperationException("CustomAttribute '$attrName' not found.")
+    }
 
     private func DefaultHandleResolver() ReferenceResolver {
         using let mode = MetadataModel.Override(MetadataModelMode.Compare)
