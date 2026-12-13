@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="assets/gsharp-icon.svg?raw=true" alt="G# logo" width="160" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/gsharp-icon-dark.svg?raw=true" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/gsharp-icon.svg?raw=true" />
+  <img src="assets/gsharp-icon.svg?raw=true" alt="G# logo" width="160" />
+</picture>
 
 # G#
 
