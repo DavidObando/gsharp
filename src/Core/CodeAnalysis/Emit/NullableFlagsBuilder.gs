@@ -1325,6 +1325,9 @@ internal shared class NullableFlagsBuilder {
         if core is ConstructedMetadataTypeSymbol cmd {
             return cmd.Definition.Kinds.IsValueType
         }
+        if core is MetadataFunctionPointerTypeSymbol {
+            return true
+        }
         if ClrTypeUtilities.SafeIsValueType(core?.ClrType) {
             return true
         }
