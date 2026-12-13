@@ -60,7 +60,7 @@ internal partial class MethodBodyEmitter {
         ) is {} targetProtocol {
             this.EmitExpression(conv.Expression)
             this.il.OpCode(ILOpCode.Castclass)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(targetProtocol))
+            this.il.Token(this.ResolveElementTypeToken(targetProtocol))
             return
         }
         // ADR-0174 D2: the channel lattice. Same direction is identity at the
@@ -96,7 +96,7 @@ internal partial class MethodBodyEmitter {
             if sourceDirection == targetDirection {
                 if targetConstructed && !sourceConstructed {
                     this.il.OpCode(ILOpCode.Castclass)
-                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(conv.Type))
+                    this.il.Token(this.ResolveElementTypeToken(conv.Type))
                 }
                 return
             }
@@ -140,7 +140,7 @@ internal partial class MethodBodyEmitter {
                 }
                 this.EmitExpression(conv.Expression)
                 this.il.OpCode(ILOpCode.Castclass)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(delegateTargetType))
+                this.il.Token(this.ResolveElementTypeToken(delegateTargetType))
                 return
             }
             if !(conv.Expression is BoundMethodGroupExpression || conv.Expression is BoundClrMethodGroupExpression) &&
@@ -149,57 +149,72 @@ internal partial class MethodBodyEmitter {
                 return
             }
         }
-        // Issue #1330: a function literal converted to a delegate type closed
-        // over an in-scope generic type parameter (e.g. `Comparison[TResult]`,
-        // the parameter of `Comparer[TResult].Create(...)`). The target has no
-        // usable ClrType (it is the type-erased `Comparison<object>`), so the
-        // general CLR-delegate path below cannot reach the constructed shape.
-        // Materialise the delegate with a `.ctor` MemberRef parented at the
-        // constructed `Comparison<!TResult>` TypeSpec so the runtime instance
-        // matches the callee's reified parameter.
+        if delegateSourceType is FunctionTypeSymbol constructedDelegateSource &&
+            MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateTargetType) {
+            if MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType) {
+                let naturalCtor = this.ResolveFunctionDelegateCtorRef(constructedDelegateSource)
+                let naturalType = this.ResolveFunctionDelegateTypeSpec(constructedDelegateSource)
+                this.EmitFunctionToSymbolicDelegateConversion(
+                    conv.Expression,
+                    constructedDelegateSource,
+                    naturalCtor,
+                    naturalType
+                )
+            } else {
+                this.EmitFunctionToSymbolicDelegateConversion(
+                    conv.Expression,
+                    constructedDelegateSource,
+                    this.ResolveHandleBackedDelegateCtorToken(delegateTargetType),
+                    this.ResolveTypeOfToken(delegateTargetType)
+                )
+            }
+            return
+        }
         if delegateSourceType is FunctionTypeSymbol constructedDelegateSource &&
             delegateTargetType is ImportedTypeSymbol constructedDelegateTarget &&
-            constructedDelegateTarget.OpenDefinition != nil &&
-            constructedDelegateTarget.HasSubstitutableTypeArgument &&
-            ClrTypeUtilities.IsDelegateType(constructedDelegateTarget.ClrType) {
+            MethodBodyHandleQueries.IsConstructedLegacyDelegate(constructedDelegateTarget) {
+            let constructedDelegateClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                constructedDelegateTarget,
+                this.outer.emitCtx.References,
+                "a constructed delegate has a CLR representation"
+            )
             this.EmitFunctionToDelegateConversion(
                 conv.Expression,
                 constructedDelegateSource,
-                Invariant.Required(
-                    constructedDelegateTarget.ClrType,
-                    "a constructed delegate has a CLR representation",
-                    expression: "constructedDelegateTarget.ClrType"
-                ),
+                constructedDelegateClr,
                 this.outer.memberRefs.GetConstructedDelegateCtorRef(constructedDelegateTarget),
                 this.outer.memberRefs.GetConstructedDelegateTypeSpec(constructedDelegateTarget)
             )
             return
         }
-        // ADR-0059 / issue #255: GSharp function value → user-declared
-        // named delegate type. The named delegate has no ClrType (its
-        // TypeDef only exists in the assembly being emitted), so the
-        // CLR-delegate path below cannot fire; emit the same
-        // `ldnull/ldftn/newobj` (or closure `dup/ldftn/newobj`) sequence
-        // but referencing the delegate's emitted ctor MethodDef handle
-        // instead of a CLR ConstructorInfo.
-        //
-        // Issue #2841: a `D?` target reaches here too. A nullable wrapper over
-        // a REFERENCE type is a binder-level annotation that erases to the
-        // underlying type's CLR representation, and a named delegate is always
-        // a reference type (a sealed class deriving from
-        // `System.MulticastDelegate`), so the materialisation is byte-identical
-        // to the bare-`D` case.
         if delegateSourceType is FunctionTypeSymbol namedSourceFn &&
             delegateTargetType is DelegateTypeSymbol namedTargetDelegate {
             this.EmitFunctionToNamedDelegateConversion(conv.Expression, namedSourceFn, namedTargetDelegate)
             return
         }
-        // Issue #2672: an erased-lambda adapter can receive an imported named
-        // delegate while its original body expects the equivalent structural
-        // function. Rebuild the value over the named delegate's Invoke target
-        // so the adapter body and its outer delegate constructor both verify.
         if delegateTargetType is FunctionTypeSymbol delegateTargetFn &&
-            delegateSourceType is ImportedTypeSymbol{ClrType: Type importedDelegateSource} &&
+            MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateSourceType) {
+            if Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) {
+                this.EmitExpression(conv.Expression)
+                return
+            }
+            let invokeHandle = this.ResolveHandleBackedDelegateInvokeToken(delegateSourceType)
+            let ctor = if this.FunctionTypeRequiresSymbolicDelegate(delegateTargetFn) {
+                this.ResolveFunctionDelegateCtorRef(delegateTargetFn)
+            } else {
+                EntityHandle(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetDelegateCtorReference(this.outer.signatures.ResolveDelegateClrType(delegateTargetFn))
+                )
+            }
+            this.EmitNullGuardedDelegateToDelegateAdaptation(conv.Expression, invokeHandle, ctor)
+            return
+        }
+        if delegateTargetType is FunctionTypeSymbol delegateTargetFn &&
+            delegateSourceType is ImportedTypeSymbol &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(delegateSourceType, out var importedDelegateSource) &&
             ClrTypeUtilities.IsDelegateType(importedDelegateSource) {
             if Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) {
                 this.EmitExpression(conv.Expression)
@@ -209,8 +224,8 @@ internal partial class MethodBodyEmitter {
                 throw InvalidOperationException(
                 "Delegate type '${importedDelegateSource.FullName}' has no Invoke method."
             )
-            let ctor = if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(delegateTargetFn) {
-                this.outer.memberRefs.GetFunctionDelegateCtorRef(delegateTargetFn)
+            let ctor = if this.FunctionTypeRequiresSymbolicDelegate(delegateTargetFn) {
+                this.ResolveFunctionDelegateCtorRef(delegateTargetFn)
             } else {
                 EntityHandle(
                     this
@@ -226,45 +241,43 @@ internal partial class MethodBodyEmitter {
             )
             return
         }
-        // Issue #295: GSharp function value → CLR delegate. This is the
-        // general materialization that previously only happened in
-        // argument position; routing it through EmitConversion makes
-        // assignment, return, and cast positions emit the same delegate
-        // instantiation IL.
-        if delegateSourceType is FunctionTypeSymbol sourceFn &&
-            delegateTargetType?.ClrType != nil &&
-            ClrTypeUtilities.IsDelegateType(delegateTargetType.ClrType) {
-            this.EmitFunctionToDelegateConversion(conv.Expression, sourceFn, delegateTargetType.ClrType)
+        if delegateSourceType is FunctionTypeSymbol sourceFn && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            delegateTargetType,
+            out var targetDelegateClr
+        ) &&
+            ClrTypeUtilities.IsDelegateType(targetDelegateClr) {
+            this.EmitFunctionToDelegateConversion(conv.Expression, sourceFn, targetDelegateClr)
             return
         }
-        // Issues #1356/#2542/#2618: reference nullability and reference variance
-        // keep the delegate. A method group gets its natural delegate here,
-        // which is already a valid target reference.
         if delegateSourceType is FunctionTypeSymbol &&
             delegateTargetType is FunctionTypeSymbol &&
             Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) {
             this.EmitExpression(conv.Expression)
             return
         }
-        // Synthesized ref-kind function values use a named delegate, not Func/Action.
         if delegateSourceType is DelegateTypeSymbol{Declaration: nil} refSource && !object.ReferenceEquals(
             delegateSourceType,
             delegateTargetType
         ) &&
-            !IsSystemDelegateHostType(delegateTargetType.ClrType) &&
-            (delegateTargetType is DelegateTypeSymbol || ClrTypeUtilities.IsDelegateType(delegateTargetType.ClrType)) {
+            !MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType) &&
+            MethodBodyHandleQueries.IsAnyDelegateType(delegateTargetType) {
             let ctor = if delegateTargetType is DelegateTypeSymbol namedTarget {
                 this.outer.userTokens.ResolveDelegateCtorToken(namedTarget)
+            } else if MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateTargetType) {
+                this.ResolveHandleBackedDelegateCtorToken(delegateTargetType)
             } else if delegateTargetType is ImportedTypeSymbol{OpenDefinition: not nil} importedTarget {
                 this.outer.memberRefs.GetConstructedDelegateCtorRef(importedTarget)
             } else {
+                let targetDelegateClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    delegateTargetType,
+                    this.outer.emitCtx.References,
+                    "a delegate conversion target has a CLR type"
+                )
                 EntityHandle(
                     this
                         .outer
                         .memberRefs
-                        .GetDelegateCtorReference(
-                        this.outer.signatures.ResolveTargetDelegateClrType(delegateTargetType.ClrType!!)
-                    )
+                        .GetDelegateCtorReference(this.outer.signatures.ResolveTargetDelegateClrType(targetDelegateClr))
                 )
             }
             this.EmitNullGuardedDelegateToDelegateAdaptation(
@@ -363,25 +376,8 @@ internal partial class MethodBodyEmitter {
             to
         ) &&
             HasNullableLiftStorageIdentity(from, toValueLiftUnderlying) {
-            if toValueLiftUnderlying is TypeParameterSymbol {
-                this.il.OpCode(ILOpCode.Newobj)
-                this.il.Token(this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(to))
-                return
-            }
-            let innerClr = toValueLiftUnderlying.ClrType ??
-                throw InvalidOperationException(
-                "Nullable<${toValueLiftUnderlying.Name}> lift has no CLR underlying type."
-            )
-            if !NullableLifting.TryConstructNullable(this.outer.emitCtx.References, innerClr, out var nullableClr) {
-                throw InvalidOperationException(
-                    "Cannot construct Nullable<${innerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-                )
-            }
-            let nullableInnerArg = nullableClr.GetGenericArguments()[0]
-            let ctor = nullableClr.GetConstructor([]Type{nullableInnerArg}) ??
-                throw InvalidOperationException("Nullable<${nullableInnerArg.FullName}> has no single-arg constructor.")
             this.il.OpCode(ILOpCode.Newobj)
-            this.il.Token(this.outer.memberRefs.GetCtorReference(ctor))
+            this.il.Token(this.ResolveNullableCtorToken(to))
             return
         }
         if from.TryGetStatedNullableUnderlying(out var fromRefUnderlying) && to.TryGetStatedNullableUnderlying(
@@ -394,7 +390,7 @@ internal partial class MethodBodyEmitter {
         if to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) && !NullableLifting.IsValueTypeNullable(
             to
         ) &&
-            !ReflectionMetadataEmitter.IsValueTypeSymbol(from) &&
+            !MethodBodyHandleQueries.IsValueType(from) &&
             (
             Conversion.ClassifyNonStructural(from, toNullableUnderlying).IsIdentity ||
                 IsReferenceCompatible(from, toNullableUnderlying)
@@ -423,26 +419,8 @@ internal partial class MethodBodyEmitter {
             NullableLifting.IsValueTypeNullable(to) &&
             from != toValueWidenUnderlying &&
             TryEmitNumericConversion(from, toValueWidenUnderlying, conv.IsChecked) {
-            let widenInnerClr = toValueWidenUnderlying.ClrType ??
-                throw InvalidOperationException(
-                "Nullable<${toValueWidenUnderlying.Name}> lift has no CLR underlying type."
-            )
-            if !NullableLifting.TryConstructNullable(
-                this.outer.emitCtx.References,
-                widenInnerClr,
-                out var widenNullableClr
-            ) {
-                throw InvalidOperationException(
-                    "Cannot construct Nullable<${widenInnerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-                )
-            }
-            let widenNullableInnerArg = widenNullableClr.GetGenericArguments()[0]
-            let widenCtor = widenNullableClr.GetConstructor([]Type{widenNullableInnerArg}) ??
-                throw InvalidOperationException(
-                "Nullable<${widenNullableInnerArg.FullName}> has no single-arg constructor."
-            )
             this.il.OpCode(ILOpCode.Newobj)
-            this.il.Token(this.outer.memberRefs.GetCtorReference(widenCtor))
+            this.il.Token(this.ResolveNullableCtorToken(to))
             return
         }
         if from.TryGetStatedNullableUnderlying(out var fromValueLiftUnderlying) && NullableLifting.IsValueTypeNullable(
@@ -455,57 +433,23 @@ internal partial class MethodBodyEmitter {
             this.EmitLiftedNullableConversion(conv, from, fromValueLiftUnderlying, to, toValueLift2Underlying)
             return
         }
-        // ADR-0044 numeric conversion lattice. Any pair of numeric CLR
-        // primitives (sbyte/byte/short/ushort/int/uint/long/ulong/nint/
-        // nuint/float/double/decimal/char) gets a typed IL conversion.
-        // Issue #421 P2-5: route a checked conversion through the
-        // overflow-trapping `conv.ovf.*` variants when requested.
         if TryEmitNumericConversion(from, to, conv.IsChecked) {
             return
         }
-        // Issue #421 P2-5: enum ⇄ numeric (and enum ⇄ enum) conversions.
-        // CLR enums share storage with their underlying primitive, so we
-        // simply re-route through the numeric lattice substituting the
-        // underlying type on whichever side carries the enum.
         if TryEmitEnumConversion(from, to, conv.IsChecked) {
             return
         }
-        if (to.ClrType?.IsSameAs(typeof(object)) == true || IsInterfaceTargetType(to)) &&
-            ReflectionMetadataEmitter.IsValueTypeSymbol(from) {
+        if (MetadataTypeSymbolQueries.IsObjectType(to) || IsInterfaceTargetType(to)) &&
+            MethodBodyHandleQueries.IsValueType(from) {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(from))
+            this.il.Token(this.ResolveElementTypeToken(from))
             return
         }
-        // Issue #1218: a value-type value (notably an enum) converting to one of
-        // its CLR reference base types — System.ValueType or System.Enum — boxes
-        // to a proper object reference. This mirrors the `object`/interface box
-        // above and lets inherited Enum/ValueType members receive the boxed
-        // receiver/argument (e.g. an enum passed to System.Enum.HasFlag).
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(from) &&
-            to.ClrType is Type valueBoxTarget &&
-            (valueBoxTarget.IsSameAs(typeof(ValueType)) || valueBoxTarget.IsSameAs(typeof(Enum))) {
+        if MethodBodyHandleQueries.IsValueType(from) && MethodBodyHandleQueries.IsValueTypeOrEnumBase(to) {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(from))
+            this.il.Token(this.ResolveElementTypeToken(from))
             return
         }
-        // ADR-0087 §3 R4: after R2 a value of `T` lives in a real type slot
-        // (VAR/MVAR), not an erased `object`. Where the binder still emits a
-        // BoundConversionExpression bridging `T → object` (e.g. passing a
-        // generic value to a non-reified delegate parameter still bound as
-        // `object`), emit `box T` so the JIT materialises the value-or-
-        // reference boxed slot. The JIT elides the box when T resolves to a
-        // reference type at runtime, so no perf regression.
-        //
-        // Issue #1455: the same widening reaches emit through a NULLABLE
-        // wrapper over the type parameter (`T?`) — e.g. a lambda whose body
-        // returns `T?` flowing into a `Func<..., object>` parameter via
-        // delegate-return covariance, or `Task.FromResult(default)` over
-        // `T?`. `T?` shares `T`'s CLR representation for a ref-constrained or
-        // unconstrained `T` (`box !!T`), and is `Nullable<!!T>` for a
-        // value-type-constrained `T` (`box Nullable<!!T>` correctly yields a
-        // null reference for the missing-value case). `GetElementTypeToken`
-        // already selects the right token for the nullable wrapper in either
-        // constraint case, so we box the wrapper symbol directly.
         let genericBoxSource TypeParameterSymbol? = from as TypeParameterSymbol ??
             (
             if from.TryGetStatedNullableUnderlying(out var fromBoxUnderlying) {
@@ -514,9 +458,9 @@ internal partial class MethodBodyEmitter {
                 default(TypeParameterSymbol?)
             }
         )
-        if genericBoxSource != nil && (to.ClrType?.IsSameAs(typeof(object)) == true || IsInterfaceTargetType(to)) {
+        if genericBoxSource != nil && (MetadataTypeSymbolQueries.IsObjectType(to) || IsInterfaceTargetType(to)) {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(from))
+            this.il.Token(this.ResolveElementTypeToken(from))
             let interfaceTarget = if to.TryGetStatedNullableUnderlying(out var toInterfaceUnderlying) {
                 toInterfaceUnderlying
             } else {
@@ -525,14 +469,14 @@ internal partial class MethodBodyEmitter {
             if IsInterfaceTargetType(interfaceTarget) && !Conversion.Classify(genericBoxSource, interfaceTarget)
                 .IsImplicit {
                 this.il.OpCode(ILOpCode.Castclass)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(interfaceTarget))
+                this.il.Token(this.ResolveElementTypeToken(interfaceTarget))
             }
             return
         }
         if IsExplicitUnboxingSourceType(from) &&
-            (to.IsValueTypeNullable || (!to.IsStatedNullable && ReflectionMetadataEmitter.IsValueTypeSymbol(to))) {
+            (to.IsValueTypeNullable || (!to.IsStatedNullable && MethodBodyHandleQueries.IsValueType(to))) {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
+            this.il.Token(this.ResolveElementTypeToken(to))
             return
         }
         if IsExplicitUnboxingSourceType(from) &&
@@ -541,40 +485,24 @@ internal partial class MethodBodyEmitter {
                 (to.TryGetStatedNullableUnderlying(out var toTpUnderlying) && toTpUnderlying is TypeParameterSymbol)
         ) {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
+            this.il.Token(this.ResolveElementTypeToken(to))
             return
         }
-        if from.ClrType?.IsSameAs(typeof(object)) == true &&
-            (to.ClrType == nil || !to.ClrType.IsSameAs(typeof(object))) &&
+        if MetadataTypeSymbolQueries.IsObjectType(from) && !MetadataTypeSymbolQueries.IsObjectType(to) &&
             !(to is TypeParameterSymbol) &&
-            !ReflectionMetadataEmitter.IsValueTypeSymbol(to) {
+            !MethodBodyHandleQueries.IsValueType(to) {
             this.il.OpCode(ILOpCode.Castclass)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
+            this.il.Token(this.ResolveElementTypeToken(to))
             return
         }
-        // Issue #2130: expression-tree lowering builds the lambda node with the
-        // non-generic Expression.Lambda(Type, ...) overload, whose static type
-        // is LambdaExpression. The runtime instance is the exact
-        // Expression<TDelegate> subtype requested by the supplied delegate
-        // Type, so the synthesized final step is an explicit reference cast
-        // from LambdaExpression to Expression<TDelegate>.
-        let toClrType = to.ClrType
-        if from.ClrType?.FullName == "System.Linq.Expressions.LambdaExpression" &&
-            toClrType != nil &&
-            toClrType.IsGenericType &&
-            string.Equals(
-            (
-                if toClrType.IsGenericTypeDefinition {
-                    toClrType
-                } else {
-                    toClrType.GetGenericTypeDefinition()
-                }
-            ).FullName,
+        if MetadataTypeSymbolQueries.HasFullName(from, "System.Linq.Expressions.LambdaExpression") &&
+            MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(to, out var toGenericDefName) && string.Equals(
+            toGenericDefName,
             "System.Linq.Expressions.Expression`1",
             StringComparison.Ordinal
         ) {
             this.il.OpCode(ILOpCode.Castclass)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
+            this.il.Token(this.ResolveElementTypeToken(to))
             return
         }
         // Issue #2519: box a class-constrained type parameter when widening it
@@ -608,7 +536,7 @@ internal partial class MethodBodyEmitter {
             classConstrainedParameter.ClassConstraint is TypeSymbol classConstraint &&
             IsReferenceCompatible(classConstraint, classConstrainedBoxTarget) {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(classConstrainedParameter))
+            this.il.Token(this.ResolveElementTypeToken(classConstrainedParameter))
             return
         }
         // Phase D: class → interface upcast is a CLR reference-level
@@ -648,15 +576,34 @@ internal partial class MethodBodyEmitter {
                     ILOpCode.Castclass
                 }
             )
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(checkedTarget))
+            this.il.Token(this.ResolveElementTypeToken(checkedTarget))
             return
         }
         // Issue #663: fall back to user-defined op_Implicit / op_Explicit when
-        // no built-in emit path fires. This covers types like JsonNode that
-        // expose conversion operators to string, int, bool, etc.
-        if from.ClrType != nil && to.ClrType != nil && ClrOperatorResolution.TryResolveConversion(
+        // no built-in emit path fires.
+        if (
+            MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(from) ||
+                MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(to)
+        ) &&
+            MethodBodyHandleQueries.TryResolveHandleBackedConversionOperator(
+            from,
+            to,
+            allowExplicit: true,
+            this.outer.emitCtx.ImportContext,
+            out var mdConvMethod,
+            out var mdConvOwner
+        ) {
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(this.GetMetadataTokenResolverFor(mdConvOwner).ResolveMethodToken(mdConvMethod, mdConvOwner))
+            return
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out _) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            to,
+            out var toUserConvClr
+        ) &&
+            ClrOperatorResolution.TryResolveConversion(
             NullableLifting.GetEffectiveClrType(from),
-            to.ClrType,
+            toUserConvClr,
             allowExplicit: true,
             out var userConvMethod,
             out _
@@ -665,43 +612,32 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.outer.memberRefs.GetMethodReference(userConvMethod))
             return
         }
-        // Issue #1441: `string(charArray)` — the G# rendering of C#
-        // `new string(char[])`. The binder accepts a `[]char -> string`
-        // conversion, but there is no primitive IL cast for it; materialise it
-        // through the `System.String(char[])` constructor. Resolving the ctor
-        // from `to.ClrType` (rather than `typeof(string)`) keeps it in the
-        // active reference context (live host vs MetadataLoadContext).
-        if to.ClrType != nil && to.ClrType.IsSameAs(typeof(string)) &&
-            from.ClrType is {IsArray: true} fromArray &&
-            fromArray.GetElementType() is Type fromElement && fromElement.IsSameAs(typeof(char)) {
-            let stringCtor ConstructorInfo? = to.ClrType.GetConstructor([]Type{fromArray})
-            if stringCtor != nil {
+        // Issue #1441: `string(charArray)` materialises through `System.String(char[])`.
+        if MethodBodyHandleQueries.IsStringType(to) && MethodBodyHandleQueries.TryGetArrayShape(
+            from,
+            out var fromArrayElem,
+            out _,
+            out var fromArrayIsVector
+        ) &&
+            fromArrayIsVector &&
+            MethodBodyHandleQueries.IsCharType(fromArrayElem) {
+            if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(to) &&
+                MethodBodyHandleQueries.TryFindMetadataStringCharArrayCtor(to, out var mdStringCtor) {
                 this.il.OpCode(ILOpCode.Newobj)
-                this.il.Token(this.outer.memberRefs.GetCtorReference(stringCtor))
+                this.il.Token(this.GetMetadataTokenResolverFor(to).ResolveConstructorToken(mdStringCtor, to))
                 return
             }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(to, out var toStringClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(from, out var fromArrayClr) {
+                let stringCtor ConstructorInfo? = toStringClr.GetConstructor([]Type{fromArrayClr})
+                if stringCtor != nil {
+                    this.il.OpCode(ILOpCode.Newobj)
+                    this.il.Token(this.outer.memberRefs.GetCtorReference(stringCtor))
+                    return
+                }
+            }
         }
-        // Issue #3956 / ADR-0172: the `from == to` fast path at the top of this
-        // method is symbol REFERENCE equality, but one CLR type is routinely
-        // minted as several non-reference-equal symbols — a nullability-
-        // annotated wrapper on one side, a `ValueTuple<…>` recovered from a CLR
-        // signature versus a `TupleTypeSymbol` carrying element NAMES on the
-        // other. Element names are metadata over the positional shape and never
-        // change the runtime type, so `KeyValuePair[string, (int32, int32,
-        // List[(int32, int32, int32)])]` and the same shape written with names
-        // are one type, and the binder duly classifies the conversion between
-        // them as IDENTITY — yet every structural arm above keys off a specific
-        // symbol shape and declines, leaving the crash below as the only
-        // outcome. Ask the classifier the SHAPE question the reference check
-        // cannot: when the two symbols denote the same type AND agree on their
-        // CLR backing, the conversion is representation-preserving and needs no
-        // IL at all, exactly like the `from == to` case. Both halves are
-        // load-bearing — a `NullableTypeSymbol` relays its UNDERLYING type's
-        // `ClrType` (#2051), so the CLR check alone would let a genuine
-        // `T -> Nullable<T>` lift through unwrapped, and the identity check
-        // alone would admit an alias whose backing legitimately differs.
-        if from.ClrType != nil && to.ClrType != nil && ClrTypeUtilities.AreSame(from.ClrType, to.ClrType) &&
-            Conversion.Classify(from, to).IsIdentity {
+        if MethodBodyHandleQueries.AreSameRuntimeType(from, to) && Conversion.Classify(from, to).IsIdentity {
             return
         }
         // Issue #3998 (review finding 2): the explicit `cast[[M]T]([N]T)` the
@@ -765,29 +701,10 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException("No scratch slots allocated for a lifted nullable conversion.")
         }
         let dstSlot = srcSlot + 1
-        let fromUnderlyingClr = fromUnderlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted Nullable<${fromUnderlying.Name}> widening: source underlying has no CLR type."
-        )
-        let toUnderlyingClr = toUnderlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted Nullable<${toUnderlying.Name}> widening: target underlying has no CLR type."
-        )
-        if !NullableLifting.TryConstructNullable(
-            this.outer.emitCtx.References,
-            toUnderlyingClr,
-            out var toNullableClr
-        ) {
-            throw InvalidOperationException(
-                "Cannot construct Nullable<${toUnderlyingClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-            )
-        }
-        let toNullableInnerArg = toNullableClr.GetGenericArguments()[0]
-        let toCtor = toNullableClr.GetConstructor([]Type{toNullableInnerArg}) ??
-            throw InvalidOperationException("Nullable<${toNullableInnerArg.FullName}> has no single-arg constructor.")
-        let toNullableToken = this.outer.memberRefs.GetTypeHandleForMember(toNullableClr)
-        let getHasValue = this.outer.wellKnown.GetNullableGetHasValueReference(fromUnderlyingClr)
-        let getValueOrDefault = this.outer.wellKnown.GetNullableGetValueOrDefaultReference(fromUnderlyingClr)
+        let toCtor = this.ResolveNullableCtorToken(toNullable)
+        let toNullableToken = this.ResolveNullableTypeToken(toNullable)
+        let getHasValue = this.ResolveNullableHasValueToken(fromNullable)
+        let getValueOrDefault = this.ResolveNullableGetValueOrDefaultToken(fromNullable)
         let nullBranch = this.il.DefineLabel()
         let end = this.il.DefineLabel()
         // Spill the source Nullable<T1> and branch on HasValue.
@@ -801,22 +718,48 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(getValueOrDefault)
         if !this.TryEmitNumericConversion(fromUnderlying, toUnderlying, conv.IsChecked) {
-            if !ClrOperatorResolution.TryResolveConversion(
-                fromUnderlyingClr,
-                toUnderlyingClr,
+            if (
+                MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fromUnderlying) ||
+                    MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(toUnderlying)
+            ) &&
+                MethodBodyHandleQueries.TryResolveHandleBackedConversionOperator(
+                fromUnderlying,
+                toUnderlying,
                 allowExplicit: false,
-                out var conversionMethod,
-                out _
+                this.outer.emitCtx.ImportContext,
+                out var mdConv,
+                out var mdOwner
             ) {
-                throw InvalidOperationException(
-                    "Lifted Nullable<${fromUnderlying.Name}> to Nullable<${toUnderlying.Name}> conversion has no underlying conversion."
+                this.il.OpCode(ILOpCode.Call)
+                this.il.Token(this.GetMetadataTokenResolverFor(mdOwner).ResolveMethodToken(mdConv, mdOwner))
+            } else {
+                let fromUnderlyingClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    fromUnderlying,
+                    this.outer.emitCtx.References,
+                    "Lifted Nullable<${fromUnderlying.Name}> widening: source underlying has no CLR type."
                 )
+                let toUnderlyingClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    toUnderlying,
+                    this.outer.emitCtx.References,
+                    "Lifted Nullable<${toUnderlying.Name}> widening: target underlying has no CLR type."
+                )
+                if !ClrOperatorResolution.TryResolveConversion(
+                    fromUnderlyingClr,
+                    toUnderlyingClr,
+                    allowExplicit: false,
+                    out var conversionMethod,
+                    out _
+                ) {
+                    throw InvalidOperationException(
+                        "Lifted Nullable<${fromUnderlying.Name}> to Nullable<${toUnderlying.Name}> conversion has no underlying conversion."
+                    )
+                }
+                this.il.OpCode(ILOpCode.Call)
+                this.il.Token(this.outer.memberRefs.GetMethodReference(conversionMethod))
             }
-            this.il.OpCode(ILOpCode.Call)
-            this.il.Token(this.outer.memberRefs.GetMethodReference(conversionMethod))
         }
         this.il.OpCode(ILOpCode.Newobj)
-        this.il.Token(this.outer.memberRefs.GetCtorReference(toCtor))
+        this.il.Token(toCtor)
         this.il.Branch(ILOpCode.Br, end)
         // Absent: materialise default(Nullable<T2>).
         this.il.MarkLabel(nullBranch)
@@ -827,13 +770,6 @@ internal partial class MethodBodyEmitter {
         this.il.MarkLabel(end)
     }
 
-    /// ADR-0193 Phase 2: the CLR-return overload. The widening only asks
-    /// whether the reflected return is `System.Object` — the one CLR type
-    /// that maps to (cref:TypeSymbol.Object), compared by full name as
-    /// (cref:TypeSymbol.FromClrType) compares it — so the signature
-    /// position is tested in place rather than converted to a symbol.
-    /// @param runtimeReturnClr The reflected return type of the called member.
-    /// @param expectedType The bound (symbolic) type of the call.
     private func EmitErasedObjectReturnWidening(runtimeReturnClr Type, expectedType TypeSymbol?) {
         if runtimeReturnClr.FullName == "System.Object" {
             this.EmitErasedObjectReturnWidening(TypeSymbol.Object, expectedType)
@@ -845,61 +781,42 @@ internal partial class MethodBodyEmitter {
             expectedType == nil ||
             expectedType == TypeSymbol.Void ||
             expectedType == TypeSymbol.Error ||
-            expectedType.ClrType?.IsSameAs(typeof(object)) == true {
+            MetadataTypeSymbolQueries.IsObjectType(expectedType) {
             return
         }
-        // ADR-0087 §3 R4: when the source is `object` (erased return from a
-        // non-reified call site, e.g. IList::get_Item) and the target is a
-        // type parameter or a generic-instantiation containing one, emit
-        // `unbox.any T` (or `unbox.any List<!!0>` etc.). The JIT picks the
-        // value-vs-reference shape from the instantiated `T` at call time.
         if expectedType is TypeParameterSymbol expectedTp {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(expectedTp))
+            this.il.Token(this.ResolveElementTypeToken(expectedTp))
             return
         }
         if TypeSymbol.ContainsTypeParameter(expectedType) {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(expectedType))
+            this.il.Token(this.ResolveElementTypeToken(expectedType))
             return
         }
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(expectedType) {
+        if MethodBodyHandleQueries.IsValueType(expectedType) {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(expectedType))
+            this.il.Token(this.ResolveElementTypeToken(expectedType))
             return
         }
         this.il.OpCode(ILOpCode.Castclass)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(expectedType))
+        this.il.Token(this.ResolveElementTypeToken(expectedType))
     }
 
-    // ADR-0044 numeric conversions. Maps the from/to CLR pair to the
-    // appropriate `conv.*` opcode or, for `decimal`, to the matching
-    // implicit/explicit operator method. Returns true when an emission
-    // was made. Issue #421 P2-5: when <paramref name="isChecked"/> is
-    // true the narrowing is emitted with the overflow-trapping
-    // `conv.ovf.*` opcodes so values that don't fit the target throw
-    // <see cref="System.OverflowException"/> instead of truncating.
     private func TryEmitNumericConversion(fromSym TypeSymbol?, toSym TypeSymbol?, isChecked bool = false) bool {
-        let from Type? = fromSym?.ClrType
-        let to Type? = toSym?.ClrType
-        if from == nil || to == nil {
+        if !MethodBodyHandleQueries.TryGetNumericSpecialType(fromSym, out var from) ||
+            !MethodBodyHandleQueries.TryGetNumericSpecialType(toSym, out var to) {
             return false
         }
-        if !IsNumericClrType(from) || !IsNumericClrType(to) {
-            return false
+        if to == SpecialType.Decimal || from == SpecialType.Decimal {
+            return MethodBodyHandleQueries.TryGetHostNumericType(from, out var fromHost) &&
+                MethodBodyHandleQueries.TryGetHostNumericType(to, out var toHost) &&
+                TryEmitDecimalConversion(fromHost, toHost)
         }
-        // decimal is a value type with no `conv.*` opcode; route through
-        // the BCL's operator methods. `op_Implicit` for widening sources
-        // (every integral type → decimal) and `op_Explicit` otherwise.
-        if to.IsSameAs(typeof(decimal)) || from.IsSameAs(typeof(decimal)) {
-            return TryEmitDecimalConversion(from, to)
-        }
-        // ECMA-335 conv.r4/conv.r8 interpret integer inputs as signed.
-        // Unsigned inputs must first use conv.r.un; float32 then needs
-        // conv.r4 to truncate the intermediate floating-point value.
-        if IsUnsignedClrType(from) && (to.IsSameAs(typeof(float32)) || to.IsSameAs(typeof(float64))) {
+        if MethodBodyHandleQueries.IsUnsignedSpecialType(from) &&
+            (to == SpecialType.Single || to == SpecialType.Double) {
             this.il.OpCode(ILOpCode.Conv_r_un)
-            if to.IsSameAs(typeof(float32)) {
+            if to == SpecialType.Single {
                 this.il.OpCode(ILOpCode.Conv_r4)
             }
             return true
@@ -907,48 +824,36 @@ internal partial class MethodBodyEmitter {
         if isChecked {
             return TryEmitCheckedNumericConversion(from, to)
         }
-        // Stack-type bookkeeping: anything narrower than i4 is widened to
-        // i4 on the evaluation stack, so the source's stack shape is
-        // determined by `from`'s size only when it's i8, native int, r4,
-        // or r8. We pick the conv opcode that matches the *target*
-        // representation.
         var op ILOpCode? = nil
-        if to.IsSameAs(typeof(int8)) {
+        if to == SpecialType.SByte {
             op = ILOpCode.Conv_i1
-        } else if to.IsSameAs(typeof(uint8)) {
+        } else if to == SpecialType.Byte {
             op = ILOpCode.Conv_u1
-        } else if to.IsSameAs(typeof(int16)) {
+        } else if to == SpecialType.Int16 {
             op = ILOpCode.Conv_i2
-        } else if to.IsSameAs(typeof(uint16)) || to.IsSameAs(typeof(char)) {
+        } else if to == SpecialType.UInt16 || to == SpecialType.Char {
             op = ILOpCode.Conv_u2
-        } else if to.IsSameAs(typeof(int32)) {
-            // From an i4-sized source the value is already i4. From i8,
-            // r4, r8, nint, nuint we must narrow to i4.
-            if Is32BitOrSmaller(from) {
+        } else if to == SpecialType.Int32 {
+            if MethodBodyHandleQueries.Is32BitOrSmallerSpecialType(from) {
                 return true
             }
             op = ILOpCode.Conv_i4
-        } else if to.IsSameAs(typeof(uint32)) {
-            if Is32BitOrSmaller(from) {
+        } else if to == SpecialType.UInt32 {
+            if MethodBodyHandleQueries.Is32BitOrSmallerSpecialType(from) {
                 return true
             }
             op = ILOpCode.Conv_u4
-        } else if to.IsSameAs(typeof(int64)) || to.IsSameAs(typeof(uint64)) || to.IsSameAs(typeof(nint)) || to.IsSameAs(
-            typeof(nuint)
-        ) {
-            // ECMA-335: widening to a 64-bit/native-int slot must
-            // sign-extend or zero-extend based on the SOURCE's
-            // signedness, not the target's. `uint32 -> int64` needs
-            // `conv.u8` (zero-extend); `int32 -> uint64` needs
-            // `conv.i8` (sign-extend). Float sources have no signedness
-            // distinction, so those keep the target-based opcode.
-            let fromFloat = from.IsSameAs(typeof(float32)) || from.IsSameAs(typeof(float64))
+        } else if to == SpecialType.Int64 ||
+            to == SpecialType.UInt64 ||
+            to == SpecialType.IntPtr ||
+            to == SpecialType.UIntPtr {
+            let fromFloat = from == SpecialType.Single || from == SpecialType.Double
             let useUnsigned = if fromFloat {
-                (to.IsSameAs(typeof(uint64)) || to.IsSameAs(typeof(nuint)))
+                to == SpecialType.UInt64 || to == SpecialType.UIntPtr
             } else {
-                IsUnsignedClrType(from)
+                MethodBodyHandleQueries.IsUnsignedSpecialType(from)
             }
-            if to.IsSameAs(typeof(int64)) || to.IsSameAs(typeof(uint64)) {
+            if to == SpecialType.Int64 || to == SpecialType.UInt64 {
                 op = if useUnsigned {
                     ILOpCode.Conv_u8
                 } else {
@@ -961,9 +866,9 @@ internal partial class MethodBodyEmitter {
                     ILOpCode.Conv_i
                 }
             }
-        } else if to.IsSameAs(typeof(float32)) {
+        } else if to == SpecialType.Single {
             op = ILOpCode.Conv_r4
-        } else if to.IsSameAs(typeof(float64)) {
+        } else if to == SpecialType.Double {
             op = ILOpCode.Conv_r8
         }
         if op == nil {
@@ -1038,38 +943,35 @@ internal partial class MethodBodyEmitter {
     // back to `conv.r4 / conv.r8` for those targets. Source-is-float
     // narrowings to an integral still get `conv.ovf.*` so a NaN or
     // out-of-range float traps as overflow per ECMA-335.
-    private func TryEmitCheckedNumericConversion(from Type, to Type) bool {
-        let sourceUnsigned = IsUnsignedClrType(from)
+    private func TryEmitCheckedNumericConversion(from SpecialType, to SpecialType) bool {
+        let sourceUnsigned = MethodBodyHandleQueries.IsUnsignedSpecialType(from)
         var op ILOpCode? = nil
-        if to.IsSameAs(typeof(int8)) {
+        if to == SpecialType.SByte {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_i1_un
             } else {
                 ILOpCode.Conv_ovf_i1
             }
-        } else if to.IsSameAs(typeof(uint8)) {
+        } else if to == SpecialType.Byte {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_u1_un
             } else {
                 ILOpCode.Conv_ovf_u1
             }
-        } else if to.IsSameAs(typeof(int16)) {
+        } else if to == SpecialType.Int16 {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_i2_un
             } else {
                 ILOpCode.Conv_ovf_i2
             }
-        } else if to.IsSameAs(typeof(uint16)) || to.IsSameAs(typeof(char)) {
+        } else if to == SpecialType.UInt16 || to == SpecialType.Char {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_u2_un
             } else {
                 ILOpCode.Conv_ovf_u2
             }
-        } else if to.IsSameAs(typeof(int32)) {
-            // From a same-size signed source the value already fits, but
-            // from a same-size unsigned source we still need the check
-            // (`uint` → `int` traps for values > Int32.MaxValue).
-            if from.IsSameAs(typeof(int32)) {
+        } else if to == SpecialType.Int32 {
+            if from == SpecialType.Int32 {
                 return true
             }
             op = if sourceUnsigned {
@@ -1077,8 +979,8 @@ internal partial class MethodBodyEmitter {
             } else {
                 ILOpCode.Conv_ovf_i4
             }
-        } else if to.IsSameAs(typeof(uint32)) {
-            if from.IsSameAs(typeof(uint32)) {
+        } else if to == SpecialType.UInt32 {
+            if from == SpecialType.UInt32 {
                 return true
             }
             op = if sourceUnsigned {
@@ -1086,27 +988,19 @@ internal partial class MethodBodyEmitter {
             } else {
                 ILOpCode.Conv_ovf_u4
             }
-        } else if to.IsSameAs(typeof(int64)) {
-            // A signed widening (i1/i2/i4 → i8) needs `conv.i8` (not
-            // `conv.ovf.i8`) because it can't overflow; the same holds
-            // for the identity i8 → i8. An unsigned source widening to
-            // long uses `conv.ovf.i8.un` to trap on the >Int64.MaxValue
-            // boundary; an unsigned same-size widening (uint → long) is
-            // safe but the `_un` variant still trivially succeeds.
-            if from.IsSameAs(typeof(int64)) {
+        } else if to == SpecialType.Int64 {
+            if from == SpecialType.Int64 {
                 return true
             }
             if sourceUnsigned {
                 op = ILOpCode.Conv_ovf_i8_un
-            } else if from.IsSameAs(typeof(float32)) || from.IsSameAs(typeof(float64)) {
+            } else if from == SpecialType.Single || from == SpecialType.Double {
                 op = ILOpCode.Conv_ovf_i8
             } else {
-                // Signed integral widening cannot overflow; emit the
-                // plain widening opcode.
                 op = ILOpCode.Conv_i8
             }
-        } else if to.IsSameAs(typeof(uint64)) {
-            if from.IsSameAs(typeof(uint64)) {
+        } else if to == SpecialType.UInt64 {
+            if from == SpecialType.UInt64 {
                 return true
             }
             op = if sourceUnsigned {
@@ -1114,21 +1008,21 @@ internal partial class MethodBodyEmitter {
             } else {
                 ILOpCode.Conv_ovf_u8
             }
-        } else if to.IsSameAs(typeof(nint)) {
+        } else if to == SpecialType.IntPtr {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_i_un
             } else {
                 ILOpCode.Conv_ovf_i
             }
-        } else if to.IsSameAs(typeof(nuint)) {
+        } else if to == SpecialType.UIntPtr {
             op = if sourceUnsigned {
                 ILOpCode.Conv_ovf_u_un
             } else {
                 ILOpCode.Conv_ovf_u
             }
-        } else if to.IsSameAs(typeof(float32)) {
+        } else if to == SpecialType.Single {
             op = ILOpCode.Conv_r4
-        } else if to.IsSameAs(typeof(float64)) {
+        } else if to == SpecialType.Double {
             op = ILOpCode.Conv_r8
         }
         if op == nil {
@@ -1138,10 +1032,6 @@ internal partial class MethodBodyEmitter {
         return true
     }
 
-    // Issue #421 P2-5: enum ⇄ numeric (and enum ⇄ enum). CLR enum
-    // storage is identical to the underlying integral, so we route the
-    // conversion through the numeric lattice using the underlying type
-    // on whichever side carries the enum.
     private func TryEmitEnumConversion(from TypeSymbol, to TypeSymbol, isChecked bool) bool {
         let fromUnderlying TypeSymbol? = GetEnumUnderlyingTypeSymbol(from)
         let toUnderlying TypeSymbol? = GetEnumUnderlyingTypeSymbol(to)
@@ -1150,13 +1040,8 @@ internal partial class MethodBodyEmitter {
         }
         let effectiveFrom = fromUnderlying ?? from
         let effectiveTo = toUnderlying ?? to
-        // If the underlying primitives are identical (e.g. `Color` enum
-        // ↔ int32, or one int-backed enum ↔ another int-backed enum)
-        // the IL representation is the same and we emit nothing — the
-        // i4 already on the stack is the result.
-        if effectiveFrom?.ClrType != nil &&
-            effectiveTo?.ClrType != nil &&
-            effectiveFrom.ClrType == effectiveTo.ClrType {
+        if MethodBodyHandleQueries.TryGetNumericSpecialType(effectiveFrom, out var fromNum) &&
+            MethodBodyHandleQueries.TryGetNumericSpecialType(effectiveTo, out var toNum) && fromNum == toNum {
             return true
         }
         return TryEmitNumericConversion(effectiveFrom, effectiveTo, isChecked)
@@ -1164,28 +1049,15 @@ internal partial class MethodBodyEmitter {
 
     private func EmitDefault(node BoundDefaultExpression) {
         let type = node.Type
-        // Issue #3285: pointer defaults use the same native-int zero as
-        // explicit `nil` conversions. `ldnull` is an object reference and is
-        // invalid when the evaluation-stack slot expects a pointer.
         if this.TryEmitPointerLikeDefault(type, node.Syntax) {
             return
         }
-        // Issue #774: a type parameter or erased open generic (e.g. `T` or
-        // `List[T]`) may close to either a reference type or a value type
-        // at runtime; `ldnull` is invalid for the value-type case. Always
-        // route through the slot-based `ldloca; initobj; ldloc` shape — it
-        // zero-inits the storage uniformly (null for ref types, zeroed
-        // bytes for value types) and IL-verifies for any instantiation.
-        // Issue #814 / ADR-0084 §L5: `T?` over an open type parameter
-        // (either `[T struct]` or `[T class]`) needs the same treatment —
-        // ldnull → !!T is unverifiable even with a `class` constraint, and
-        // for `[T struct]` the storage is `Nullable<!!T>` which requires
-        // `initobj` to materialise the missing-value sentinel.
         let typeParamLike = type is TypeParameterSymbol ||
             (type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
+            (type is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
             (type.TryGetStatedNullableUnderlying(out var nullableTp) && nullableTp is TypeParameterSymbol)
         // Reference types: ldnull
-        if !typeParamLike && !ReflectionMetadataEmitter.IsValueTypeSymbol(type) {
+        if !typeParamLike && !MethodBodyHandleQueries.IsValueType(type) {
             this.il.OpCode(ILOpCode.Ldnull)
             return
         }
@@ -1194,9 +1066,12 @@ internal partial class MethodBodyEmitter {
             this.il.LoadConstantI4(0)
             return
         }
-        // Arbitrary value type (or type-parameter / erased open generic):
-        // ldloca temp; initobj T; ldloc temp
         if !this.defaultExpressionSlots.TryGetValue(node, out var slot) {
+            if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(type) &&
+                !ReflectionMetadataEmitter.IsValueTypeSymbol(type) {
+                this.il.OpCode(ILOpCode.Ldnull)
+                return
+            }
             throw InvalidOperationException(
                 "No slot populated for ${node.Kind} of value type '${type.Name}' — " +
                     "walker pre-pass missed this child? " +
@@ -1205,7 +1080,7 @@ internal partial class MethodBodyEmitter {
         }
         this.il.LoadLocalAddress(slot)
         this.il.OpCode(ILOpCode.Initobj)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(type))
+        this.il.Token(this.ResolveElementTypeToken(type))
         this.il.LoadLocal(slot)
     }
 
@@ -1221,21 +1096,12 @@ internal partial class MethodBodyEmitter {
                     PinningShapes.UnsafeNullRefSignature
                 )
             }
-            let rawPointeeType = byRef.PointeeType.ClrType ?? typeof(object)
-            let projectedPointeeType = this
-                .outer
-                .emitCtx
-                .References
-                .ProjectClrType(rawPointeeType, this.outer.emitCtx.ConsumerAssemblyName) ??
-                rawPointeeType
-            let closed = PinningShapes.CloseOver(openNullRef!!, projectedPointeeType)
-            let symbolicTypeArguments = ImmutableArray.Create[TypeSymbol?](byRef.PointeeType)
-            let handle = this.outer.memberRefs.GetMethodEntityHandle(closed, typeArgSymbols: symbolicTypeArguments)
-            this.il.OpCode(ILOpCode.Call)
-            this.il.Token(handle)
+            this.EmitUnsafeGenericHelperCall(openNullRef!!, "NullRef", byRef.PointeeType)
             return true
         }
-        if !(type is PointerTypeSymbol) && !(type is FunctionPointerTypeSymbol) {
+        if !(type is PointerTypeSymbol) &&
+            !(type is FunctionPointerTypeSymbol) &&
+            !(type is MetadataFunctionPointerTypeSymbol) {
             return false
         }
         this.il.LoadConstantI4(0)
@@ -1333,7 +1199,7 @@ internal partial class MethodBodyEmitter {
             // at the join, just as in EmitDefault (#814).
             this.il.LoadLocalAddress(resultSlot)
             this.il.OpCode(ILOpCode.Initobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(targetNullable))
+            this.il.Token(this.ResolveElementTypeToken(targetNullable))
             this.il.LoadLocal(resultSlot)
         } else {
             this.il.OpCode(ILOpCode.Ldnull)
@@ -1400,7 +1266,7 @@ internal partial class MethodBodyEmitter {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.EmitShape)
         }
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(initType))
+        this.il.Token(this.ResolveElementTypeToken(initType))
     }
 
     shared {
@@ -1416,8 +1282,8 @@ internal partial class MethodBodyEmitter {
             from.ReferenceNullability == ReferenceNullabilityKind.Platform &&
                 to.ReferenceNullability == ReferenceNullabilityKind.NotNull
         ) &&
-            ReflectionMetadataEmitter.IsValueTypeSymbol(from.StripReferenceNullability(deep: false)) ==
-        ReflectionMetadataEmitter.IsValueTypeSymbol(to.StripReferenceNullability(deep: false)) &&
+            MethodBodyHandleQueries.IsValueType(from.StripReferenceNullability(deep: false)) ==
+        MethodBodyHandleQueries.IsValueType(to.StripReferenceNullability(deep: false)) &&
             from.IsValueTypeNullable == to.IsValueTypeNullable &&
             Conversion.TryRelatePlatformContainer(from, to, out var isImplicit, out _) && isImplicit
 
@@ -1463,12 +1329,8 @@ internal partial class MethodBodyEmitter {
             } else {
                 method.DeclaringType
             }
-            let sourceMatches = source is ImportedTypeSymbol{OpenDefinition: {} sourceOpen} &&
-                declaring != nil &&
-                ClrTypeUtilities.AreSame(sourceOpen, declaring)
-            let targetMatches = target is ImportedTypeSymbol{OpenDefinition: {} targetOpen} &&
-                declaring != nil &&
-                ClrTypeUtilities.AreSame(targetOpen, declaring)
+            let sourceMatches = MethodBodyHandleQueries.MatchesOpenGenericDefinition(source, declaring)
+            let targetMatches = MethodBodyHandleQueries.MatchesOpenGenericDefinition(target, declaring)
             if sourceMatches && !targetMatches {
                 return source
             }
@@ -1476,25 +1338,23 @@ internal partial class MethodBodyEmitter {
                 return target
             }
             if method.DeclaringType is {IsGenericType: true, IsGenericTypeDefinition: false} closedDeclaring {
-                if ClrTypeUtilities.AreSame(source.ClrType, closedDeclaring) && !ClrTypeUtilities.AreSame(
-                    target.ClrType,
-                    closedDeclaring
-                ) {
+                if MethodBodyHandleQueries.MatchesReflectionType(source, closedDeclaring) &&
+                    !MethodBodyHandleQueries.MatchesReflectionType(target, closedDeclaring) {
                     return source
                 }
-                if ClrTypeUtilities.AreSame(target.ClrType, closedDeclaring) && !ClrTypeUtilities.AreSame(
-                    source.ClrType,
-                    closedDeclaring
-                ) {
+                if MethodBodyHandleQueries.MatchesReflectionType(target, closedDeclaring) &&
+                    !MethodBodyHandleQueries.MatchesReflectionType(source, closedDeclaring) {
                     return target
                 }
             }
-            let importedSource = cast[ImportedTypeSymbol](source)
-            return if SymbolicOperatorMatchesOwner(method, importedSource, source, target) {
-                source
-            } else {
-                target
+            if source is ImportedTypeSymbol importedSource {
+                return if SymbolicOperatorMatchesOwner(method, importedSource, source, target) {
+                    source
+                } else {
+                    target
+                }
             }
+            return target
         }
 
         private func SymbolicOperatorMatchesOwner(
