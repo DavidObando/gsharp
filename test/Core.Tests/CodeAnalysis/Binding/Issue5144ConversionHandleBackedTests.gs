@@ -2125,6 +2125,196 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 15. Round-7 Copilot review regressions:
+    //     - 4905650593: Missing-assembly legacy B::N.Widget MUST NOT match handle-backed A::N.Widget
+    //       (neither directly nor inside nested generic arguments such as List[A::Widget] vs List[B::Widget])
+    //     - 4905650609: Raw metadata Nullable<SourceBox[LocalPayload]> -> int32? canonicalizes operand
+    //       so open-owner lookup and lifted emission succeed
+    //     - 4905650628: Fake external `System.String` MUST NOT be accepted as `char[] -> string` target
+    //     - 4905650640: Handle-backed `List[int32]` -> `sequence[int32]` is implicit (and #4321 preserved)
+    //     - 4905650658: Legacy-only AreSameTypeIdentity fast path preserves exact identity
+    //     - 4905650692: Annotated legacy `List<string?>` (NullabilityAnnotatedTypeSymbol) MUST NOT
+    //       convert to handle-backed `IList[string]` (#4321 inner-nullability invariance)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round7Regressions_MissingAssemblyHomonym_RawNullableSourceBox_FakeString_SeqAlias_And_AnnotatedLegacyList() {
+        using let fixtureA = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace R7Homonym {\n" +
+                "    public class Widget {}\n" +
+                "    public readonly struct SourceBox<T> {\n" +
+                "        public readonly T Item;\n" +
+                "        public SourceBox(T item) { Item = item; }\n" +
+                "        public static implicit operator int(SourceBox<T> b) => 7;\n" +
+                "    }\n" +
+                "    public static class Signatures {\n" +
+                "        public static void TakeNullableList(List<string?> xs) {}\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R7AsmA"
+        )
+        using let fixtureB = CSharpFixture(
+            "namespace R7Homonym { public class Widget {} }\n" + "namespace System { public class String {} }\n",
+            assemblyName: "R7AsmB"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        // Resolver A has ONLY R7AsmA (R7AsmB is intentionally absent from resolverA's image set!).
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R7AsmA")!!
+        let widgetA = RequireType(modA, "R7Homonym.Widget")
+        let sourceBoxDef = RequireType(modA, "R7Homonym.SourceBox`1")
+        let listDefA = RequireWellKnown(setA, "System.Collections.Generic.List`1")
+        let ilistDefA = RequireWellKnown(setA, "System.Collections.Generic.IList`1")
+        let nullableDefA = RequireWellKnown(setA, "System.Nullable`1")
+        let int32MetaA = RequireWellKnown(setA, "System.Int32")
+        let stringMetaA = RequireWellKnown(setA, "System.String")
+        let charMetaA = RequireWellKnown(setA, "System.Char")
+
+        // Legacy B::R7Homonym.Widget from resolverB (absent from setA).
+        Assert.True(resolverB.TryResolveType("R7Homonym.Widget", out var widgetBClr))
+        let legacyWidgetB = ImportedTypeSymbol.Get(widgetBClr)
+        Assert.True(resolverB.TryResolveType("System.Collections.Generic.List`1", out var listOpenBClr))
+        let legacyListOfWidgetB = ImportedTypeSymbol.GetConstructed(
+            listOpenBClr.MakeGenericType(widgetBClr),
+            listOpenBClr,
+            ImmutableArray.Create[TypeSymbol](legacyWidgetB)
+        )
+        let metaListOfWidgetA = setA.GetConstructed(listDefA, ImmutableArray.Create[TypeSymbol](widgetA))
+
+        // 4905650593: missing-assembly legacy B::Widget MUST NOT match handle-backed A::Widget (direct or nested).
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(widgetA, legacyWidgetB))
+        Assert.False(Conversion.Classify(widgetA, legacyWidgetB).Exists)
+        Assert.False(Conversion.Classify(legacyWidgetB, widgetA).Exists)
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(metaListOfWidgetA, legacyListOfWidgetB))
+        Assert.False(Conversion.Classify(metaListOfWidgetA, legacyListOfWidgetB).Exists)
+        Assert.False(Conversion.Classify(legacyListOfWidgetB, metaListOfWidgetA).Exists)
+
+        // 4905650628: fake external `R7AsmB::System.String` MUST NOT match `char[] -> string`.
+        let setB = resolverB.ImageSet!!
+        let modB = setB.FindModule("R7AsmB")!!
+        let fakeExternalString = RequireType(modB, "System.String")
+        let charSz = setA.GetArray(charMetaA)
+        Assert.False(Conversion.Classify(charSz, fakeExternalString).Exists)
+        Assert.True(Conversion.Classify(charSz, stringMetaA).IsExplicit)
+
+        // 4905650640: handle-backed `List[int32]` -> `sequence[int32]` is implicit, and #4321 is preserved.
+        let metaListInt = setA.GetConstructed(listDefA, ImmutableArray.Create[TypeSymbol](int32MetaA))
+        let metaListStr = setA.GetConstructed(listDefA, ImmutableArray.Create[TypeSymbol](stringMetaA))
+        let metaListNullStr = setA.GetConstructed(
+            listDefA,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMetaA))
+        )
+        Assert.True(Conversion.Classify(metaListInt, SequenceTypeSymbol.Get(TypeSymbol.Int32)).IsImplicit)
+        Assert.True(
+            Conversion.Classify(metaListStr, SequenceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String)))
+                .IsImplicit
+        )
+        Assert.False(Conversion.Classify(metaListNullStr, SequenceTypeSymbol.Get(TypeSymbol.String)).IsImplicit)
+
+        // 4905650658: legacy-only identity fast path preserves exact identity.
+        let legacyListInt = ImportedTypeSymbol.Get(typeof(List[int32]))
+        let legacyEnumInt = ImportedTypeSymbol.Get(typeof(IEnumerable[int32]))
+        Assert.True(
+            ConversionMetadataHelpers.AreSameTypeIdentity(legacyListInt, ImportedTypeSymbol.Get(typeof(List[int32])))
+        )
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(legacyListInt, legacyEnumInt))
+
+        // 4905650692: NullabilityAnnotatedTypeSymbol carrying legacy `List<string?>` MUST NOT convert to
+        // handle-backed `IList[string]` (#4321), while converting to handle-backed `IList[string?]` succeeds.
+        Assert.True(resolverA.TryResolveType("R7Homonym.Signatures", out var sigClr))
+        let takeMethod = sigClr.GetMethod("TakeNullableList")!!
+        let annotatedListNullStr = ClrNullability.GetParameterTypeSymbol(takeMethod.GetParameters()[0])
+        Assert.True(annotatedListNullStr.HasNullabilityAnnotation)
+        let metaIListStr = setA.GetConstructed(ilistDefA, ImmutableArray.Create[TypeSymbol](stringMetaA))
+        let metaIListNullStr = setA.GetConstructed(
+            ilistDefA,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMetaA))
+        )
+        Assert.False(Conversion.Classify(annotatedListNullStr, metaIListStr).IsImplicit)
+        Assert.True(Conversion.Classify(annotatedListNullStr, metaIListNullStr).IsImplicit)
+
+        // 4905650609: raw metadata `Nullable<SourceBox[LocalPayload]>` -> `int32?` canonicalizes operand
+        // so open-owner lookup, implicit applicability, and lifted PE emission all succeed.
+        let baseProgram = BindProgram(
+            "package ConsumerR7\n" +
+                "public class LocalPayload { public var Id int32 }\n" +
+                "public func Dummy() int32 -> 0\n",
+            resolverA
+        )
+        let localPayload = baseProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(setA)
+        let sourceBoxPayload = importCtx.GetConstructed(sourceBoxDef, ImmutableArray.Create[TypeSymbol](localPayload))
+        let rawNullableSourceBox = importCtx.GetConstructed(
+            nullableDefA,
+            ImmutableArray.Create[TypeSymbol](sourceBoxPayload)
+        )
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        Assert.False(rawNullableSourceBox.IsStatedNullable)
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                rawNullableSourceBox,
+                nullableInt32,
+                allowExplicit: false,
+                out var liftedBoxRes
+            )
+        )
+        Assert.True(liftedBoxRes.IsLifted)
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                liftedBoxRes.OwnerType,
+                liftedBoxRes.Method,
+                resolverA,
+                out var liftedBoxOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                rawNullableSourceBox,
+                nullableInt32,
+                liftedBoxOpMethod
+            )
+        )
+        let rawBoxParam = ParameterSymbol("nb", rawNullableSourceBox)
+        let liftedBoxConv = BoundClrConversionCallExpression(
+            nil,
+            BoundVariableExpression(nil, rawBoxParam),
+            liftedBoxOpMethod,
+            nullableInt32
+        )
+        Assert.True(liftedBoxConv.IsLifted)
+        Assert.True(liftedBoxConv.Source.Type.IsStatedNullable)
+
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(
+            FunctionSymbol("LiftRawSourceBox", ImmutableArray.Create(rawBoxParam), nullableInt32),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, liftedBoxConv)))
+        )
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolverA, assemblyName: "ConsumerR7Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+        let liftOps = DecodeMethodOpcodes(peReader, reader, "LiftRawSourceBox")
+        Assert.Contains(ILOpCode.Call, liftOps)
+        Assert.Contains(ILOpCode.Newobj, liftOps)
+        Assert.Contains(ILOpCode.Initobj, liftOps)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

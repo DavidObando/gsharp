@@ -1636,8 +1636,7 @@ class Conversion {
             // supported story. The `[]char → string` conversion (#1441, the G#
             // rendering of C# `new string(char[])`) is a real conversion with a
             // dedicated emit path and remains.
-            if (to == TypeSymbol.String || MetadataTypeSymbolQueries.HasFullName(to, "System.String")) &&
-                ConversionMetadataHelpers.TryGetArrayShape(
+            if ConversionMetadataHelpers.IsWellKnownStringType(to) && ConversionMetadataHelpers.TryGetArrayShape(
                 from,
                 out _,
                 out var fromIsVector,
@@ -4725,9 +4724,10 @@ class Conversion {
                 ClrTypeUtilities.SafeIsValueType(targetOpen) {
                 return false
             }
-            // Mixed handle-backed source against a legacy constructed generic target (e.g. handle-backed List[string?]
-            // -> legacy ImportedTypeSymbol(IList[string])): project through metadata hierarchy while keeping
-            // targetArguments' exact nullability contracts so #4321 invariance and variance apply uniformly.
+            // Mixed handle-backed source against a legacy constructed generic or alias target (e.g. handle-backed
+            // List[int32] -> sequence[int32], or List[string?] -> legacy ImportedTypeSymbol(IList[string])):
+            // project through metadata hierarchy while keeping targetArguments' exact nullability contracts so
+            // #4321 invariance and variance apply uniformly.
             if ConversionMetadataHelpers.IsHandleBackedType(from) &&
                 ConversionMetadataHelpers.TryGetSharedImageSetAndContext(
                 from,
@@ -4735,15 +4735,16 @@ class Conversion {
                 out var mixedSet,
                 out var mixedCtx
             ) &&
-                MetadataTypeSubstitution.NormalizeSourceLinkedType(
+                ConversionMetadataHelpers.TryResolveMetadataDefinitionForTarget(
                 mixedSet,
-                to.StripReferenceNullability(deep: false),
-                mixedCtx
-            ) is ConstructedMetadataTypeSymbol normalizedMixedTarget {
+                mixedCtx,
+                to,
+                out var mixedTargetDef
+            ) {
                 return TryClassifyConstructedMetadataReferenceConversion(
                     from,
                     to,
-                    normalizedMixedTarget.Definition,
+                    mixedTargetDef,
                     targetArguments,
                     clrArgumentBoundary,
                     nominalOnly
@@ -6211,19 +6212,17 @@ class Conversion {
             ) {
                 return false
             }
-            // Mixed handle-backed source against a legacy constructed generic target: project through
+            // Mixed handle-backed source against a legacy constructed generic or alias target: project through
             // metadata hierarchy while retaining `targetArguments` contracts for #4321 enforcement.
             if ConversionMetadataHelpers.IsHandleBackedType(from) &&
                 ConversionMetadataHelpers.TryGetSharedImageSetAndContext(from, to, out var projSet, out var projCtx) &&
-                MetadataTypeSubstitution.NormalizeSourceLinkedType(
+                ConversionMetadataHelpers.TryResolveMetadataDefinitionForTarget(
                 projSet,
-                to.StripReferenceNullability(deep: false),
-                projCtx
-            ) is ConstructedMetadataTypeSymbol normalizedProjTarget {
-                for superArgs in ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(
-                    from,
-                    normalizedProjTarget.Definition
-                ) {
+                projCtx,
+                to,
+                out var projTargetDef
+            ) {
+                for superArgs in ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(from, projTargetDef) {
                     projected = superArgs
                     if projected.Length == targetArguments.Length && (acceptProjection?.Invoke(projected) ?? true) {
                         return true

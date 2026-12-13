@@ -1350,20 +1350,168 @@ internal shared class ConversionMetadataHelpers {
         if a is MetadataArrayTypeSymbol arrL && arrL.IsVector && b is SliceTypeSymbol sliceR {
             return AreSameTypeIdentity(arrL.ElementType, sliceR.ElementType)
         }
+        // Short-circuit exclusively legacy pairs before probing for a ReferenceImageSet so default
+        // legacy comparisons (e.g. List[int32] -> IEnumerable[int32]) allocate zero HashSet/Stack state.
+        let aIsHandle = IsHandleBackedType(a)
+        let bIsHandle = IsHandleBackedType(b)
+        if !aIsHandle && !bIsHandle {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var clrA) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) {
+                return ClrTypeUtilities.AreSame(clrA, clrB)
+            }
+            return false
+        }
+        // For mixed handle-backed + legacy reflection types, compare assembly/MVID identity directly
+        // (including nested generic arguments) instead of calling NormalizeSourceLinkedType, which
+        // falls back to unqualified name lookup when the legacy assembly is absent from the image set.
+        if aIsHandle != bIsHandle {
+            let handleSide = if aIsHandle {
+                a
+            } else {
+                b
+            }
+            let legacySide = if aIsHandle {
+                b
+            } else {
+                a
+            }
+            if TryCompareMixedHandleAndLegacyIdentity(handleSide, legacySide, out var mixedEqual) {
+                return mixedEqual
+            }
+        }
         if TryGetSharedImageSetAndContext(a, b, out var set, out var context) {
-            if IsHandleBackedType(a) && IsHandleBackedType(b) {
+            if aIsHandle && bIsHandle {
                 return MetadataAssignability.AreStructurallyEqual(set, a, b, context)
             }
-            // Mixed handle-backed + built-in / alias (e.g. SliceTypeSymbol vs MetadataArrayTypeSymbol,
-            // TupleTypeSymbol vs ConstructedMetadataTypeSymbol(ValueTuple), Nullable<V> vs Constructed Nullable`1).
-            if (IsHandleBackedType(a) || IsHandleBackedType(b)) &&
-                (!MetadataTypeSymbolQueries.HasLegacyClrType(a) || !MetadataTypeSymbolQueries.HasLegacyClrType(b)) {
+            // Mixed handle-backed + G# structural alias (e.g. TupleTypeSymbol vs ValueTuple,
+            // SequenceTypeSymbol vs IEnumerable<T>, MapTypeSymbol vs Dictionary<K, V>).
+            if !MetadataTypeSymbolQueries.HasLegacyClrType(a) || !MetadataTypeSymbolQueries.HasLegacyClrType(b) {
                 return MetadataAssignability.AreStructurallyEqual(set, a, b, context)
             }
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var clrA) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var clrB) {
-            return ClrTypeUtilities.AreSame(clrA, clrB)
+        return false
+    }
+
+    private func TryCompareMixedHandleAndLegacyIdentity(
+        handleSide TypeSymbol,
+        legacySide TypeSymbol,
+        out equal bool
+    ) bool {
+        equal = false
+        if legacySide is SequenceTypeSymbol ||
+            legacySide is AsyncSequenceTypeSymbol ||
+            legacySide is MapTypeSymbol ||
+            legacySide is ChannelTypeSymbol ||
+            legacySide is TupleTypeSymbol ||
+            legacySide is SliceTypeSymbol {
+            return false
+        }
+        if handleSide is MetadataTypeSymbol metaDef {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(legacySide, out var legacyClr) {
+                equal = !legacyClr.IsConstructedGenericType &&
+                    !legacyClr.IsArray &&
+                    !legacyClr.IsPointer &&
+                    !legacyClr.IsByRef &&
+                    MetadataDefinitionMatchesReflectionType(metaDef, legacyClr)
+                return true
+            }
+            return false
+        }
+        if handleSide is ConstructedMetadataTypeSymbol metaCon {
+            if legacySide is ImportedTypeSymbol{OpenDefinition: {} openDef} imp && !imp.TypeArguments.IsDefaultOrEmpty {
+                if !MetadataDefinitionMatchesReflectionType(metaCon.Definition, openDef) ||
+                    metaCon.TypeArguments.Length != imp.TypeArguments.Length {
+                    equal = false
+                    return true
+                }
+                for var i = 0; i < metaCon.TypeArguments.Length; i++ {
+                    if !AreSameTypeIdentity(metaCon.TypeArguments[i], imp.TypeArguments[i]) {
+                        equal = false
+                        return true
+                    }
+                }
+                equal = true
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(legacySide, out var legacyClr) {
+                if !legacyClr.IsConstructedGenericType {
+                    equal = false
+                    return true
+                }
+                if !MetadataDefinitionMatchesReflectionType(metaCon.Definition, legacyClr.GetGenericTypeDefinition()) {
+                    equal = false
+                    return true
+                }
+                let clrArgs = legacyClr.GetGenericArguments()
+                if metaCon.TypeArguments.Length != clrArgs.Length {
+                    equal = false
+                    return true
+                }
+                for var i = 0; i < clrArgs.Length; i++ {
+                    if !SymbolMatchesReflectionType(metaCon.TypeArguments[i], clrArgs[i]) {
+                        equal = false
+                        return true
+                    }
+                }
+                equal = true
+                return true
+            }
+            return false
+        }
+        if handleSide is MetadataArrayTypeSymbol metaArr {
+            if legacySide is RectangularArrayTypeSymbol rect {
+                equal = !metaArr.IsVector &&
+                    rect.Rank == 1 &&
+                    AreSameTypeIdentity(metaArr.ElementType, rect.ElementType)
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(legacySide, out var arrClr) {
+                equal = arrClr.IsArray && metaArr.IsVector == arrClr.IsSZArray && arrClr.GetArrayRank() == 1 &&
+                    SymbolMatchesReflectionType(metaArr.ElementType, arrClr.GetElementType())
+                return true
+            }
+            return false
+        }
+        return false
+    }
+
+    /// Resolves the handle-backed generic definition of a legacy or structural-alias target
+    /// (such as `sequence[T]`, `async sequence[T]`, `map[K, V]`, or `ImportedTypeSymbol(IList[T])`)
+    /// so callers can traverse metadata hierarchies while keeping the caller's exact `targetArguments`.
+    internal func TryResolveMetadataDefinitionForTarget(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        target TypeSymbol,
+        @NotNullWhen(true) out definition MetadataTypeSymbol?
+    ) bool {
+        definition = nil
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(target.StripReferenceNullability(deep: false))
+        if bare == nil {
+            return false
+        }
+        if bare is ConstructedMetadataTypeSymbol directCon {
+            definition = directCon.Definition
+            return true
+        }
+        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, bare, out var projected, context) &&
+            projected is ConstructedMetadataTypeSymbol projCon {
+            definition = projCon.Definition
+            return true
+        }
+        if bare is ImportedTypeSymbol imp {
+            if NormalizeImportedOwnerPreservingArgs(set, context, imp) is ConstructedMetadataTypeSymbol normCon {
+                definition = normCon.Definition
+                return true
+            }
+            return false
+        }
+        if MetadataTypeSubstitution.NormalizeSourceLinkedType(
+            set,
+            bare,
+            context
+        ) is ConstructedMetadataTypeSymbol fallbackCon {
+            definition = fallbackCon.Definition
+            return true
         }
         return false
     }
@@ -1374,7 +1522,110 @@ internal shared class ConversionMetadataHelpers {
         if !TryGetSharedImageSetAndContext(source, target, out var set, out var context) {
             return false
         }
-        return MetadataAssignability.IsAssignableTo(set, source, target, context, allowNullableLift: false)
+        if !TryNormalizeForImageSet(set, context, source, out var normalizedSource) ||
+            !TryNormalizeForImageSet(set, context, target, out var normalizedTarget) {
+            return false
+        }
+        return MetadataAssignability.IsAssignableTo(
+            set,
+            normalizedSource,
+            normalizedTarget,
+            context,
+            allowNullableLift: false
+        )
+    }
+
+    private func TryNormalizeForImageSet(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        type TypeSymbol,
+        out normalized TypeSymbol
+    ) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is ImportedTypeSymbol imp {
+            if !TryNormalizeImportedOwnerVerified(set, context, imp, out var verified) {
+                normalized = type
+                return false
+            }
+            normalized = verified
+            return true
+        }
+        if bare != nil && bare.TryGetValueNullableUnderlying(out var valInner) &&
+            valInner is ImportedTypeSymbol impInner {
+            if !TryNormalizeImportedOwnerVerified(set, context, impInner, out var verifiedInner) {
+                normalized = type
+                return false
+            }
+            normalized = NullableTypeSymbol.Get(verifiedInner)
+            return true
+        }
+        normalized = type
+        return true
+    }
+
+    private func TryNormalizeImportedOwnerVerified(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        importedOwner ImportedTypeSymbol,
+        out normalized TypeSymbol
+    ) bool {
+        let candidate = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
+        let reflectionDef Type? = if importedOwner.OpenDefinition != nil {
+            importedOwner.OpenDefinition
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var ownerClr) {
+            if ownerClr.IsConstructedGenericType {
+                ownerClr.GetGenericTypeDefinition()
+            } else {
+                ownerClr
+            }
+        } else {
+            nil
+        }
+        if candidate is MetadataTypeSymbol normMeta {
+            if reflectionDef != nil && !MetadataDefinitionMatchesReflectionType(normMeta, reflectionDef) {
+                normalized = importedOwner
+                return false
+            }
+            normalized = normMeta
+            return true
+        }
+        if candidate is ConstructedMetadataTypeSymbol normCon {
+            if reflectionDef != nil && !MetadataDefinitionMatchesReflectionType(normCon.Definition, reflectionDef) {
+                normalized = importedOwner
+                return false
+            }
+            if !importedOwner.TypeArguments.IsDefaultOrEmpty &&
+                importedOwner.TypeArguments.Length == normCon.TypeArguments.Length {
+                let verifiedArgs = ImmutableArray.CreateBuilder[TypeSymbol](importedOwner.TypeArguments.Length)
+                for arg in importedOwner.TypeArguments {
+                    if !TryNormalizeForImageSet(set, context, arg, out var verifiedArg) {
+                        normalized = importedOwner
+                        return false
+                    }
+                    verifiedArgs.Add(verifiedArg)
+                }
+                normalized = context.GetConstructed(normCon.Definition, verifiedArgs.MoveToImmutable())
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var closedClr) &&
+                closedClr.IsConstructedGenericType {
+                let clrArgs = closedClr.GetGenericArguments()
+                if clrArgs.Length != normCon.TypeArguments.Length {
+                    normalized = importedOwner
+                    return false
+                }
+                for var i = 0; i < clrArgs.Length; i++ {
+                    if !SymbolMatchesReflectionType(normCon.TypeArguments[i], clrArgs[i]) {
+                        normalized = importedOwner
+                        return false
+                    }
+                }
+            }
+            normalized = normCon
+            return true
+        }
+        normalized = candidate
+        return true
     }
 
     /// Enumerates all substituted generic argument vectors of [`targetDefinition`](paramref) reachable from
@@ -1386,7 +1637,15 @@ internal shared class ConversionMetadataHelpers {
         if !TryGetSharedImageSetAndContext(source, targetDefinition, out var set, out var context) {
             return results
         }
-        let bareSource = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(source)
+        // Materialize annotated legacy generic arguments (e.g. `NullabilityAnnotatedTypeSymbol` carrying
+        // `List<string?>`) BEFORE stripping annotation wrappers so #4321 inner-nullability contracts survive.
+        let strippedSource = StripModifiers(source) ?? source
+        let projectedReceiver = MemberLookup.GetProjectionReceiverImportedType(strippedSource)
+        let bareSource = if projectedReceiver != nil {
+            cast[TypeSymbol](projectedReceiver)
+        } else {
+            MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(source)
+        }
         if bareSource == nil {
             return results
         }
@@ -2157,14 +2416,11 @@ internal shared class ConversionMetadataHelpers {
         set ReferenceImageSet,
         context CompilationImportContext,
         importedOwner ImportedTypeSymbol
-    ) TypeSymbol {
-        let normalized = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
-        if normalized is ConstructedMetadataTypeSymbol normCon &&
-            !importedOwner.TypeArguments.IsDefaultOrEmpty &&
-            importedOwner.TypeArguments.Length == normCon.TypeArguments.Length {
-            return context.GetConstructed(normCon.Definition, importedOwner.TypeArguments)
-        }
-        return normalized
+    ) TypeSymbol ->
+    if TryNormalizeImportedOwnerVerified(set, context, importedOwner, out var verified) {
+        verified
+    } else {
+        importedOwner
     }
 
     private func GetSpecialType(type TypeSymbol?) SpecialType {

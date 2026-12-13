@@ -256,7 +256,7 @@ class BoundClrConversionCallExpression : BoundExpression {
 
         private func UnwrapOperatorOwnerCandidate(type TypeSymbol) TypeSymbol {
             var current = type.StripTopLevelReferenceNullability()
-            if current.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            if ConversionMetadataHelpers.TryGetValueNullableUnderlying(current, out var valueUnderlying) {
                 current = valueUnderlying.StripTopLevelReferenceNullability()
             }
             return current
@@ -417,13 +417,17 @@ class BoundClrConversionCallExpression : BoundExpression {
         private func CanonicalizeValueNullable(type TypeSymbol) TypeSymbol ->
         ConversionMetadataHelpers.CanonicalizeValueNullable(type) ?? type
 
-        private func GetEffectiveOperandType(source TypeSymbol, method MethodInfo?) TypeSymbol ->
-        if !source.IsStatedNullable && !ConversionMetadataHelpers.IsValueTypeNullable(source) &&
-            !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {Length: 1} parameters &&
-            NullableLifting.IsValueTypeNullableClr(parameters[0].ParameterType) {
-            NullableTypeSymbol.Get(source.StripReferenceNullability(deep: false))
-        } else {
-            source
+        private func GetEffectiveOperandType(source TypeSymbol, method MethodInfo?) TypeSymbol {
+            if !source.IsStatedNullable && ConversionMetadataHelpers.TryGetValueNullableUnderlying(source, out _) {
+                return CanonicalizeValueNullable(source)
+            }
+            return if !source.IsStatedNullable && !ConversionMetadataHelpers.IsValueTypeNullable(source) &&
+                !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {Length: 1} parameters &&
+                NullableLifting.IsValueTypeNullableClr(parameters[0].ParameterType) {
+                NullableTypeSymbol.Get(source.StripReferenceNullability(deep: false))
+            } else {
+                source
+            }
         }
 
         private func GetEffectiveResultType(
