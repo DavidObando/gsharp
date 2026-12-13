@@ -16,6 +16,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
+import System.Runtime.CompilerServices
 import System.Text
 
 /// Model-agnostic type and member queries for (cref:DeclarationBinder) and (cref:KnownAttributes)
@@ -33,6 +34,11 @@ internal shared class DeclarationBinderHandleQueries {
     private const UnscopedRefNamespace string = "System.Diagnostics.CodeAnalysis"
     private const UnscopedRefName string = "UnscopedRefAttribute"
     private const MaxHierarchyDepth int32 = 64
+
+    private let MetadataInheritanceModes ConditionalWeakTable[
+        MetadataModule,
+        Dictionary[int32, ImportedInheritanceMode]
+    ] = ConditionalWeakTable[MetadataModule, Dictionary[int32, ImportedInheritanceMode]]()
 
     // -------------------------------------------------------------------------
     // Unwrapping & definition extraction
@@ -197,6 +203,9 @@ internal shared class DeclarationBinderHandleQueries {
         if ClosedTypeMetadata.IsClosedType(definition) {
             return false
         }
+        if TryGetMetadataInheritanceMode(definition, out var mode) {
+            return mode == ImportedInheritanceMode.Open
+        }
         if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
             definition,
             references,
@@ -205,6 +214,75 @@ internal shared class DeclarationBinderHandleQueries {
             return ImportedAssemblySemantics.IsInheritableClass(bridgedClr)
         }
         return true
+    }
+
+    /// Reads the `GSharp.TypeSemantics` inheritance mode for [`definition`](paramref) directly from
+    /// its declaring module's `[assembly: AssemblyMetadataAttribute]` rows without reflection.
+    internal func TryGetMetadataInheritanceMode(definition MetadataTypeSymbol, out mode ImportedInheritanceMode) bool {
+        let token = MetadataTokens.GetToken(definition.Handle)
+        let byToken = MetadataInheritanceModes.GetValue(definition.Module, ReadModuleInheritanceModes)
+        return byToken.TryGetValue(token, out mode)
+    }
+
+    private func ReadModuleInheritanceModes(module MetadataModule) Dictionary[int32, ImportedInheritanceMode] {
+        let result = Dictionary[int32, ImportedInheritanceMode]()
+        let reader = module.Reader
+        try {
+            for handle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
+                let attr = reader.GetCustomAttribute(handle)
+                if attr.Value.IsNil || !MetadataAttributes.IsAttribute(
+                    reader,
+                    attr,
+                    MetadataAttributes.ReflectionNamespace,
+                    MetadataAttributes.AssemblyMetadataName
+                ) {
+                    continue
+                }
+                var key string?
+                var val string?
+                try {
+                    var blob = reader.GetBlobReader(attr.Value)
+                    if blob.RemainingBytes < 4 || blob.ReadUInt16() != 0x0001 {
+                        continue
+                    }
+                    key = blob.ReadSerializedString()
+                    if !string.Equals(
+                        key,
+                        ImportedAssemblySemantics.TypeSemanticsMetadataKey,
+                        StringComparison.Ordinal
+                    ) ||
+                        blob.RemainingBytes < 1 {
+                        continue
+                    }
+                    val = blob.ReadSerializedString()
+                } catch (BadImageFormatException) {
+                    continue
+                }
+                if string.IsNullOrWhiteSpace(val) {
+                    continue
+                }
+                let parts = val.Split('|')
+                if parts.Length < 4 || !int32.TryParse(parts[0], out var metadataToken) {
+                    continue
+                }
+                let inheritanceMode = if parts.Length > 4 {
+                    (
+                        switch parts[4] {
+                            case "open": ImportedInheritanceMode.Open
+                            case "closed": ImportedInheritanceMode.Closed
+                            case "sealed": ImportedInheritanceMode.SealedHierarchy
+                            default: ImportedInheritanceMode.Unknown
+                        }
+                    )
+                } else {
+                    ImportedInheritanceMode.Unknown
+                }
+                result[metadataToken] = inheritanceMode
+            }
+        } catch (BadImageFormatException) {
+            return result
+        }
+        return result
     }
 
     /// Searches [`type`](paramref)'s base-class chain, interfaces, and generic arguments for a

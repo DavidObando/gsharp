@@ -2844,7 +2844,10 @@ internal partial class DeclarationBinder {
                 return true
             }
             if candTp.ConstraintReferenceType is {} rawBound {
-                let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
+                let projectedBound = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                    declaringType,
+                    rawBound
+                )
                 if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
                     slotParamName = slotTp.Name
                     candidateParamName = candTp.Name
@@ -3900,14 +3903,13 @@ internal partial class DeclarationBinder {
                         "implemented property '$interfaceName.${mdProp.Name}'",
                         enforceInterfaceContract: true
                     )
-                    let isOwnProp = implPropDeclaringType == nil || object.ReferenceEquals(
-                        implPropDeclaringType,
-                        structSymbol
-                    )
+                    let isOwnOrExplicitProp = implProp.HasExplicitInterfaceClause ||
+                        implPropDeclaringType == nil ||
+                        object.ReferenceEquals(implPropDeclaringType, structSymbol)
                     let hasAccessibleGetter = implProp.HasGetter &&
-                        (isOwnProp || implProp.GetterAccessibility == Accessibility.Public)
+                        (isOwnOrExplicitProp || implProp.GetterAccessibility == Accessibility.Public)
                     let hasAccessibleSetter = implProp.HasSetter &&
-                        (isOwnProp || implProp.SetterAccessibility == Accessibility.Public)
+                        (isOwnOrExplicitProp || implProp.SetterAccessibility == Accessibility.Public)
                     if requiresGetter && !hasAccessibleGetter {
                         Diagnostics.ReportInterfaceMethodNotImplemented(
                             syntax.Identifier.Location,
@@ -4127,14 +4129,13 @@ internal partial class DeclarationBinder {
                     "implemented property '$interfaceName.${slotProp.Name}'",
                     enforceInterfaceContract: true
                 )
-                let isOwnProp = implPropDeclaringType == nil || object.ReferenceEquals(
-                    implPropDeclaringType,
-                    structSymbol
-                )
+                let isOwnOrExplicitProp = implProp.HasExplicitInterfaceClause ||
+                    implPropDeclaringType == nil ||
+                    object.ReferenceEquals(implPropDeclaringType, structSymbol)
                 let hasAccessibleGetter = implProp.HasGetter &&
-                    (isOwnProp || implProp.GetterAccessibility == Accessibility.Public)
+                    (isOwnOrExplicitProp || implProp.GetterAccessibility == Accessibility.Public)
                 let hasAccessibleSetter = implProp.HasSetter &&
-                    (isOwnProp || implProp.SetterAccessibility == Accessibility.Public)
+                    (isOwnOrExplicitProp || implProp.SetterAccessibility == Accessibility.Public)
                 if requiresGetter && !hasAccessibleGetter {
                     Diagnostics.ReportStaticVirtualInterfacePropertyNotImplemented(
                         syntax.Identifier.Location,
@@ -4342,7 +4343,8 @@ internal partial class DeclarationBinder {
         setter MetadataMethodSymbol?,
         declaringTypeArguments ImmutableArray[TypeSymbol],
         imageSet ReferenceImageSet,
-        context CompilationImportContext
+        context CompilationImportContext,
+        owner StructSymbol? = nil
     ) bool {
         if property.Name != slot.Name {
             return false
@@ -4355,7 +4357,12 @@ internal partial class DeclarationBinder {
             return false
         }
         let slotPropType = DeclarationBinderHandleQueries.PeelMetadataByRef(rawPropType)
-        if !ConformanceSignaturesEquivalent(property.Type, slotPropType) {
+        let candidatePropType = if owner != nil {
+            DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(owner, property.Type)
+        } else {
+            property.Type
+        }
+        if !ConformanceSignaturesEquivalent(candidatePropType, slotPropType) {
             return false
         }
         if property.HasSetter &&
@@ -4380,7 +4387,12 @@ internal partial class DeclarationBinder {
                 return false
             }
             let slotParamType = DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type)
-            if !ConformanceSignaturesEquivalent(property.Parameters[i].Type, slotParamType) {
+            let candidateParamType = if owner != nil {
+                DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(owner, property.Parameters[i].Type)
+            } else {
+                property.Parameters[i].Type
+            }
+            if !ConformanceSignaturesEquivalent(candidateParamType, slotParamType) {
                 return false
             }
         }
@@ -4401,7 +4413,7 @@ internal partial class DeclarationBinder {
                     rawCandidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
                     continue
                 }
-                let owner = current.SubstituteMemberType(rawOwner) ?? rawOwner
+                let owner = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner)
                 let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
                 if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
@@ -4482,7 +4494,12 @@ internal partial class DeclarationBinder {
             return nil
         }
         let slotPropType = DeclarationBinderHandleQueries.PeelMetadataByRef(rawPropType)
-        if !ConformanceSignaturesEquivalent(field.Type, slotPropType) {
+        let fieldType = if matchingDeclaringType != nil {
+            DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(matchingDeclaringType, field.Type)
+        } else {
+            field.Type
+        }
+        if !ConformanceSignaturesEquivalent(fieldType, slotPropType) {
             return nil
         }
         if setter != nil && field.IsReadOnly {
@@ -4491,7 +4508,7 @@ internal partial class DeclarationBinder {
         let contractIsInitOnly = requiresSetter && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(setter)
         let synthesized = PropertySymbol(
             name: slot.Name,
-            type: field.Type,
+            type: fieldType,
             accessibility: Accessibility.Public,
             hasGetter: true,
             hasSetter: requiresSetter,
@@ -4525,7 +4542,10 @@ internal partial class DeclarationBinder {
             for candidate in current.Properties {
                 if candidate.HasExplicitInterfaceClause &&
                     candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
-                    ExactInterfaceTypeMatches(current.SubstituteMemberType(rawOwner) ?? rawOwner, interfaceType) &&
+                    ExactInterfaceTypeMatches(
+                    DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
+                    interfaceType
+                ) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -4533,7 +4553,8 @@ internal partial class DeclarationBinder {
                     setter,
                     declaringTypeArguments,
                     imageSet,
-                    context
+                    context,
+                    owner: current
                 ) {
                     declaringType = current
                     return candidate
@@ -4561,7 +4582,8 @@ internal partial class DeclarationBinder {
                     setter,
                     declaringTypeArguments,
                     imageSet,
-                    context
+                    context,
+                    owner: current
                 ) {
                     declaringType = current
                     return candidate
@@ -4623,7 +4645,7 @@ internal partial class DeclarationBinder {
                     rawCandidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
                     continue
                 }
-                let owner = current.SubstituteMemberType(rawOwner) ?? rawOwner
+                let owner = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner)
                 let candidate = SubstituteStaticMethodForOwner(current, rawCandidate)
                 if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
@@ -4677,7 +4699,10 @@ internal partial class DeclarationBinder {
             for candidate in current.StaticProperties {
                 if candidate.HasExplicitInterfaceClause &&
                     candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
-                    ExactInterfaceTypeMatches(current.SubstituteMemberType(rawOwner) ?? rawOwner, interfaceType) &&
+                    ExactInterfaceTypeMatches(
+                    DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
+                    interfaceType
+                ) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -4685,7 +4710,8 @@ internal partial class DeclarationBinder {
                     setter,
                     declaringTypeArguments,
                     imageSet,
-                    context
+                    context,
+                    owner: current
                 ) {
                     declaringType = current
                     return candidate
@@ -4713,7 +4739,8 @@ internal partial class DeclarationBinder {
                     setter,
                     declaringTypeArguments,
                     imageSet,
-                    context
+                    context,
+                    owner: current
                 ) {
                     declaringType = current
                     return candidate
@@ -7675,7 +7702,10 @@ internal partial class DeclarationBinder {
                     return true
                 }
                 if candTp.ConstraintReferenceType is {} rawBound {
-                    let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
+                    let projectedBound = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                        declaringType,
+                        rawBound
+                    )
                     if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
                         slotParamName = slotParam.Name
                         candidateParamName = candTp.Name
@@ -7762,7 +7792,10 @@ internal partial class DeclarationBinder {
                     return true
                 }
                 if candTp.ConstraintReferenceType is {} rawBound {
-                    let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
+                    let projectedBound = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                        declaringType,
+                        rawBound
+                    )
                     if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull, ifaceTypeParamMap) {
                         slotParamName = slotTp.Name
                         candidateParamName = candTp.Name
@@ -8033,7 +8066,10 @@ internal partial class DeclarationBinder {
             let slotType = MemberLookup.GetClrEventHandlerTypeSymbol(slotOwnerSymbol, clrEvent)
             for current in structSymbol.GetHierarchy() {
                 for candidate in current.Events {
-                    let candidateType = current.SubstituteMemberType(candidate.Type) ?? candidate.Type
+                    let candidateType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(
+                        current,
+                        candidate.Type
+                    )
                     if !candidate.HasExplicitInterfaceClause &&
                         candidate.Name == clrEvent.Name &&
                         (
@@ -8282,7 +8318,7 @@ internal partial class DeclarationBinder {
                     ) &&
                         ConformanceSignaturesEquivalent(
                         slotType,
-                        current.SubstituteMemberType(candidate.Type) ?? candidate.Type
+                        DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
                     ) {
                         implementation = candidate
                         declaringType = current

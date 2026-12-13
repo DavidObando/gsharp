@@ -3137,7 +3137,11 @@ internal partial class DeclarationBinder {
             implementation != nil &&
             ConformanceSignaturesEquivalent(
             interfaceEvent.Type,
-            declaringType?.SubstituteMemberType(implementation.Type) ?? implementation.Type,
+            if declaringType != nil {
+                DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(declaringType, implementation.Type)
+            } else {
+                implementation.Type
+            },
             BuildInterfaceTypeParameterMap(iface)
         )
 

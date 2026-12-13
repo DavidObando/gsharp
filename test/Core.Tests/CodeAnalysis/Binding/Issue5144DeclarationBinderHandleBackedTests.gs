@@ -1802,6 +1802,185 @@ open class Issue5144DeclarationBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 10. Round-4 Copilot review regression tests (Findings 1–3)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round4_Finding1_HandleBacked_GSharp_SealedHierarchy_Rejects_Foreign_Subclass_Without_Reflection() {
+        let libBytes = EmitGSharpLibraryImage("SealedHierarchyLib5144", `
+            package SealedHierarchyLib5144
+
+            sealed class HierarchyRoot {
+                init() {}
+            }
+
+            class HierarchyLeaf : HierarchyRoot {
+                init() : base() {}
+            }
+
+            open class OpenRoot {
+                init() {}
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("SealedHierarchyLib5144")!!
+        let hierarchyRoot = RequireType(mod, "SealedHierarchyLib5144.HierarchyRoot")
+        let openRoot = RequireType(mod, "SealedHierarchyLib5144.OpenRoot")
+
+        Assert.Null(hierarchyRoot.ClrType)
+        Assert.Null(openRoot.ClrType)
+        Assert.False(hierarchyRoot.Kinds.IsSealed)
+        Assert.False(ClosedTypeMetadata.IsClosedType(hierarchyRoot))
+        Assert.False(DeclarationBinderHandleQueries.IsInheritableImportedClass(hierarchyRoot, references: nil))
+        Assert.True(DeclarationBinderHandleQueries.IsInheritableImportedClass(openRoot, references: nil))
+    }
+
+    @Fact
+    func Round4_Finding2_Inherited_Explicit_Instance_And_Static_Properties_With_Private_Accessors_Are_Accepted() {
+        let libBytes = EmitGSharpLibraryImage("InheritedExplicitPropLib5144", `
+            package InheritedExplicitPropLib5144
+
+            interface IPropBoth {
+                prop Label string { get; set; }
+                shared {
+                    prop DefaultTag string { get; set; }
+                }
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("InheritedExplicitPropLib5144")!!
+        let iPropBoth = RequireType(mod, "InheritedExplicitPropLib5144.IPropBoth")
+        Assert.Null(iPropBoth.ClrType)
+
+        let explicitPropTree = SyntaxTree.Parse(SourceText.From(`
+                package VerifyTest
+                class ExplicitPropBase {
+                    prop (IPropBoth) Label string { get -> "" set {} }
+                    shared {
+                        prop (IPropBoth) DefaultTag string { get -> "" set {} }
+                    }
+                }
+                `, "explicit_prop.gs"))
+        let baseSyntax = explicitPropTree.Root.Members.OfType[StructDeclarationSyntax]().First()
+        let instPropSyntax = baseSyntax.Properties[0]
+        let staticPropSyntax = baseSyntax.SharedBlock!!.Properties[0]
+
+        let explicitBase = MakeSourceClass("ExplicitPropBase", ImmutableArray.Create[TypeSymbol](iPropBoth))
+        let instProp = PropertySymbol(
+            "Label",
+            TypeSymbol.String,
+            Accessibility.Private,
+            hasGetter: true,
+            hasSetter: true,
+            isAutoProperty: false,
+            isVirtual: false,
+            isOverride: false,
+            declaration: instPropSyntax,
+            getterAccessibility: Accessibility.Private,
+            setterAccessibility: Accessibility.Private
+        )
+        instProp.ExplicitInterfaceClauseTarget = iPropBoth
+        instProp.ExplicitInterfaceSlotContainingType = iPropBoth
+
+        let staticProp = PropertySymbol(
+            "DefaultTag",
+            TypeSymbol.String,
+            Accessibility.Private,
+            hasGetter: true,
+            hasSetter: true,
+            isAutoProperty: false,
+            isVirtual: false,
+            isOverride: false,
+            isStatic: true,
+            declaration: staticPropSyntax,
+            getterAccessibility: Accessibility.Private,
+            setterAccessibility: Accessibility.Private
+        )
+        staticProp.ExplicitInterfaceClauseTarget = iPropBoth
+        staticProp.ExplicitInterfaceSlotContainingType = iPropBoth
+
+        explicitBase.SetProperties(ImmutableArray.Create(instProp))
+        explicitBase.SetStaticProperties(ImmutableArray.Create(staticProp))
+
+        let derived = MakeSourceClass("DerivedExplicitProp", ImmutableArray.Create[TypeSymbol](iPropBoth))
+        derived.SetBaseClass(explicitBase)
+        Assert.Empty(RunInterfaceVerification(derived))
+    }
+
+    @Fact
+    func Round4_Finding3_Inherited_GenericBase_MetadataComposite_Property_Field_And_ExplicitOwner_Are_Substituted() {
+        let libBytes = EmitGSharpLibraryImage("CompositePropFieldLib5144", `
+            package CompositePropFieldLib5144
+            import System.Collections.Generic
+
+            interface IBoxProps {
+                prop Items List[int32] { get; }
+                prop Backup List[int32] { get; }
+            }
+
+            interface IGenTag[T] {
+                func Ping() int32;
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.FindModule("CompositePropFieldLib5144")!!
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let iBoxProps = RequireType(mod, "CompositePropFieldLib5144.IBoxProps")
+        let iGenTagDef = RequireType(mod, "CompositePropFieldLib5144.IGenTag`1")
+        let iGenTagInt = set.GetConstructed(iGenTagDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let ctx = CompilationImportContext(set)
+        let listOfT = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](tp))
+        let iGenTagOfT = ctx.GetConstructed(iGenTagDef, ImmutableArray.Create[TypeSymbol](tp))
+
+        let explicitPingTree = SyntaxTree.Parse(
+            SourceText.From("package VerifyTest\nclass GenPropBase[T] { func (IGenTag[T]) Ping() int32 -> 1 }", "gp.gs")
+        )
+        let explicitPingDecl = explicitPingTree.Root.Members.OfType[StructDeclarationSyntax]().First().Methods[0]
+        let explicitPing = MakeMethod(
+            "Ping",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Int32,
+            Accessibility.Private,
+            declaration: explicitPingDecl
+        )
+        explicitPing.ExplicitInterfaceClauseTarget = iGenTagOfT
+        explicitPing.ExplicitInterfaceSlotContainingType = iGenTagOfT
+
+        let genericBaseDef = MakeSourceClass(
+            "GenPropBase",
+            ImmutableArray.Create[TypeSymbol](iGenTagOfT),
+            fields: ImmutableArray.Create(FieldSymbol("Backup", listOfT, Accessibility.Public, isReadOnly: true)),
+            typeParameters: ImmutableArray.Create(tp)
+        )
+        genericBaseDef.SetProperties(
+            ImmutableArray.Create(
+                PropertySymbol(
+                    "Items",
+                    listOfT,
+                    Accessibility.Public,
+                    hasGetter: true,
+                    hasSetter: false,
+                    isAutoProperty: true,
+                    isVirtual: false,
+                    isOverride: false
+                )
+            )
+        )
+        genericBaseDef.SetMethods(ImmutableArray.Create(explicitPing))
+
+        let constructedBase = StructSymbol.Construct(
+            genericBaseDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let derived = MakeSourceClass("DerivedCompositeProps", ImmutableArray.Create[TypeSymbol](iBoxProps, iGenTagInt))
+        derived.SetBaseClass(constructedBase)
+        Assert.Empty(RunInterfaceVerification(derived))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
