@@ -357,6 +357,38 @@ internal shared class ConversionMetadataHelpers {
         return true
     }
 
+    /// Tells whether [`type`](paramref) represents `System.Threading.Tasks.ValueTask` from either a core
+    /// library, `System.Threading.Tasks.Extensions` (downlevel targets), or the active compilation's
+    /// resolved `ValueTask` definition (never an unrelated external assembly).
+    internal func IsWellKnownValueTaskType(type TypeSymbol?, references ReferenceResolver? = nil) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil || !MetadataTypeSymbolQueries.HasFullName(bare, "System.Threading.Tasks.ValueTask") {
+            return false
+        }
+        if IsCoreLibrarySymbol(bare) {
+            return true
+        }
+        if bare is MetadataTypeSymbol metaDef && string.Equals(
+            metaDef.Module.Identity.Name,
+            "System.Threading.Tasks.Extensions",
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && string.Equals(
+            clr.Assembly.GetName().Name,
+            "System.Threading.Tasks.Extensions",
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            return true
+        }
+        return references != nil && references.TryResolveType(
+            "System.Threading.Tasks.ValueTask",
+            out var resolvedValueTask
+        ) &&
+            SymbolMatchesReflectionType(bare, resolvedValueTask)
+    }
+
     /// Tells whether [`type`](paramref) is a CLR primitive (excluding Nullable<V> and reference-nullable wrappers).
     internal func IsPrimitiveOrEnumWithoutUnwrappingStatedNullable(type TypeSymbol?) bool {
         let current = StripModifiers(type)
@@ -1484,6 +1516,33 @@ internal shared class ConversionMetadataHelpers {
         if object.ReferenceEquals(left, right) {
             return true
         }
+        if left.IsGenericParameter || right.IsGenericParameter {
+            if !left.IsGenericParameter || !right.IsGenericParameter {
+                return false
+            }
+            if left.GenericParameterPosition != right.GenericParameterPosition ||
+                left.IsGenericMethodParameter != right.IsGenericMethodParameter {
+                return false
+            }
+            if left.IsGenericMethodParameter {
+                let leftMethod = left.DeclaringMethod
+                let rightMethod = right.DeclaringMethod
+                if leftMethod == nil || rightMethod == nil || !string.Equals(
+                    leftMethod.Name,
+                    rightMethod.Name,
+                    StringComparison.Ordinal
+                ) ||
+                    leftMethod.MetadataToken != rightMethod.MetadataToken {
+                    return false
+                }
+                return leftMethod.DeclaringType is {} lmDecl &&
+                    rightMethod.DeclaringType is {} rmDecl &&
+                    AreSameReflectionTypeStrict(lmDecl, rmDecl)
+            }
+            return left.DeclaringType is {} lDecl &&
+                right.DeclaringType is {} rDecl &&
+                AreSameReflectionTypeStrict(lDecl, rDecl)
+        }
         if left.IsByRef || right.IsByRef {
             return left.IsByRef && right.IsByRef && left.GetElementType() is {} le && right.GetElementType() is {} re &&
                 AreSameReflectionTypeStrict(le, re)
@@ -1518,7 +1577,11 @@ internal shared class ConversionMetadataHelpers {
             }
             return true
         }
-        if !string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) {
+        if left.FullName == nil || right.FullName == nil || !string.Equals(
+            left.FullName,
+            right.FullName,
+            StringComparison.Ordinal
+        ) {
             return false
         }
         var leftMvid = Guid.Empty
@@ -2128,6 +2191,32 @@ internal shared class ConversionMetadataHelpers {
         out normalized TypeSymbol
     ) bool {
         let _ = MetadataTypeSymbolQueries.TryGetLegacyClrType(importedOwner, out var ownerClr)
+        // Verify legacy `System.Nullable<T>` before calling `NormalizeSourceLinkedType` so a missing-assembly
+        // `Nullable<B::N.Widget>` cannot silently fall back to `Nullable<A::N.Widget>` by unqualified name.
+        if ownerClr != nil && NullableLifting.GetValueTypeNullableUnderlyingClr(ownerClr) is {} nullableElemClr {
+            if !importedOwner.TypeArguments.IsDefaultOrEmpty && importedOwner.TypeArguments.Length == 1 {
+                if !TryNormalizeForImageSetCore(
+                    set,
+                    context,
+                    importedOwner.TypeArguments[0],
+                    visited,
+                    out var normUnderlying
+                ) {
+                    normalized = importedOwner
+                    return false
+                }
+                normalized = NullableTypeSymbol.Get(normUnderlying)
+                return true
+            }
+            let nullableCandidate = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, importedOwner, context)
+            if TryGetValueNullableUnderlying(nullableCandidate, out var candidateInner) &&
+                SymbolMatchesReflectionType(candidateInner, nullableElemClr) {
+                normalized = nullableCandidate
+                return true
+            }
+            normalized = importedOwner
+            return false
+        }
         // Check array shapes BEFORE generic-owner lookup so `ConstructRankOneNonSzArray`
         // (retaining its element in `TypeArguments` with `OpenDefinition == nil`) normalizes cleanly.
         if ownerClr != nil && ownerClr.IsArray {
@@ -2256,7 +2345,7 @@ internal shared class ConversionMetadataHelpers {
         }
         // Fail closed when a legacy `ImportedTypeSymbol` could not be resolved to a verified
         // handle-backed symbol in `set` (e.g. its declaring assembly is absent from `set`).
-        if candidate is ImportedTypeSymbol {
+        if candidate is ImportedTypeSymbol || (ownerClr != nil && !SymbolMatchesReflectionType(candidate, ownerClr)) {
             normalized = importedOwner
             return false
         }

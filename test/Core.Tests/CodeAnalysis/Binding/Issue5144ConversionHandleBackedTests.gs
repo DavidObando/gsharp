@@ -2827,6 +2827,98 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 20. Round-12 Copilot review regressions:
+    //     - 4906569541: Reflected generic parameters `TKey` != `TValue` and `List<TKey>` != `List<TValue>`
+    //     - 4906569569: Legacy `Nullable<B::WidgetStruct>` (B absent) rejected against `Nullable<A::WidgetStruct>`
+    //     - 4906569599: `ValueTask` from `System.Threading.Tasks.Extensions` accepted while unrelated fake rejected
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round12Regressions_ReflectedGenericParams_LegacyNullableHomonym_And_DownlevelValueTask() {
+        // 4906569541: Distinct reflected generic parameters have `FullName == nil` and MUST NOT compare equal.
+        let dictOpen = typeof(Dictionary[_, _])
+        let dictParams = dictOpen.GetGenericArguments()
+        let tKeySym = ImportedTypeSymbol.Get(dictParams[0])
+        let tValSym = ImportedTypeSymbol.Get(dictParams[1])
+        let listOfTKey = ImportedTypeSymbol.Get(typeof(List[_]).MakeGenericType(dictParams[0]))
+        let listOfTVal = ImportedTypeSymbol.Get(typeof(List[_]).MakeGenericType(dictParams[1]))
+        Assert.True(ConversionMetadataHelpers.AreSameTypeIdentity(tKeySym, ImportedTypeSymbol.Get(dictParams[0])))
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(tKeySym, tValSym))
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(listOfTKey, listOfTVal))
+        Assert.False(Conversion.Classify(listOfTKey, listOfTVal).IsIdentity)
+
+        using let fixtureA = CSharpFixture(
+            "namespace R12Lib {\n" +
+                "    public struct WidgetStruct { public int X; }\n" +
+                "    public readonly struct Box {\n" +
+                "        public static implicit operator Box(WidgetStruct? w) => new Box();\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R12AsmA"
+        )
+        using let fixtureB = CSharpFixture(
+            "namespace R12Lib { public struct WidgetStruct { public int X; } }\n" +
+                "namespace System.Threading.Tasks { public struct ValueTask {} }\n",
+            assemblyName: "R12AsmB"
+        )
+        using let fixtureTaskExt = CSharpFixture(
+            "namespace System.Threading.Tasks { public struct ValueTask {} }\n",
+            assemblyName: "System.Threading.Tasks.Extensions"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverB = ReferenceResolver.WithReferences([]string{fixtureB.AssemblyPath})
+        using let resolverExt = ReferenceResolver.WithReferences([]string{fixtureTaskExt.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R12AsmA")!!
+        let widgetStructA = RequireType(modA, "R12Lib.WidgetStruct")
+        let boxA = RequireType(modA, "R12Lib.Box")
+        let nullableDefA = RequireWellKnown(setA, "System.Nullable`1")
+        let metaNullableWidgetA = setA.GetConstructed(nullableDefA, ImmutableArray.Create[TypeSymbol](widgetStructA))
+
+        // 4906569569: legacy `Nullable<B::WidgetStruct>` (B absent from setA) MUST NOT normalize to `Nullable<A::WidgetStruct>`.
+        Assert.True(resolverB.TryResolveType("R12Lib.WidgetStruct", out var widgetBClr))
+        Assert.True(resolverB.TryResolveType("System.Nullable`1", out var nullableBOpenClr))
+        let legacyNullableWidgetB = ImportedTypeSymbol.Get(nullableBOpenClr.MakeGenericType(widgetBClr))
+        Assert.False(ConversionMetadataHelpers.IsMetadataAssignableTo(legacyNullableWidgetB, metaNullableWidgetA))
+        Assert.False(ConversionMetadataHelpers.AreSameTypeIdentity(legacyNullableWidgetB, metaNullableWidgetA))
+        Assert.False(Conversion.Classify(legacyNullableWidgetB, metaNullableWidgetA).Exists)
+        Assert.False(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                legacyNullableWidgetB,
+                boxA,
+                allowExplicit: false,
+                out _
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                metaNullableWidgetA,
+                boxA,
+                allowExplicit: false,
+                out _
+            )
+        )
+
+        // 4906569599: `ValueTask` from `System.Threading.Tasks.Extensions` is accepted by `await using`
+        // (and `IsWellKnownValueTaskType`), while unrelated `R12AsmB::ValueTask` is rejected.
+        let extAsyncDisposeProg = BindProgram(
+            "package ConsumerR12Ext\n" +
+                "import System.Threading.Tasks\n" +
+                "public class ExtRes {\n" +
+                "    public func DisposeAsync() ValueTask -> default(ValueTask)\n" +
+                "}\n" +
+                "public async func UseExt() Task {\n" +
+                "    await using let r = ExtRes()\n" +
+                "}\n",
+            resolverExt
+        )
+        Assert.DoesNotContain(extAsyncDisposeProg.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

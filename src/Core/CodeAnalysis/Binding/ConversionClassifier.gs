@@ -5323,8 +5323,7 @@ internal class ConversionClassifier {
                 }
                 if isAsync {
                     let returnType = getMethodGroupObservableReturnType(candidate, candidate.Type)
-                    if !ConversionMetadataHelpers.IsCoreLibrarySymbol(returnType) ||
-                        !MetadataTypeSymbolQueries.HasFullName(returnType, "System.Threading.Tasks.ValueTask") {
+                    if !ConversionMetadataHelpers.IsWellKnownValueTaskType(returnType, binderCtx.References) {
                         continue
                     }
                 } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
