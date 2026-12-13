@@ -1118,6 +1118,11 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
         let listArg = clrListModNullable.GetGenericArguments()[0]
         Assert.Equal("System.Nullable`1", listArg.GetGenericTypeDefinition().FullName)
         Assert.Equal("System.Int32", listArg.GetGenericArguments()[0].FullName)
+
+        // Round-6 Finding 1: modified int32? and unmodified int32? are runtime-equivalent in both operand orders.
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(modNullableInt32, nullableInt32))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(nullableInt32, modNullableInt32))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(modNullableInt32, TypeSymbol.Int32))
     }
 
     @Fact
@@ -1160,30 +1165,8 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
         Assert.Equal("N5144RefOnly.RefOnlyAwaiter`1", awaiterSym.Definition.FullName)
         Assert.Same(localPayload, awaiterSym.TypeArguments[0])
 
-        // Verify UserTokenResolver forwards emitCtx.References so symbolic return substitution succeeds
-        // for both GetResult() and Current on a reference-only handle-backed generic awaiter.
-        let rme = ReflectionMetadataEmitter(
-            compilation.BoundProgram,
-            resolver,
-            "Round5RefOnlyTest",
-            metadataOnly: false
-        )
-        Assert.True(
-            rme.userTokens.TryGetSymbolicSubstitutedInstanceMethodReturn(
-                awaiterSym,
-                shape.GetResultMethod,
-                out var substitutedMethodRet
-            )
-        )
-        Assert.Same(localPayload, substitutedMethodRet)
-        let currentProp = shape.AwaiterType.GetProperty("Current")!!
-        Assert.True(
-            rme.userTokens.TryGetSymbolicSubstitutedPropertyReturn(awaiterSym, currentProp, out var substitutedPropRet)
-        )
-        Assert.Same(localPayload, substitutedPropRet)
-
         // End-to-end emit: lower an async function awaiting RefOnlyAwaitable[LocalPayload] and emit the PE.
-        // MoveNext must NOT emit `unbox.any LocalPayload` after calling RefOnlyAwaiter<LocalPayload>.GetResult().
+        // MoveNext must NOT emit `unbox.any LocalPayload` (0xA5) after calling RefOnlyAwaiter<LocalPayload>.GetResult().
         let kickoff = FunctionSymbol("RunAsync", ImmutableArray[ParameterSymbol].Empty, localPayload, $package: pkg){
             IsAsync = true
         }
@@ -1239,7 +1222,7 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
                 let il = peReader.GetMethodBody(methodDef.RelativeVirtualAddress).GetILBytes()!!
                 var foundUnboxAny = false
                 for var i = 0; i + 4 < il.Length; i++ {
-                    if il[i] == uint8(0x79) &&
+                    if il[i] == uint8(ILOpCode.Unbox_any) &&
                         il[i + 1] == tokenBytes[0] &&
                         il[i + 2] == tokenBytes[1] &&
                         il[i + 3] == tokenBytes[2] &&
@@ -1255,6 +1238,27 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
             }
         }
         Assert.True(checkedMoveNext)
+
+        // Verify UserTokenResolver forwards emitCtx.References for both GetResult() and Current.
+        let rme = ReflectionMetadataEmitter(
+            compilation.BoundProgram,
+            resolver,
+            "Round5RefOnlyTest",
+            metadataOnly: false
+        )
+        Assert.True(
+            rme.userTokens.TryGetSymbolicSubstitutedInstanceMethodReturn(
+                awaiterSym,
+                shape.GetResultMethod,
+                out var substitutedMethodRet
+            )
+        )
+        Assert.Same(localPayload, substitutedMethodRet)
+        let currentProp = shape.AwaiterType.GetProperty("Current")!!
+        Assert.True(
+            rme.userTokens.TryGetSymbolicSubstitutedPropertyReturn(awaiterSym, currentProp, out var substitutedPropRet)
+        )
+        Assert.Same(localPayload, substitutedPropRet)
     }
 
     @Fact

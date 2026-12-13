@@ -1249,8 +1249,8 @@ open partial class TypeSymbol : Symbol {
                 }
                 return true
             }
-            left = left?.StripReferenceNullability(deep: false)
-            right = right?.StripReferenceNullability(deep: false)
+            left = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+            right = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
             if object.ReferenceEquals(left, right) {
                 return true
             }
@@ -1362,12 +1362,6 @@ open partial class TypeSymbol : Symbol {
                 return leftIsNonSzRankOne &&
                     rightIsNonSzRankOne &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftNonSzElement, rightNonSzElement)
-            }
-            if left is MetadataModifiedTypeSymbol leftMod {
-                return AreRuntimeEquivalentIgnoringReferenceNullability(leftMod.Unmodified, right)
-            }
-            if right is MetadataModifiedTypeSymbol rightMod {
-                return AreRuntimeEquivalentIgnoringReferenceNullability(left, rightMod.Unmodified)
             }
             if left is MetadataTypeSymbol leftMeta && right is MetadataTypeSymbol rightMeta {
                 return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
