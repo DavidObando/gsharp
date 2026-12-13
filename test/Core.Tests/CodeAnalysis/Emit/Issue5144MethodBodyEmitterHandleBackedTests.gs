@@ -2067,6 +2067,206 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         )
     }
 
+    @Fact
+    func Mixed_HandleBacked_And_ReflectionBacked_Delegate_Construction_And_Invocation_Emit_Verified_IL_And_Execute() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let dateTimeHandle = RequireType(coreLib, "System.DateTime")
+        let sbLegacy = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(StringBuilder),
+            NullabilityFreeReason.TypeStructure
+        )
+        Assert.Null(dateTimeHandle.ClrType)
+        Assert.NotNull(sbLegacy.ClrType)
+
+        let mixedFnType = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](dateTimeHandle, sbLegacy), sbLegacy)
+
+        let pkg = PackageSymbol("MixedDel5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        let dtParam = ParameterSymbol("dt", dateTimeHandle)
+        let sbParam = ParameterSymbol("sb", sbLegacy)
+        let lambdaDt = ParameterSymbol("ldt", dateTimeHandle)
+        let lambdaSb = ParameterSymbol("lsb", sbLegacy)
+        let lambdaSym = FunctionSymbol(
+            "mixedLambda",
+            ImmutableArray.Create(lambdaDt, lambdaSb),
+            sbLegacy,
+            $package: pkg
+        )
+        let lambdaExpr = BoundFunctionLiteralExpression(
+            nil,
+            lambdaSym,
+            mixedFnType,
+            ReturnBlock(BoundVariableExpression(nil, lambdaSb)),
+            ImmutableArray[VariableSymbol].Empty
+        )
+        let fnLocal = LocalVariableSymbol("f", isReadOnly: true, mixedFnType)
+        let caller = FunctionSymbol(
+            "ConstructAndInvokeMixedDelegate",
+            ImmutableArray.Create(dtParam, sbParam),
+            sbLegacy,
+            $package: pkg
+        )
+        functions[caller] = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundVariableDeclaration(nil, fnLocal, lambdaExpr),
+                BoundReturnStatement(
+                    nil,
+                    BoundIndirectCallExpression(
+                        nil,
+                        BoundVariableExpression(nil, fnLocal),
+                        mixedFnType,
+                        ImmutableArray.Create[BoundExpression](
+                            BoundVariableExpression(nil, dtParam),
+                            BoundVariableExpression(nil, sbParam)
+                        )
+                    )
+                )
+            )
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "MixedDel5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let instrs = DecodeMethodIl(pe, reader, "ConstructAndInvokeMixedDelegate")
+        let ctorOp = Assert.Single(instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        let invokeOp = Assert.Single(instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt))
+        Assert.Contains(
+            "Func`3<System.DateTime, System.Text.StringBuilder, System.Text.StringBuilder>::.ctor",
+            DescribeToken(reader, ctorOp.Token)
+        )
+        Assert.Contains(
+            "Func`3<System.DateTime, System.Text.StringBuilder, System.Text.StringBuilder>::Invoke",
+            DescribeToken(reader, invokeOp.Token)
+        )
+
+        let sampleDate = DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc)
+        let sampleSb = StringBuilder("mixed-delegate-ok")
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "MixedDel5144",
+            (host Type) -> {
+                let res = host.GetMethod("ConstructAndInvokeMixedDelegate")!!.Invoke(
+                    nil,
+                    []object? {sampleDate, sampleSb}
+                )
+                Assert.Same(sampleSb, res)
+            }
+        )
+    }
+
+    @Fact
+    func Async_FunctionLiteral_With_HandleBacked_Parameter_Constructs_And_Invokes_With_Exact_Task_Delegate() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let dateTimeHandle = RequireType(coreLib, "System.DateTime")
+        let taskGenericDef = RequireType(coreLib, "System.Threading.Tasks.Task`1")
+        let taskOfIntHandle = set.GetConstructed(taskGenericDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Null(dateTimeHandle.ClrType)
+        Assert.Null(taskOfIntHandle.ClrType)
+
+        let pkg = PackageSymbol("AsyncDel5144", declaration: nil)
+        let lambdaParam = ParameterSymbol("dt", dateTimeHandle)
+        let asyncLambdaSym = FunctionSymbol(
+            "asyncDtLambda",
+            ImmutableArray.Create(lambdaParam),
+            TypeSymbol.Int32,
+            $package: pkg
+        )
+        asyncLambdaSym.IsAsync = true
+        let asyncLambdaBody = ReturnBlock(BoundLiteralExpression(nil, 42, TypeSymbol.Int32))
+
+        // Logical async function type has Task<int32> return; physical kickoff signature is (DateTime) -> Task<int32>.
+        let physicalFnType = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](dateTimeHandle), taskOfIntHandle)
+        let lambdaExpr = BoundFunctionLiteralExpression(
+            nil,
+            asyncLambdaSym,
+            physicalFnType,
+            asyncLambdaBody,
+            ImmutableArray[VariableSymbol].Empty
+        )
+
+        let dtInput = ParameterSymbol("dt", dateTimeHandle)
+        let fnLocal = LocalVariableSymbol("af", isReadOnly: true, physicalFnType)
+        let caller = FunctionSymbol(
+            "ConstructAndInvokeAsyncHandleParamLambda",
+            ImmutableArray.Create(dtInput),
+            taskOfIntHandle,
+            $package: pkg
+        )
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+        functions[caller] = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundVariableDeclaration(nil, fnLocal, lambdaExpr),
+                BoundReturnStatement(
+                    nil,
+                    BoundIndirectCallExpression(
+                        nil,
+                        BoundVariableExpression(nil, fnLocal),
+                        physicalFnType,
+                        ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, dtInput))
+                    )
+                )
+            )
+        )
+
+        let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            functions.ToImmutableDictionary(),
+            entryPoint: nil,
+            statement: emptyBlock,
+            structs: ImmutableArray[StructSymbol].Empty,
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
+        )
+        let asyncResult = AsyncStateMachineRewriter.Rewrite(program, resolver)
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(
+            program,
+            ms,
+            references: resolver,
+            assemblyName: "AsyncDel5144",
+            asyncRewriteResult: asyncResult
+        )
+        let peBytes = ms.ToArray()
+
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+        let instrs = DecodeMethodIl(pe, reader, "ConstructAndInvokeAsyncHandleParamLambda")
+        let ctorOp = Assert.Single(instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        let invokeOp = Assert.Single(instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Callvirt))
+        let ctorDesc = DescribeToken(reader, ctorOp.Token)
+        let invokeDesc = DescribeToken(reader, invokeOp.Token)
+        Assert.Contains("Func`2<System.DateTime, System.Threading.Tasks.Task`1<int32>>::.ctor", ctorDesc)
+        Assert.Contains("Func`2<System.DateTime, System.Threading.Tasks.Task`1<int32>>::Invoke", invokeDesc)
+        Assert.DoesNotContain("Func`2<object", ctorDesc)
+
+        // Execute live!
+        let sampleDate = DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc)
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "AsyncDel5144",
+            (host Type) -> {
+                let taskObj = host.GetMethod("ConstructAndInvokeAsyncHandleParamLambda")!!.Invoke(
+                    nil,
+                    []object? {sampleDate}
+                )
+                let task = Assert.IsAssignableFrom[Task[int32]](taskObj)
+                Assert.Equal(42, task.GetAwaiter().GetResult())
+            }
+        )
+    }
+
     // -------------------------------------------------------------------------
     // 12. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------

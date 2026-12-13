@@ -996,71 +996,14 @@ internal partial class MethodBodyEmitter {
         return this.GetMetadataTokenResolverFor(delegateType).ResolveMethodToken(invoke, delegateType)
     }
 
-    private func ResolveFunctionDelegateTypeSpec(fnType FunctionTypeSymbol) EntityHandle {
-        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType) {
-            return this.GetMetadataTokenResolverFor(fnType).ResolveExactTypeToken(fnType)
-        }
-        return this.outer.memberRefs.GetFunctionDelegateTypeSpec(fnType)
-    }
+    private func ResolveFunctionDelegateTypeSpec(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateTypeSpec(fnType)
 
-    private func ResolveFunctionDelegateCtorRef(fnType FunctionTypeSymbol) EntityHandle {
-        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType) {
-            let parent = this.GetMetadataTokenResolverFor(fnType).ResolveExactTypeToken(fnType)
-            let sigBlob = BlobBuilder()
-            BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                2,
-                returnType: (r ReturnTypeEncoder) -> r.Void(),
-                parameters: (ps ParametersEncoder) -> {
-                    ps.AddParameter().Type().Object()
-                    ps.AddParameter().Type().IntPtr()
-                }
-            )
-            return this
-                .outer
-                .emitCtx
-                .MetadataRows
-                .AddMemberReference(
-                parent: parent,
-                name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
-                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
-        }
-        return this.outer.memberRefs.GetFunctionDelegateCtorRef(fnType)
-    }
+    private func ResolveFunctionDelegateCtorRef(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateCtorRef(fnType)
 
-    private func ResolveFunctionDelegateInvokeRef(fnType FunctionTypeSymbol) EntityHandle {
-        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType) {
-            let parent = this.GetMetadataTokenResolverFor(fnType).ResolveExactTypeToken(fnType)
-            let isVoid = FunctionTypeSymbol.IsVoidReturn(fnType.ReturnType)
-            let paramCount = fnType.ParameterTypes.Length
-            let sigBlob = BlobBuilder()
-            BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                paramCount,
-                returnType: (r ReturnTypeEncoder) -> {
-                    if isVoid {
-                        r.Void()
-                    } else {
-                        r.Type().GenericTypeParameter(paramCount)
-                    }
-                },
-                parameters: (ps ParametersEncoder) -> {
-                    for var i = 0; i < paramCount; i++ {
-                        ps.AddParameter().Type().GenericTypeParameter(i)
-                    }
-                }
-            )
-            return this
-                .outer
-                .emitCtx
-                .MetadataRows
-                .AddMemberReference(
-                parent: parent,
-                name: this.outer.emitCtx.Metadata.GetOrAddString("Invoke"),
-                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
-        }
-        return this.outer.memberRefs.GetFunctionDelegateInvokeRef(fnType)
-    }
+    private func ResolveFunctionDelegateInvokeRef(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateInvokeRef(fnType)
 
     private func ResolveMapMemberRef(mapType MapTypeSymbol, memberName string) MemberReferenceHandle {
         if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(mapType) {

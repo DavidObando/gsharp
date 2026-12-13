@@ -1930,14 +1930,19 @@ internal class ImportedMemberRefFactory {
     // needs symbolic encoding, return the MemberRef for its reified
     // `.ctor(object, IntPtr)` parented at the `Func<...,Task<T>>` TypeSpec;
     // otherwise return null so the caller keeps the reflection path.
-    internal func TryGetSymbolicAsyncDelegateCtorRef(fnType FunctionTypeSymbol, function FunctionSymbol) EntityHandle? {
+    internal func TryGetSymbolicAsyncDelegateShape(
+        fnType FunctionTypeSymbol,
+        function FunctionSymbol,
+        @NotNullWhen(true) out asyncFn FunctionTypeSymbol?
+    ) bool {
         if this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var runtimePlan) {
-            let asyncFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, runtimePlan.PhysicalReturnType)
-            return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(asyncFn) {
-                this.GetFunctionDelegateCtorRef(asyncFn)
-            } else {
-                default(EntityHandle?)
+            let candidate = FunctionTypeSymbol.Get(fnType.ParameterTypes, runtimePlan.PhysicalReturnType)
+            if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(candidate) {
+                asyncFn = candidate
+                return true
             }
+            asyncFn = nil
+            return false
         }
         var plan AsyncStateMachinePlan? = nil
         for p in this.outer.stateMachines.AsyncStateMachinePlans {
@@ -1947,22 +1952,25 @@ internal class ImportedMemberRefFactory {
             }
         }
         if plan == nil {
-            return nil
+            asyncFn = nil
+            return false
         }
         let builderInfo = plan.StateMachine.BuilderInfo
         // async void → Action shape (no Task<T> wrapping). Symbolic only when a
-        // parameter is itself user-defined / type-parameter-bearing.
+        // parameter is itself user-defined / type-parameter-bearing / handle-backed.
         if builderInfo.Kind == AsyncMethodBuilderKind.Void {
             let voidFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, TypeSymbol.Void)
-            return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(voidFn) {
-                this.GetFunctionDelegateCtorRef(voidFn)
-            } else {
-                default(EntityHandle?)
+            if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(voidFn) {
+                asyncFn = voidFn
+                return true
             }
+            asyncFn = nil
+            return false
         }
         if builderInfo.TaskProperty?.PropertyType is not Type taskClrType ||
             plan.StateMachine.ResultTypeSymbol is not TypeSymbol resultSym {
-            return nil
+            asyncFn = nil
+            return false
         }
         let taskReturn TypeSymbol = if taskClrType.IsConstructedGenericType {
             ImportedTypeSymbol.GetConstructed(
@@ -1973,12 +1981,23 @@ internal class ImportedMemberRefFactory {
         } else {
             ImportedTypeSymbol.GetWithoutNullability(taskClrType, NullabilityFreeReason.EmitShape)
         }
-        let asyncFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, taskReturn)
-        return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(asyncFn) {
-            this.GetFunctionDelegateCtorRef(asyncFn)
-        } else {
-            default(EntityHandle?)
+        let candidate = FunctionTypeSymbol.Get(fnType.ParameterTypes, taskReturn)
+        if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(candidate) {
+            asyncFn = candidate
+            return true
         }
+        asyncFn = nil
+        return false
+    }
+
+    internal func TryGetSymbolicAsyncDelegateCtorRef(
+        fnType FunctionTypeSymbol,
+        function FunctionSymbol
+    ) EntityHandle? ->
+    if this.TryGetSymbolicAsyncDelegateShape(fnType, function, out var asyncFn) {
+        this.GetFunctionDelegateCtorRef(asyncFn)
+    } else {
+        default(EntityHandle?)
     }
 
     shared {

@@ -164,19 +164,19 @@ internal partial class MethodBodyEmitter {
                 // Issue #4358: the symbolic async ctor is the NATURAL
                 // `Func<…, Task<…>>` shape, so it is only correct for a natural
                 // target; a named target keeps its own ctor (see above).
-                let asyncSymbolicCtor = if (
+                if (
                     planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _)
                 ) &&
-                    targetIsNaturalShape {
-                    this.outer.memberRefs.TryGetSymbolicAsyncDelegateCtorRef(literal.FunctionType, planKey)
-                } else {
-                    nil
-                }
-                if (asyncSymbolicCtor != nil) {
+                    targetIsNaturalShape &&
+                    this
+                    .outer
+                    .memberRefs
+                    .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
                     this.EmitFunctionLiteral(
                         literal,
                         overrideDelegateType: nil,
-                        symbolicDelegateCtorRef: asyncSymbolicCtor
+                        symbolicDelegateCtorRef: this.ResolveFunctionDelegateCtorRef(asyncFn),
+                        symbolicDelegateTypeRef: this.ResolveFunctionDelegateTypeSpec(asyncFn)
                     )
                     return
                 }
@@ -828,18 +828,18 @@ internal partial class MethodBodyEmitter {
             }
             if planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _) {
                 // Issue #1502: when the Task-wrapped delegate shape carries a
-                // source-defined user type or a type-parameter result/parameter
-                // (`Func<...,Task<TOutput>>`), route through the symbolic
-                // TypeSpec ctor ref instead of the type-erased reflection type.
-                let asyncSymbolicCtor = this
+                // source-defined user type, a type-parameter, or a handle-backed
+                // metadata symbol (`Func<...,Task<TOutput>>`), route through the
+                // symbolic TypeSpec ctor/type ref instead of the type-erased reflection type.
+                if this
                     .outer
                     .memberRefs
-                    .TryGetSymbolicAsyncDelegateCtorRef(literal.FunctionType, planKey)
-                if (asyncSymbolicCtor != nil) {
+                    .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
                     this.EmitFunctionLiteral(
                         literal,
                         overrideDelegateType: nil,
-                        symbolicDelegateCtorRef: asyncSymbolicCtor
+                        symbolicDelegateCtorRef: this.ResolveFunctionDelegateCtorRef(asyncFn),
+                        symbolicDelegateTypeRef: this.ResolveFunctionDelegateTypeSpec(asyncFn)
                     )
                     return
                 }
