@@ -50,7 +50,10 @@ shared class AsyncIteratorRewriter {
     }
 
     private class AwaiterTypeCollector : BoundTreeWalker {
-        init() {
+        private let references ReferenceResolver?
+
+        init(references ReferenceResolver? = nil) {
+            this.references = references
             AwaiterTypes = List[Type]()
         }
 
@@ -59,7 +62,7 @@ shared class AsyncIteratorRewriter {
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type)
+            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
             if shape != nil {
                 AwaiterTypes.Add(shape.AwaiterType)
             }
@@ -115,7 +118,7 @@ shared class AsyncIteratorRewriter {
             let hoist = AsyncCaptureWalker.Analyze(refHoisted, function.Parameters)
             let hoistedLocals = hoist.Locals.Concat(hoist.SpillLocals).Cast[VariableSymbol]().ToImmutableArray()
             // Collect awaiter types for pooled awaiter fields.
-            let awaiterTypes = CollectAwaiterTypes(refHoisted)
+            let awaiterTypes = CollectAwaiterTypes(refHoisted, references)
             let plan = AsyncIteratorPlan(
                 function,
                 refHoisted,
@@ -124,7 +127,7 @@ shared class AsyncIteratorRewriter {
                 awaitCollector.States,
                 hoistedLocals,
                 awaiterTypes
-            )
+            ){References = references}
             plans.Add(plan)
         }
         return AsyncIteratorRewriteResult(program, plans.ToImmutable())
@@ -132,8 +135,10 @@ shared class AsyncIteratorRewriter {
 
     private func GetAsyncIteratorElementType(type TypeSymbol) TypeSymbol? -> AsyncIteratorDetection.GetElementType(type)
 
-    private func CollectAwaiterTypes(body BoundStatement) ImmutableArray[(PoolKey Type, FieldType TypeSymbol)] {
-        let collector = AsyncIteratorRewriter.AwaiterTypeCollector()
+    private func CollectAwaiterTypes(body BoundStatement, references ReferenceResolver?) ImmutableArray[
+        (PoolKey Type, FieldType TypeSymbol)
+    ] {
+        let collector = AsyncIteratorRewriter.AwaiterTypeCollector(references)
         collector.Visit(body)
         let result = ImmutableArray.CreateBuilder[(Type, TypeSymbol)]()
         let seen = HashSet[Type]()
@@ -226,6 +231,12 @@ class AsyncIteratorPlan {
 
     prop AwaiterTypes ImmutableArray[(PoolKey Type, FieldType TypeSymbol)] {
         get;
+    }
+
+    /// Gets the compilation reference resolver used when planning this async iterator.
+    internal prop References ReferenceResolver? {
+        get;
+        init;
     }
 
     /// Returns true if the function returns IAsyncEnumerable (vs IAsyncEnumerator).

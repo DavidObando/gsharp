@@ -41,6 +41,34 @@ internal shared class MetadataTypeSymbolQueries {
         return current
     }
 
+    /// Compares two handle-backed metadata type definitions by identity (reference, MVID+handle, or corelib full name).
+    internal func AreSameDefinition(left MetadataTypeSymbol, right MetadataTypeSymbol) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if !string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) {
+            return false
+        }
+        let leftMvid = TryGetModuleMvid(left.Module)
+        let rightMvid = TryGetModuleMvid(right.Module)
+        if leftMvid != Guid.Empty && rightMvid != Guid.Empty {
+            if leftMvid == rightMvid {
+                return left.Handle == right.Handle
+            }
+            return left.Module.IsCoreLibrary && right.Module.IsCoreLibrary
+        }
+        return left.Module.Identity.Equals(right.Module.Identity)
+    }
+
+    /// Returns the originating (cref:CompilationImportContext) for [`type`](paramref) when available,
+    /// otherwise creates a scoped context over [`imageSet`](paramref).
+    internal func GetOrCreateImportContext(imageSet ReferenceImageSet, type TypeSymbol?) CompilationImportContext {
+        if UnwrapModifiersAndPlatform(type) is ConstructedMetadataTypeSymbol{OwnerCompilationContext: {} existing} {
+            return existing
+        }
+        return CompilationImportContext(imageSet)
+    }
+
     /// Tells whether [`type`](paramref) denotes `System.Void`.
     internal func IsVoidType(type TypeSymbol?) bool {
         let current = UnwrapModifiersAndPlatform(type)
@@ -402,11 +430,12 @@ internal shared class MetadataTypeSymbolQueries {
         return clrType != nil
     }
 
-    /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols through [`references`](paramref).
+    /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols by declaring module MVID.
     internal func TryGetReflectionType(
         type TypeSymbol?,
         references ReferenceResolver?,
-        @NotNullWhen(true) out clrType Type?
+        @NotNullWhen(true) out clrType Type?,
+        allowSymbolicErasure bool = false
     ) bool {
         if type == nil {
             clrType = nil
@@ -417,55 +446,29 @@ internal shared class MetadataTypeSymbolQueries {
             return true
         }
         let current = UnwrapModifiersAndPlatform(type)
-        if current == nil || references == nil {
+        if current == nil {
             clrType = nil
             return false
         }
         if current is MetadataTypeSymbol metadataType {
-            return references.TryResolveType(metadataType.FullName, requireExternalVisibility: false, out clrType) &&
-                clrType != nil
+            return TryResolveMetadataDefinitionReflectionType(metadataType, references, out clrType)
         }
         if current is ConstructedMetadataTypeSymbol constructed {
-            if !references.TryResolveType(
-                constructed.Definition.FullName,
-                requireExternalVisibility: false,
-                out var openClr
-            ) ||
-                openClr == nil ||
+            if !TryResolveMetadataDefinitionReflectionType(constructed.Definition, references, out var openClr) ||
                 !openClr.IsGenericTypeDefinition {
                 clrType = nil
                 return false
             }
             let args = [constructed.TypeArguments.Length]Type
             for var i = 0; i < args.Length; i++ {
-                let arg = constructed.TypeArguments[i]
-                var argClr Type?
-                if arg.TryGetStatedNullableUnderlying(out var nullableArg) && IsValueType(nullableArg) {
-                    if !TryGetReflectionType(nullableArg, references, out var innerArg) || !references.TryResolveType(
-                        "System.Nullable`1",
-                        requireExternalVisibility: false,
-                        out var nullableOpen
-                    ) ||
-                        nullableOpen == nil {
-                        clrType = nil
-                        return false
-                    }
-                    let mapped = references.MapClrTypeToReferences(innerArg) ?? innerArg
-                    argClr = nullableOpen.MakeGenericType(mapped)
-                } else if !TryGetReflectionType(arg, references, out argClr) || argClr == nil {
-                    if TypeSymbol.RequiresSymbolicProjection(arg) && references.TryResolveType(
-                        "System.Object",
-                        requireExternalVisibility: false,
-                        out var objClr
-                    ) &&
-                        objClr != nil {
-                        argClr = objClr
-                    } else {
-                        clrType = nil
-                        return false
-                    }
-                } else {
-                    argClr = references.MapClrTypeToReferences(argClr) ?? argClr
+                if !TryResolveArgumentReflectionType(
+                    constructed.TypeArguments[i],
+                    references,
+                    allowSymbolicErasure,
+                    out var argClr
+                ) {
+                    clrType = nil
+                    return false
                 }
                 args[i] = argClr
             }
@@ -477,8 +480,228 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
         }
+        if current is MetadataArrayTypeSymbol metadataArray {
+            if !TryResolveArgumentReflectionType(
+                metadataArray.ElementType,
+                references,
+                allowSymbolicErasure,
+                out var elemClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = if metadataArray.IsVector {
+                    elemClr.MakeArrayType()
+                } else {
+                    elemClr.MakeArrayType(1)
+                }
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is RectangularArrayTypeSymbol rectArray {
+            if !TryResolveArgumentReflectionType(
+                rectArray.ElementType,
+                references,
+                allowSymbolicErasure,
+                out var elemClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType(rectArray.Rank)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is SliceTypeSymbol sliceType {
+            if !TryResolveArgumentReflectionType(
+                sliceType.ElementType,
+                references,
+                allowSymbolicErasure,
+                out var elemClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ArrayTypeSymbol arrayType {
+            if !TryResolveArgumentReflectionType(
+                arrayType.ElementType,
+                references,
+                allowSymbolicErasure,
+                out var elemClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is PointerTypeSymbol pointerType {
+            if !TryResolveArgumentReflectionType(
+                pointerType.PointeeType,
+                references,
+                allowSymbolicErasure,
+                out var pointeeClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = pointeeClr.MakePointerType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ByRefTypeSymbol byRefType {
+            if !TryResolveArgumentReflectionType(
+                byRefType.PointeeType,
+                references,
+                allowSymbolicErasure,
+                out var pointeeClr
+            ) {
+                clrType = nil
+                return false
+            }
+            try {
+                clrType = pointeeClr.MakeByRefType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
         clrType = nil
         return false
+    }
+
+    private func TryResolveArgumentReflectionType(
+        arg TypeSymbol,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        @NotNullWhen(true) out argClr Type?
+    ) bool {
+        if arg.TryGetStatedNullableUnderlying(out var nullableArg) && IsValueType(nullableArg) {
+            if !TryGetReflectionType(nullableArg, references, out var innerArg, allowSymbolicErasure) {
+                if allowSymbolicErasure && TypeSymbol.RequiresSymbolicProjection(arg) {
+                    return TryResolveObjectReflectionType(references, out argClr)
+                }
+                argClr = nil
+                return false
+            }
+            if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
+                argClr = nil
+                return false
+            }
+            let mapped = if references != nil {
+                references.MapClrTypeToReferences(innerArg) ?? innerArg
+            } else {
+                innerArg
+            }
+            try {
+                argClr = nullableOpen.MakeGenericType(mapped)
+                return true
+            } catch (ArgumentException) {
+                argClr = nil
+                return false
+            }
+        }
+        if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
+            argClr = if references != nil {
+                references.MapClrTypeToReferences(resolved) ?? resolved
+            } else {
+                resolved
+            }
+            return true
+        }
+        if (allowSymbolicErasure || TypeSymbol.RequiresSymbolicProjection(arg)) &&
+            TypeSymbol.RequiresSymbolicProjection(arg) {
+            return TryResolveObjectReflectionType(references, out argClr)
+        }
+        argClr = nil
+        return false
+    }
+
+    private func TryResolveMetadataDefinitionReflectionType(
+        definition MetadataTypeSymbol,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        if references != nil {
+            return references.TryResolveMetadataType(definition, out clrType)
+        }
+        let targetMvid = TryGetModuleMvid(definition.Module)
+        if targetMvid != Guid.Empty {
+            for assembly in AppDomain.CurrentDomain.GetAssemblies() {
+                if TryGetAssemblyMvid(assembly) == targetMvid {
+                    if SafeGetAssemblyType(assembly, definition.FullName) is {} found {
+                        clrType = found
+                        return true
+                    }
+                }
+            }
+        }
+        if definition.Module.IsCoreLibrary {
+            if SafeGetAssemblyType(typeof(object).Assembly, definition.FullName) is {} coreFound {
+                clrType = coreFound
+                return true
+            }
+        }
+        clrType = nil
+        return false
+    }
+
+    private func TryResolveNullableOpenReflectionType(
+        references ReferenceResolver?,
+        @NotNullWhen(true) out nullableOpen Type?
+    ) bool {
+        if references != nil {
+            return references.TryResolveType("System.Nullable`1", requireExternalVisibility: false, out nullableOpen) &&
+                nullableOpen != nil
+        }
+        nullableOpen = typeof(Nullable[_])
+        return true
+    }
+
+    private func TryResolveObjectReflectionType(
+        references ReferenceResolver?,
+        @NotNullWhen(true) out objectType Type?
+    ) bool {
+        if references != nil {
+            return references.TryResolveType("System.Object", requireExternalVisibility: false, out objectType) &&
+                objectType != nil
+        }
+        objectType = typeof(object)
+        return true
+    }
+
+    private func SafeGetAssemblyType(assembly Assembly, fullName string) Type? {
+        try {
+            return assembly.GetType(fullName, throwOnError: false, ignoreCase: false)
+        } catch (Exception) {
+            return nil
+        }
     }
 
     /// Resolves the inner reflection (cref:Type) of an async return type, supporting both legacy and handle-backed symbols.
@@ -510,12 +733,19 @@ internal shared class MetadataTypeSymbolQueries {
         out keyProp PropertyInfo,
         out valueProp PropertyInfo,
         out keyAccessType TypeSymbol,
-        out valueAccessType TypeSymbol
+        out valueAccessType TypeSymbol,
+        references ReferenceResolver? = nil
     ) {
         let kvpClr = if TryGetLegacyClrType(kvpType, out var legacyClr) {
             legacyClr
+        } else if TryGetReflectionType(kvpType, references, out var resolvedKvpClr, allowSymbolicErasure: true) {
+            resolvedKvpClr
         } else {
-            typeof(KeyValuePair[object, object])
+            Invariant.Required(
+                default(Type?),
+                "a KeyValuePair has a resolvable CLR representation",
+                expression: "kvpType"
+            )
         }
         keyProp = Invariant.Required(
             kvpClr.GetProperty("Key"),
@@ -542,21 +772,26 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     /// Resolves the synchronous `Dispose()` method for an imported enumerator type, if disposable.
-    internal func ResolveSyncEnumeratorDisposeMethod(enumeratorType TypeSymbol?) MethodInfo? {
+    internal func ResolveSyncEnumeratorDisposeMethod(
+        enumeratorType TypeSymbol?,
+        references ReferenceResolver? = nil
+    ) MethodInfo? {
         if enumeratorType == nil {
             return nil
         }
         if TryGetLegacyClrType(enumeratorType, out var clrType) {
             return MemberLookup.ResolveClrSyncEnumeratorDispose(clrType)
         }
-        if TryGetOwnerImageSet(enumeratorType, out var imageSet) && MetadataPatternShapes.TryResolveDisposableShape(
-            imageSet,
-            enumeratorType,
-            out var shape
-        ) &&
-            shape != nil &&
-            !shape.IsPatternBased {
-            return typeof(IDisposable).GetMethod("Dispose", Type.EmptyTypes)
+        if TryGetReflectionType(enumeratorType, references, out var resolvedClr, allowSymbolicErasure: true) {
+            return MemberLookup.ResolveClrSyncEnumeratorDispose(resolvedClr)
+        }
+        if TryGetOwnerImageSet(enumeratorType, out var imageSet) {
+            let context = GetOrCreateImportContext(imageSet, enumeratorType)
+            if MetadataPatternShapes.TryResolveDisposableShape(imageSet, enumeratorType, out var shape, context) &&
+                shape != nil &&
+                !shape.IsPatternBased {
+                return typeof(IDisposable).GetMethod("Dispose", Type.EmptyTypes)
+            }
         }
         return nil
     }
@@ -575,13 +810,14 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     /// Finds a parameterless `ToString()` method on an imported type, or `null` when unavailable.
-    internal func FindParameterlessToString(type TypeSymbol?) MethodInfo? -> if TryGetLegacyClrType(
-        type,
-        out var clrType
-    ) {
-        clrType.GetMethodSafe("ToString", Type.EmptyTypes)
-    } else {
-        nil
+    internal func FindParameterlessToString(type TypeSymbol?, references ReferenceResolver? = nil) MethodInfo? {
+        if TryGetLegacyClrType(type, out var clrType) {
+            return clrType.GetMethodSafe("ToString", Type.EmptyTypes)
+        }
+        if TryGetReflectionType(type, references, out var resolvedClr, allowSymbolicErasure: true) {
+            return resolvedClr.GetMethodSafe("ToString", Type.EmptyTypes)
+        }
+        return nil
     }
 
     /// Resolves the reflected field or property storage on an imported aggregate (cref:StructSymbol).
@@ -869,7 +1105,7 @@ internal shared class MetadataTypeSymbolQueries {
         name string,
         member MemberInfo
     ) bool {
-        let context = CompilationImportContext(imageSet)
+        let context = GetOrCreateImportContext(imageSet, effectiveType)
         let visited = List[TypeSymbol]()
         var current TypeSymbol? = UnwrapModifiersAndPlatform(effectiveType)
         while current != nil && !ContainsEquivalent(imageSet, visited, current, context) {
@@ -879,7 +1115,7 @@ internal shared class MetadataTypeSymbolQueries {
                 if member is FieldInfo{IsStatic: true} fieldInfo {
                     for field in definition.GetFields(name) {
                         if (field.Flags & FieldAttributes.Static) != 0 {
-                            return DeclaringTypeMatches(definition, fieldInfo.DeclaringType)
+                            return OwnerTypeMatchesReflectionType(current, fieldInfo.DeclaringType)
                         }
                     }
                 } else if member is PropertyInfo propInfo &&
@@ -895,7 +1131,7 @@ internal shared class MetadataTypeSymbolQueries {
                             definition.Module.Reader.GetMethodDefinition(accessorHandle).Attributes &
                             MethodAttributes.Static
                         ) != 0 {
-                            return DeclaringTypeMatches(definition, propInfo.DeclaringType)
+                            return OwnerTypeMatchesReflectionType(current, propInfo.DeclaringType)
                         }
                     }
                 }
@@ -910,7 +1146,7 @@ internal shared class MetadataTypeSymbolQueries {
         effectiveType TypeSymbol,
         definition MethodInfo
     ) bool {
-        let context = CompilationImportContext(imageSet)
+        let context = GetOrCreateImportContext(imageSet, effectiveType)
         let visited = List[TypeSymbol]()
         let expectedParams = definition.GetParameters().Length
         let expectedGenericArity = if definition.IsGenericMethod {
@@ -922,7 +1158,7 @@ internal shared class MetadataTypeSymbolQueries {
         while current != nil && !ContainsEquivalent(imageSet, visited, current, context) {
             visited.Add(current)
             let typeDef = ExtractDefinition(current)
-            if typeDef != nil && DeclaringTypeMatches(typeDef, definition.DeclaringType) {
+            if typeDef != nil && OwnerTypeMatchesReflectionType(current, definition.DeclaringType) {
                 for method in typeDef.GetMethods(definition.Name) {
                     if (method.Flags & MethodAttributes.Static) != 0 &&
                         method.GenericParameters.Parameters.Length == expectedGenericArity &&
@@ -942,7 +1178,7 @@ internal shared class MetadataTypeSymbolQueries {
         constraint TypeSymbol,
         definition MethodInfo
     ) bool {
-        let context = CompilationImportContext(imageSet)
+        let context = GetOrCreateImportContext(imageSet, constraint)
         let ownerBare = UnwrapModifiersAndPlatform(owner)
         let constraintBare = UnwrapModifiersAndPlatform(constraint)
         if ownerBare == nil || constraintBare == nil {
@@ -961,7 +1197,7 @@ internal shared class MetadataTypeSymbolQueries {
             return false
         }
         let ownerDef = ExtractDefinition(ownerBare)
-        if ownerDef == nil || !DeclaringTypeMatches(ownerDef, definition.DeclaringType) {
+        if ownerDef == nil || !OwnerTypeMatchesReflectionType(ownerBare, definition.DeclaringType) {
             return false
         }
         let expectedParams = definition.GetParameters().Length
@@ -987,16 +1223,145 @@ internal shared class MetadataTypeSymbolQueries {
         default: default(MetadataTypeSymbol?)
     }
 
-    private func DeclaringTypeMatches(definition MetadataTypeSymbol, reflectionDeclaring Type?) bool {
-        if reflectionDeclaring == nil {
+    /// Compares a symbol type (preserving constructed generic arguments, arrays, nullables, and declaring module MVID)
+    /// against a reflection (cref:Type) declaring owner.
+    private func OwnerTypeMatchesReflectionType(symbol TypeSymbol?, reflectionType Type?) bool {
+        if symbol == nil || reflectionType == nil {
             return false
         }
-        let expectedFullName = if reflectionDeclaring.IsGenericType && !reflectionDeclaring.IsGenericTypeDefinition {
-            reflectionDeclaring.GetGenericTypeDefinition().FullName
-        } else {
-            reflectionDeclaring.FullName
+        let current = UnwrapModifiersAndPlatform(symbol)
+        if current == nil {
+            return false
         }
-        return string.Equals(definition.FullName, expectedFullName, StringComparison.Ordinal)
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
+            if !reflectionType.IsGenericType ||
+                reflectionType.IsGenericTypeDefinition ||
+                reflectionType.GetGenericTypeDefinition().FullName != "System.Nullable`1" {
+                return false
+            }
+            return OwnerTypeMatchesReflectionType(nullableUnderlying, reflectionType.GetGenericArguments()[0])
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            if !reflectionType.IsGenericType {
+                return false
+            }
+            let reflectionDef = if reflectionType.IsGenericTypeDefinition {
+                reflectionType
+            } else {
+                reflectionType.GetGenericTypeDefinition()
+            }
+            if !MetadataDefinitionMatchesReflectionType(constructed.Definition, reflectionDef) {
+                return false
+            }
+            if reflectionType.IsGenericTypeDefinition {
+                return true
+            }
+            let reflectionArgs = reflectionType.GetGenericArguments()
+            if constructed.TypeArguments.Length != reflectionArgs.Length {
+                return false
+            }
+            for var i = 0; i < reflectionArgs.Length; i++ {
+                if !OwnerTypeMatchesReflectionType(constructed.TypeArguments[i], reflectionArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if current is MetadataTypeSymbol metadataDef {
+            if reflectionType.IsGenericType && !reflectionType.IsGenericTypeDefinition {
+                return false
+            }
+            return MetadataDefinitionMatchesReflectionType(metadataDef, reflectionType)
+        }
+        if current is MetadataArrayTypeSymbol metadataArray {
+            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+                reflectionType.IsSZArray == metadataArray.IsVector &&
+                OwnerTypeMatchesReflectionType(metadataArray.ElementType, reflectionType.GetElementType())
+        }
+        if current is RectangularArrayTypeSymbol rectArray {
+            return reflectionType.IsArray && reflectionType.GetArrayRank() == rectArray.Rank &&
+                OwnerTypeMatchesReflectionType(rectArray.ElementType, reflectionType.GetElementType())
+        }
+        if current is SliceTypeSymbol sliceType {
+            return reflectionType.IsSZArray &&
+                OwnerTypeMatchesReflectionType(sliceType.ElementType, reflectionType.GetElementType())
+        }
+        if current is ArrayTypeSymbol arrayType {
+            return reflectionType.IsSZArray &&
+                OwnerTypeMatchesReflectionType(arrayType.ElementType, reflectionType.GetElementType())
+        }
+        if current is PointerTypeSymbol ptrType {
+            return reflectionType.IsPointer &&
+                OwnerTypeMatchesReflectionType(ptrType.PointeeType, reflectionType.GetElementType())
+        }
+        if current is ByRefTypeSymbol byRefType {
+            return reflectionType.IsByRef &&
+                OwnerTypeMatchesReflectionType(byRefType.PointeeType, reflectionType.GetElementType())
+        }
+        if current is TypeParameterSymbol tp {
+            return reflectionType.IsGenericParameter &&
+                tp.Ordinal == reflectionType.GenericParameterPosition &&
+                tp.IsMethodTypeParameter == (reflectionType.DeclaringMethod != nil)
+        }
+        let special = LayoutHostTypes.TryGetSpecialType(current)
+        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+            builtIn != nil {
+            return ClrTypeUtilities.AreSame(builtIn, reflectionType)
+        }
+        if current.ClrType is {} legacyClr {
+            return ClrTypeUtilities.AreSame(legacyClr, reflectionType)
+        }
+        return false
+    }
+
+    private func MetadataDefinitionMatchesReflectionType(
+        definition MetadataTypeSymbol,
+        reflectionDefinition Type
+    ) bool {
+        if !string.Equals(definition.FullName, reflectionDefinition.FullName, StringComparison.Ordinal) {
+            return false
+        }
+        let defMvid = TryGetModuleMvid(definition.Module)
+        let refMvid = TryGetReflectionTypeMvid(reflectionDefinition)
+        if defMvid != Guid.Empty && refMvid != Guid.Empty {
+            if defMvid == refMvid {
+                return true
+            }
+            return definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(reflectionDefinition.Assembly)
+        }
+        if definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(reflectionDefinition.Assembly) {
+            return true
+        }
+        return string.Equals(
+            definition.Module.Identity.Name,
+            reflectionDefinition.Assembly.GetName().Name,
+            StringComparison.OrdinalIgnoreCase
+        )
+    }
+
+    private func TryGetModuleMvid(module MetadataModule) Guid {
+        let handle = module.Reader.GetModuleDefinition().Mvid
+        return if handle.IsNil {
+            Guid.Empty
+        } else {
+            module.Reader.GetGuid(handle)
+        }
+    }
+
+    private func TryGetAssemblyMvid(assembly Assembly) Guid {
+        try {
+            return assembly.ManifestModule.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
+    private func TryGetReflectionTypeMvid(type Type) Guid {
+        try {
+            return type.Module.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
     }
 
     private func ContainsEquivalent(

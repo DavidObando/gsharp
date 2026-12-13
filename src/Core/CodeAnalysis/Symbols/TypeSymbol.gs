@@ -1341,6 +1341,48 @@ open partial class TypeSymbol : Symbol {
                     rightIsNonSzRankOne &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftNonSzElement, rightNonSzElement)
             }
+            if left is MetadataModifiedTypeSymbol leftMod {
+                return AreRuntimeEquivalentIgnoringReferenceNullability(leftMod.Unmodified, right)
+            }
+            if right is MetadataModifiedTypeSymbol rightMod {
+                return AreRuntimeEquivalentIgnoringReferenceNullability(left, rightMod.Unmodified)
+            }
+            if left is MetadataTypeSymbol leftMeta && right is MetadataTypeSymbol rightMeta {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
+            }
+            if left is ConstructedMetadataTypeSymbol leftCon && right is ConstructedMetadataTypeSymbol rightCon {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
+                    leftCon.TypeArguments.Length == rightCon.TypeArguments.Length &&
+                    leftCon
+                    .TypeArguments
+                    .Zip(rightCon.TypeArguments)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
+            }
+            if left is MetadataArrayTypeSymbol leftMetaArr && right is MetadataArrayTypeSymbol rightMetaArr {
+                return leftMetaArr.IsVector == rightMetaArr.IsVector &&
+                    AreRuntimeEquivalentIgnoringReferenceNullability(leftMetaArr.ElementType, rightMetaArr.ElementType)
+            }
+            if left is MetadataFunctionPointerTypeSymbol leftMetaFp &&
+                right is MetadataFunctionPointerTypeSymbol rightMetaFp {
+                return leftMetaFp.Header.CallingConvention == rightMetaFp.Header.CallingConvention &&
+                    leftMetaFp.RequiredParameterCount == rightMetaFp.RequiredParameterCount &&
+                    leftMetaFp.ParameterTypes.Length == rightMetaFp.ParameterTypes.Length &&
+                    AreRuntimeEquivalentIgnoringReferenceNullability(leftMetaFp.ReturnType, rightMetaFp.ReturnType) &&
+                    leftMetaFp
+                    .ParameterTypes
+                    .Zip(rightMetaFp.ParameterTypes)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
+            }
             if left is ImportedTypeSymbol{OpenDefinition: not nil} leftImported &&
                 !leftImported.TypeArguments.IsDefaultOrEmpty &&
                 right is ImportedTypeSymbol{OpenDefinition: not nil} rightImported &&

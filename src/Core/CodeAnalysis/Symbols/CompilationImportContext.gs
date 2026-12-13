@@ -60,7 +60,8 @@ internal class CompilationImportContext {
             (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(
                 definition,
                 typeArguments,
-                isCompilationOwned: true
+                isCompilationOwned: true,
+                ownerCompilationContext: this
             )
         )
     }

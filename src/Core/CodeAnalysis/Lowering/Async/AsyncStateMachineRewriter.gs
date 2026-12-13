@@ -150,7 +150,7 @@ shared class AsyncStateMachineRewriter {
                     awaitStates,
                     kickoffPlan,
                     moveNextPlan
-                )
+                ){References = references}
             )
         }
         return AsyncStateMachineRewriteResult(
@@ -236,7 +236,7 @@ shared class AsyncStateMachineRewriter {
             awaitStates,
             kickoffPlan,
             moveNextPlan
-        )
+        ){References = references}
     }
 
     private func AllocateTypeOrdinal(
@@ -356,6 +356,12 @@ class AsyncStateMachinePlan {
     /// Gets await resume-state numbers keyed by await expression.
     prop AwaitResumeStates ImmutableDictionary[BoundAwaitExpression, int32] {
         get;
+    }
+
+    /// Gets the compilation reference resolver used when planning this state machine.
+    internal prop References ReferenceResolver? {
+        get;
+        init;
     }
 
     /// Gets the planned kickoff body shape.

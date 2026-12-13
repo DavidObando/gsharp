@@ -89,12 +89,28 @@ class AwaitableShape {
     shared {
         /// Resolves the awaitable shape for the given type symbol, or returns
         /// `null` if the type is not awaitable.
-        internal func Resolve(
-            awaitableType TypeSymbol?
-        ) AwaitableShape? -> if MetadataTypeSymbolQueries.TryGetLegacyClrType(awaitableType, out var clrType) {
-            Resolve(clrType)
-        } else {
-            nil
+        internal func Resolve(awaitableType TypeSymbol?, references ReferenceResolver? = nil) AwaitableShape? {
+            if awaitableType == nil {
+                return nil
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(awaitableType, out var clrType) {
+                return Resolve(clrType)
+            }
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, awaitableType)
+                if !MetadataPatternShapes.TryResolveAwaitableShape(imageSet, awaitableType, out _, context) {
+                    return nil
+                }
+                if MetadataTypeSymbolQueries.TryGetReflectionType(
+                    awaitableType,
+                    references,
+                    out var resolvedClr,
+                    allowSymbolicErasure: true
+                ) {
+                    return Resolve(resolvedClr)
+                }
+            }
+            return nil
         }
 
         /// Reports whether [`awaitableType`](paramref) satisfies the awaitable pattern,
@@ -104,7 +120,8 @@ class AwaitableShape {
                 return false
             }
             if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
-                return MetadataPatternShapes.TryResolveAwaitableShape(imageSet, awaitableType, out _)
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, awaitableType)
+                return MetadataPatternShapes.TryResolveAwaitableShape(imageSet, awaitableType, out _, context)
             }
             return Resolve(awaitableType) != nil
         }

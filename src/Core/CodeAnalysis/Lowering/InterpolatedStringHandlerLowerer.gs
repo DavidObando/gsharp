@@ -729,6 +729,10 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         return true
     }
 
+    private func FindByRefLikeToString(
+        type TypeSymbol
+    ) MethodInfo? -> MetadataTypeSymbolQueries.FindParameterlessToString(type, this.references)
+
     shared {
         /// Lowers one body for the canonical async lifetime proof.
         /// @param body The body after suspending-call rewriting.
@@ -847,10 +851,6 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             }
             return false
         }
-
-        private func FindByRefLikeToString(
-            type TypeSymbol
-        ) MethodInfo? -> MetadataTypeSymbolQueries.FindParameterlessToString(type)
 
         private func ToNullableTypeArguments(typeArguments ImmutableArray[TypeSymbol]) ImmutableArray[
             TypeSymbol?

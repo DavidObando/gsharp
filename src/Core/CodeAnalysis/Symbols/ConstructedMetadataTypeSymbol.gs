@@ -5,21 +5,27 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System.Collections.Immutable
+import System.Threading
 
 /// A generic type definition closed over type arguments (ADR-0209 section 5, "Constructions").
 /// @remarks A (cref:ReferenceImageSet) interns one object for each definition and each list of argument objects.
 /// The arguments are symbols, so a source type or a type parameter can be an argument.
 internal class ConstructedMetadataTypeSymbol : TypeSymbol {
+    private let decodedBase Lazy[TypeSymbol?]
+
     internal init(
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol],
         ownerImageSet ReferenceImageSet? = nil,
-        isCompilationOwned bool = false
+        isCompilationOwned bool = false,
+        ownerCompilationContext CompilationImportContext? = nil
     ) : base(definition.Name) {
         Definition = definition
         TypeArguments = typeArguments
         OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
+        OwnerCompilationContext = ownerCompilationContext
+        decodedBase = Lazy[TypeSymbol?](DecodeBase, LazyThreadSafetyMode.ExecutionAndPublication)
     }
 
     /// Gets the generic definition.
@@ -34,6 +40,9 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
     /// Gets whether this construction was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool
 
+    /// Gets the originating (cref:CompilationImportContext) for compilation-owned constructions, when available.
+    internal prop OwnerCompilationContext CompilationImportContext?
+
     /// Reads the value-type kind from the generic definition.
     override prop IsValueType bool -> Definition.Kinds.IsValueType
 
@@ -47,17 +56,19 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
     override prop ConstructedFrom TypeSymbol -> Definition
 
     /// Returns the substituted immediate base type of this construction.
-    override prop BaseType TypeSymbol? {
-        get {
-            let set = OwnerImageSet ?? Definition.Module.Set
-            let context = if IsCompilationOwned {
-                CompilationImportContext(set)
-            } else {
-                default(CompilationImportContext?)
-            }
-            return MetadataTypeSubstitution.GetSubstitutedBaseType(set, this, context)
-        }
-    }
+    override prop BaseType TypeSymbol? -> decodedBase.Value
 
     internal override func DefaultContainingType() TypeSymbol? -> Definition.EnclosingType
+
+    private func DecodeBase() TypeSymbol? {
+        let set = OwnerImageSet ?? Definition.Module.Set
+        let context = if OwnerCompilationContext != nil {
+            OwnerCompilationContext
+        } else if IsCompilationOwned {
+            CompilationImportContext(set)
+        } else {
+            default(CompilationImportContext?)
+        }
+        return MetadataTypeSubstitution.GetSubstitutedBaseType(set, this, context)
+    }
 }

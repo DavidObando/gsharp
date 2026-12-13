@@ -47,7 +47,10 @@ import System.Collections.Immutable
 /// such cases through a diagnostic rather than dereferencing the null.
 shared class AsyncStateMachineTypeBuilder {
     private class AwaiterTypeCollector : BoundTreeWalker {
-        init() {
+        private let references ReferenceResolver?
+
+        init(references ReferenceResolver? = nil) {
+            this.references = references
             AwaiterTypes = List[(ClrType Type, TypeSymbol TypeSymbol)]()
         }
 
@@ -60,7 +63,7 @@ shared class AsyncStateMachineTypeBuilder {
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type)
+            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
             if shape != nil {
                 AwaiterTypes.Add(
                     (
@@ -181,7 +184,7 @@ shared class AsyncStateMachineTypeBuilder {
         }
         // Awaiter pool fields: one per distinct awaiter type. Reference-typed
         // awaiters collapse to a single System.Object field.
-        let awaiterFields = CollectAwaiterPoolFields(loweredBody)
+        let awaiterFields = CollectAwaiterPoolFields(loweredBody, references)
         var awaiterOrdinal = 1
         for (poolKey, fieldType) in awaiterFields {
             let fieldName = GeneratedNames.AwaiterField(awaiterOrdinal++)
@@ -192,8 +195,10 @@ shared class AsyncStateMachineTypeBuilder {
         return sm
     }
 
-    private func CollectAwaiterPoolFields(body BoundStatement) List[(PoolKey string, FieldType TypeSymbol)] {
-        let collector = AsyncStateMachineTypeBuilder.AwaiterTypeCollector()
+    private func CollectAwaiterPoolFields(body BoundStatement, references ReferenceResolver?) List[
+        (PoolKey string, FieldType TypeSymbol)
+    ] {
+        let collector = AsyncStateMachineTypeBuilder.AwaiterTypeCollector(references)
         collector.Walk(body)
         let result = List[(PoolKey string, FieldType TypeSymbol)]()
         let seen = HashSet[string](StringComparer.Ordinal)

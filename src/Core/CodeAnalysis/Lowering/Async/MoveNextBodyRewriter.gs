@@ -769,7 +769,7 @@ shared class MoveNextBodyRewriter {
                 if !ctx.awaitResumeMap.TryGetValue(awaitExpr, out var resumePoint) {
                     throw InvalidOperationException("Await expression has no assigned resume state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."

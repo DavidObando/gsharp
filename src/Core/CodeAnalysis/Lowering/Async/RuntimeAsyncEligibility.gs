@@ -132,6 +132,12 @@ internal shared class RuntimeAsyncEligibility {
             return false
         }
         let bare = PlatformTypeSymbol.StripTopLevel(operandType)
+        // Runtime Async emit (`ReflectionMetadataEmitter.PlanRuntimeAsyncAwaits` and
+        // `MethodBodyEmitter.EmitRuntimeAsyncAwaitExpression`) still requires a legacy
+        // reflected CLR type until emit migration completes (ADR-0209 PR 6d).
+        if !MetadataTypeSymbolQueries.HasLegacyClrType(bare) {
+            return false
+        }
         return AwaitableShape.IsAwaitable(bare)
     }
 

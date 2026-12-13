@@ -785,6 +785,14 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                             return found
                         }
                     }
+                    if !initialized &&
+                        current is ImportedTypeSymbol imported &&
+                        TryGetForbiddenClrTypeName(imported.Type) is {} found {
+                        return found
+                    }
+                } else if current is ImportedTypeSymbol imported &&
+                    TryGetForbiddenClrTypeName(imported.Type) is {} found {
+                    return found
                 }
             }
             return nil

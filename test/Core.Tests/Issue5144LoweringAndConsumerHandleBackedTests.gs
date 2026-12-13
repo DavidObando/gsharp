@@ -150,13 +150,63 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
         Assert.True(AwaitableShape.IsAwaitable(valueTaskStr))
         Assert.False(AwaitableShape.IsAwaitable(stringType))
 
-        let dummyAwaitOperand = BoundDefaultExpression(nil, taskType)
-        let awaitExpr = BoundAwaitExpression(nil, dummyAwaitOperand, TypeSymbol.Void)
+        let resolvedTask = AwaitableShape.Resolve(taskType, resolver)
+        Assert.NotNull(resolvedTask)
+        Assert.Equal("System.Runtime.CompilerServices.TaskAwaiter", resolvedTask!!.AwaiterType.FullName)
+        let resolvedTaskInt = AwaitableShape.Resolve(taskInt, resolver)
+        Assert.NotNull(resolvedTaskInt)
+        Assert.Equal("System.Int32", resolvedTaskInt!!.ResultType.FullName)
+        let resolvedValueTaskStr = AwaitableShape.Resolve(valueTaskStr, resolver)
+        Assert.NotNull(resolvedValueTaskStr)
+        Assert.Equal("System.String", resolvedValueTaskStr!!.ResultType.FullName)
+
+        // Finding 2: handle-backed Task[SourceType] / ValueTask[SourceType] must use CompilationImportContext without throwing.
+        let context = CompilationImportContext(set)
+        let sourceStruct = StructSymbol(
+            "LocalAwaitPayload",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "Test",
+            false,
+            false,
+            false,
+            ImmutableArray[ParameterSymbol].Empty,
+            false,
+            nil,
+            nil
+        )
+        let sourceTp = TypeParameterSymbol("TLocal", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let valueTaskOfSource = context.GetConstructed(
+            valueTaskGenericDef,
+            ImmutableArray.Create[TypeSymbol](sourceStruct)
+        )
+        let taskOfSourceTp = context.GetConstructed(taskGenericDef, ImmutableArray.Create[TypeSymbol](sourceTp))
+        Assert.True(AwaitableShape.IsAwaitable(valueTaskOfSource))
+        Assert.True(AwaitableShape.IsAwaitable(taskOfSourceTp))
+        Assert.NotNull(AwaitableShape.Resolve(valueTaskOfSource, resolver))
+        Assert.NotNull(AwaitableShape.Resolve(taskOfSourceTp, resolver))
+
+        // Finding 3: RuntimeAsyncEligibility rejects handle-backed awaitables lacking legacy ClrType until emit migrates,
+        // while accepting legacy reflected awaitables and rejecting non-awaitables.
+        let handleAwaitOperand = BoundDefaultExpression(nil, taskType)
+        let handleAwaitExpr = BoundAwaitExpression(nil, handleAwaitOperand, TypeSymbol.Void)
         let bodyWithHandleTask = BoundBlockStatement(
             nil,
-            ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, awaitExpr))
+            ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, handleAwaitExpr))
         )
-        Assert.True(RuntimeAsyncEligibility.IsPreparedBodyEligible(bodyWithHandleTask))
+        Assert.False(RuntimeAsyncEligibility.IsPreparedBodyEligible(bodyWithHandleTask))
+
+        let legacyTaskSymbol = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(System.Threading.Tasks.Task),
+            NullabilityFreeReason.TypeLiteral
+        )
+        let legacyAwaitExpr = BoundAwaitExpression(nil, BoundDefaultExpression(nil, legacyTaskSymbol), TypeSymbol.Void)
+        let bodyWithLegacyTask = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, legacyAwaitExpr))
+        )
+        Assert.True(RuntimeAsyncEligibility.IsPreparedBodyEligible(bodyWithLegacyTask))
 
         let badAwaitOperand = BoundDefaultExpression(nil, stringType)
         let badAwaitExpr = BoundAwaitExpression(nil, badAwaitOperand, TypeSymbol.Void)
@@ -249,20 +299,222 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
             out var keyProp,
             out var valueProp,
             out var keyType,
-            out var valueType
+            out var valueType,
+            resolver
         )
         Assert.Equal("Key", keyProp.Name)
         Assert.Equal("Value", valueProp.Name)
+        Assert.Equal("System.String", keyProp.PropertyType.FullName)
+        Assert.Equal("System.Int32", valueProp.PropertyType.FullName)
         Assert.Same(TypeSymbol.String, keyType)
         Assert.Same(TypeSymbol.Int32, valueType)
 
-        let disposeMethod = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(disposableType)
+        // Finding 8: different handle-backed generic definitions with identical arguments are NOT runtime-equivalent.
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(taskInt, listInt))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(taskInt, taskInt))
+        Assert.True(
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                taskStr,
+                set.GetConstructed(
+                    taskDef,
+                    ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+                )
+            )
+        )
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(vectorArr, nonVectorArr))
+
+        // Finding 5: handle-backed arrays and constructions containing arrays preserve vector vs non-vector & Nullable<V>.
+        let listOfIntArr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](vectorArr))
+        let listOfNonVecArr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nonVectorArr))
+        let nullableDateTimeArr = set.GetArray(NullableTypeSymbol.Get(dateTimeType))
+        let listOfNullableDateTimeArr = set.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](nullableDateTimeArr)
+        )
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(vectorArr, resolver, out var clrVectorArr))
+        Assert.True(clrVectorArr.IsSZArray)
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(nonVectorArr, resolver, out var clrNonVecArr))
+        Assert.True(clrNonVecArr.IsArray && !clrNonVecArr.IsSZArray)
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(listOfIntArr, resolver, out var clrListIntArr))
+        Assert.True(clrListIntArr.GetGenericArguments()[0].IsSZArray)
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(listOfNonVecArr, resolver, out var clrListNonVecArr))
+        Assert.True(
+            clrListNonVecArr.GetGenericArguments()[0].IsArray && !clrListNonVecArr.GetGenericArguments()[0].IsSZArray
+        )
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                listOfNullableDateTimeArr,
+                resolver,
+                out var clrListNullableDtArr
+            )
+        )
+        let dtElem = clrListNullableDtArr.GetGenericArguments()[0].GetElementType()!!
+        Assert.Equal("System.Nullable`1", dtElem.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.DateTime", dtElem.GetGenericArguments()[0].FullName)
+
+        // Finding 13: handle-backed ReadOnlySpan<char> exposes ToString().
+        let readOnlySpanDef = RequireType(coreLib, "System.ReadOnlySpan`1")
+        let readOnlySpanChar = set.GetConstructed(readOnlySpanDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Char))
+        Assert.Null(readOnlySpanChar.ClrType)
+        Assert.True(TypeSymbol.IsByRefLike(readOnlySpanChar))
+        let rosToString = MetadataTypeSymbolQueries.FindParameterlessToString(readOnlySpanChar, resolver)
+        Assert.NotNull(rosToString)
+        Assert.Equal("ToString", rosToString!!.Name)
+
+        let disposeMethod = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(disposableType, resolver)
         Assert.NotNull(disposeMethod)
         Assert.Equal("Dispose", disposeMethod!!.Name)
-        Assert.Null(MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(objectType))
+        Assert.Null(MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(objectType, resolver))
+
+        // Finding 9: handle-backed List[SourceType].Enumerator uses CompilationImportContext without throwing.
+        let context = CompilationImportContext(set)
+        let sourceItem = StructSymbol(
+            "LocalListItem",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "Test",
+            false,
+            false,
+            false,
+            ImmutableArray[ParameterSymbol].Empty,
+            false,
+            nil,
+            nil
+        )
+        let listEnumeratorDef = RequireType(coreLib, "System.Collections.Generic.List`1+Enumerator")
+        let sourceEnumerator = context.GetConstructed(listEnumeratorDef, ImmutableArray.Create[TypeSymbol](sourceItem))
+        let sourceEnumDispose = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(sourceEnumerator, resolver)
+        Assert.NotNull(sourceEnumDispose)
+        Assert.Equal("Dispose", sourceEnumDispose!!.Name)
 
         Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(dateTimeType, resolver, out var resolvedDateTime))
         Assert.Equal("System.DateTime", resolvedDateTime.FullName)
+    }
+
+    @Fact
+    func ReviewRegressions_DuplicateAssemblyMvid_ConstructedStaticOwner_PatternDispose_And_CanonicalBaseType() {
+        using let fixtureA = CSharpFixture(
+            "namespace N5144Review { public class Widget { public static int Tag = 1; public static int Ping() => 1; } }",
+            assemblyName: "ReviewDupA5144"
+        )
+        using let fixtureB = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144Review {",
+                    "    public class Widget { public static int Tag = 2; public static int Ping() => 2; }",
+                    "    public class BaseGen<T> {}",
+                    "    public class DerivedGen<T> : BaseGen<T> {}",
+                    "    public ref struct RefPatternEnumerator { public void Dispose() {} }",
+                    "    public struct ValuePatternEnumerator { public void Dispose() {} }",
+                    "    public ref struct NonDisposableRefEnumerator {}",
+                    "    public struct CustomAwaiter : INotifyCompletion {",
+                    "        public bool IsCompleted => true;",
+                    "        public void OnCompleted(System.Action continuation) {}",
+                    "        public int GetResult() => 42;",
+                    "    }",
+                    "    public class CustomAwaitable { public CustomAwaiter GetAwaiter() => default; }",
+                    "}"
+                }
+            ),
+            assemblyName: "ReviewDupB5144"
+        )
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath, fixtureB.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let modA = set.FindModule("ReviewDupA5144")!!
+        let modB = set.FindModule("ReviewDupB5144")!!
+
+        // Finding 4: same-named N5144Review.Widget in two assemblies resolves strictly by declaring module MVID.
+        let widgetA = RequireType(modA, "N5144Review.Widget")
+        let widgetB = RequireType(modB, "N5144Review.Widget")
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(widgetA, resolver, out var clrWidgetA))
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(widgetB, resolver, out var clrWidgetB))
+        Assert.Equal("ReviewDupA5144", clrWidgetA.Assembly.GetName().Name)
+        Assert.Equal("ReviewDupB5144", clrWidgetB.Assembly.GetName().Name)
+        Assert.NotEqual(clrWidgetA, clrWidgetB)
+
+        // Finding 7: static member ownership checks BOTH declaring module MVID AND constructed generic arguments.
+        let tagA = clrWidgetA.GetField("Tag", BindingFlags.Public | BindingFlags.Static)!!
+        let pingA = clrWidgetA.GetMethod("Ping", BindingFlags.Public | BindingFlags.Static)!!
+        Assert.True(MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(widgetA, "Tag", tagA))
+        Assert.False(MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(widgetB, "Tag", tagA))
+        Assert.True(
+            MetadataTypeSymbolQueries.MatchesStaticImportedMethod(
+                widgetA,
+                pingA,
+                (a MethodInfo, b MethodInfo) -> a.Equals(b)
+            )
+        )
+        Assert.False(
+            MetadataTypeSymbolQueries.MatchesStaticImportedMethod(
+                widgetB,
+                pingA,
+                (a MethodInfo, b MethodInfo) -> a.Equals(b)
+            )
+        )
+
+        let comparerDef = RequireType(coreLib, "System.Collections.Generic.Comparer`1")
+        let comparerInt = set.GetConstructed(comparerDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let comparerStr = set.GetConstructed(comparerDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let comparerIntDefault = typeof(Comparer[int32]).GetProperty(
+            "Default",
+            BindingFlags.Public | BindingFlags.Static
+        )!!
+        Assert.True(
+            MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(comparerInt, "Default", comparerIntDefault)
+        )
+        Assert.False(
+            MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(comparerStr, "Default", comparerIntDefault)
+        )
+
+        // Finding 10: handle-backed value-type & ref-struct pattern Dispose() without IDisposable is preserved.
+        let refPatternEnum = RequireType(modB, "N5144Review.RefPatternEnumerator")
+        let valuePatternEnum = RequireType(modB, "N5144Review.ValuePatternEnumerator")
+        let nonDisposableRefEnum = RequireType(modB, "N5144Review.NonDisposableRefEnumerator")
+        let refDispose = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(refPatternEnum, resolver)
+        let valDispose = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(valuePatternEnum, resolver)
+        Assert.NotNull(refDispose)
+        Assert.Equal("N5144Review.RefPatternEnumerator", refDispose!!.DeclaringType?.FullName)
+        Assert.NotNull(valDispose)
+        Assert.Equal("N5144Review.ValuePatternEnumerator", valDispose!!.DeclaringType?.FullName)
+        Assert.Null(MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(nonDisposableRefEnum, resolver))
+
+        // Finding 1: custom awaitable in MLC-only referenced assembly resolves via MVID-qualified resolver bridge.
+        let customAwaitable = RequireType(modB, "N5144Review.CustomAwaitable")
+        let customShape = AwaitableShape.Resolve(customAwaitable, resolver)
+        Assert.NotNull(customShape)
+        Assert.Equal("N5144Review.CustomAwaiter", customShape!!.AwaiterType.FullName)
+        Assert.Equal("System.Int32", customShape!!.ResultType.FullName)
+
+        // Finding 12: compilation-owned DerivedGen[Source].BaseType reuses originating CompilationImportContext.
+        let context = CompilationImportContext(set)
+        let baseDef = RequireType(modB, "N5144Review.BaseGen`1")
+        let derivedDef = RequireType(modB, "N5144Review.DerivedGen`1")
+        let sourceArg = StructSymbol(
+            "LocalArg",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "Test",
+            false,
+            false,
+            false,
+            ImmutableArray[ParameterSymbol].Empty,
+            false,
+            nil,
+            nil
+        )
+        let derivedOfSource = context.GetConstructed(derivedDef, ImmutableArray.Create[TypeSymbol](sourceArg))
+        let canonicalBase = context.GetConstructed(baseDef, ImmutableArray.Create[TypeSymbol](sourceArg))
+        let firstBase = derivedOfSource.BaseType
+        let secondBase = derivedOfSource.BaseType
+        Assert.NotNull(firstBase)
+        Assert.Same(firstBase, secondBase)
+        Assert.Same(canonicalBase, firstBase)
     }
 
     @Fact

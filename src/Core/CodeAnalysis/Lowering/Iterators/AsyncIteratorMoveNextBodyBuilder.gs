@@ -544,7 +544,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 if !ctx.plan.AwaitStates.TryGetValue(awaitExpr, out var awaitState) {
                     throw InvalidOperationException("Await expression has no assigned state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
