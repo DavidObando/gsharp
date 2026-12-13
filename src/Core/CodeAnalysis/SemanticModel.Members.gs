@@ -1847,10 +1847,9 @@ partial class SemanticModel {
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let module = definition.Module
-        var scopeNames[]?string = nil
+        var scopeNames List[string]? = nil
         for property in definition.Properties {
-            if name != nil &&
-                !MetadataMemberNameMatches(set, importContext, definition, property.Name, name, &scopeNames) {
+            if name != nil && !MetadataMemberNameMatches(definition, property.Name, name, &scopeNames) {
                 continue
             }
             let getter = if !property.Getter.IsNil {
@@ -1937,8 +1936,7 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
-            if name != nil &&
-                !MetadataMemberNameMatches(set, importContext, definition, field.Name, name, &scopeNames) {
+            if name != nil && !MetadataMemberNameMatches(definition, field.Name, name, &scopeNames) {
                 continue
             }
             if !MetadataMemberLookup.HasCompleteReadableSignature(field) {
@@ -1989,8 +1987,7 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
-            if name != nil &&
-                !MetadataMemberNameMatches(set, importContext, definition, method.Name, name, &scopeNames) {
+            if name != nil && !MetadataMemberNameMatches(definition, method.Name, name, &scopeNames) {
                 continue
             }
             if !MetadataMemberLookup.HasCompleteReadableSignature(method) {
@@ -2020,7 +2017,7 @@ partial class SemanticModel {
             result.Add(cachedMethod)
         }
         for ev in definition.Events {
-            if name != nil && !MetadataMemberNameMatches(set, importContext, definition, ev.Name, name, &scopeNames) {
+            if name != nil && !MetadataMemberNameMatches(definition, ev.Name, name, &scopeNames) {
                 continue
             }
             let adder = if !ev.Adder.IsNil {
@@ -2075,41 +2072,18 @@ partial class SemanticModel {
         (accessor.Flags & MethodAttributes.NewSlot) == 0
 
     private func MetadataMemberNameMatches(
-        set ReferenceImageSet,
-        importContext CompilationImportContext,
         definition MetadataTypeSymbol,
         rawName string,
         emittedName string,
-        ref scopeNames[]?string
+        ref scopeNames List[string]?
     ) bool {
         if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
             return true
         }
-        if scopeNames == nil {
-            let names = List[string]()
-            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-            var current TypeSymbol? = definition
-            while current != nil {
-                let currentDef = MetadataTypeSubstitution.TryGetMetadataDefinition(set, current)
-                if currentDef == nil || !visited.Add(currentDef) {
-                    break
-                }
-                for p in currentDef.Properties {
-                    names.Add(p.Name)
-                }
-                for f in currentDef.Fields {
-                    names.Add(f.Name)
-                }
-                for e in currentDef.Events {
-                    names.Add(e.Name)
-                }
-                for m in currentDef.Methods {
-                    names.Add(m.Name)
-                }
-                current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, importContext)
-            }
-            scopeNames = names.ToArray()
+        if !SyntaxFacts.IsReservedIdentifier(rawName, IdentifierNameContext.General) {
+            return false
         }
+        scopeNames ??= MetadataExtensionMethodIndex.BuildReadableScopeNames(definition)
         return string.Equals(
             SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
             emittedName,

@@ -1088,13 +1088,27 @@ namespace Demo
         public int @let;
         public event EventHandler? @func;
     }
+
+    public class NonInheritedCollisionBase
+    {
+        private int if_;
+        public static int let_;
+    }
+
+    public class DerivedKeywordHost : NonInheritedCollisionBase
+    {
+        public int @if() => 2;
+        public int @let => 3;
+    }
 }
 `
         using let fixture = CSharpFixture(source)
         using let _ = MetadataModel.Override(MetadataModelMode.Handles)
         using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
         Assert.True(resolver.TryResolveTypeSymbol("Demo.KeywordHost", out var hostType))
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.DerivedKeywordHost", out var derivedHostType))
         Assert.Null(hostType.ClrType)
+        Assert.Null(derivedHostType.ClrType)
 
         let tree = SyntaxTree.Parse(SourceText.From("let x = 1\n", "Consumer.gs"))
         let compilation = Compilation(resolver, tree)
@@ -1113,6 +1127,16 @@ namespace Demo
 
         let funcEvent = Assert.IsType[EventSymbol](Assert.Single(model.LookupMembers(0, hostType, "func_")))
         Assert.Equal("func", funcEvent.Name)
+
+        // Private and static ancestor fields are not inherited, so DerivedKeywordHost's `@if` and `@let`
+        // keep their binding spellings (`if_` and `let_`) rather than colliding to `if__`/`let__`.
+        let derivedIf = Assert.Single(model.LookupMembers(0, derivedHostType, "if_"))
+        Assert.Equal("if", derivedIf.Name)
+        Assert.Empty(model.LookupMembers(0, derivedHostType, "if__"))
+
+        let derivedLet = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, derivedHostType, "let_")))
+        Assert.Equal("let", derivedLet.Name)
+        Assert.Empty(model.LookupMembers(0, derivedHostType, "let__"))
     }
 
     @Fact
