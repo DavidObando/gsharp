@@ -1631,16 +1631,20 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
-    // 13. Round-5 Copilot review regressions (binding-side):
-    //     - Predefined conversions with raw ConstructedMetadataTypeSymbol(Nullable<V>):
-    //       direct wrapping (int32 -> raw Nullable<int32>) & lifted numeric
+    // 13. Round-5 Copilot review regressions (all 6 findings, bind + PE emit):
+    //     - 4904843127: predefined direct wrapping (int32 -> raw Nullable<int32>) & lifted numeric
     //       (raw Nullable<int32> -> raw Nullable<int64>) bind & emit cleanly
-    //     - Direct op_Implicit(int?) -> Meter accepts raw ConstructedMetadataTypeSymbol(Nullable<int32>)
-    //     - Non-SZ char arrays (char[,] / char[*]) are NOT classified as char[] -> string
+    //     - 4904843148: nonconstant handle-backed System.Int32 -> System.Int64 numeric emit
+    //     - 4904843161: handle-backed Point boxing to metadata Object/ValueType, Color enum boxing
+    //       to metadata Enum, and explicit unboxing Object/ValueType -> Point
+    //     - 4904843172: handle-backed Dog : Animal reference upcast emit
+    //     - 4904843189: non-SZ char arrays (char[,] / char[*]) rejected (not String(char[]))
+    //       while SZ char[] emits cleanly
+    //     - 4904843203: direct op_Implicit(int?) -> Meter accepts raw Nullable<int32>
     // -------------------------------------------------------------------------
 
     @Fact
-    func Round5Regressions_RawMetadataNullable_PredefinedConversions_DirectNullableOp_And_NonSzCharArrays() {
+    func Round5Regressions_All6Findings_BindAndEmit() {
         using let fixture = CSharpFixture(
             "namespace R5Bind5144 {\n" +
                 "    public readonly struct Meter {\n" +
@@ -1648,6 +1652,10 @@ open class Issue5144ConversionHandleBackedTests {
                 "        public Meter(int v) { Value = v; }\n" +
                 "        public static implicit operator Meter(int? v) => new Meter(v ?? 0);\n" +
                 "    }\n" +
+                "    public struct Point { public int X; }\n" +
+                "    public enum Color { Red = 1 }\n" +
+                "    public class Animal {}\n" +
+                "    public class Dog : Animal {}\n" +
                 "}\n",
             assemblyName: "R5Bind5144Lib"
         )
@@ -1656,17 +1664,28 @@ open class Issue5144ConversionHandleBackedTests {
         let set = resolver.ImageSet!!
         let mod = set.FindModule("R5Bind5144Lib")!!
         let meter = RequireType(mod, "R5Bind5144.Meter")
+        let point = RequireType(mod, "R5Bind5144.Point")
+        let color = RequireType(mod, "R5Bind5144.Color")
+        let animal = RequireType(mod, "R5Bind5144.Animal")
+        let dog = RequireType(mod, "R5Bind5144.Dog")
         let nullableDef = RequireWellKnown(set, "System.Nullable`1")
         let int32Meta = RequireWellKnown(set, "System.Int32")
         let int64Meta = RequireWellKnown(set, "System.Int64")
         let charMeta = RequireWellKnown(set, "System.Char")
+        let objectMeta = RequireWellKnown(set, "System.Object")
+        let valueTypeMeta = RequireWellKnown(set, "System.ValueType")
+        let enumMeta = RequireWellKnown(set, "System.Enum")
 
         let rawNullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
         let rawNullableInt64 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int64Meta))
         Assert.Null(rawNullableInt32.ClrType)
         Assert.Null(rawNullableInt64.ClrType)
+        Assert.Null(int32Meta.ClrType)
+        Assert.Null(int64Meta.ClrType)
+        Assert.Null(point.ClrType)
+        Assert.Null(dog.ClrType)
 
-        // Finding 2 (PRRT_kwDOCzQNb87Dfhgv): direct op_Implicit(int?) -> Meter accepts raw Nullable<int32>.
+        // 4904843203: direct op_Implicit(int?) -> Meter accepts raw Nullable<int32>.
         Assert.True(
             ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
                 rawNullableInt32,
@@ -1688,8 +1707,6 @@ open class Issue5144ConversionHandleBackedTests {
             BoundClrConversionCallExpression.CanApplyImplicitClrConversion(rawNullableInt32, meter, directOpMethod)
         )
 
-        // Finding 1 (PRRT_kwDOCzQNb87DfhgF): predefined direct wrapping (int32 -> raw Nullable<int32>) and
-        // lifted numeric conversion (raw Nullable<int32> -> raw Nullable<int64>) canonicalize cleanly and emit.
         let binderCtx = BinderContext(BoundScope(parent: nil, references: resolver))
         let classifier = ConversionClassifier(
             binderCtx,
@@ -1713,6 +1730,7 @@ open class Issue5144ConversionHandleBackedTests {
             getCurrentFunction: () -> default(FunctionSymbol?)
         )
 
+        // 4904843127: direct wrapping + lifted numeric on raw ConstructedMetadataTypeSymbol(Nullable<V>).
         let intParam = ParameterSymbol("n", TypeSymbol.Int32)
         let boundWrap = classifier.BindConversion(
             default(TextLocation),
@@ -1743,24 +1761,105 @@ open class Issue5144ConversionHandleBackedTests {
         let directMeterCall = Assert.IsType[BoundClrConversionCallExpression](boundDirectMeter)
         Assert.False(directMeterCall.IsLifted)
 
-        // Emit all three functions into a real PE and verify Nullable<T> members are referenced.
-        let wrapFn = FunctionSymbol("WrapRaw", ImmutableArray.Create(intParam), boundWrap.Type)
-        let liftWidenFn = FunctionSymbol("LiftWidenRaw", ImmutableArray.Create(rawInt32Param), boundLiftedWiden.Type)
-        let directMeterFn = FunctionSymbol("DirectMeter", ImmutableArray.Create(rawInt32Param), meter)
+        // 4904843148: nonconstant handle-backed System.Int32 -> System.Int64 numeric widening.
+        let metaIntParam = ParameterSymbol("mi", int32Meta)
+        let boundMetaWiden = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, metaIntParam),
+            int64Meta,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
 
+        // 4904843161: handle-backed boxing (Point -> Object/ValueType, Color -> Enum) and unboxing (Object/ValueType -> Point).
+        let ptParam = ParameterSymbol("p", point)
+        let boxPtObj = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, ptParam),
+            objectMeta,
+            allowExplicit: false
+        )
+        let boxPtVt = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, ptParam),
+            valueTypeMeta,
+            allowExplicit: false
+        )
+        let colorParam = ParameterSymbol("c", color)
+        let boxColorEnum = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, colorParam),
+            enumMeta,
+            allowExplicit: false
+        )
+        let objParam = ParameterSymbol("o", objectMeta)
+        let unboxObjPt = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, objParam),
+            point,
+            allowExplicit: true
+        )
+        let vtParam = ParameterSymbol("v", valueTypeMeta)
+        let unboxVtPt = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, vtParam),
+            point,
+            allowExplicit: true
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+
+        // 4904843172: handle-backed Dog : Animal reference upcast.
+        let dogParam = ParameterSymbol("d", dog)
+        let boundUpcast = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, dogParam),
+            animal,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+
+        // Emit all functions into a real PE and verify metadata & emission succeed cleanly.
         let baseProgram = BindProgram("package ConsumerR5\npublic func Dummy() int32 -> 0\n", resolver)
         let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
         fnMap.Add(
-            wrapFn,
+            FunctionSymbol("WrapRaw", ImmutableArray.Create(intParam), boundWrap.Type),
             BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundWrap)))
         )
         fnMap.Add(
-            liftWidenFn,
+            FunctionSymbol("LiftWidenRaw", ImmutableArray.Create(rawInt32Param), boundLiftedWiden.Type),
             BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundLiftedWiden)))
         )
         fnMap.Add(
-            directMeterFn,
+            FunctionSymbol("DirectMeter", ImmutableArray.Create(rawInt32Param), meter),
             BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundDirectMeter)))
+        )
+        fnMap.Add(
+            FunctionSymbol("MetaIntToLong", ImmutableArray.Create(metaIntParam), int64Meta),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundMetaWiden)))
+        )
+        fnMap.Add(
+            FunctionSymbol("BoxPointObj", ImmutableArray.Create(ptParam), objectMeta),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boxPtObj)))
+        )
+        fnMap.Add(
+            FunctionSymbol("BoxPointVt", ImmutableArray.Create(ptParam), valueTypeMeta),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boxPtVt)))
+        )
+        fnMap.Add(
+            FunctionSymbol("BoxColorEnum", ImmutableArray.Create(colorParam), enumMeta),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boxColorEnum)))
+        )
+        fnMap.Add(
+            FunctionSymbol("UnboxObjPoint", ImmutableArray.Create(objParam), point),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, unboxObjPt)))
+        )
+        fnMap.Add(
+            FunctionSymbol("UnboxVtPoint", ImmutableArray.Create(vtParam), point),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, unboxVtPt)))
+        )
+        fnMap.Add(
+            FunctionSymbol("UpcastDog", ImmutableArray.Create(dogParam), animal),
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundUpcast)))
         )
         let emitProgram = BoundProgram(
             baseProgram.EntryPointPackage,
@@ -1789,11 +1888,13 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.True(foundGetHasValue)
         Assert.True(foundOpImplicit)
 
-        // Non-SZ char arrays (`char[,]` and `char[*]`) MUST NOT classify as convertible to `string`.
+        // 4904843189: Non-SZ char arrays (`char[,]` and `char[*]`) MUST NOT classify or emit as `String(char[])`.
         let char2d = RectangularArrayTypeSymbol.Get(charMeta, 2)
         let charNonVector = set.GetNonVectorArray(charMeta)
+        let charSz = set.GetArray(charMeta)
         Assert.False(Conversion.Classify(char2d, TypeSymbol.String).Exists)
         Assert.False(Conversion.Classify(charNonVector, TypeSymbol.String).Exists)
+        Assert.True(Conversion.Classify(charSz, TypeSymbol.String).IsExplicit)
     }
 
     // -------------------------------------------------------------------------

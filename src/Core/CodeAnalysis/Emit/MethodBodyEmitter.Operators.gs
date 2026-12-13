@@ -57,7 +57,7 @@ internal partial class MethodBodyEmitter {
                 return
             }
             if u.Operand.Type.TryGetStatedNullableUnderlying(out var operandUnderlying) &&
-                operandUnderlying.ClrType is {IsValueType: true} innerClr {
+                MethodBodyHandleQueries.IsValueType(operandUnderlying) {
                 if !this.receiverSpillSlots.TryGetValue(u.Operand, out var unwrapSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
@@ -67,7 +67,7 @@ internal partial class MethodBodyEmitter {
                 this.il.StoreLocal(unwrapSlot)
                 this.il.LoadLocalAddress(unwrapSlot)
                 this.il.OpCode(ILOpCode.Call)
-                this.il.Token(this.outer.wellKnown.GetNullableGetValueReference(innerClr))
+                this.il.Token(this.ResolveNullableGetValueToken(u.Operand.Type))
                 return
             }
             // Issue #831: `!!` on an open-type-parameter operand whose
@@ -90,7 +90,7 @@ internal partial class MethodBodyEmitter {
                         "No scratch slot pre-allocated for class-constrained `T?` / open `T` '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
                     )
                 }
-                let tpToken = this.outer.memberRefs.GetElementTypeToken(tpOperand)
+                let tpToken = this.ResolveElementTypeToken(tpOperand)
                 let tpNonNull = this.il.DefineLabel()
                 this.EmitExpression(u.Operand)
                 this.il.StoreLocal(tpUnwrapSlot)
@@ -267,7 +267,7 @@ internal partial class MethodBodyEmitter {
         this.il.MarkLabel(nullResult)
         this.il.LoadLocalAddress(slot)
         this.il.OpCode(ILOpCode.Initobj)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(resultNullable))
+        this.il.Token(this.ResolveElementTypeToken(resultNullable))
         this.il.LoadLocal(slot)
         this.il.MarkLabel(end)
     }
@@ -318,8 +318,9 @@ internal partial class MethodBodyEmitter {
             // underlying `T`); both shapes leave a verifiable stack
             // matching the operator's declared result type.
             if b.Left.Type.TryGetStatedNullableUnderlying(out var leftNullableUnderlying) &&
-                !NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) &&
-                leftNullableUnderlying.ClrType is {IsValueType: true} innerClr {
+                !NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) && MethodBodyHandleQueries.IsValueType(
+                leftNullableUnderlying
+            ) {
                 if !this.nullableCoalesceSpillSlots.TryGetValue(b, out var slot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
@@ -329,7 +330,7 @@ internal partial class MethodBodyEmitter {
                 this.il.StoreLocal(slot)
                 this.il.LoadLocalAddress(slot)
                 this.il.OpCode(ILOpCode.Call)
-                this.il.Token(this.outer.wellKnown.GetNullableGetHasValueReference(innerClr))
+                this.il.Token(this.ResolveNullableHasValueToken(b.Left.Type))
                 let fallback = this.il.DefineLabel()
                 let end = this.il.DefineLabel()
                 this.il.Branch(ILOpCode.Brfalse, fallback)
@@ -339,36 +340,18 @@ internal partial class MethodBodyEmitter {
                 } else {
                     this.il.LoadLocalAddress(slot)
                     this.il.OpCode(ILOpCode.Call)
-                    this.il.Token(this.outer.wellKnown.GetNullableGetValueOrDefaultReference(innerClr))
+                    this.il.Token(this.ResolveNullableGetValueOrDefaultToken(b.Left.Type))
                     if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, leftNullableUnderlying) {
                         if b.Type.TryGetStatedNullableUnderlying(out var resultUnderlying) &&
-                            NullableLifting.IsValueTypeNullable(b.Type) &&
-                            resultUnderlying.ClrType is {IsValueType: true} resultInnerClr {
-                            this.TryEmitNumericConversion(leftNullableUnderlying, resultUnderlying)
-                            if !NullableLifting.TryConstructNullable(
-                                this.outer.emitCtx.References,
-                                resultInnerClr,
-                                out var resultNullableClr
-                            ) {
-                                throw InvalidOperationException(
-                                    "Cannot construct Nullable<${resultInnerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-                                )
-                            }
-                            let resultInnerArg = resultNullableClr.GetGenericArguments()[0]
-                            let resultCtor = resultNullableClr.GetConstructor([]Type{resultInnerArg}) ??
-                                throw InvalidOperationException(
-                                "Nullable<${resultInnerArg.FullName}> has no single-arg constructor."
-                            )
-                            this.il.OpCode(ILOpCode.Newobj)
-                            this.il.Token(this.outer.memberRefs.GetCtorReference(resultCtor))
-                        } else if b.Type.ClrType?.IsSameAs(typeof(object)) == true ||
-                            IsInterfaceTargetType(b.Type) ||
-                            (
-                            b.Type.ClrType is Type valueBoxTarget &&
-                                (valueBoxTarget.IsSameAs(typeof(ValueType)) || valueBoxTarget.IsSameAs(typeof(Enum)))
+                            NullableLifting.IsValueTypeNullable(b.Type) && MethodBodyHandleQueries.IsValueType(
+                            resultUnderlying
                         ) {
+                            this.TryEmitNumericConversion(leftNullableUnderlying, resultUnderlying)
+                            this.il.OpCode(ILOpCode.Newobj)
+                            this.il.Token(this.ResolveNullableCtorToken(b.Type))
+                        } else if MethodBodyHandleQueries.IsBoxingReferenceTarget(b.Type) {
                             this.il.OpCode(ILOpCode.Box)
-                            this.il.Token(this.outer.memberRefs.GetElementTypeToken(leftNullableUnderlying))
+                            this.il.Token(this.ResolveElementTypeToken(leftNullableUnderlying))
                             this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
                         } else {
                             this.TryEmitNumericConversion(leftNullableUnderlying, b.Type)
@@ -390,7 +373,7 @@ internal partial class MethodBodyEmitter {
                         "No scratch slot pre-allocated for class-constrained `T?` '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
                     )
                 }
-                let tpToken = this.outer.memberRefs.GetElementTypeToken(tpUnderlying)
+                let tpToken = this.ResolveElementTypeToken(tpUnderlying)
                 let fallback = this.il.DefineLabel()
                 let end = this.il.DefineLabel()
                 this.EmitExpression(b.Left)
@@ -423,7 +406,7 @@ internal partial class MethodBodyEmitter {
                         "No scratch slot pre-allocated for bare reference-typed type-parameter '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
                     )
                 }
-                let bareToken = this.outer.memberRefs.GetElementTypeToken(bareTp)
+                let bareToken = this.ResolveElementTypeToken(bareTp)
                 let fallback = this.il.DefineLabel()
                 let end = this.il.DefineLabel()
                 this.EmitExpression(b.Left)
@@ -469,7 +452,7 @@ internal partial class MethodBodyEmitter {
                         "No scratch slot pre-allocated for user value-type Nullable<T> '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
                     )
                 }
-                let userVtBoxToken = this.outer.memberRefs.GetElementTypeToken(b.Left.Type)
+                let userVtBoxToken = this.ResolveElementTypeToken(b.Left.Type)
                 let fallback = this.il.DefineLabel()
                 let end = this.il.DefineLabel()
                 this.EmitExpression(b.Left)
@@ -487,16 +470,9 @@ internal partial class MethodBodyEmitter {
                     this.il.OpCode(ILOpCode.Call)
                     this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(b.Left.Type))
                     if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, userVtUnderlying) &&
-                        (
-                        b.Type.ClrType?.IsSameAs(typeof(object)) == true ||
-                            IsInterfaceTargetType(b.Type) ||
-                            (
-                            b.Type.ClrType is Type symBoxTarget &&
-                                (symBoxTarget.IsSameAs(typeof(ValueType)) || symBoxTarget.IsSameAs(typeof(Enum)))
-                        )
-                    ) {
+                        MethodBodyHandleQueries.IsBoxingReferenceTarget(b.Type) {
                         this.il.OpCode(ILOpCode.Box)
-                        this.il.Token(this.outer.memberRefs.GetElementTypeToken(userVtUnderlying))
+                        this.il.Token(this.ResolveElementTypeToken(userVtUnderlying))
                         this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
                     }
                 }
@@ -516,7 +492,7 @@ internal partial class MethodBodyEmitter {
             // producing PEVerify-rejected IL for any unanticipated
             // value-type stack shape.
             let leftType = b.Left.Type
-            if ReflectionMetadataEmitter.IsValueTypeSymbol(leftType) {
+            if MethodBodyHandleQueries.IsValueType(leftType) {
                 throw NotSupportedException(
                     "Null-coalesce '??' over value-type operand '${leftType?.Name}' is not yet supported by the emitter. " +
                         "The current `dup; brtrue` short-circuit is invalid IL for struct stack values; a HasValue/Value " +
@@ -570,7 +546,7 @@ internal partial class MethodBodyEmitter {
             } else {
                 b.Type
             }
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(resultType))
+            this.il.Token(this.ResolveElementTypeToken(resultType))
             return
         }
         // Issue #1298: lifted equality / inequality over a nullable
@@ -646,16 +622,16 @@ internal partial class MethodBodyEmitter {
                 this.EmitExpression(b.Left)
                 this.il.OpCode(ILOpCode.Ldfld)
                 this.il.Token(fieldHandle)
-                if ReflectionMetadataEmitter.IsValueTypeSymbol(field.Type) {
+                if MethodBodyHandleQueries.IsValueType(field.Type) {
                     this.il.OpCode(ILOpCode.Box)
-                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(field.Type))
+                    this.il.Token(this.ResolveElementTypeToken(field.Type))
                 }
                 this.EmitExpression(b.Right)
                 this.il.OpCode(ILOpCode.Ldfld)
                 this.il.Token(fieldHandle)
-                if ReflectionMetadataEmitter.IsValueTypeSymbol(field.Type) {
+                if MethodBodyHandleQueries.IsValueType(field.Type) {
                     this.il.OpCode(ILOpCode.Box)
-                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(field.Type))
+                    this.il.Token(this.ResolveElementTypeToken(field.Type))
                 }
                 this.il.Call(
                     if field.Type == TypeSymbol.String {
@@ -691,12 +667,12 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(b.Left)
             if !ds.IsClass {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(ds))
+                this.il.Token(this.ResolveElementTypeToken(ds))
             }
             this.EmitExpression(b.Right)
             if !ds.IsClass {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(ds))
+                this.il.Token(this.ResolveElementTypeToken(ds))
             }
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
             if b.Op.Kind == BoundBinaryOperatorKind.NotEquals {
@@ -721,10 +697,10 @@ internal partial class MethodBodyEmitter {
             (b.Op.Kind == BoundBinaryOperatorKind.Equals || b.Op.Kind == BoundBinaryOperatorKind.NotEquals) {
             this.EmitExpression(b.Left)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(leftTp))
+            this.il.Token(this.ResolveElementTypeToken(leftTp))
             this.EmitExpression(b.Right)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(rightTp))
+            this.il.Token(this.ResolveElementTypeToken(rightTp))
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
             if b.Op.Kind == BoundBinaryOperatorKind.NotEquals {
                 this.il.LoadConstantI4(0)
@@ -758,7 +734,7 @@ internal partial class MethodBodyEmitter {
             TryMatchTypeParameterNilCompare(b, out var tpNilOperand) {
             this.EmitExpression(tpNilOperand)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(tpNilOperand.Type))
+            this.il.Token(this.ResolveElementTypeToken(tpNilOperand.Type))
             this.il.OpCode(ILOpCode.Ldnull)
             this.il.OpCode(ILOpCode.Ceq)
             if b.Op.Kind == BoundBinaryOperatorKind.NotEquals {
@@ -1042,7 +1018,7 @@ internal partial class MethodBodyEmitter {
     private func EmitBoxedNullableValueOperand(operand BoundExpression) {
         this.EmitExpression(operand)
         this.il.OpCode(ILOpCode.Box)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(operand.Type))
+        this.il.Token(this.ResolveElementTypeToken(operand.Type))
     }
 
     // Issue #2188: pushes a reference-equality operand as an object reference,
@@ -1053,7 +1029,7 @@ internal partial class MethodBodyEmitter {
         this.EmitExpression(operand)
         if RefEqOperandNeedsBox(operand.Type) {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(operand.Type))
+            this.il.Token(this.ResolveElementTypeToken(operand.Type))
         }
     }
 
@@ -1128,18 +1104,14 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Conv_i2)
         } else if resultType == TypeSymbol.UInt16 || resultType == TypeSymbol.Char {
             this.il.OpCode(ILOpCode.Conv_u2)
-        } else if resultType?.ClrType != nil && resultType.ClrType.IsEnum {
-            // Resolve the enum's underlying integral type and truncate
-            // if it is narrower than i4.
-            let underlying = Enum.GetUnderlyingType(resultType.ClrType)
-            let underlyingFull = underlying.FullName
-            if underlyingFull == "System.SByte" {
+        } else if MethodBodyHandleQueries.TryGetEnumUnderlyingSpecialType(resultType, out var underlyingSpecial) {
+            if underlyingSpecial == SpecialType.SByte {
                 this.il.OpCode(ILOpCode.Conv_i1)
-            } else if underlyingFull == "System.Byte" {
+            } else if underlyingSpecial == SpecialType.Byte {
                 this.il.OpCode(ILOpCode.Conv_u1)
-            } else if underlyingFull == "System.Int16" {
+            } else if underlyingSpecial == SpecialType.Int16 {
                 this.il.OpCode(ILOpCode.Conv_i2)
-            } else if underlyingFull == "System.UInt16" {
+            } else if underlyingSpecial == SpecialType.UInt16 {
                 this.il.OpCode(ILOpCode.Conv_u2)
             }
         }
@@ -1223,21 +1195,12 @@ internal partial class MethodBodyEmitter {
             }
             return
         }
-        let leftUnderlyingClr = leftUnderlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted binary operator '${b.Op.Kind}' on Nullable<${leftUnderlying.Name}>: underlying has no CLR type."
-        )
-        let rightUnderlying = if b.Right.Type.TryGetStatedNullableUnderlying(out var ru) {
-            ru
-        } else {
+        let rightNullable = b.Right.Type
+        if !rightNullable.TryGetStatedNullableUnderlying(out _) {
             throw InvalidOperationException(
                 "lifted binary operator '${b.Op.Kind}': every form but the nil-compare handled above has a nullable right operand"
             )
         }
-        let rightUnderlyingClr = rightUnderlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted binary operator '${b.Op.Kind}' on Nullable<${rightUnderlying.Name}>: underlying has no CLR type."
-        )
         // Spill both operands.
         this.EmitExpression(b.Left)
         this.il.StoreLocal(lhsSlot)
@@ -1249,11 +1212,11 @@ internal partial class MethodBodyEmitter {
             b.Op.Kind == BoundBinaryOperatorKind.Greater ||
             b.Op.Kind == BoundBinaryOperatorKind.GreaterOrEquals
         if isEquality {
-            this.EmitLiftedEquality(b.Op.Kind, lhsSlot, rhsSlot, leftUnderlying, leftUnderlyingClr, rightUnderlyingClr)
+            this.EmitLiftedEquality(b.Op.Kind, lhsSlot, rhsSlot, leftUnderlying, leftNullable, rightNullable)
             return
         }
         if isOrdering {
-            this.EmitLiftedOrdering(b.Op.Kind, lhsSlot, rhsSlot, leftUnderlying, leftUnderlyingClr, rightUnderlyingClr)
+            this.EmitLiftedOrdering(b.Op.Kind, lhsSlot, rhsSlot, leftUnderlying, leftNullable, rightNullable)
             return
         }
         if slots.ResultSlot < 0 {
@@ -1262,24 +1225,18 @@ internal partial class MethodBodyEmitter {
                     "check LiftedBinaryOperatorCollector and the prepass in CollectLocalsAndLabels."
             )
         }
-        let resultUnderlying = if b.Type.TryGetStatedNullableUnderlying(out var resU) {
-            resU
-        } else {
+        if !b.Type.TryGetStatedNullableUnderlying(out _) {
             throw InvalidOperationException("Lifted binary operator '${b.Op.Kind}' requires a nullable result type.")
         }
-        let resultUnderlyingClr = resultUnderlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted binary result Nullable<${resultUnderlying.Name}>: underlying has no CLR type."
-        )
         this.EmitLiftedArithmetic(
             b.Op.Kind,
             lhsSlot,
             rhsSlot,
             slots.ResultSlot,
             leftUnderlying,
-            leftUnderlyingClr,
-            rightUnderlyingClr,
-            resultUnderlyingClr,
+            leftNullable,
+            rightNullable,
+            b.Type,
             b.IsChecked
         )
     }
@@ -1289,13 +1246,13 @@ internal partial class MethodBodyEmitter {
         lhsSlot int32,
         rhsSlot int32,
         underlying TypeSymbol,
-        leftUnderlyingClr Type,
-        rightUnderlyingClr Type
+        leftNullable TypeSymbol,
+        rightNullable TypeSymbol
     ) {
-        let getHasValueLhs = this.outer.wellKnown.GetNullableGetHasValueReference(leftUnderlyingClr)
-        let getHasValueRhs = this.outer.wellKnown.GetNullableGetHasValueReference(rightUnderlyingClr)
-        let getValueLhs = this.outer.wellKnown.GetNullableGetValueReference(leftUnderlyingClr)
-        let getValueRhs = this.outer.wellKnown.GetNullableGetValueReference(rightUnderlyingClr)
+        let getHasValueLhs = this.ResolveNullableHasValueToken(leftNullable)
+        let getHasValueRhs = this.ResolveNullableHasValueToken(rightNullable)
+        let getValueLhs = this.ResolveNullableGetValueToken(leftNullable)
+        let getValueRhs = this.ResolveNullableGetValueToken(rightNullable)
         let bothEmptyLabel = this.il.DefineLabel()
         let flagsAgreeLabel = this.il.DefineLabel()
         let end = this.il.DefineLabel()
@@ -1330,14 +1287,14 @@ internal partial class MethodBodyEmitter {
         this.il.Token(getValueLhs)
         if structural != nil {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(structural))
+            this.il.Token(this.ResolveElementTypeToken(structural))
         }
         this.il.LoadLocalAddress(rhsSlot)
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(getValueRhs)
         if structural != nil {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(structural))
+            this.il.Token(this.ResolveElementTypeToken(structural))
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
         } else {
             this.EmitUnderlyingEqualityCeq(underlying)
@@ -1358,13 +1315,13 @@ internal partial class MethodBodyEmitter {
         lhsSlot int32,
         rhsSlot int32,
         underlying TypeSymbol,
-        leftUnderlyingClr Type,
-        rightUnderlyingClr Type
+        leftNullable TypeSymbol,
+        rightNullable TypeSymbol
     ) {
-        let getHasValueLhs = this.outer.wellKnown.GetNullableGetHasValueReference(leftUnderlyingClr)
-        let getHasValueRhs = this.outer.wellKnown.GetNullableGetHasValueReference(rightUnderlyingClr)
-        let getValueLhs = this.outer.wellKnown.GetNullableGetValueReference(leftUnderlyingClr)
-        let getValueRhs = this.outer.wellKnown.GetNullableGetValueReference(rightUnderlyingClr)
+        let getHasValueLhs = this.ResolveNullableHasValueToken(leftNullable)
+        let getHasValueRhs = this.ResolveNullableHasValueToken(rightNullable)
+        let getValueLhs = this.ResolveNullableGetValueToken(leftNullable)
+        let getValueRhs = this.ResolveNullableGetValueToken(rightNullable)
         let falseLabel = this.il.DefineLabel()
         let end = this.il.DefineLabel()
         // (lhs.HasValue & rhs.HasValue) — if any is absent, result is false.
@@ -1396,29 +1353,17 @@ internal partial class MethodBodyEmitter {
         rhsSlot int32,
         resultSlot int32,
         underlying TypeSymbol,
-        leftUnderlyingClr Type,
-        rightUnderlyingClr Type,
-        resultUnderlyingClr Type,
+        leftNullable TypeSymbol,
+        rightNullable TypeSymbol,
+        resultNullable TypeSymbol,
         isChecked bool = false
     ) {
-        let getHasValueLhs = this.outer.wellKnown.GetNullableGetHasValueReference(leftUnderlyingClr)
-        let getHasValueRhs = this.outer.wellKnown.GetNullableGetHasValueReference(rightUnderlyingClr)
-        let getValueLhs = this.outer.wellKnown.GetNullableGetValueReference(leftUnderlyingClr)
-        let getValueRhs = this.outer.wellKnown.GetNullableGetValueReference(rightUnderlyingClr)
-        // Resolve Nullable<R> ctor / type tokens for the result.
-        if !NullableLifting.TryConstructNullable(
-            this.outer.emitCtx.References,
-            resultUnderlyingClr,
-            out var nullableClr
-        ) {
-            throw InvalidOperationException(
-                "Cannot construct Nullable<${resultUnderlyingClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-            )
-        }
-        let nullableInnerArg = nullableClr.GetGenericArguments()[0]
-        let ctor = nullableClr.GetConstructor([]Type{nullableInnerArg}) ??
-            throw InvalidOperationException("Nullable<${nullableInnerArg.FullName}> has no single-arg constructor.")
-        let nullableToken = this.outer.memberRefs.GetTypeHandleForMember(nullableClr)
+        let getHasValueLhs = this.ResolveNullableHasValueToken(leftNullable)
+        let getHasValueRhs = this.ResolveNullableHasValueToken(rightNullable)
+        let getValueLhs = this.ResolveNullableGetValueToken(leftNullable)
+        let getValueRhs = this.ResolveNullableGetValueToken(rightNullable)
+        let ctorToken = this.ResolveNullableCtorToken(resultNullable)
+        let nullableToken = this.ResolveNullableTypeToken(resultNullable)
         let nullBranch = this.il.DefineLabel()
         let end = this.il.DefineLabel()
         // Both present? If yes, fall through to compute; otherwise jump to null branch.
@@ -1439,7 +1384,7 @@ internal partial class MethodBodyEmitter {
         this.il.Token(getValueRhs)
         this.EmitUnderlyingArithmetic(kind, underlying, isChecked)
         this.il.OpCode(ILOpCode.Newobj)
-        this.il.Token(this.outer.memberRefs.GetCtorReference(ctor))
+        this.il.Token(ctorToken)
         this.il.Branch(ILOpCode.Br, end)
         // Null branch: default(Nullable<R>) via initobj + ldloc.
         this.il.MarkLabel(nullBranch)
@@ -1822,7 +1767,7 @@ internal partial class MethodBodyEmitter {
             )
         }
         let resultNullable = op.Type
-        let nullableToken = this.outer.memberRefs.GetElementTypeToken(resultNullable)
+        let nullableToken = this.ResolveElementTypeToken(resultNullable)
         let nullableCtor = this.GetNullableResultConstructor(resultNullable)
         let nullBranch = this.il.DefineLabel()
         let end = this.il.DefineLabel()
@@ -1848,80 +1793,17 @@ internal partial class MethodBodyEmitter {
         this.il.MarkLabel(end)
     }
 
-    private func GetNullableResultConstructor(nullable TypeSymbol) EntityHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
-        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) && !(underlying is TypeParameterSymbol) {
-            return this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(nullable)
-        }
-        if underlying is TypeParameterSymbol typeParameter && typeParameter.HasValueTypeConstraint {
-            return this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(nullable)
-        }
-        let resultUnderlyingClr = underlying.ClrType ??
-            throw InvalidOperationException(
-            "Lifted operator result '${underlying.Name}' has no runtime or symbolic value-type representation."
-        )
-        if !NullableLifting.TryConstructNullable(
-            this.outer.emitCtx.References,
-            resultUnderlyingClr,
-            out var nullableClr
-        ) {
-            throw InvalidOperationException(
-                "Cannot construct Nullable<${resultUnderlyingClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-            )
-        }
-        let nullableInnerArg = nullableClr.GetGenericArguments()[0]
-        let ctor = nullableClr.GetConstructor([]Type{nullableInnerArg}) ??
-            throw InvalidOperationException("Nullable<${nullableInnerArg.FullName}> has no single-arg constructor.")
-        return this.outer.memberRefs.GetCtorReference(ctor)
-    }
+    private func GetNullableResultConstructor(nullable TypeSymbol) EntityHandle -> this.ResolveNullableCtorToken(
+        nullable
+    )
 
-    private func GetNullableHasValueRef(nullable TypeSymbol) MemberReferenceHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
-        return if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
-            this.outer.memberRefs.GetNullableGetHasValueMemberRefForUserValueType(nullable)
-        } else {
-            this
-                .outer
-                .wellKnown
-                .GetNullableGetHasValueReference(
-                Invariant.Required(
-                    underlying.ClrType,
-                    "a runtime nullable type has a CLR underlying type",
-                    expression: "underlying.ClrType"
-                )
-            )
-        }
-    }
+    private func GetNullableHasValueRef(nullable TypeSymbol) MemberReferenceHandle -> this.ResolveNullableHasValueToken(
+        nullable
+    )
 
-    private func GetNullableValueRef(nullable TypeSymbol) MemberReferenceHandle {
-        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
-            u
-        } else {
-            nullable
-        }
-        return if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
-            this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
-        } else {
-            this
-                .outer
-                .wellKnown
-                .GetNullableGetValueReference(
-                Invariant.Required(
-                    underlying.ClrType,
-                    "a runtime nullable type has a CLR underlying type",
-                    expression: "underlying.ClrType"
-                )
-            )
-        }
-    }
+    private func GetNullableValueRef(nullable TypeSymbol) MemberReferenceHandle -> this.ResolveNullableGetValueToken(
+        nullable
+    )
 
     private func EmitUnwrappedNullableValue(slot int32, nullable TypeSymbol) {
         this.il.LoadLocalAddress(slot)
@@ -2114,7 +1996,7 @@ internal partial class MethodBodyEmitter {
             if type is TypeParameterSymbol typeParameter {
                 return typeParameter.HasValueTypeConstraint
             }
-            return ReflectionMetadataEmitter.IsValueTypeSymbol(type)
+            return MethodBodyHandleQueries.IsValueType(type)
         }
     }
 }

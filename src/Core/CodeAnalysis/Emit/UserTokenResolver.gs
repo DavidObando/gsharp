@@ -2463,12 +2463,14 @@ internal class UserTokenResolver {
             return false
         }
         for param in fnType.ParameterTypes {
-            if TypeSymbol.ContainsTypeParameter(param) || ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) {
+            if TypeSymbol.ContainsTypeParameter(param) || ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) ||
+                MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(param) {
                 return true
             }
         }
         return TypeSymbol.ContainsTypeParameter(fnType.ReturnType) ||
-            ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(fnType.ReturnType)
+            ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(fnType.ReturnType) ||
+            MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType.ReturnType)
     }
 
     private data struct UserInterfaceMethodRefKey(
