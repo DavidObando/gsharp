@@ -1268,11 +1268,7 @@ internal shared class MethodBodyHandleQueries {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(rightSet, rightRuntime)
             return MetadataAssignability.AreStructurallyEqual(rightSet, leftRuntime, rightRuntime, context)
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(leftRuntime, out var leftClr) &&
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(rightRuntime, out var rightClr) {
-            return ClrTypeUtilities.AreSame(leftClr, rightClr)
-        }
-        return false
+        return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(leftRuntime, rightRuntime)
     }
 
     private func TryGetValueTypeNullableUnderlying(type TypeSymbol, @NotNullWhen(true) out inner TypeSymbol?) bool {
@@ -1393,7 +1389,9 @@ internal shared class MethodBodyHandleQueries {
                 return false
             }
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(src, out var srcClr) &&
+        let hasSymbolicArgs = (src is ImportedTypeSymbol srcImp && !srcImp.TypeArguments.IsDefaultOrEmpty) ||
+            (dst is ImportedTypeSymbol dstImp && !dstImp.TypeArguments.IsDefaultOrEmpty)
+        if !hasSymbolicArgs && MetadataTypeSymbolQueries.TryGetLegacyClrType(src, out var srcClr) &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(dst, out var dstClr) {
             if !srcClr.IsValueType && !dstClr.IsValueType && ClrTypeUtilities.IsAssignableByName(dstClr, srcClr) {
                 return true

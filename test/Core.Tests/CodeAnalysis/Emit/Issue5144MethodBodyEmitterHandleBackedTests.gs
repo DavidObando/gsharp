@@ -2027,6 +2027,46 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
         )
     }
 
+    @Fact
+    func Erased_Generic_Delegate_Downcast_Emits_Castclass_And_Throws_InvalidCastException_At_Runtime() {
+        let source = string.Join(
+            "\n",
+            []string{
+                "package Downcast5144",
+                "import System.Collections.Generic",
+                "public func Downcast[T class](f () -> IEnumerable[object]) () -> IEnumerable[T] {",
+                "    return cast[() -> IEnumerable[T]](f)",
+                "}"
+            }
+        )
+        let peBytes = EmitProgramWithMode(source, MetadataModelMode.Mlc, out _)
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let instrs = DecodeMethodIl(pe, reader, "Downcast")
+        let castOp = Assert.Single(instrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Castclass))
+        let castDesc = DescribeToken(reader, castOp.Token)
+        Assert.Contains("Func`1", castDesc)
+        Assert.Contains("IEnumerable`1<!!0>", castDesc)
+
+        // Execute live: calling Downcast<string> on a Func<IEnumerable<object>> MUST throw InvalidCastException!
+        let objSeqFunc Func[IEnumerable[object]] = () -> []object{"a"}
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "Downcast5144",
+            (host Type) -> {
+                let openMethod = host.GetMethod("Downcast")!!
+                let strMethod = openMethod.MakeGenericMethod([]Type{typeof(string)})
+                let ex = Assert.Throws[TargetInvocationException](() -> strMethod.Invoke(nil, []object? {objSeqFunc}))
+                Assert.IsType[InvalidCastException](ex.InnerException)
+
+                let objMethod = openMethod.MakeGenericMethod([]Type{typeof(object)})
+                let same = objMethod.Invoke(nil, []object? {objSeqFunc})
+                Assert.Same(objSeqFunc, same)
+            }
+        )
+    }
+
     // -------------------------------------------------------------------------
     // 12. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------
