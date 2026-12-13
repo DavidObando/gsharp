@@ -1418,6 +1418,158 @@ class ReferenceResolver : IDisposable {
         return true
     }
 
+    /// Resolves a handle-backed metadata type definition onto this resolver's matching CLR
+    /// (cref:Type) by declaring module/assembly identity, preserving access to non-public
+    /// signature types so duplicate full names across assemblies never cross-match (ADR-0209 PR 6b).
+    internal func TryResolveMetadataType(definition MetadataTypeSymbol, @NotNullWhen(true) out type Type?) bool {
+        type = nil
+        let module = definition.Module
+        let mvidHandle = module.Reader.GetModuleDefinition().Mvid
+        let targetMvid = if mvidHandle.IsNil {
+            Guid.Empty
+        } else {
+            module.Reader.GetGuid(mvidHandle)
+        }
+        if targetMvid != Guid.Empty {
+            // Pass 1: direct declaring-assembly MVID match (handles non-public types and duplicate full names).
+            for assembly in this.assemblies {
+                if TryGetManifestModuleVersionId(assembly) == targetMvid {
+                    let candidate = SafeGetType(assembly, definition.FullName)
+                    if candidate != nil {
+                        type = candidate
+                        return true
+                    }
+                }
+            }
+            // Pass 2: type forwarders whose resolved declaring module has the exact target MVID.
+            for assembly in this.assemblies {
+                let candidate = SafeGetType(assembly, definition.FullName)
+                if candidate != nil && TryGetTypeModuleVersionId(candidate) == targetMvid {
+                    type = candidate
+                    return true
+                }
+            }
+        }
+        // Core-library bridge when a standalone metadata set and a resolver use different corelib builds.
+        if module.IsCoreLibrary &&
+            TryResolveType(definition.FullName, requireExternalVisibility: false, out var coreCandidate) &&
+            coreCandidate != nil &&
+            MetadataTypeKeys.IsCoreLibrary(coreCandidate.Assembly) {
+            type = coreCandidate
+            return true
+        }
+        return false
+    }
+
+    private func TryGetManifestModuleVersionId(assembly Assembly) Guid {
+        try {
+            return assembly.ManifestModule.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
+    private func TryGetTypeModuleVersionId(type Type) Guid {
+        try {
+            return type.Module.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
+    /// Resolves a fully-qualified type name to a handle-backed metadata symbol when an
+    /// image set is attached, or an imported type symbol otherwise (ADR-0209 PR 6b).
+    /// @param fullName The fully-qualified metadata type name.
+    /// @param type The resolved type symbol on success.
+    /// @returns `true` when a visible type was found.
+    func TryResolveTypeSymbol(fullName string, @NotNullWhen(true) out type TypeSymbol?) bool -> TryResolveTypeSymbol(
+        fullName,
+        requireExternalVisibility: true,
+        CurrentAssemblyName,
+        out type
+    )
+
+    internal func TryResolveTypeSymbol(
+        fullName string,
+        requireExternalVisibility bool,
+        consumerAssemblyName string?,
+        @NotNullWhen(true) out type TypeSymbol?
+    ) bool {
+        type = nil
+        if string.IsNullOrEmpty(fullName) {
+            return false
+        }
+        if ImageSet is {} set {
+            if set.TryResolveName(fullName) is {} resolved && set.GetTypeSymbol(resolved) is {} first {
+                if !requireExternalVisibility || MetadataAccessibility.IsTypeAccessibleTo(first, consumerAssemblyName) {
+                    type = first
+                    return true
+                }
+                for var i = 0; i < set.SearchedCount; i++ {
+                    let module = set.Modules[i]
+                    if set.TryResolveNameInAssembly(module.Identity.Name, fullName) is {} candidateRef &&
+                        set.GetTypeSymbol(candidateRef) is {} candidate && MetadataAccessibility.IsTypeAccessibleTo(
+                        candidate,
+                        consumerAssemblyName
+                    ) {
+                        type = candidate
+                        return true
+                    }
+                }
+                return false
+            }
+            return false
+        }
+        if TryResolveType(fullName, requireExternalVisibility, consumerAssemblyName, out var clrType) {
+            type = ImportedTypeSymbol.GetWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
+            return true
+        }
+        return false
+    }
+
+    /// Resolves a direct nested type by metadata name on an imported containing type symbol (ADR-0209 PR 6b).
+    /// @param containingType The enclosing imported type symbol.
+    /// @param nestedName The metadata simple name of the nested type.
+    /// @param nestedType The resolved nested type symbol on success.
+    /// @returns `true` when a matching nested type exists.
+    func TryResolveNestedTypeSymbol(
+        containingType TypeSymbol?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType TypeSymbol?
+    ) bool {
+        nestedType = nil
+        if containingType == nil || string.IsNullOrEmpty(nestedName) {
+            return false
+        }
+        let metadataDef MetadataTypeSymbol? = switch containingType {
+            case def is MetadataTypeSymbol: def
+            case constructed is ConstructedMetadataTypeSymbol: constructed.Definition
+            default: default(MetadataTypeSymbol?)
+        }
+        if metadataDef != nil {
+            let module = metadataDef.Module
+            let reader = module.Reader
+            for nestedHandle in reader.GetTypeDefinition(metadataDef.Handle).GetNestedTypes() {
+                let nestedDef = reader.GetTypeDefinition(nestedHandle)
+                if !string.Equals(reader.GetString(nestedDef.Name), nestedName, StringComparison.Ordinal) {
+                    continue
+                }
+                let candidate = module.GetTypeSymbol(nestedHandle)
+                if !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(candidate) {
+                    nestedType = candidate
+                    return true
+                }
+            }
+            return false
+        }
+        if containingType.ClrType is {} clrContaining &&
+            TryResolveNestedType(clrContaining, nestedName, out var clrNested) {
+            nestedType = ImportedTypeSymbol.GetWithoutNullability(clrNested, NullabilityFreeReason.TypeStructure)
+            return true
+        }
+        return false
+    }
+
     /// Returns whether [`type`](paramref) was resolved from the host
     /// runtime assemblies that (cref:WithReferences) appends as a
     /// transitive-dependency fallback rather than from the supplied target
@@ -1859,7 +2011,10 @@ class ReferenceResolver : IDisposable {
             hostType,
             ClrOverloadResolution.DefaultLiteralArgumentType
         ) ||
-            object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) {
+            object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) || object.ReferenceEquals(
+            hostType,
+            ClrOverloadResolution.DeferredBranchyArgumentType
+        ) {
             throw InvalidOperationException(
                 "Internal compiler error: the overload-resolution sentinel '${hostType.FullName}' escaped the " +
                     "binder and reached type projection. An inline `out var`/`out let`/`out _` or `default` argument " +

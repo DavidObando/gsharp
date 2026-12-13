@@ -935,29 +935,13 @@ class Lowerer : BoundTreeRewriter {
                 // both report `object`. Honour the symbolic arguments so the
                 // synthesised key/value declarations carry the user's `K`/`V`.
                 let kvpType = currentAccess.Type
-                let kvpClr = Invariant.Required(
-                    kvpType.ClrType,
-                    "a KeyValuePair has a CLR representation",
-                    expression: "kvpType.ClrType"
+                MetadataTypeSymbolQueries.ResolveKeyValuePairProperties(
+                    kvpType,
+                    out var keyProp,
+                    out var valueProp,
+                    out var keyAccessType,
+                    out var valueAccessType
                 )
-                let keyProp = Invariant.Required(
-                    kvpClr.GetProperty("Key"),
-                    "KeyValuePair<K, V> declares a public Key property",
-                    expression: "kvpClr.GetProperty(\"Key\")"
-                )
-                let valueProp = Invariant.Required(
-                    kvpClr.GetProperty("Value"),
-                    "KeyValuePair<K, V> declares a public Value property",
-                    expression: "kvpClr.GetProperty(\"Value\")"
-                )
-                var keyAccessType = ClrNullability.GetPropertyTypeSymbol(keyProp)
-                var valueAccessType = ClrNullability.GetPropertyTypeSymbol(valueProp)
-                if kvpType is ImportedTypeSymbol kvpImp &&
-                    kvpImp.HasSubstitutableTypeArgument &&
-                    kvpImp.TypeArguments.Length == 2 {
-                    keyAccessType = kvpImp.TypeArguments[0]
-                    valueAccessType = kvpImp.TypeArguments[1]
-                }
                 let kvpSymbol = LocalVariableSymbol("$$kvp", isReadOnly: true, type: kvpType)
                 statements.Add(BoundVariableDeclaration(node.Syntax, kvpSymbol, currentAccess))
                 let kvpExpr = BoundVariableExpression(node.Syntax, kvpSymbol)
@@ -1225,7 +1209,7 @@ class Lowerer : BoundTreeRewriter {
         }
 
         private func ConvertEnumeratorCurrent(current BoundExpression, elementType TypeSymbol) BoundExpression {
-            return if current.Type == TypeSymbol.Object || current.Type?.ClrType.IsSameAs(typeof(object)) == true {
+            return if MetadataTypeSymbolQueries.IsObjectType(current.Type) {
                 cast[BoundExpression](BoundConversionExpression(current.Syntax, elementType, current))
             } else {
                 current
@@ -1233,7 +1217,9 @@ class Lowerer : BoundTreeRewriter {
         }
 
         private func TryBuildEnumeratorDisposeCall(enumeratorSymbol LocalVariableSymbol) BoundExpression? {
-            let disposeMethod MethodInfo? = MemberLookup.ResolveClrSyncEnumeratorDispose(enumeratorSymbol.Type?.ClrType)
+            let disposeMethod MethodInfo? = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(
+                enumeratorSymbol.Type
+            )
             if disposeMethod == nil {
                 return nil
             }
@@ -1284,8 +1270,7 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            let clrType Type? = collection.Type.ClrType
-            if clrType != nil {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(collection.Type, out var clrType) {
                 let getEnumerator MethodInfo? = MemberLookup.ResolveGetEnumerator(clrType, out _)
                 if getEnumerator != nil {
                     enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
@@ -1365,7 +1350,7 @@ class Lowerer : BoundTreeRewriter {
                     openDef = imp.OpenDefinition
                     typeArguments = imp.TypeArguments
                 }
-                case openMap is MapTypeSymbol when openMap.ClrType == nil &&
+                case openMap is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(openMap) &&
                     MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, out var mapView) {
                     openDef = mapView.OpenDefinition
                     typeArguments = mapView.TypeArguments
@@ -1523,8 +1508,7 @@ class Lowerer : BoundTreeRewriter {
         ) bool {
             getEnumeratorCall = nil
             enumeratorType = nil
-            let erasedCollection Type? = receiver.ClrType
-            if erasedCollection == nil ||
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(receiver, out var erasedCollection) ||
                 !(IsStructEnumeratorCollection(openDef) || ClrTypeUtilities.IsByRefLike(openDef)) {
                 return false
             }
@@ -1556,8 +1540,7 @@ class Lowerer : BoundTreeRewriter {
             @NotNullWhen(true) out moveNextCallFactory((BoundExpression) -> BoundExpression)?,
             @NotNullWhen(true) out currentAccessFactory((BoundExpression) -> BoundExpression)?
         ) bool {
-            let enumeratorClr Type? = enumeratorType.ClrType
-            if enumeratorClr != nil {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(enumeratorType, out var enumeratorClr) {
                 if MemberLookup.TryResolveClrSyncEnumeratorMembers(
                     enumeratorClr,
                     out var moveNext,

@@ -182,6 +182,11 @@ class FunctionSymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataMethodSymbol? {
+        get;
+        set;
+    }
+
     override prop Kind SymbolKind -> SymbolKind.Function
 
     /// Gets the property this function is an accessor of, or

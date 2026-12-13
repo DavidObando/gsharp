@@ -30,8 +30,8 @@ open class CrossProjectDefinitionTests {
         // Use a real loaded CLR type so MetadataToken / Assembly.Location are real.
         // Pretend the sibling G# project produced the assembly that hosts this type
         // and contains a G# struct with the same Name + Namespace.
-        let target = typeof(StringBuilder)
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ResolveImportedType("System.Text.StringBuilder")
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(StringBuilder).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -40,7 +40,7 @@ open class CrossProjectDefinitionTests {
 class StringBuilder { }
 `)
         let resolved = CrossAssemblyDefinitionResolver.TryResolveType(workspace, target, out var location)
-        Assert.True(resolved, "Expected sibling project lookup to succeed for ${target.FullName}")
+        Assert.True(resolved, "Expected sibling project lookup to succeed for ${target.Name}")
         Assert.NotNull(location)
         Assert.Contains("StringBuilder.gs", location.Uri!!.GetFileSystemPath())
     }
@@ -49,8 +49,8 @@ class StringBuilder { }
     /// that shifts text, to the current position of that declaration.
     @Fact
     func Tier1_SiblingGsharpProject_GenericDelegateKeepsPackageAndSurvivesABodyEdit() {
-        let target = typeof(Action[int32])
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ImportedTypeSymbol.Get(typeof(Action[int32]))
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(Action[int32]).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -86,8 +86,8 @@ delegate Action[T](value T);
     /// resolver must pair the delegate's original tree with the renamed one the same way.
     @Fact
     func Tier1_SiblingGsharpProject_GenericDelegateSurvivesACaseOnlyPathChange() {
-        let target = typeof(Action[int32])
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ImportedTypeSymbol.Get(typeof(Action[int32]))
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(Action[int32]).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -119,8 +119,8 @@ delegate Action[T](value T);
     @InlineData("/./Delegates.gs")
     @InlineData("/sub/../Delegates.gs")
     func Tier1_SiblingGsharpProject_GenericDelegateSurvivesAPathAliasEdit(alias string) {
-        let target = typeof(Action[int32])
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ImportedTypeSymbol.Get(typeof(Action[int32]))
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(Action[int32]).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -145,8 +145,8 @@ delegate Action[T](value T);
     /// file's delegates; an edit that adds a delegate before it is not body-only and binds from scratch.
     @Fact
     func Tier1_SiblingGsharpProject_GenericDelegateAmongSeveralSurvivesBodyAndDeclarationEdits() {
-        let target = typeof(Action[int32])
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ImportedTypeSymbol.Get(typeof(Action[int32]))
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(Action[int32]).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -185,10 +185,12 @@ delegate Action[T](value T);
     /// arity-based overload resolution).
     @Fact
     func Tier1_SiblingGsharpProject_MethodNavigatesToMethodDeclaration() {
-        // typeof(StringBuilder).GetMethod("Clear") — a zero-arity method we can match by name+arity.
-        let target MethodInfo? = typeof(StringBuilder).GetMethod("Clear")
-        Assert.NotNull(target)
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target!!.Module.Assembly.Location)
+        // Resolve StringBuilder.Clear() through SemanticModel.LookupMembers on the imported type symbol.
+        let owner = ResolveImportedType("System.Text.StringBuilder")
+        let dummyTree = SyntaxTree.Parse(SourceText.From("package Consumer\nfunc Main() {}\n"))
+        let dummyCompilation = Compilation(dummyTree)
+        let target = dummyCompilation.GetSemanticModel(dummyTree).LookupMembers(0, owner, "Clear").Single()
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(StringBuilder).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -198,7 +200,7 @@ class StringBuilder {
     func Clear() { }
 }
 `)
-        let resolved = CrossAssemblyDefinitionResolver.TryResolveMethod(workspace, target!!, out var location)
+        let resolved = CrossAssemblyDefinitionResolver.TryResolveMember(workspace, target, out var location)
         Assert.True(resolved)
         Assert.NotNull(location)
         Assert.Contains("StringBuilder.gs", location.Uri!!.GetFileSystemPath())
@@ -213,8 +215,8 @@ class StringBuilder {
     @Fact
     func Tier1_SiblingGsharpProject_EmptyNamespaceStructMatchesByName() {
         // System.Object has Namespace="System" — test that empty package on G# side does not match.
-        let target = typeof(object)
-        let siblingProjectName = Path.GetFileNameWithoutExtension(target.Assembly.Location)
+        let target = ResolveImportedType("System.Object")
+        let siblingProjectName = Path.GetFileNameWithoutExtension(typeof(object).Assembly.Location)
         let workspace = WorkspaceState()
         let sibling = workspace.AddProject("/test/$siblingProjectName/$siblingProjectName.gsproj")
         sibling.AssemblyName = siblingProjectName
@@ -309,17 +311,29 @@ class StringBuilder {
             BindingFlags.NonPublic | BindingFlags.Instance
         )
         Assert.NotNull(method)
+        let methodSymbol = ImportedFunctionSymbol(
+            method!!.Name,
+            ImportedClassSymbol(typeof(CrossProjectDefinitionTests), declaration: nil),
+            method,
+            declaration: nil
+        )
         // Workspace with an unrelated sibling project — won't match by basename.
         let workspace = WorkspaceState()
         let unrelated = workspace.AddProject("/test/unrelated/unrelated.gsproj")
         unrelated.AssemblyName = "Unrelated"
-        let resolved = CrossAssemblyDefinitionResolver.TryResolveMethod(workspace, method!!, out var location)
+        let resolved = CrossAssemblyDefinitionResolver.TryResolveMember(workspace, methodSymbol, out var location)
         Assert.True(resolved)
         Assert.NotNull(location)
         Assert.Equal(
             "CrossProjectDefinitionTests",
             Path.GetFileNameWithoutExtension(location.Uri!!.GetFileSystemPath())
         )
+    }
+
+    private func ResolveImportedType(fullName string) TypeSymbol {
+        Assert.True(ReferenceResolver.Default().TryResolveTypeSymbol(fullName, out var resolved))
+        Assert.NotNull(resolved)
+        return resolved
     }
 
     /// Integration — DefinitionComputer end-to-end: a consumer file references

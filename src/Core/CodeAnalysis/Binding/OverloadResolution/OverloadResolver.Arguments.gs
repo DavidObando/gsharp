@@ -255,8 +255,15 @@ internal partial class OverloadResolver {
         sourceIndex int32,
         receiverArgCount int32
     ) BoundExpression {
-        let arg = conversions.ResolveReboundSibling(arg)
+        var arg = conversions.ResolveReboundSibling(arg)
         let conversionSyntaxIndex = sourceIndex - receiverArgCount
+        let elementSyntax ExpressionSyntax? = if callSyntax != nil &&
+            conversionSyntaxIndex >= 0 &&
+            conversionSyntaxIndex < callSyntax.Arguments.Count {
+            UnwrapNamedArgumentValue(callSyntax.Arguments[conversionSyntaxIndex])
+        } else {
+            default(ExpressionSyntax?)
+        }
         let location = if callSyntax != nil &&
             conversionSyntaxIndex >= 0 &&
             conversionSyntaxIndex < callSyntax.Arguments.Count {
@@ -264,6 +271,9 @@ internal partial class OverloadResolver {
         } else {
             callSyntax?.Location ?? default(TextLocation)
         }
+        // Issue #6480: rebind deferred or unified branchy elements against the
+        // symbolic `params` element type before checking for Error types.
+        arg = FinalizeBranchyArgument(arg, elementSyntax, elementTypeSymbol)
         if ClrOverloadResolution.IsMethodGroupArgument(arg) {
             return conversions.BindConversion(location, arg, elementTypeSymbol)
         }
@@ -477,7 +487,8 @@ internal partial class OverloadResolver {
     private func FinalizeBranchyArgument(
         argument BoundExpression?,
         argumentSyntax ExpressionSyntax?,
-        expectedType TypeSymbol?
+        expectedType TypeSymbol?,
+        requireConvertibleUnifiedRebind bool = false
     ) BoundExpression {
         var argument = argument
         if argument != nil {
@@ -530,8 +541,24 @@ internal partial class OverloadResolver {
                 expression: "expectedType"
             )
         )
-            .IsImplicit {
-            var inner ExpressionSyntax? = argumentSyntax
+            .IsImplicit &&
+            !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
+            (
+            !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                argument,
+                Invariant.Required(
+                    expectedType,
+                    "a usable branchy argument target type is non-null",
+                    expression: "expectedType"
+                ),
+                conversions
+            )
+        ) {
+            var inner ExpressionSyntax? = if argumentSyntax != nil {
+                UnwrapNamedArgumentValue(argumentSyntax)
+            } else {
+                argument.Syntax as ExpressionSyntax
+            }
             while inner is ParenthesizedExpressionSyntax parenthesized {
                 inner = parenthesized.Expression
             }
@@ -1371,7 +1398,10 @@ internal partial class OverloadResolver {
             parameterName string,
             ref hasErrors bool
         ) BoundExpression {
-            let argument = conversions.ResolveReboundSibling(argument)
+            var argument = conversions.ResolveReboundSibling(argument)
+            if conversions.TryRebindBranchyArgument(argument, elementType, out var reboundBranchy) {
+                argument = reboundBranchy
+            }
             let argType TypeSymbol? = argument.Type
             // Unknown/error argument, or an open (unsubstituted) element type whose
             // members are erased: leave the argument untouched. Open element types

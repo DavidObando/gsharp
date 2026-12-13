@@ -129,6 +129,10 @@ internal class SignatureEncoder {
             this.EncodeTypeSymbol(encoder, platform.UnderlyingType)
             return
         }
+        if type != nil && type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            this.EncodeTypeSymbol(encoder, annotatedBase)
+            return
+        }
         // Phase 3 exit: `T?` for reference types is metadata-only (same CLR
         // signature as `T`). For value types it lowers to `Nullable<T>`.
         if type is NullableTypeSymbol nullable {
@@ -227,23 +231,123 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(giNullableEnum.AddArgument(), nestedEnum)
                 return
             }
-            if inner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType {
-                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
-                return
-            }
-            if inner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType {
-                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
+            let strippedInner = MetadataSymbolEmitter.StripModifiersAndAnnotations(inner)
+            if (strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType) ||
+                (strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType) {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
+                let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
+                let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
+                    SpecialType.Nullable,
+                    out var nullableRef
+                ) {
+                    nullableRef
+                } else {
+                    this.outer.memberRefs.GetTypeReference(typeof(System.Nullable[_]))
+                }
+                let giNullableMd = encoder.GenericInstantiation(
+                    nullableHandle,
+                    genericArgumentCount: 1,
+                    isValueType: true
+                )
+                this.EncodeTypeSymbol(giNullableMd.AddArgument(), inner)
                 return
             }
             EncodeTypeSymbol(encoder, inner)
             return
         }
-        if type is MetadataModifiedTypeSymbol ||
-            type is MetadataTypeSymbol ||
-            type is ConstructedMetadataTypeSymbol ||
-            type is MetadataArrayTypeSymbol ||
-            type is MetadataFunctionPointerTypeSymbol {
-            this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, type, applyRemaps: true)
+        if type is ConstructedMetadataTypeSymbol constructedMd {
+            let defRef = this.outer.memberRefs.GetTypeReference(constructedMd.Definition)
+            let gi = encoder.GenericInstantiation(
+                defRef,
+                constructedMd.TypeArguments.Length,
+                isValueType: constructedMd.Definition.Kinds.IsValueType
+            )
+            for arg in constructedMd.TypeArguments {
+                this.EncodeTypeSymbol(gi.AddArgument(), arg)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol {
+            // Peel linear array prefixes iteratively so deep jagged handle-backed
+            // signatures stay stack-safe (matching MetadataSymbolEmitter.EncodeType).
+            var currentEncoder = encoder
+            var current TypeSymbol = type
+            var pendingShapes List[(Shape ArrayShapeEncoder, Rank int32)]? = nil
+            while true {
+                if current is PlatformTypeSymbol platformPrefix {
+                    current = platformPrefix.UnderlyingType
+                    continue
+                }
+                if current is NullabilityAnnotatedTypeSymbol annotatedPrefix {
+                    current = annotatedPrefix.BaseType
+                    continue
+                }
+                if current is NullableTypeSymbol nullablePrefix && !ReflectionMetadataEmitter.IsValueTypeSymbol(
+                    nullablePrefix.UnderlyingType
+                ) {
+                    current = nullablePrefix.UnderlyingType
+                    continue
+                }
+                if current is MetadataArrayTypeSymbol mdArray {
+                    if mdArray.IsVector {
+                        currentEncoder = currentEncoder.SZArray()
+                    } else {
+                        currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                        pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                        pendingShapes.Add((shapeEncoder, 1))
+                        currentEncoder = elementEncoder
+                    }
+                    current = mdArray.ElementType
+                    continue
+                }
+                if current is SliceTypeSymbol slicePrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = slicePrefix.ElementType
+                    continue
+                }
+                if current is ArrayTypeSymbol arrayPrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = arrayPrefix.ElementType
+                    continue
+                }
+                if current is RectangularArrayTypeSymbol rectPrefix {
+                    currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                    pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                    pendingShapes.Add((shapeEncoder, rectPrefix.Rank))
+                    currentEncoder = elementEncoder
+                    current = rectPrefix.ElementType
+                    continue
+                }
+                break
+            }
+            this.EncodeTypeSymbol(currentEncoder, current)
+            if pendingShapes != nil {
+                for var i = pendingShapes.Count - 1; i >= 0; i-- {
+                    let entry = pendingShapes[i]
+                    let lowerBounds = if entry.Rank == 1 {
+                        ImmutableArray[int32].Empty
+                    } else {
+                        Enumerable.Repeat(0, entry.Rank).ToImmutableArray()
+                    }
+                    entry.Shape.Shape(entry.Rank, ImmutableArray[int32].Empty, lowerBounds)
+                }
+            }
+            return
+        }
+        if type is MetadataModifiedTypeSymbol modifiedMd {
+            if MetadataSymbolEmitter.ContainsLegacyImportedType(modifiedMd.Unmodified) {
+                this.EncodeTypeSymbol(encoder, modifiedMd.Unmodified)
+            } else {
+                let ownerSet = modifiedMd.OwnerImageSet ?? MetadataSymbolEmitter.TryGetOwnerImageSet(
+                    modifiedMd.Unmodified
+                )
+                this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, modifiedMd, applyRemaps: true)
+            }
+            return
+        }
+        if type is MetadataTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
+            let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(type)
+            this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, type, applyRemaps: true)
             return
         }
         if type == TypeSymbol.Bool {

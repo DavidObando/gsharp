@@ -81,6 +81,7 @@ internal class MemberDefEmitter {
     private let emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void
     private let emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void
     private let emitNativeProtocolFeature(EntityHandle) -> void
+    private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
 
     init(
         emitCtx EmitContext,
@@ -102,7 +103,8 @@ internal class MemberDefEmitter {
         ) -> void,
         emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void,
         emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void,
-        emitNativeProtocolFeature(EntityHandle) -> void
+        emitNativeProtocolFeature(EntityHandle) -> void,
+        getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.cache = cache ?? throw ArgumentNullException("cache")
@@ -123,6 +125,7 @@ internal class MemberDefEmitter {
         this.emitUserAttributes = emitUserAttributes ?? throw ArgumentNullException("emitUserAttributes")
         this.emitNativeProtocolFeature = emitNativeProtocolFeature ??
             throw ArgumentNullException("emitNativeProtocolFeature")
+        this.getSymbolEmitter = getSymbolEmitter
     }
 
     func EmitPropertyAccessors(structSym StructSymbol) {
@@ -1312,6 +1315,21 @@ internal class MemberDefEmitter {
         if type is ImportedTypeSymbol && type.OpenDefinition != nil && type.TypeArguments.IsDefaultOrEmpty == false {
             return this.GetEventTypeSpecHandle(type)
         }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(type) {
+            let stripped = MetadataModifiers.Strip(type)
+            if stripped is MetadataTypeSymbol mdEvent && mdEvent.TypeParameters.IsEmpty {
+                let symEmitter = this.getSymbolEmitter?.Invoke(mdEvent.Module.Set) ??
+                    MetadataSymbolEmitter(
+                    this.emitCtx.Metadata,
+                    this.emitCtx.MetadataRows,
+                    this.cache,
+                    this.emitCtx.References.ImageSet ?? mdEvent.Module.Set,
+                    legacyModifierParity: true
+                )
+                return symEmitter.GetTypeReference(mdEvent)
+            }
+            return this.GetEventTypeSpecHandle(type)
+        }
         if type.ClrType != nil {
             return this.getTypeHandleForMember(type.ClrType)
         }
@@ -2075,6 +2093,17 @@ internal class MemberDefEmitter {
                 for ifaceSym in structSym.ImplementedClrInterfaces {
                     let clrIface Type? = ifaceSym?.ClrType
                     if clrIface == nil {
+                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
+                            MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
+                            ifaceSym,
+                            ev,
+                            ev.Name,
+                            isStatic: false,
+                            out _,
+                            out _
+                        ) {
+                            return true
+                        }
                         continue
                     }
                     for clrEvent in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
@@ -2150,6 +2179,17 @@ internal class MemberDefEmitter {
                 for ifaceSym in structSym.ImplementedClrInterfaces {
                     let clrIface Type? = ifaceSym?.ClrType
                     if clrIface == nil {
+                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
+                            MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
+                            ifaceSym,
+                            prop,
+                            prop.Name,
+                            isStatic: false,
+                            out _,
+                            out _
+                        ) {
+                            return true
+                        }
                         continue
                     }
                     for clrProp in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(

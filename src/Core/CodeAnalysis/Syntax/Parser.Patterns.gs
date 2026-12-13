@@ -271,11 +271,31 @@ open partial class Parser {
         }
     }
 
-    private func ParsePatternOperandExpression() ExpressionSyntax -> ParseExpression(
-        stopAtTopLevelConditional: patternNestingDepth == 0 &&
-            (patternParseContext is PatternParseContext.IsExpression or PatternParseContext.IsExpressionBodyHeader),
-        colonTerminatedDepth: this.colonTerminatedDepth
-    )
+    private func ParsePatternOperandExpression() ExpressionSyntax {
+        let stopAtTopLevelConditional = patternNestingDepth == 0 &&
+            (patternParseContext is PatternParseContext.IsExpression or PatternParseContext.IsExpressionBodyHeader)
+        let suppressBodyBraceLiterals = patternParseContext is PatternParseContext.SwitchStatement or
+            PatternParseContext.IsExpressionBodyHeader
+        if !suppressBodyBraceLiterals {
+            return ParseExpression(
+                stopAtTopLevelConditional: stopAtTopLevelConditional,
+                colonTerminatedDepth: this.colonTerminatedDepth
+            )
+        }
+        let savedStructLiteral = suppressStructLiteral
+        let savedObjectInitializer = suppressTrailingObjectInitializer
+        suppressStructLiteral++
+        suppressTrailingObjectInitializer++
+        try {
+            return ParseExpression(
+                stopAtTopLevelConditional: stopAtTopLevelConditional,
+                colonTerminatedDepth: this.colonTerminatedDepth
+            )
+        } finally {
+            suppressStructLiteral = savedStructLiteral
+            suppressTrailingObjectInitializer = savedObjectInitializer
+        }
+    }
 
     private func GetConditionalTailCacheKey()(int32, int32, bool, int32, int32, int32, int32) -> (
         Current.Position,

@@ -263,6 +263,37 @@ internal shared class NativeProtocolMetadata {
             feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal)
     )
 
+    /// Handle-backed check for `[CompilerFeatureRequired("GSharp.NativeProtocols.*")]` on a
+    /// (cref:MetadataTypeSymbol) (ADR-0209 PR 6b).
+    internal func HasFeatureMarker(type MetadataTypeSymbol) bool {
+        let reader = type.Module.Reader
+        for attrHandle in reader.GetCustomAttributes(type.Handle) {
+            let attr = reader.GetCustomAttribute(attrHandle)
+            if !MetadataAttributes.IsAttribute(
+                reader,
+                attr,
+                MetadataAttributes.CompilerServicesNamespace,
+                "CompilerFeatureRequiredAttribute"
+            ) ||
+                attr.Value.IsNil {
+                continue
+            }
+            try {
+                var blob = reader.GetBlobReader(attr.Value)
+                if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                    continue
+                }
+                let feature = blob.ReadSerializedString()
+                if feature != nil && feature.StartsWith("GSharp.NativeProtocols.", StringComparison.Ordinal) {
+                    return true
+                }
+            } catch (BadImageFormatException) {
+                continue
+            }
+        }
+        return false
+    }
+
     internal func HasSupportedFeatureMarker(member MemberInfo) bool {
         if !HasNativeImage(member.Module.Assembly) {
             return false

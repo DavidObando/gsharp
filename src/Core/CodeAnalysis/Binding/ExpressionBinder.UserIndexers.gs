@@ -556,10 +556,27 @@ internal partial class ExpressionBinder {
             }
         } else if parameter.RefKind == RefKind.In {
             var bound BoundExpression
-            if preBound != nil && !IsDeferredBranchyArgumentPlaceholder(preBound, out _) {
+            if preBound != nil &&
+                !IsDeferredBranchyArgumentPlaceholder(preBound, out _) &&
+                !(
+                !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
+                    !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
+                    TryGetUnifiedBranchySyntax(preBound, out _) &&
+                    CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions)
+            ) {
                 bound = preBound
             } else if preBound != nil {
-                bound = conversions.BindConversion(location, preBound, parameterType, callParameter: parameter)
+                bound = if TryGetUnifiedBranchySyntax(preBound, out var unifiedIndexerSyntax) {
+                    let syntaxToRebind = unifiedIndexerSyntax
+                    let rebind() -> BoundExpression = () -> BindExpression(syntaxToRebind, parameterType)
+                    if rebindDeferredArgumentWithSnapshot != nil {
+                        rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+                    } else {
+                        rebind()
+                    }
+                } else {
+                    conversions.BindConversion(location, preBound, parameterType, callParameter: parameter)
+                }
             } else if syntax is BlockExpressionSyntax ||
                 syntax is DefaultExpressionSyntax ||
                 syntax is InterpolatedStringExpressionSyntax {
@@ -569,7 +586,20 @@ internal partial class ExpressionBinder {
             }
             conversions.BindCallArgumentWithRefKind(location, bound, parameterType, parameter, argumentIndex + 1)
         } else if preBound != nil {
-            conversions.BindConversion(location, preBound, parameterType, callParameter: parameter)
+            if !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
+                !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
+                TryGetUnifiedBranchySyntax(preBound, out var unifiedIndexerSyntax) &&
+                CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions) {
+                let syntaxToRebind = unifiedIndexerSyntax
+                let rebind() -> BoundExpression = () -> BindExpression(syntaxToRebind, parameterType)
+                if rebindDeferredArgumentWithSnapshot != nil {
+                    rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+                } else {
+                    rebind()
+                }
+            } else {
+                conversions.BindConversion(location, preBound, parameterType, callParameter: parameter)
+            }
         } else {
             conversions.BindConversion(syntax, parameterType)
         }

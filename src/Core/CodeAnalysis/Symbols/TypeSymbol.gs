@@ -329,6 +329,15 @@ open partial class TypeSymbol : Symbol {
             if unwrapped is StructSymbol && unwrapped.IsRefStruct == true {
                 return true
             }
+            if unwrapped is MetadataTypeSymbol metadataType {
+                return metadataType.IsByRefLike
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol constructedMetadata {
+                return constructedMetadata.Definition.IsByRefLike
+            }
+            if unwrapped is MetadataModifiedTypeSymbol modified {
+                return IsByRefLike(modified.Unmodified)
+            }
             return unwrapped?.ClrType != nil && ClrTypeUtilities.IsByRefLike(unwrapped.ClrType)
         }
 
@@ -572,6 +581,28 @@ open partial class TypeSymbol : Symbol {
                             }
                         }
                         return false
+                    }
+                    case cmt is ConstructedMetadataTypeSymbol {
+                        for arg in cmt.TypeArguments {
+                            if AnyTypeParameter(arg, match) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    case ma is MetadataArrayTypeSymbol {
+                        return AnyTypeParameter(ma.ElementType, match)
+                    }
+                    case mm is MetadataModifiedTypeSymbol {
+                        return AnyTypeParameter(mm.Unmodified, match)
+                    }
+                    case mfp is MetadataFunctionPointerTypeSymbol {
+                        for parameterType in mfp.ParameterTypes {
+                            if AnyTypeParameter(parameterType, match) {
+                                return true
+                            }
+                        }
+                        return AnyTypeParameter(mfp.ReturnType, match)
                     }
                     default {
                         return false
@@ -1218,8 +1249,8 @@ open partial class TypeSymbol : Symbol {
                 }
                 return true
             }
-            left = left?.StripReferenceNullability(deep: false)
-            right = right?.StripReferenceNullability(deep: false)
+            left = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+            right = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
             if object.ReferenceEquals(left, right) {
                 return true
             }
@@ -1331,6 +1362,57 @@ open partial class TypeSymbol : Symbol {
                 return leftIsNonSzRankOne &&
                     rightIsNonSzRankOne &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftNonSzElement, rightNonSzElement)
+            }
+            if left is MetadataTypeSymbol leftMeta && right is MetadataTypeSymbol rightMeta {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
+            }
+            if left is ConstructedMetadataTypeSymbol leftCon && right is ConstructedMetadataTypeSymbol rightCon {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
+                    leftCon.TypeArguments.Length == rightCon.TypeArguments.Length &&
+                    leftCon
+                    .TypeArguments
+                    .Zip(rightCon.TypeArguments)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
+            }
+            if left is MetadataArrayTypeSymbol leftMetaArr && right is MetadataArrayTypeSymbol rightMetaArr {
+                return leftMetaArr.IsVector == rightMetaArr.IsVector &&
+                    AreRuntimeEquivalentIgnoringReferenceNullability(leftMetaArr.ElementType, rightMetaArr.ElementType)
+            }
+            if left is MetadataFunctionPointerTypeSymbol leftMetaFp &&
+                right is MetadataFunctionPointerTypeSymbol rightMetaFp {
+                if leftMetaFp.Header.RawValue != rightMetaFp.Header.RawValue ||
+                    leftMetaFp.RequiredParameterCount != rightMetaFp.RequiredParameterCount ||
+                    leftMetaFp.ParameterTypes.Length != rightMetaFp.ParameterTypes.Length {
+                    return false
+                }
+                let leftConvs = leftMetaFp.UnmanagedConventions
+                let rightConvs = rightMetaFp.UnmanagedConventions
+                if leftConvs.Length != rightConvs.Length {
+                    return false
+                }
+                for var i = 0; i < leftConvs.Length; i++ {
+                    if !AreRuntimeEquivalentIgnoringReferenceNullability(leftConvs[i], rightConvs[i]) {
+                        return false
+                    }
+                }
+                return AreRuntimeEquivalentIgnoringReferenceNullability(
+                    leftMetaFp.ReturnType,
+                    rightMetaFp.ReturnType
+                ) &&
+                    leftMetaFp
+                    .ParameterTypes
+                    .Zip(rightMetaFp.ParameterTypes)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
             }
             if left is ImportedTypeSymbol{OpenDefinition: not nil} leftImported &&
                 !leftImported.TypeArguments.IsDefaultOrEmpty &&
@@ -1960,6 +2042,31 @@ open partial class TypeSymbol : Symbol {
                     for arg in it.TypeArguments {
                         yield Invariant.Required(arg, "an imported generic type argument has a type", expression: "arg")
                     }
+                }
+                case cm is ConstructedMetadataTypeSymbol when !cm.TypeArguments.IsDefaultOrEmpty {
+                    for arg in cm.TypeArguments {
+                        yield Invariant.Required(arg, "a metadata generic type argument has a type", expression: "arg")
+                    }
+                }
+                case ma is MetadataArrayTypeSymbol {
+                    yield ma.ElementType
+                }
+                case mm is MetadataModifiedTypeSymbol {
+                    yield mm.Unmodified
+                }
+                case mfp is MetadataFunctionPointerTypeSymbol {
+                    for param in mfp.ParameterTypes {
+                        yield Invariant.Required(
+                            param,
+                            "a metadata function-pointer parameter has a type",
+                            expression: "param"
+                        )
+                    }
+                    yield Invariant.Required(
+                        mfp.ReturnType,
+                        "a metadata function pointer has a return type",
+                        expression: "mfp.ReturnType"
+                    )
                 }
             }
         }

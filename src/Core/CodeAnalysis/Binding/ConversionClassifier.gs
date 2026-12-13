@@ -2199,6 +2199,54 @@ internal class ConversionClassifier {
                     if defTargetType != nil && defTargetType != TypeSymbol.Error {
                         rebound = BoundDefaultExpression(argument.Syntax, defTargetType)
                     }
+                } else if !parameterType.IsByRef && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
+                    argument,
+                    out _
+                ) {
+                    // Issue #6480: re-bind a deferred branchy argument (`if`/`else`,
+                    // `?:`, `switch`, `if let`, `??`) against the resolved receiver-
+                    // aware symbolic parameter type.
+                    let sourceIndex = i - receiverArgCount
+                    let deferredLocation = if !parameterArgumentLocations.IsDefault &&
+                        paramIndex < parameterArgumentLocations.Length &&
+                        parameterArgumentLocations[paramIndex] is {} mappedLocation {
+                        mappedLocation
+                    } else if call != nil && sourceIndex >= 0 && sourceIndex < call.Arguments.Count {
+                        call.Arguments[sourceIndex].Location
+                    } else {
+                        argument.Syntax?.Location ?? call?.Location ?? default(TextLocation)
+                    }
+                    var deferredTarget TypeSymbol? = nil
+                    parameterTypeOverrides?.TryGetValue(paramIndex, out deferredTarget)
+                    if deferredTarget == nil && method != nil {
+                        deferredTarget = MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramIndex,
+                            symbolicMethodTypeArgs
+                        ) ??
+                            TrySubstituteParameterTypeFromReceiver(
+                            method,
+                            paramIndex,
+                            receiverType,
+                            symbolicMethodTypeArgs
+                        ) ??
+                            TrySubstituteParameterTypeFromMethodTypeArgs(method, paramIndex, symbolicMethodTypeArgs) ??
+                            (
+                            if receiverType != nil {
+                                MemberLookup.GetClrMethodParameterTypeSymbol(receiverType, method, paramIndex)
+                            } else {
+                                default(TypeSymbol?)
+                            }
+                        )
+                    }
+                    deferredTarget ??= ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                    if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        ClrNullability.HasAllowNull(parameters[paramIndex]) {
+                        deferredTarget = NullabilityImportRule.ApplyAllowNullInput(deferredTarget)
+                    }
+                    rebound = BindConversion(deferredLocation, argument, deferredTarget)
                 } else if IsImplicitInClrArgument(argument, parameters[paramIndex]) {
                     // Issue #4400: a plain argument at an imported `in`
                     // parameter is converted to the pointee type and passed
@@ -2670,6 +2718,13 @@ internal class ConversionClassifier {
                             }
                         )
                     }
+                    let unifiedBranchyTarget = if paramIndex != expandedParamsIndex &&
+                        !parameters[paramIndex].ParameterType.IsByRef &&
+                        ClrNullability.HasAllowNull(parameters[paramIndex]) {
+                        NullabilityImportRule.ApplyAllowNullInput(rejectionTargetType)
+                    } else {
+                        rejectionTargetType
+                    }
                     if substituted != nil && TypeSymbol.ContainsNullLiteralType(argument.Type) &&
                         argument is BoundTupleLiteralExpression &&
                         targetType is TupleTypeSymbol {
@@ -2682,6 +2737,25 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
+                    } else if !parameterConversion.IsImplicit &&
+                        !CanApplyUserDefinedImplicitArgumentConversion(argument, unifiedBranchyTarget) &&
+                        !CanApplyUserDefinedImplicitArgumentConversion(argument, rejectionTargetType) &&
+                        ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedBranchySyntax) &&
+                        ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, unifiedBranchyTarget, this) {
+                        // Issue #6480: a branchy argument whose natural unified
+                        // type (e.g. a shared base class) does not implicitly
+                        // convert to the resolved parameter target (e.g. a
+                        // shared interface) is rebound against that target.
+                        let syntaxToRebind = unifiedBranchySyntax
+                        let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(
+                            syntaxToRebind,
+                            unifiedBranchyTarget
+                        )
+                        rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                            rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+                        } else {
+                            rebind()
+                        }
                     } else if argument.Type != rejectionTargetType &&
                         parameterConversion.IsExplicit &&
                         TryApplyUserDefinedImplicitArgumentConversion(
@@ -4530,6 +4604,47 @@ internal class ConversionClassifier {
         return false
     }
 
+    /// Issue #6480: rebinds a deferred branchy placeholder or a unified branchy
+    /// argument whose natural common type does not implicitly convert to
+    /// [`targetType`](paramref) (such as a `params` / variadic element targeting
+    /// an interface). Returns `false` when no contextual rebind is needed.
+    internal func TryRebindBranchyArgument(
+        argument BoundExpression,
+        targetType TypeSymbol,
+        @NotNullWhen(true) out rebound BoundExpression?
+    ) bool {
+        rebound = nil
+        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(
+            targetType
+        ) {
+            return false
+        }
+        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
+            let syntaxToRebind = deferredSyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
+            rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
+            return true
+        }
+        if !ClassifyArgumentConversion(argument, targetType).IsImplicit &&
+            !CanApplyUserDefinedImplicitArgumentConversion(argument, targetType) &&
+            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedSyntax) &&
+            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, targetType, this) {
+            let syntaxToRebind = unifiedSyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
+            rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
+            return true
+        }
+        return false
+    }
+
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a
     /// call-site modifier against an `in` parameter, matching C#. The
     /// argument is first converted to the parameter type exactly as a by-value
@@ -4551,13 +4666,26 @@ internal class ConversionClassifier {
         parameter ParameterSymbol?
     ) BoundExpression {
         var argument = argument
-        if argument is BoundErrorExpression || expectedType == TypeSymbol.Error {
+        let isDeferredBranchy = ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+        if expectedType == TypeSymbol.Error || (argument is BoundErrorExpression && !isDeferredBranchy) {
             return argument
         }
         // An untyped `default` (ADR-0100 placeholder) takes the pointee type,
         // exactly as it takes a by-value parameter's type.
         if argument is BoundDefaultExpression{Type: var defaultType} && defaultType == TypeSymbol.Error {
             argument = BoundDefaultExpression(argument.Syntax, expectedType)
+        }
+        if !isDeferredBranchy && !ClassifyArgumentConversion(argument, expectedType).IsImplicit &&
+            !CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
+            ExpressionBinder.TryGetUnifiedBranchySyntax(argument, out var unifiedBranchySyntax) &&
+            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, expectedType, this) {
+            let syntaxToRebind = unifiedBranchySyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, expectedType)
+            argument = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
         }
         let converted = BindConversion(location, argument, expectedType, callParameter: parameter)
         if converted is BoundErrorExpression || converted.Type == TypeSymbol.Error {
@@ -7865,7 +7993,10 @@ internal class ConversionClassifier {
             argument BoundExpression,
             parameter ParameterInfo
         ) bool -> IsImplicitInClrParameter(parameter) &&
-            (IsPlainValueArgument(argument) || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument))
+            (
+            IsPlainValueArgument(argument) || ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) ||
+                ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
+        )
 
         /// Issue #4400: whether an imported parameter is an `in` (or `ref readonly`) slot. Such a slot
         /// accepts a plain value by implicit readonly reference.

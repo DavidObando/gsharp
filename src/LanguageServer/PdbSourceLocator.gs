@@ -112,8 +112,8 @@ shared class PdbSourceLocator {
     /// points (e.g. compiler-generated or PDB-less builds).
     /// @param assemblyFilePath Absolute path to the imported assembly, as
     /// it appears in the project's reference list.
-    /// @param methodMetadataToken A 0x06xxxxxx-typed
-    /// `MethodInfo.MetadataToken`.
+    /// @param methodMetadataToken A 0x06xxxxxx-typed method definition token
+    /// (from `MetadataTokens.GetToken(MethodDefinitionHandle)`).
     /// @param location The resolved source location on success.
     /// @returns True when a source location was found.
     func TryGetMethodSourceLocation(
@@ -147,7 +147,8 @@ shared class PdbSourceLocator {
     /// files, the first sequence point of the first non-synthetic method
     /// reliably lands at or just inside the type's body.
     /// @param assemblyFilePath Absolute path to the imported assembly.
-    /// @param typeMetadataToken A 0x02xxxxxx-typed `Type.MetadataToken`.
+    /// @param typeMetadataToken A 0x02xxxxxx-typed type definition token
+    /// (from `MetadataTokens.GetToken(TypeDefinitionHandle)`).
     /// @param location The resolved source location on success.
     /// @returns True when at least one sequence point was found for the type.
     func TryGetTypeSourceLocation(assemblyFilePath string, typeMetadataToken int32, out location SourceLocation) bool {

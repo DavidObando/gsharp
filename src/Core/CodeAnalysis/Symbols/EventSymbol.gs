@@ -48,6 +48,11 @@ class EventSymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataEventSymbol? {
+        get;
+        set;
+    }
+
     override prop Kind SymbolKind -> SymbolKind.Event
 
     /// Gets the event handler type.

@@ -588,7 +588,24 @@ internal class ClrInterfaceClosure {
             }
             let pending = Queue[TypeSymbol]()
             for declared in type.ImplementedClrInterfaces {
-                if declared != nil && closure.AddSingle(declared) {
+                if declared == nil {
+                    continue
+                }
+                if declared.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(declared) {
+                    if MetadataSymbolEmitter.TryGetOwnerImageSet(declared) is {} ownerSet {
+                        let symbolClosure = BuildFromSymbols(
+                            ownerSet,
+                            System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](declared)
+                        )
+                        for entry in symbolClosure.SymbolEntries {
+                            let _ = closure.TryAddSymbolic(entry)
+                        }
+                    } else {
+                        let _ = closure.TryAddSymbolic(declared)
+                    }
+                    continue
+                }
+                if closure.AddSingle(declared) {
                     pending.Enqueue(declared)
                 }
             }

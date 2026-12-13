@@ -254,6 +254,34 @@ internal class MetadataMethodSymbol : Symbol {
     }
 }
 
+/// A receiver-specialized view of a (cref:MetadataMethodSymbol), preserving the underlying
+/// metadata method definition identity while carrying substituted and nullability-applied
+/// declaring, return, and parameter types (ADR-0209 PR 6b).
+internal sealed class ConstructedMetadataMethodSymbol : Symbol {
+    internal init(
+        definition MetadataMethodSymbol,
+        declaringType TypeSymbol,
+        returnType TypeSymbol,
+        parameters ImmutableArray[MetadataParameter]
+    ) : base(definition.Name) {
+        Definition = definition
+        DeclaringType = declaringType
+        ReturnType = returnType
+        Parameters = parameters
+        AnchorContainingType(declaringType)
+    }
+
+    override prop Kind SymbolKind -> SymbolKind.Function
+
+    internal prop Definition MetadataMethodSymbol
+
+    internal prop DeclaringType TypeSymbol
+
+    internal prop ReturnType TypeSymbol
+
+    internal prop Parameters ImmutableArray[MetadataParameter]
+}
+
 /// A field definition row as a symbol.
 internal class MetadataFieldSymbol : Symbol {
     private let type Lazy[TypeSymbol]
