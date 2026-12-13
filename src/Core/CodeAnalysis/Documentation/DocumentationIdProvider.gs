@@ -4,8 +4,10 @@
 
 package GSharp.Core.CodeAnalysis.Documentation
 
+import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Globalization
 import System.Linq
 import System.Reflection
@@ -107,6 +109,208 @@ shared class DocumentationIdProvider {
         AppendTypeDeclarationName(builder, event.DeclaringType)
         builder.Append('.').Append(EncodeName(event.Name))
         return builder.ToString()
+    }
+
+    /// Computes the `T:` DocID for a handle-backed metadata type definition (ADR-0209 PR 6b).
+    internal func GetDocumentationId(type MetadataTypeSymbol) string {
+        let builder = StringBuilder("T:")
+        AppendMetadataTypeDeclarationName(builder, type)
+        return builder.ToString()
+    }
+
+    /// Computes the `M:` DocID for a handle-backed metadata method or constructor (ADR-0209 PR 6b).
+    internal func GetDocumentationId(method MetadataMethodSymbol) string {
+        let builder = StringBuilder("M:")
+        AppendMetadataTypeDeclarationName(builder, method.Owner)
+        builder.Append('.')
+        if method.Name == ".ctor" {
+            builder.Append("#ctor")
+        } else if method.Name == ".cctor" {
+            builder.Append("#cctor")
+        } else {
+            builder.Append(EncodeName(method.Name))
+        }
+        let methodArity = method.GenericParameters.Parameters.Length
+        if methodArity > 0 {
+            builder.Append("``").Append(methodArity)
+        }
+        let signature = method.Signature
+        AppendMetadataParameterList(builder, signature.Parameters)
+        if method.Name == "op_Implicit" || method.Name == "op_Explicit" {
+            builder.Append('~')
+            AppendMetadataTypeReference(builder, signature.ReturnType)
+        }
+        return builder.ToString()
+    }
+
+    /// Computes the `P:` DocID for a handle-backed metadata property or indexer (ADR-0209 PR 6b).
+    internal func GetDocumentationId(property MetadataPropertySymbol) string {
+        let builder = StringBuilder("P:")
+        AppendMetadataTypeDeclarationName(builder, property.Owner)
+        builder.Append('.').Append(EncodeName(property.Name))
+        AppendMetadataParameterList(builder, property.Signature.Parameters)
+        return builder.ToString()
+    }
+
+    /// Computes the `F:` DocID for a handle-backed metadata field (ADR-0209 PR 6b).
+    internal func GetDocumentationId(field MetadataFieldSymbol) string {
+        let builder = StringBuilder("F:")
+        AppendMetadataTypeDeclarationName(builder, field.Owner)
+        builder.Append('.').Append(EncodeName(field.Name))
+        return builder.ToString()
+    }
+
+    /// Computes the `E:` DocID for a handle-backed metadata event (ADR-0209 PR 6b).
+    internal func GetDocumentationId(ev MetadataEventSymbol) string {
+        let builder = StringBuilder("E:")
+        AppendMetadataTypeDeclarationName(builder, ev.Owner)
+        builder.Append('.').Append(EncodeName(ev.Name))
+        return builder.ToString()
+    }
+
+    private func AppendMetadataParameterList(builder StringBuilder, parameters ImmutableArray[MetadataParameter]) {
+        if parameters.IsDefaultOrEmpty {
+            return
+        }
+        builder.Append('(')
+        for var i = 0; i < parameters.Length; i++ {
+            if i > 0 {
+                builder.Append(',')
+            }
+            AppendMetadataTypeReference(builder, parameters[i].Type)
+        }
+        builder.Append(')')
+    }
+
+    private func AppendMetadataTypeDeclarationName(builder StringBuilder, type MetadataTypeSymbol) {
+        let chain = MetadataNestingChain(type)
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            builder.Append(outermost.Namespace).Append('.')
+        }
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                builder.Append('.')
+            }
+            let level = chain[i]
+            builder.Append(StripArity(level.Name))
+            let arity = MetadataLevelArity(level)
+            if arity > 0 {
+                builder.Append('`').Append(arity)
+            }
+        }
+    }
+
+    private func AppendMetadataTypeReference(builder StringBuilder, type TypeSymbol?) {
+        if type == nil {
+            return
+        }
+        let current = MetadataMemberLookup.StripModifiers(type)
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            builder.Append("System.Nullable{")
+            AppendMetadataTypeReference(builder, nullableUnderlying)
+            builder.Append('}')
+            return
+        }
+        if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+            AppendMetadataTypeReference(builder, platformUnderlying)
+            return
+        }
+        if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            AppendMetadataTypeReference(builder, annotatedBase)
+            return
+        }
+        switch current {
+            case byRef is ByRefTypeSymbol {
+                AppendMetadataTypeReference(builder, byRef.PointeeType)
+                builder.Append('@')
+                return
+            }
+            case pointer is PointerTypeSymbol {
+                AppendMetadataTypeReference(builder, pointer.PointeeType)
+                builder.Append('*')
+                return
+            }
+            case array is MetadataArrayTypeSymbol {
+                AppendMetadataTypeReference(builder, array.ElementType)
+                builder.Append(
+                    if array.IsVector {
+                        "[]"
+                    } else {
+                        "[0:]"
+                    }
+                )
+                return
+            }
+            case rect is RectangularArrayTypeSymbol {
+                AppendMetadataTypeReference(builder, rect.ElementType)
+                builder.Append('[').Append(string.Join(",", Enumerable.Repeat("0:", rect.Rank))).Append(']')
+                return
+            }
+            case tp is TypeParameterSymbol {
+                builder.Append(
+                    if tp.IsMethodTypeParameter {
+                        "``"
+                    } else {
+                        "`"
+                    }
+                )
+                    .Append(tp.Ordinal)
+                return
+            }
+            case def is MetadataTypeSymbol {
+                AppendMetadataTypeDeclarationName(builder, def)
+                return
+            }
+            case constructed is ConstructedMetadataTypeSymbol {
+                let chain = MetadataNestingChain(constructed.Definition)
+                let outermost = chain[0]
+                if !string.IsNullOrEmpty(outermost.Namespace) {
+                    builder.Append(outermost.Namespace).Append('.')
+                }
+                var consumed = 0
+                for var i = 0; i < chain.Count; i++ {
+                    if i > 0 {
+                        builder.Append('.')
+                    }
+                    let level = chain[i]
+                    builder.Append(StripArity(level.Name))
+                    let arity = MetadataLevelArity(level)
+                    if arity == 0 {
+                        continue
+                    }
+                    builder.Append('{')
+                    for var a = 0; a < arity; a++ {
+                        if a > 0 {
+                            builder.Append(',')
+                        }
+                        AppendMetadataTypeReference(builder, constructed.TypeArguments[consumed + a])
+                    }
+                    builder.Append('}')
+                    consumed += arity
+                }
+                return
+            }
+        }
+        if MetadataTypeKeys.IsBuiltIn(current) {
+            builder.Append(MetadataTypeKeys.Of(current))
+            return
+        }
+        builder.Append(EncodeName(current.Name))
+    }
+
+    private func MetadataNestingChain(type MetadataTypeSymbol) List[MetadataTypeSymbol] {
+        let chain = List[MetadataTypeSymbol]()
+        for var current MetadataTypeSymbol? = type; current != nil; current = current!!.EnclosingType {
+            chain.Insert(0, current)
+        }
+        return chain
+    }
+
+    private func MetadataLevelArity(level MetadataTypeSymbol) int32 {
+        let own = level.GenericParameters.Length
+        let enclosing = level.EnclosingType?.GenericParameters.Length ?? 0
+        return own - enclosing
     }
 
     // Normalizes a constructed generic type (e.g. List<int>) to its generic definition

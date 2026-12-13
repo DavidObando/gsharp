@@ -1179,7 +1179,7 @@ internal class MetadataExtensionMethodIndex {
         // `SafeGetEvents`/`SafeGetMethods` with Public | NonPublic | Static | Instance, without
         // FlattenHierarchy): applies MLC hiding before readability filtering on complete chains,
         // and matches `ClrTypeUtilities.SafeEnumerate`'s `DeclaredOnly` fallback on incomplete chains.
-        private func BuildReadableScopeNames(holder MetadataTypeSymbol) List[string] {
+        internal func BuildReadableScopeNames(holder MetadataTypeSymbol) List[string] {
             let chain = List[MetadataTypeSymbol]()
             let isCompleteChain = CollectReachableBaseChain(holder, chain)
             let names = List[string]()

@@ -918,6 +918,12 @@ type enum GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPartKind : Int32
 type enum GSharp.Core.CodeAnalysis.Symbols.DisplayFormat : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.DisplayFormat FullyQualified = 1
   field public const GSharp.Core.CodeAnalysis.Symbols.DisplayFormat Minimal = 0
+type enum GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind : Int32
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Event = 4
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Field = 3
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Method = 1
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind None = 0
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Property = 2
 type enum GSharp.Core.CodeAnalysis.Symbols.MemberKinds : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.MemberKinds All = 15
   field public const GSharp.Core.CodeAnalysis.Symbols.MemberKinds Event = 4
@@ -4231,6 +4237,7 @@ type sealed class GSharp.Core.CodeAnalysis.Documentation.AssemblyDocumentationPr
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Reflection.MethodInfo method)
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Reflection.PropertyInfo property)
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Type type)
+  method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment ResolveSymbol(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
 type sealed class GSharp.Core.CodeAnalysis.Documentation.DocException : System.Object, System.IEquatable`1<GSharp.Core.CodeAnalysis.Documentation.DocException>
   method public GSharp.Core.CodeAnalysis.Documentation.DocException <Clone>$()
   method public String get_Cref()
@@ -5253,6 +5260,28 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedFunctionSymbol : GSha
   property public GSharp.Core.CodeAnalysis.Symbols.TypeSymbol Type { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Declaration { get; }
   property public System.Reflection.MethodInfo Method { get; }
+type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedMemberMetadata : System.Object
+  method public GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind get_Kind()
+  method public GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata get_DeclaringType()
+  method public Int32 get_MetadataToken()
+  method public Int32 get_ParameterCount()
+  method public String get_Name()
+  method public System.Nullable`1<Int32> get_AccessorMetadataToken()
+  property public GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata DeclaringType { get; }
+  property public Int32 MetadataToken { get; }
+  property public Int32 ParameterCount { get; }
+  property public String Name { get; }
+  property public System.Nullable`1<Int32> AccessorMetadataToken { get; }
+type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata : System.Object
+  method public Int32 get_MetadataToken()
+  method public String get_AssemblyPath()
+  method public String get_MetadataFullName()
+  method public String get_SimpleName()
+  property public Int32 MetadataToken { get; }
+  property public String AssemblyPath { get; }
+  property public String MetadataFullName { get; }
+  property public String SimpleName { get; }
 type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedTypeSymbol : GSharp.Core.CodeAnalysis.Symbols.TypeSymbol
   method public Boolean get_HasSubstitutableTypeArgument()
   method public Boolean get_HasTypeParameterArgument()
@@ -5569,9 +5598,11 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver : System.Ob
   method public Boolean CanAccessInternalMembers(System.Reflection.Assembly assembly)
   method public Boolean IsHostFallback(System.Type type)
   method public Boolean TryResolveNestedType(System.Type containingType, String nestedName, out System.Type nestedType)
+  method public Boolean TryResolveNestedTypeSymbol(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol containingType, String nestedName, out GSharp.Core.CodeAnalysis.Symbols.TypeSymbol nestedType)
   method public Boolean TryResolveType(String fullName, Boolean requireExternalVisibility, out System.Type type)
   method public Boolean TryResolveType(String fullName, out System.Type type)
   method public Boolean TryResolveTypeInAssembly(String assemblySimpleName, String fullName, out System.Type type)
+  method public Boolean TryResolveTypeSymbol(String fullName, out GSharp.Core.CodeAnalysis.Symbols.TypeSymbol type)
   method public Boolean TryUseMetadataIndex(GSharp.Core.CodeAnalysis.Symbols.ReferenceMetadataIndex index)
   method public GSharp.Core.CodeAnalysis.Symbols.ReferenceMetadataIndex ExportMetadataIndex()
   method public String get_CurrentAssemblyName()
@@ -8753,12 +8784,24 @@ type static class GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplay : Syste
   method public static String ToDisplayString(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static String ToDisplayString(System.Reflection.MemberInfo member, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
   method public static String ToDisplayString(System.Type clrType, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
+  method public static String ToImportedDisplayString(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static String ToTypeDisplayString(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol type)
   method public static String ToTypeDisplayString(System.Type type)
   method public static String ToTypeDisplayString(System.Type type, Boolean qualifyNames)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(System.Reflection.MemberInfo member, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(System.Type clrType, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
+type static class GSharp.Core.CodeAnalysis.Symbols.ImportedSymbolQueries : System.Object
+  method public static Boolean IsExtensionMember(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedMember(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedType(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsReceiverExtension(GSharp.Core.CodeAnalysis.Symbols.Symbol member, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol receiver)
+  method public static Boolean IsStaticImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean SameImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol left, GSharp.Core.CodeAnalysis.Symbols.Symbol right)
+  method public static Boolean TryGetMemberMetadata(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, out GSharp.Core.CodeAnalysis.Symbols.ImportedMemberMetadata metadata)
+  method public static Boolean TryGetTypeMetadata(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, out GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata metadata)
+  method public static GSharp.Core.CodeAnalysis.Symbols.TypeSymbol GetImportedMethodReturnType(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
 type static class GSharp.Core.CodeAnalysis.Symbols.NullableLifting : System.Object
   method public static Boolean TryConstructNullable(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, System.Type underlying, out System.Type constructed)
   method public static System.Type GetEffectiveClrType(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol typeSymbol)

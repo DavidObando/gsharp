@@ -78,6 +78,11 @@ class PropertySymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataPropertySymbol? {
+        get;
+        set;
+    }
+
     internal prop OriginalDefinition PropertySymbol? {
         get;
         init;
@@ -323,6 +328,7 @@ class PropertySymbol : Symbol {
             SetterBodySyntax = SetterBodySyntax,
             ReturnRefKind = ReturnRefKind,
             ImportedMember = ImportedMember,
+            MetadataMember = MetadataMember,
             OriginalDefinition = OriginalDefinition ?? this
         }
         // The documentation is binder-attached state, not part of the declaration.
