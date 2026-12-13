@@ -380,18 +380,18 @@ test('active control-flow documentation describes supported explicit fallthrough
   }
 });
 
-test('Trail uses the release while authentic editor evidence remains explicitly historical', () => {
+test('Trail uses the release and editor captures match the current SDK and source', () => {
   const source = readFileSync(path.join(site, '../samples/Trail/Program.gs'), 'utf8').replace(/\r\n/g, '\n');
   const project = readFileSync(path.join(site, '../samples/Trail/Trail.gsproj'), 'utf8');
   const capture = JSON.parse(readFileSync(path.join(site, 'static/img/trail-editor.json'), 'utf8'));
   assert.ok(project.includes(`Gsharp.NET.Sdk/${release.version}`));
-  assert.equal(capture.applicationSdk, '0.4.591');
-  assert.equal(capture.extension, 'gsharplang.vscode-gsharp 0.4.591');
+  assert.equal(capture.applicationSdk, release.version);
+  assert.equal(capture.extension, `gsharplang.vscode-gsharp ${release.version}`);
   assert.equal(capture.sourceSha256, createHash('sha256').update(source).digest('hex'));
   const component = readFileSync(path.join(site, 'src/components/EditorProof/index.tsx'), 'utf8');
-  assert.match(component, /Historical capture:/);
-  assert.match(component, /extension \{capture\.extension\}/);
-  assert.match(component, /application SDK\{' '\}/);
+  assert.match(component, /Captured in \{capture\.editor\}/);
+  assert.match(component, /\{capture\.extension\}/);
+  assert.match(component, /G# SDK \{capture\.applicationSdk\}/);
   for (const directory of ['docs', `versioned_docs/version-${versions[0]}`]) {
     const tutorial = readFileSync(path.join(site, directory, 'tutorials/trail.md'), 'utf8');
     assert.ok(tutorial.includes(`trail-${release.version}.zip`));

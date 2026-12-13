@@ -64,9 +64,13 @@ scope {
 Console.WriteLine(<-results + <-results)
 ```
 
+<CodeOutput>
+
 ```text
 42
 ```
+
+</CodeOutput>
 
 Use `scope` when a parent operation should not return before its
 children. The example's two-slot buffer lets both children finish before the parent receives; arbitrary untracked .NET tasks do not automatically become scope children. If you find yourself reaching for a `Task[]` array and

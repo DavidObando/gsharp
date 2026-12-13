@@ -227,11 +227,11 @@ test('released, archived, and Next routes retain their own installation guidance
     if (sdk) await expect(page.locator('article')).toContainText(`Gsharp.NET.Sdk/${sdk}`);
   }
   await page.goto('trail');
-  await expect(page.getByText('Historical capture:', {exact: false})).toContainText(
-    'extension gsharplang.vscode-gsharp 0.4.591',
+  await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
+    `gsharplang.vscode-gsharp ${release.version}`,
   );
-  await expect(page.getByText('Historical capture:', {exact: false})).toContainText(
-    `independently executed with G# SDK ${release.version}`,
+  await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
+    `G# SDK ${release.version}`,
   );
 });
 

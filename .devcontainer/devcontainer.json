@@ -1,6 +1,7 @@
 {
   "name": "G# (.NET)",
   "image": "mcr.microsoft.com/devcontainers/dotnet:1-10.0",
+  "onCreateCommand": "curl -fsSL https://dot.net/v1/dotnet-install.sh | sudo bash -s -- --jsonfile global.json --install-dir /usr/share/dotnet",
   "postCreateCommand": "dotnet new install Gsharp.Templates::0.5.767",
   "customizations": {
     "vscode": {
