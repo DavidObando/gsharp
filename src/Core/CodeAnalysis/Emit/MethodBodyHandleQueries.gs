@@ -43,110 +43,353 @@ internal shared class MethodBodyHandleQueries {
     }
 
     /// Tells whether [`type`](paramref) or any nested wrapped type is a handle-backed metadata symbol.
-    internal func ContainsHandleBackedMetadataSymbol(type TypeSymbol?) bool {
-        if type == nil {
-            return false
-        }
-        if type is MetadataTypeSymbol or
-            ConstructedMetadataTypeSymbol or
-            MetadataArrayTypeSymbol or
-            MetadataModifiedTypeSymbol or
-            MetadataFunctionPointerTypeSymbol {
-            return true
-        }
-        if type is EnumSymbol or TypeParameterSymbol {
-            return false
-        }
-        var visited HashSet[TypeSymbol]? = nil
-        return ContainsHandleBackedMetadataSymbolCore(type, ref visited)
-    }
+    /// Avoids heap allocations on built-in leaves, non-generic symbols, and linear wrapper chains.
+    internal func ContainsHandleBackedMetadataSymbol(type TypeSymbol?) bool -> ContainsHandleBackedMetadataSymbolCore(
+        type,
+        depth: 0
+    )
 
     /// Finds the first owning (cref:ReferenceImageSet) reachable from [`type`](paramref) or its wrapped types.
-    internal func TryFindAnyOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool {
-        if type == nil {
-            imageSet = nil
-            return false
-        }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(type, out imageSet) {
-            return true
-        }
-        var visited HashSet[TypeSymbol]? = nil
-        return TryFindAnyOwnerImageSetCore(type, ref visited, out imageSet)
-    }
+    /// Avoids heap allocations on built-in leaves, non-generic symbols, and linear wrapper chains.
+    internal func TryFindAnyOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool ->
+    TryFindAnyOwnerImageSetCore(type, depth: 0, out imageSet)
 
     private func TryFindAnyOwnerImageSetCore(
         type TypeSymbol?,
-        ref visited HashSet[TypeSymbol]?,
+        depth int32,
         @NotNullWhen(true) out imageSet ReferenceImageSet?
     ) bool {
-        if type == nil {
-            imageSet = nil
-            return false
-        }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(type, out imageSet) {
-            return true
-        }
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return TryFindAnyOwnerImageSetCore(annotatedBase, ref visited, out imageSet)
-        }
-        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return TryFindAnyOwnerImageSetCore(platformUnderlying, ref visited, out imageSet)
-        }
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return TryFindAnyOwnerImageSetCore(nullableUnderlying, ref visited, out imageSet)
-        }
-        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        visited = seen
-        if !seen.Add(type) {
-            imageSet = nil
-            return false
-        }
-        for wrapped in TypeSymbol.GetWrappedTypes(type) {
-            if TryFindAnyOwnerImageSetCore(wrapped, ref visited, out imageSet) {
+        var current = type
+        var steps = depth
+        while current != nil && steps < MaxTypeWalkDepth {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(current, out imageSet) {
                 return true
             }
+            if IsNonGenericLeaf(current) {
+                imageSet = nil
+                return false
+            }
+            if TryUnwrapSingleChild(current, out var child) {
+                current = child
+                steps++
+                continue
+            }
+            let nextDepth = steps + 1
+            if current is MapTypeSymbol mapSym {
+                return TryFindAnyOwnerImageSetCore(mapSym.KeyType, nextDepth, out imageSet) ||
+                    TryFindAnyOwnerImageSetCore(mapSym.ValueType, nextDepth, out imageSet)
+            }
+            if current is TupleTypeSymbol tupleSym {
+                for elem in tupleSym.ElementTypes {
+                    if TryFindAnyOwnerImageSetCore(elem, nextDepth, out imageSet) {
+                        return true
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            if current is FunctionTypeSymbol fnSym {
+                for param in fnSym.ParameterTypes {
+                    if TryFindAnyOwnerImageSetCore(param, nextDepth, out imageSet) {
+                        return true
+                    }
+                }
+                return TryFindAnyOwnerImageSetCore(fnSym.ReturnType, nextDepth, out imageSet)
+            }
+            if current is FunctionPointerTypeSymbol fpSym {
+                for param in fpSym.ParameterTypes {
+                    if TryFindAnyOwnerImageSetCore(param, nextDepth, out imageSet) {
+                        return true
+                    }
+                }
+                return TryFindAnyOwnerImageSetCore(fpSym.ReturnType, nextDepth, out imageSet)
+            }
+            if current is ImportedTypeSymbol imported {
+                if !imported.TypeArguments.IsDefaultOrEmpty {
+                    for arg in imported.TypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            if current is StructSymbol s {
+                if !s.TypeArguments.IsDefaultOrEmpty {
+                    for arg in s.TypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                if !s.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in s.EnclosingTypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            if current is InterfaceSymbol iface {
+                if !iface.TypeArguments.IsDefaultOrEmpty {
+                    for arg in iface.TypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                if !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in iface.EnclosingTypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            if current is DelegateTypeSymbol del {
+                if !del.TypeArguments.IsDefaultOrEmpty {
+                    for arg in del.TypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            if current is EnumSymbol en {
+                if !en.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in en.EnclosingTypeArguments {
+                        if TryFindAnyOwnerImageSetCore(arg, nextDepth, out imageSet) {
+                            return true
+                        }
+                    }
+                }
+                imageSet = nil
+                return false
+            }
+            for wrapped in TypeSymbol.GetWrappedTypes(current) {
+                if TryFindAnyOwnerImageSetCore(wrapped, nextDepth, out imageSet) {
+                    return true
+                }
+            }
+            imageSet = nil
+            return false
         }
         imageSet = nil
         return false
     }
 
-    private func ContainsHandleBackedMetadataSymbolCore(type TypeSymbol?, ref visited HashSet[TypeSymbol]?) bool {
-        if type == nil {
-            return false
-        }
-        if type is MetadataTypeSymbol or
-            ConstructedMetadataTypeSymbol or
-            MetadataArrayTypeSymbol or
-            MetadataModifiedTypeSymbol or
-            MetadataFunctionPointerTypeSymbol {
-            return true
-        }
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return ContainsHandleBackedMetadataSymbolCore(annotatedBase, ref visited)
-        }
-        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return ContainsHandleBackedMetadataSymbolCore(platformUnderlying, ref visited)
-        }
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return ContainsHandleBackedMetadataSymbolCore(nullableUnderlying, ref visited)
-        }
-        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        visited = seen
-        if !seen.Add(type) {
-            return false
-        }
-        for wrapped in TypeSymbol.GetWrappedTypes(type) {
-            if ContainsHandleBackedMetadataSymbolCore(wrapped, ref visited) {
+    private func ContainsHandleBackedMetadataSymbolCore(type TypeSymbol?, depth int32) bool {
+        var current = type
+        var steps = depth
+        while current != nil && steps < MaxTypeWalkDepth {
+            if current is MetadataTypeSymbol or
+                ConstructedMetadataTypeSymbol or
+                MetadataArrayTypeSymbol or
+                MetadataModifiedTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
                 return true
             }
+            if IsNonGenericLeaf(current) {
+                return false
+            }
+            if TryUnwrapSingleChild(current, out var child) {
+                current = child
+                steps++
+                continue
+            }
+            let nextDepth = steps + 1
+            if current is MapTypeSymbol mapSym {
+                return ContainsHandleBackedMetadataSymbolCore(mapSym.KeyType, nextDepth) ||
+                    ContainsHandleBackedMetadataSymbolCore(mapSym.ValueType, nextDepth)
+            }
+            if current is TupleTypeSymbol tupleSym {
+                for elem in tupleSym.ElementTypes {
+                    if ContainsHandleBackedMetadataSymbolCore(elem, nextDepth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is FunctionTypeSymbol fnSym {
+                for param in fnSym.ParameterTypes {
+                    if ContainsHandleBackedMetadataSymbolCore(param, nextDepth) {
+                        return true
+                    }
+                }
+                return ContainsHandleBackedMetadataSymbolCore(fnSym.ReturnType, nextDepth)
+            }
+            if current is FunctionPointerTypeSymbol fpSym {
+                for param in fpSym.ParameterTypes {
+                    if ContainsHandleBackedMetadataSymbolCore(param, nextDepth) {
+                        return true
+                    }
+                }
+                return ContainsHandleBackedMetadataSymbolCore(fpSym.ReturnType, nextDepth)
+            }
+            if current is ImportedTypeSymbol imported {
+                if !imported.TypeArguments.IsDefaultOrEmpty {
+                    for arg in imported.TypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            if current is StructSymbol s {
+                if !s.TypeArguments.IsDefaultOrEmpty {
+                    for arg in s.TypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                if !s.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in s.EnclosingTypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            if current is InterfaceSymbol iface {
+                if !iface.TypeArguments.IsDefaultOrEmpty {
+                    for arg in iface.TypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                if !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in iface.EnclosingTypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            if current is DelegateTypeSymbol del {
+                if !del.TypeArguments.IsDefaultOrEmpty {
+                    for arg in del.TypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            if current is EnumSymbol en {
+                if !en.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in en.EnclosingTypeArguments {
+                        if ContainsHandleBackedMetadataSymbolCore(arg, nextDepth) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            for wrapped in TypeSymbol.GetWrappedTypes(current) {
+                if ContainsHandleBackedMetadataSymbolCore(wrapped, nextDepth) {
+                    return true
+                }
+            }
+            return false
         }
         return false
+    }
+
+    private func IsNonGenericLeaf(type TypeSymbol) bool {
+        if object.ReferenceEquals(type.GetType(), typeof(TypeSymbol)) {
+            return true
+        }
+        if type is TypeParameterSymbol {
+            return true
+        }
+        if type is ImportedTypeSymbol imported {
+            return imported.TypeArguments.IsDefaultOrEmpty
+        }
+        if type is StructSymbol s {
+            return s.TypeArguments.IsDefaultOrEmpty && s.EnclosingTypeArguments.IsDefaultOrEmpty
+        }
+        if type is InterfaceSymbol iface {
+            return iface.TypeArguments.IsDefaultOrEmpty && iface.EnclosingTypeArguments.IsDefaultOrEmpty
+        }
+        if type is DelegateTypeSymbol del {
+            return del.TypeArguments.IsDefaultOrEmpty
+        }
+        if type is EnumSymbol en {
+            return en.EnclosingTypeArguments.IsDefaultOrEmpty
+        }
+        return false
+    }
+
+    private func TryUnwrapSingleChild(type TypeSymbol, @NotNullWhen(true) out child TypeSymbol?) bool {
+        if type.TryGetNullabilityAnnotationBase(out child) {
+            return true
+        }
+        if type.TryGetPlatformUnderlying(out child) {
+            return true
+        }
+        if type.TryGetStatedNullableUnderlying(out child) {
+            return true
+        }
+        switch type {
+            case s is SliceTypeSymbol {
+                child = s.ElementType
+                return true
+            }
+            case a is ArrayTypeSymbol {
+                child = a.ElementType
+                return true
+            }
+            case r is RectangularArrayTypeSymbol {
+                child = r.ElementType
+                return true
+            }
+            case p is PinnedTypeSymbol {
+                child = p.UnderlyingType
+                return true
+            }
+            case seq is SequenceTypeSymbol {
+                child = seq.ElementType
+                return true
+            }
+            case aseq is AsyncSequenceTypeSymbol {
+                child = aseq.ElementType
+                return true
+            }
+            case ch is ChannelTypeSymbol {
+                child = ch.ElementType
+                return true
+            }
+            case br is ByRefTypeSymbol {
+                child = br.PointeeType
+                return true
+            }
+            case ptr is PointerTypeSymbol {
+                child = ptr.PointeeType
+                return true
+            }
+            default {
+                child = nil
+                return false
+            }
+        }
     }
 
     /// Tells whether [`type`](paramref) has a value-type CLR representation across handle-backed,
     /// source, wrapper, and legacy symbol shapes.
     internal func IsValueType(type TypeSymbol?) bool {
-        let current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        let current = UnwrapModifiersAndAnnotations(type)
         if current == nil {
             return false
         }
@@ -261,57 +504,141 @@ internal shared class MethodBodyHandleQueries {
         }
     }
 
-    /// Tells whether [`candidate`](paramref) is the exact handle-backed core BCL natural
-    /// `System.Action` / `System.Action`N` / `System.Func`N` delegate type that [`fnType`](paramref)
-    /// materializes as, so converting an already-materialized function value preserves reference
-    /// identity without allocating a wrapper delegate.
-    internal func IsSameNaturalDelegateType(fnType FunctionTypeSymbol, candidate TypeSymbol?) bool {
-        let arity = fnType.ParameterTypes.Length
-        if arity > 16 {
+    /// Tells whether an already-materialized delegate of shape [`source`](paramref) can be reused
+    /// directly as [`target`](paramref) without allocating a wrapper delegate, supporting exact
+    /// natural core-BCL `Action`/`Func` identity, CLR generic delegate variance (`in` parameters,
+    /// `out` return) on reference slots, and widening to `System.Delegate`/`System.MulticastDelegate`.
+    internal func CanReuseHandleBackedDelegate(source TypeSymbol?, target TypeSymbol?) bool {
+        let src = UnwrapReferenceNullableAndModifiers(source)
+        let tgt = UnwrapReferenceNullableAndModifiers(target)
+        if src == nil || tgt == nil {
             return false
         }
-        let bare = UnwrapModifiersAndAnnotations(candidate)?.StripReferenceNullability()
-        if bare == nil {
+        if src is FunctionTypeSymbol && IsSystemDelegateBase(tgt) {
+            return true
+        }
+        if !TryExtractNaturalCoreBclDelegateShape(
+            src,
+            out var srcIsVoid,
+            out var srcParams,
+            out var srcRet,
+            out var srcVariant
+        ) ||
+            !TryExtractNaturalCoreBclDelegateShape(
+            tgt,
+            out var tgtIsVoid,
+            out var tgtParams,
+            out var tgtRet,
+            out var tgtVariant
+        ) {
             return false
         }
-        let isVoid = FunctionTypeSymbol.IsVoidReturn(fnType.ReturnType)
-        if isVoid && arity == 0 {
-            return bare is MetadataTypeSymbol md && IsCoreBclAssemblyIdentity(md.Module.Identity) && string.Equals(
-                md.FullName,
-                "System.Action",
-                StringComparison.Ordinal
-            )
-        }
-        if bare is not ConstructedMetadataTypeSymbol constructed {
+        if srcIsVoid != tgtIsVoid || srcParams.Length != tgtParams.Length {
             return false
         }
-        let def = constructed.Definition
-        if !IsCoreBclAssemblyIdentity(def.Module.Identity) {
-            return false
-        }
-        let expectedName = if isVoid {
-            "System.Action`" + arity.ToString(CultureInfo.InvariantCulture)
-        } else {
-            "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)
-        }
-        let expectedArgCount = if isVoid {
-            arity
-        } else {
-            arity + 1
-        }
-        if !string.Equals(def.FullName, expectedName, StringComparison.Ordinal) ||
-            constructed.TypeArguments.Length != expectedArgCount {
-            return false
-        }
-        for var i = 0; i < arity; i++ {
-            if !AreSameRuntimeType(fnType.ParameterTypes[i], constructed.TypeArguments[i]) {
+        let allowVariance = srcVariant && tgtVariant
+        for var i = 0; i < srcParams.Length; i++ {
+            if !IsDelegateSlotReusable(producer: tgtParams[i], consumer: srcParams[i], allowVariance) {
                 return false
             }
         }
-        if !isVoid && !AreSameRuntimeType(fnType.ReturnType, constructed.TypeArguments[arity]) {
+        if !srcIsVoid && !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance) {
             return false
         }
         return true
+    }
+
+    private func UnwrapReferenceNullableAndModifiers(type TypeSymbol?) TypeSymbol? {
+        let bare = UnwrapModifiersAndAnnotations(type)
+        if bare == nil {
+            return nil
+        }
+        if bare.TryGetStatedNullableUnderlying(out var inner) && !IsValueType(inner) {
+            return UnwrapModifiersAndAnnotations(inner)
+        }
+        return bare
+    }
+
+    private func TryExtractNaturalCoreBclDelegateShape(
+        type TypeSymbol,
+        out isVoid bool,
+        out paramTypes ImmutableArray[TypeSymbol],
+        out returnType TypeSymbol,
+        out isVariant bool
+    ) bool {
+        if type is FunctionTypeSymbol fn {
+            let arity = fn.ParameterTypes.Length
+            if arity > 16 {
+                isVoid = false
+                paramTypes = ImmutableArray[TypeSymbol].Empty
+                returnType = TypeSymbol.Void
+                isVariant = false
+                return false
+            }
+            isVoid = FunctionTypeSymbol.IsVoidReturn(fn.ReturnType)
+            paramTypes = fn.ParameterTypes
+            returnType = fn.ReturnType
+            isVariant = !(isVoid && arity == 0)
+            return true
+        }
+        if type is MetadataTypeSymbol md && IsCoreBclAssemblyIdentity(md.Module.Identity) && string.Equals(
+            md.FullName,
+            "System.Action",
+            StringComparison.Ordinal
+        ) {
+            isVoid = true
+            paramTypes = ImmutableArray[TypeSymbol].Empty
+            returnType = TypeSymbol.Void
+            isVariant = false
+            return true
+        }
+        if type is ConstructedMetadataTypeSymbol cmd && IsCoreBclAssemblyIdentity(cmd.Definition.Module.Identity) {
+            let fullName = cmd.Definition.FullName
+            let argCount = cmd.TypeArguments.Length
+            if fullName.StartsWith("System.Action`", StringComparison.Ordinal) &&
+                argCount >= 1 &&
+                argCount <= 16 &&
+                string.Equals(
+                fullName,
+                "System.Action`" + argCount.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal
+            ) {
+                isVoid = true
+                paramTypes = cmd.TypeArguments
+                returnType = TypeSymbol.Void
+                isVariant = true
+                return true
+            }
+            if fullName.StartsWith("System.Func`", StringComparison.Ordinal) &&
+                argCount >= 1 &&
+                argCount <= 17 &&
+                string.Equals(
+                fullName,
+                "System.Func`" + argCount.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal
+            ) {
+                isVoid = false
+                paramTypes = cmd.TypeArguments.RemoveAt(argCount - 1)
+                returnType = cmd.TypeArguments[argCount - 1]
+                isVariant = true
+                return true
+            }
+        }
+        isVoid = false
+        paramTypes = ImmutableArray[TypeSymbol].Empty
+        returnType = TypeSymbol.Void
+        isVariant = false
+        return false
+    }
+
+    private func IsDelegateSlotReusable(producer TypeSymbol, consumer TypeSymbol, allowVariance bool) bool {
+        if AreSameRuntimeType(producer, consumer) {
+            return true
+        }
+        if !allowVariance || IsValueType(producer) || IsValueType(consumer) {
+            return false
+        }
+        return IsReferenceOrInterfaceAssignable(producer, consumer)
     }
 
     /// Tells whether [`type`](paramref) is an imported delegate type (handle-backed or legacy).
@@ -735,24 +1062,30 @@ internal shared class MethodBodyHandleQueries {
         if object.ReferenceEquals(left, right) {
             return true
         }
-        let leftBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
-        let rightBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
+        let leftBare = UnwrapModifiersAndAnnotations(left)
+        let rightBare = UnwrapModifiersAndAnnotations(right)
         if leftBare == nil || rightBare == nil {
             return false
         }
         if object.ReferenceEquals(leftBare, rightBare) {
             return true
         }
-        let leftNullable = leftBare.TryGetStatedNullableUnderlying(out var leftInner) && IsValueType(leftInner)
-        let rightNullable = rightBare.TryGetStatedNullableUnderlying(out var rightInner) && IsValueType(rightInner)
+        let leftNullable = TryGetValueTypeNullableUnderlying(leftBare, out var leftInner)
+        let rightNullable = TryGetValueTypeNullableUnderlying(rightBare, out var rightInner)
         if leftNullable != rightNullable {
             return false
         }
         if leftNullable && rightNullable {
             return AreSameRuntimeType(leftInner, rightInner)
         }
-        let leftRuntime = leftBare.StripReferenceNullability()
-        let rightRuntime = rightBare.StripReferenceNullability()
+        var leftRuntime = leftBare
+        if leftRuntime.TryGetStatedNullableUnderlying(out var leftRefInner) {
+            leftRuntime = UnwrapModifiersAndAnnotations(leftRefInner) ?? leftRefInner
+        }
+        var rightRuntime = rightBare
+        if rightRuntime.TryGetStatedNullableUnderlying(out var rightRefInner) {
+            rightRuntime = UnwrapModifiersAndAnnotations(rightRefInner) ?? rightRefInner
+        }
         if object.ReferenceEquals(leftRuntime, rightRuntime) {
             return true
         }
@@ -768,6 +1101,21 @@ internal shared class MethodBodyHandleQueries {
             MetadataTypeSymbolQueries.TryGetLegacyClrType(rightRuntime, out var rightClr) {
             return ClrTypeUtilities.AreSame(leftClr, rightClr)
         }
+        return false
+    }
+
+    private func TryGetValueTypeNullableUnderlying(type TypeSymbol, @NotNullWhen(true) out inner TypeSymbol?) bool {
+        if type.TryGetStatedNullableUnderlying(out var stated) && IsValueType(stated) {
+            inner = stated
+            return true
+        }
+        if type is ConstructedMetadataTypeSymbol cmd &&
+            cmd.TypeArguments.Length == 1 &&
+            cmd.Definition.Module.Set.IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable) {
+            inner = cmd.TypeArguments[0]
+            return true
+        }
+        inner = nil
         return false
     }
 
@@ -836,16 +1184,23 @@ internal shared class MethodBodyHandleQueries {
     /// Tells whether reference type [`source`](paramref) widens to [`target`](paramref) via base
     /// class or interface assignability across handle-backed and legacy symbols.
     internal func IsReferenceOrInterfaceAssignable(source TypeSymbol?, target TypeSymbol?) bool {
-        let src = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(source)
-        let dst = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(target)
-        if src == nil || dst == nil {
+        let srcBare = UnwrapModifiersAndAnnotations(source)
+        let dstBare = UnwrapModifiersAndAnnotations(target)
+        if srcBare == nil || dstBare == nil || IsValueType(srcBare) || IsValueType(dstBare) {
             return false
+        }
+        let src = if srcBare.TryGetStatedNullableUnderlying(out var srcRef) {
+            UnwrapModifiersAndAnnotations(srcRef) ?? srcRef
+        } else {
+            srcBare
+        }
+        let dst = if dstBare.TryGetStatedNullableUnderlying(out var dstRef) {
+            UnwrapModifiersAndAnnotations(dstRef) ?? dstRef
+        } else {
+            dstBare
         }
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(src, out var imageSet) ||
             MetadataTypeSymbolQueries.TryGetOwnerImageSet(dst, out imageSet) {
-            if IsValueType(src) || IsValueType(dst) {
-                return false
-            }
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, src)
             return MetadataAssignability.IsAssignableTo(imageSet, src, dst, context)
         }
@@ -1268,17 +1623,12 @@ internal shared class MethodBodyHandleQueries {
     }
 
     private func UnwrapValueNullableOwner(type TypeSymbol?) TypeSymbol? {
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        let bare = UnwrapModifiersAndAnnotations(type)
         if bare == nil {
             return nil
         }
-        if bare.TryGetStatedNullableUnderlying(out var inner) && IsValueType(inner) {
-            return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(inner)
-        }
-        if bare is ConstructedMetadataTypeSymbol cmd &&
-            cmd.TypeArguments.Length == 1 &&
-            cmd.Definition.Module.Set.IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable) {
-            return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cmd.TypeArguments[0])
+        if TryGetValueTypeNullableUnderlying(bare, out var inner) {
+            return UnwrapModifiersAndAnnotations(inner)
         }
         return bare
     }

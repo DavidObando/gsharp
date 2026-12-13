@@ -131,7 +131,11 @@ internal partial class MethodBodyEmitter {
         // `castclass`, which keeps the reference or throws. A value that is already a valid target reference needs
         // no IL. A method group is bound to the target delegate by the arms below.
         if delegateSourceType is FunctionTypeSymbol && !(conv.Expression is BoundFunctionLiteralExpression) {
-            if !Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type) {
+            let canReuseHandleBacked = MethodBodyHandleQueries.CanReuseHandleBackedDelegate(
+                delegateSourceType,
+                delegateTargetType
+            )
+            if !canReuseHandleBacked && !Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type) {
                 if !Conversion.HasCheckedReferenceConversion(conv.Expression.Type, conv.Type) ||
                     !Conversion.ChecksFunctionValueDelegate(conv.Expression.Type, conv.Type) {
                     throw InvalidOperationException(
@@ -145,14 +149,7 @@ internal partial class MethodBodyEmitter {
             }
             if !(conv.Expression is BoundMethodGroupExpression || conv.Expression is BoundClrMethodGroupExpression) &&
                 (
-                Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) ||
-                    (
-                    delegateSourceType is FunctionTypeSymbol reuseSourceFn &&
-                        (
-                        MethodBodyHandleQueries.IsSameNaturalDelegateType(reuseSourceFn, delegateTargetType) ||
-                            MethodBodyHandleQueries.IsSystemDelegateBase(delegateTargetType)
-                    )
-                )
+                canReuseHandleBacked || Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType)
             ) {
                 this.EmitExpression(conv.Expression)
                 return
@@ -204,7 +201,7 @@ internal partial class MethodBodyEmitter {
         if delegateTargetType is FunctionTypeSymbol delegateTargetFn &&
             MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateSourceType) {
             if Conversion.ReusesFunctionValueDelegate(delegateSourceType, delegateTargetType) ||
-                MethodBodyHandleQueries.IsSameNaturalDelegateType(delegateTargetFn, delegateSourceType) {
+                MethodBodyHandleQueries.CanReuseHandleBackedDelegate(delegateSourceType, delegateTargetType) {
                 this.EmitExpression(conv.Expression)
                 return
             }
@@ -332,7 +329,11 @@ internal partial class MethodBodyEmitter {
             } else {
                 to
             }
-            if partner == TypeSymbol.NInt || partner == TypeSymbol.NUInt || partner is PointerTypeSymbol {
+            if partner == TypeSymbol.NInt ||
+                partner == TypeSymbol.NUInt ||
+                partner is PointerTypeSymbol or
+                FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
                 return
             }
             if to is PointerTypeSymbol {
@@ -342,6 +343,23 @@ internal partial class MethodBodyEmitter {
             } else {
                 this.il.OpCode(ILOpCode.Conv_i4)
             }
+            return
+        }
+        if (
+            from is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol &&
+                (
+                to == TypeSymbol.NInt ||
+                    to == TypeSymbol.NUInt ||
+                    to is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol
+            )
+        ) ||
+            (
+            to is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol &&
+                (from == TypeSymbol.NInt || from == TypeSymbol.NUInt)
+        ) {
             return
         }
         // Phase 3.C.2 / ADR-0001: `nil` flows into a nullable reference slot;

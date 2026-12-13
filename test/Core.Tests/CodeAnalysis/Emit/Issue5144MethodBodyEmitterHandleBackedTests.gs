@@ -1368,7 +1368,226 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
-    // 10. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
+    // 10. Round-2 Review Regressions: Variant Delegate Reuse, Nullable FnPtr `!!`,
+    //     Zero-Alloc Leaf Fast-Path, and Annotated Nullable ValueType Identity
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func HandleBacked_Variant_Delegate_Reuse_Preserves_Identity_And_Enforces_Directionality() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let objectType = RequireType(coreLib, "System.Object")
+        let stringType = RequireType(coreLib, "System.String")
+        let func1Def = RequireType(coreLib, "System.Func`1")
+        let action1Def = RequireType(coreLib, "System.Action`1")
+
+        let handleFuncObj = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](objectType))
+        let handleFuncStr = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](stringType))
+        let handleActionStr = set.GetConstructed(action1Def, ImmutableArray.Create[TypeSymbol](stringType))
+        let handleActionObj = set.GetConstructed(action1Def, ImmutableArray.Create[TypeSymbol](objectType))
+
+        let arrowToStr = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.String)
+        let arrowToObj = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Object)
+        let arrowToInt = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Int32)
+        let arrowObjVoid = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Object), TypeSymbol.Void)
+        let arrowStrVoid = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.String), TypeSymbol.Void)
+
+        // Directional checks: covariant return & contravariant param allowed; reverse & value boxing rejected.
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowToStr, handleFuncObj))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(handleFuncStr, arrowToObj))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowObjVoid, handleActionStr))
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(handleActionObj, arrowStrVoid))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(handleFuncObj, arrowToStr))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowToObj, handleFuncStr))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowToInt, handleFuncObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowStrVoid, handleActionObj))
+
+        let pkg = PackageSymbol("VarDelSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        let strArrowParam = ParameterSymbol("f", arrowToStr)
+        let covFn = FunctionSymbol(
+            "CovariantArrowToHandleFunc",
+            ImmutableArray.Create(strArrowParam),
+            handleFuncObj,
+            $package: pkg
+        )
+        functions[covFn] = ReturnBlock(
+            BoundConversionExpression(nil, handleFuncObj, BoundVariableExpression(nil, strArrowParam))
+        )
+
+        let objActionParam = ParameterSymbol("a", arrowObjVoid)
+        let contraFn = FunctionSymbol(
+            "ContravariantArrowToHandleAction",
+            ImmutableArray.Create(objActionParam),
+            handleActionStr,
+            $package: pkg
+        )
+        functions[contraFn] = ReturnBlock(
+            BoundConversionExpression(nil, handleActionStr, BoundVariableExpression(nil, objActionParam))
+        )
+
+        let handleFuncStrParam = ParameterSymbol("hf", handleFuncStr)
+        let revCovFn = FunctionSymbol(
+            "CovariantHandleFuncToArrow",
+            ImmutableArray.Create(handleFuncStrParam),
+            arrowToObj,
+            $package: pkg
+        )
+        functions[revCovFn] = ReturnBlock(
+            BoundConversionExpression(nil, arrowToObj, BoundVariableExpression(nil, handleFuncStrParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "VarDelSuite5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        for methodName in[]string{
+            "CovariantArrowToHandleFunc",
+            "ContravariantArrowToHandleAction",
+            "CovariantHandleFuncToArrow"
+        } {
+            let instrs = DecodeMethodIl(pe, reader, methodName)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj)
+            Assert.DoesNotContain(instrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldvirtftn)
+        }
+
+        // Execute live: verify identity preservation AND that casting back to Func<string> succeeds!
+        let originalStrFunc Func[string] = () -> "covariant-ok"
+        let originalObjAction Action[object] = (_ object) -> { }
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "VarDelSuite5144",
+            (host Type) -> {
+                let asObjFunc = host.GetMethod("CovariantArrowToHandleFunc")!!.Invoke(nil, []object? {originalStrFunc})
+                Assert.Same(originalStrFunc, asObjFunc)
+                let roundTripped = Assert.IsType[Func[string]](asObjFunc)
+                Assert.Equal("covariant-ok", roundTripped())
+
+                let asStrAction = host.GetMethod("ContravariantArrowToHandleAction")!!.Invoke(
+                    nil,
+                    []object? {originalObjAction}
+                )
+                Assert.Same(originalObjAction, asStrAction)
+
+                let revObjFunc = host.GetMethod("CovariantHandleFuncToArrow")!!.Invoke(nil, []object? {originalStrFunc})
+                Assert.Same(originalStrFunc, revObjFunc)
+            }
+        )
+    }
+
+    @Fact
+    func Nullable_MetadataFunctionPointer_BangBang_Plans_Encodes_Emits_And_Executes() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let mdFnPtr = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            0,
+            TypeSymbol.Void,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let nullableMdFnPtr = NullableTypeSymbol.Get(mdFnPtr)
+        Assert.Null(mdFnPtr.ClrType)
+        Assert.Null(nullableMdFnPtr.ClrType)
+        Assert.True(MetadataSymbolEmitter.IsHandleBackedValueType(mdFnPtr))
+        Assert.True(MethodBodyHandleQueries.IsValueType(mdFnPtr))
+        Assert.True(MethodBodyHandleQueries.IsValueType(nullableMdFnPtr))
+
+        let pkg = PackageSymbol("NullFnPtrSuite5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+        let p = ParameterSymbol("fp", nullableMdFnPtr)
+        let unwrapOp = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableMdFnPtr)!!
+        let unwrapFn = FunctionSymbol("UnwrapNullableMdFnPtr", ImmutableArray.Create(p), TypeSymbol.NInt, $package: pkg)
+        functions[unwrapFn] = ReturnBlock(
+            BoundConversionExpression(
+                nil,
+                TypeSymbol.NInt,
+                BoundUnaryExpression(nil, unwrapOp, BoundVariableExpression(nil, p))
+            )
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "NullFnPtrSuite5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let instrs = DecodeMethodIl(pe, reader, "UnwrapNullableMdFnPtr")
+        let calls = instrs
+            .Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Call)
+            .Select((i DecodedInstruction) -> DescribeToken(reader, i.Token))
+            .ToArray()
+        Assert.Contains(calls, (d string) -> d.Contains("Nullable`1<System.IntPtr>::get_Value"))
+
+        // Execute live: non-null Nullable<nint> unwraps to nint(1234); null throws InvalidOperationException.
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "NullFnPtrSuite5144",
+            (host Type) -> {
+                let method = host.GetMethod("UnwrapNullableMdFnPtr")!!
+                Assert.Equal(nint(1234), method.Invoke(nil, []object? {nint(1234)}))
+                let ex = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object? {nil}))
+                Assert.IsType[InvalidOperationException](ex.InnerException)
+            }
+        )
+    }
+
+    @Fact
+    func ContainsHandleBackedMetadataSymbol_And_TryFindAnyOwnerImageSet_ZeroAlloc_On_BuiltIn_Leaves() {
+        let probes = []TypeSymbol{
+            TypeSymbol.Int32,
+            TypeSymbol.Object,
+            TypeSymbol.String,
+            TypeSymbol.Bool,
+            SliceTypeSymbol.Get(TypeSymbol.Int32),
+            NullableTypeSymbol.Get(TypeSymbol.Int32),
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String))
+        }
+
+        // Warm up JIT before measuring allocations.
+        for t in probes {
+            Assert.False(MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(t))
+            Assert.False(MethodBodyHandleQueries.TryFindAnyOwnerImageSet(t, out _))
+        }
+
+        let before = GC.GetAllocatedBytesForCurrentThread()
+        for var iter = 0; iter < 500; iter++ {
+            for t in probes {
+                if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(t) {
+                    Assert.Fail("Built-in leaf or wrapper unexpectedly reported handle-backed.")
+                }
+                if MethodBodyHandleQueries.TryFindAnyOwnerImageSet(t, out _) {
+                    Assert.Fail("Built-in leaf or wrapper unexpectedly reported owner image set.")
+                }
+            }
+        }
+        let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+        Assert.Equal(int64(0), allocated)
+    }
+
+    @Fact
+    func AreSameRuntimeType_Does_Not_Equate_Nullable_Annotated_ValueType_With_NonNullable() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let dateTime = RequireType(coreLib, "System.DateTime")
+        let nullableDef = RequireType(coreLib, "System.Nullable`1")
+        let annotatedDateTime = NullabilityAnnotatedTypeSymbol(dateTime, ImmutableArray.Create[uint8](uint8(0)))
+        let nullableAnnotatedDateTime = NullableTypeSymbol.Get(annotatedDateTime)
+        let nullableDateTime = NullableTypeSymbol.Get(dateTime)
+        let constructedNullableDateTime = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](dateTime))
+
+        Assert.False(MethodBodyHandleQueries.AreSameRuntimeType(nullableAnnotatedDateTime, dateTime))
+        Assert.False(MethodBodyHandleQueries.AreSameRuntimeType(dateTime, nullableAnnotatedDateTime))
+        Assert.False(MethodBodyHandleQueries.AreSameRuntimeType(nullableAnnotatedDateTime, annotatedDateTime))
+        Assert.True(MethodBodyHandleQueries.AreSameRuntimeType(nullableAnnotatedDateTime, nullableDateTime))
+        Assert.True(MethodBodyHandleQueries.AreSameRuntimeType(nullableAnnotatedDateTime, constructedNullableDateTime))
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------
 
     @Fact

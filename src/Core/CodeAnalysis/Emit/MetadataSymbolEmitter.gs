@@ -452,6 +452,18 @@ internal class MetadataSymbolEmitter {
                 continue
             }
             if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                let unwrappedUnderlying = StripModifiersAndAnnotations(nullableUnderlying)
+                if unwrappedUnderlying is MetadataFunctionPointerTypeSymbol or FunctionPointerTypeSymbol {
+                    let nullableRef = this.RequireWellKnownTypeReference(SpecialType.Nullable, "System.Nullable`1")
+                    let gi = currentEncoder.GenericInstantiation(
+                        nullableRef,
+                        genericArgumentCount: 1,
+                        isValueType: true
+                    )
+                    gi.AddArgument().IntPtr()
+                    EmitPendingArrayShapes(pendingArrayShapes)
+                    return
+                }
                 if IsValueTypeNullableLowering(nullableUnderlying) {
                     let nullableRef = this.RequireWellKnownTypeReference(SpecialType.Nullable, "System.Nullable`1")
                     let gi = currentEncoder.GenericInstantiation(
@@ -1024,7 +1036,7 @@ internal class MetadataSymbolEmitter {
         }
 
         private func IsValueTypeNullableLowering(inner TypeSymbol) bool {
-            let core = MetadataModifiers.Strip(inner)
+            let core = StripModifiersAndAnnotations(inner)
             if core is TypeParameterSymbol tp {
                 return tp.HasValueTypeConstraint
             }
@@ -1033,6 +1045,9 @@ internal class MetadataSymbolEmitter {
             }
             if core is ConstructedMetadataTypeSymbol cmd {
                 return cmd.Definition.Kinds.IsValueType
+            }
+            if core is MetadataFunctionPointerTypeSymbol or FunctionPointerTypeSymbol {
+                return true
             }
             if core is StructSymbol s {
                 return !s.IsClass
@@ -1334,6 +1349,9 @@ internal class MetadataSymbolEmitter {
             }
             if unwrapped is ConstructedMetadataTypeSymbol cmd {
                 return cmd.Definition.Kinds.IsValueType
+            }
+            if unwrapped is MetadataFunctionPointerTypeSymbol {
+                return true
             }
             return false
         }
