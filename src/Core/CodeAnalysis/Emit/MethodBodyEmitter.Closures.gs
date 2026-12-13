@@ -35,6 +35,57 @@ internal partial class MethodBodyEmitter {
     //  * For any other function-typed value (a func-typed variable, call
     //    result, etc.) the runtime value is already a delegate; adapt it
     //    to the target delegate type via `dup / ldvirtftn Invoke / newobj`.
+    private func FunctionTypeRequiresSymbolicDelegate(fnType FunctionTypeSymbol) bool ->
+    !MetadataTypeSymbolQueries.HasLegacyClrType(fnType) || MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(
+        fnType
+    ) ||
+        this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType)
+
+    private func EmitFunctionToSymbolicDelegateConversion(
+        source BoundExpression,
+        sourceFn FunctionTypeSymbol,
+        symbolicTargetCtorRef EntityHandle,
+        symbolicTargetTypeRef EntityHandle
+    ) {
+        if source is BoundBlockExpression{Expression: BoundFunctionLiteralExpression blockLiteral} blockSource {
+            for stmt in blockSource.Statements {
+                this.EmitStatement(stmt)
+            }
+            this.EmitFunctionToSymbolicDelegateConversion(
+                blockLiteral,
+                sourceFn,
+                symbolicTargetCtorRef,
+                symbolicTargetTypeRef
+            )
+            return
+        }
+        if source is BoundFunctionLiteralExpression literal {
+            this.EmitFunctionLiteral(
+                literal,
+                overrideDelegateType: nil,
+                symbolicDelegateCtorRef: symbolicTargetCtorRef,
+                symbolicDelegateTypeRef: symbolicTargetTypeRef
+            )
+            return
+        }
+        if source is BoundMethodGroupExpression methodGroup {
+            if this.TryEmitClosedExtensionMethodGroup(methodGroup, symbolicTargetTypeRef) {
+                return
+            }
+            this.EmitMethodGroupToNamedDelegate(methodGroup, symbolicTargetCtorRef)
+            return
+        }
+        let invokeRef = if this.FunctionTypeRequiresSymbolicDelegate(sourceFn) {
+            this.ResolveFunctionDelegateInvokeRef(sourceFn)
+        } else {
+            let sourceDelegateType = this.outer.signatures.ResolveDelegateClrType(sourceFn)
+            let sourceInvoke = sourceDelegateType.GetMethod("Invoke") ??
+                throw InvalidOperationException("Delegate type '${sourceDelegateType.FullName}' has no Invoke method.")
+            EntityHandle(this.outer.memberRefs.GetMethodReference(sourceInvoke))
+        }
+        this.EmitNullGuardedDelegateToDelegateAdaptation(source, invokeRef, symbolicTargetCtorRef)
+    }
+
     private func EmitFunctionToDelegateConversion(
         source BoundExpression,
         sourceFn FunctionTypeSymbol,
@@ -53,7 +104,7 @@ internal partial class MethodBodyEmitter {
         // EmitFunctionLiteral / EmitMethodGroup select GetFunctionDelegateCtorRef)
         // so the on-stack delegate value and the newobj ctor parent are the
         // reified `Func<UserType>` / `Action<UserType>` matching the target.
-        let sourceNeedsSymbolic = this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(sourceFn)
+        let sourceNeedsSymbolic = this.FunctionTypeRequiresSymbolicDelegate(sourceFn)
         // Issue #323: when the target is the abstract System.Delegate /
         // System.MulticastDelegate base type, there is no concrete delegate
         // to instantiate. Materialize the function value as its natural
@@ -113,19 +164,19 @@ internal partial class MethodBodyEmitter {
                 // Issue #4358: the symbolic async ctor is the NATURAL
                 // `Func<…, Task<…>>` shape, so it is only correct for a natural
                 // target; a named target keeps its own ctor (see above).
-                let asyncSymbolicCtor = if (
+                if (
                     planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _)
                 ) &&
-                    targetIsNaturalShape {
-                    this.outer.memberRefs.TryGetSymbolicAsyncDelegateCtorRef(literal.FunctionType, planKey)
-                } else {
-                    nil
-                }
-                if (asyncSymbolicCtor != nil) {
+                    targetIsNaturalShape &&
+                    this
+                    .outer
+                    .memberRefs
+                    .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
                     this.EmitFunctionLiteral(
                         literal,
                         overrideDelegateType: nil,
-                        symbolicDelegateCtorRef: asyncSymbolicCtor
+                        symbolicDelegateCtorRef: this.ResolveFunctionDelegateCtorRef(asyncFn),
+                        symbolicDelegateTypeRef: this.ResolveFunctionDelegateTypeSpec(asyncFn)
                     )
                     return
                 }
@@ -195,7 +246,7 @@ internal partial class MethodBodyEmitter {
         // rather than reflecting over the type-erased `Func<object>`.
         var invokeRef EntityHandle
         if sourceNeedsSymbolic {
-            invokeRef = this.outer.memberRefs.GetFunctionDelegateInvokeRef(sourceFn)
+            invokeRef = this.ResolveFunctionDelegateInvokeRef(sourceFn)
         } else {
             let sourceDelegateType = this.outer.signatures.ResolveDelegateClrType(sourceFn)
             let sourceInvoke = sourceDelegateType.GetMethod("Invoke") ??
@@ -205,7 +256,7 @@ internal partial class MethodBodyEmitter {
         let ctorRef = symbolicTargetCtorRef ??
             (
             if constructSymbolicNaturalShape {
-                this.outer.memberRefs.GetFunctionDelegateCtorRef(sourceFn)
+                this.ResolveFunctionDelegateCtorRef(sourceFn)
             } else {
                 EntityHandle(this.outer.memberRefs.GetDelegateCtorReference(targetDelegateType))
             }
@@ -299,18 +350,11 @@ internal partial class MethodBodyEmitter {
         // non-generic delegate uses the bare `.ctor` MethodDef handle.
         let ctorHandle = this.outer.userTokens.ResolveDelegateCtorToken(targetDelegate)
         if source is BoundFunctionLiteralExpression literal {
-            this.EmitFunctionLiteralToNamedDelegate(
-                literal,
-                ctorHandle,
-                this.outer.memberRefs.GetElementTypeToken(targetDelegate)
-            )
+            this.EmitFunctionLiteralToNamedDelegate(literal, ctorHandle, this.ResolveElementTypeToken(targetDelegate))
             return
         }
         if source is BoundMethodGroupExpression methodGroup {
-            if this.TryEmitClosedExtensionMethodGroup(
-                methodGroup,
-                this.outer.memberRefs.GetElementTypeToken(targetDelegate)
-            ) {
+            if this.TryEmitClosedExtensionMethodGroup(methodGroup, this.ResolveElementTypeToken(targetDelegate)) {
                 return
             }
             this.EmitMethodGroupToNamedDelegate(methodGroup, ctorHandle)
@@ -321,7 +365,8 @@ internal partial class MethodBodyEmitter {
         // delegate instance using `dup; ldvirtftn; newobj`. Issue #2066:
         // null-guarded via EmitNullGuardedDelegateToDelegateAdaptation so an
         // unsubscribed (null) source flows through as null.
-        if sourceFn?.ClrType != nil && ClrTypeUtilities.IsDelegateType(sourceFn.ClrType) {
+        if sourceFn != nil && !this.FunctionTypeRequiresSymbolicDelegate(sourceFn) &&
+            MethodBodyHandleQueries.IsImportedDelegateType(sourceFn) {
             let sourceDelegateType = this.outer.signatures.ResolveDelegateClrType(sourceFn)
             let sourceInvoke = sourceDelegateType.GetMethod("Invoke") ??
                 throw InvalidOperationException("Delegate type '${sourceDelegateType.FullName}' has no Invoke method.")
@@ -332,18 +377,10 @@ internal partial class MethodBodyEmitter {
             )
             return
         }
-        // Issue #2840: the source function type has no `ClrType` whenever ANY
-        // type in its signature is declared in the compilation being emitted
-        // (e.g. `(Src) -> void` for a source class `Src`), because
-        // MapToReferenceClrType has no MetadataLoadContext Type for it. The
-        // value is still a delegate at runtime, so take its `Invoke` MemberRef
-        // from the reified `Func<Src>`/`Action<Src>` TypeSpec instead —
-        // precisely what the CLR-delegate sibling
-        // (EmitFunctionToDelegateConversion) already does for this shape.
-        if sourceFn != nil && this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(sourceFn) {
+        if sourceFn != nil && this.FunctionTypeRequiresSymbolicDelegate(sourceFn) {
             this.EmitNullGuardedDelegateToDelegateAdaptation(
                 source,
-                this.outer.memberRefs.GetFunctionDelegateInvokeRef(sourceFn),
+                this.ResolveFunctionDelegateInvokeRef(sourceFn),
                 ctorHandle
             )
             return
@@ -572,9 +609,9 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(methodGroup.Receiver)
             // Box value-type receivers so the resulting delegate's Target
             // slot (typed `object`) holds a reference.
-            if ReflectionMetadataEmitter.IsValueTypeSymbol(methodGroup.Receiver!!.Type) {
+            if MethodBodyHandleQueries.IsValueType(methodGroup.Receiver!!.Type) {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(methodGroup.Receiver!!.Type))
+                this.il.Token(this.ResolveElementTypeToken(methodGroup.Receiver!!.Type))
             }
             // For an `open` (virtual) / `override` instance method — and,
             // per issue #1397, an interface-typed receiver — dispatch via
@@ -597,7 +634,7 @@ internal partial class MethodBodyEmitter {
         // remove_X accessor. Both accessors are void-returning.
         let receiver BoundExpression? = subscription.Receiver
         let isStatic = receiver == nil
-        let receiverIsValueType = receiver != nil && ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type)
+        let receiverIsValueType = receiver != nil && MethodBodyHandleQueries.IsValueType(receiver.Type)
         if subscription.IsConstrainedTypeParameterAccess {
             this.EmitConstrainedTypeParameterReceiver(
                 Invariant.Required(
@@ -634,7 +671,7 @@ internal partial class MethodBodyEmitter {
         }
         if subscription.IsConstrainedTypeParameterAccess {
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(subscription.ConstrainedReceiverTypeParameter!!))
+            this.il.Token(this.ResolveElementTypeToken(subscription.ConstrainedReceiverTypeParameter!!))
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(accessor, subscription.ConstrainedInterfaceType))
         } else {
@@ -659,7 +696,7 @@ internal partial class MethodBodyEmitter {
                 // the event accessor.
                 this.EmitExpression(eventReceiver)
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(typeParameterReceiver))
+                this.il.Token(this.ResolveElementTypeToken(typeParameterReceiver))
             } else {
                 this.EmitInstanceReceiver(eventReceiver)
             }
@@ -680,11 +717,20 @@ internal partial class MethodBodyEmitter {
                 literalHandler,
                 overrideDelegateType: nil,
                 symbolicDelegateCtorRef: this.outer.memberRefs.GetConstructedDelegateCtorRef(symbolicDelegate),
-                symbolicDelegateTypeRef: this.outer.memberRefs.GetTypeOfToken(symbolicDelegate)
+                symbolicDelegateTypeRef: this.ResolveTypeOfToken(symbolicDelegate)
+            )
+        } else if node.Handler is BoundFunctionLiteralExpression literalHandleBacked &&
+            node.EventType is {} handleBackedEventType &&
+            MethodBodyHandleQueries.IsHandleBackedDelegateType(handleBackedEventType) {
+            this.EmitFunctionLiteral(
+                literalHandleBacked,
+                overrideDelegateType: nil,
+                symbolicDelegateCtorRef: this.ResolveHandleBackedDelegateCtorToken(handleBackedEventType),
+                symbolicDelegateTypeRef: this.ResolveTypeOfToken(handleBackedEventType)
             )
         } else if node.Handler is BoundFunctionLiteralExpression literalHandlerWithClrType &&
-            node.EventType?.ClrType != nil {
-            let mappedDelegateType = this.outer.signatures.MapToReferenceClrType(node.EventType.ClrType)
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(node.EventType, out var eventClr) {
+            let mappedDelegateType = this.outer.signatures.MapToReferenceClrType(eventClr)
             this.EmitFunctionLiteral(literalHandlerWithClrType, mappedDelegateType)
         } else {
             this.EmitExpression(node.Handler)
@@ -782,18 +828,18 @@ internal partial class MethodBodyEmitter {
             }
             if planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _) {
                 // Issue #1502: when the Task-wrapped delegate shape carries a
-                // source-defined user type or a type-parameter result/parameter
-                // (`Func<...,Task<TOutput>>`), route through the symbolic
-                // TypeSpec ctor ref instead of the type-erased reflection type.
-                let asyncSymbolicCtor = this
+                // source-defined user type, a type-parameter, or a handle-backed
+                // metadata symbol (`Func<...,Task<TOutput>>`), route through the
+                // symbolic TypeSpec ctor/type ref instead of the type-erased reflection type.
+                if this
                     .outer
                     .memberRefs
-                    .TryGetSymbolicAsyncDelegateCtorRef(literal.FunctionType, planKey)
-                if (asyncSymbolicCtor != nil) {
+                    .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
                     this.EmitFunctionLiteral(
                         literal,
                         overrideDelegateType: nil,
-                        symbolicDelegateCtorRef: asyncSymbolicCtor
+                        symbolicDelegateCtorRef: this.ResolveFunctionDelegateCtorRef(asyncFn),
+                        symbolicDelegateTypeRef: this.ResolveFunctionDelegateTypeSpec(asyncFn)
                     )
                     return
                 }
@@ -962,12 +1008,8 @@ internal partial class MethodBodyEmitter {
             // signature is the canonical `(object, IntPtr)`.
             if (symbolicDelegateCtorRef != nil) {
                 this.il.Token(symbolicDelegateCtorRef)
-            } else if overrideDelegateType == nil &&
-                (
-                literal.FunctionType.ClrType == nil ||
-                    this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
-            ) {
-                this.il.Token(this.outer.memberRefs.GetFunctionDelegateCtorRef(literal.FunctionType))
+            } else if overrideDelegateType == nil && this.FunctionTypeRequiresSymbolicDelegate(literal.FunctionType) {
+                this.il.Token(this.ResolveFunctionDelegateCtorRef(literal.FunctionType))
             } else {
                 let delegateTypeC = overrideDelegateType ??
                     this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
@@ -1006,12 +1048,8 @@ internal partial class MethodBodyEmitter {
         )
         let resolvedDelegateTypeHandle EntityHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
             explicitDelegateTypeHandle
-        } else if overrideDelegateType == nil &&
-            (
-            literal.FunctionType.ClrType == nil ||
-                this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
-        ) {
-            this.outer.memberRefs.GetFunctionDelegateTypeSpec(literal.FunctionType)
+        } else if overrideDelegateType == nil && this.FunctionTypeRequiresSymbolicDelegate(literal.FunctionType) {
+            this.ResolveFunctionDelegateTypeSpec(literal.FunctionType)
         } else {
             let delegateType = overrideDelegateType ??
                 this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
@@ -1032,16 +1070,10 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Ldftn)
         this.il.Token(ftnToken)
         this.il.OpCode(ILOpCode.Newobj)
-        // ADR-0087 §3 R6: see capture-bearing branch above — reified
-        // ctor MemberRef when the function shape is type-parameter-bearing.
         if (symbolicDelegateCtorRef != nil) {
             this.il.Token(symbolicDelegateCtorRef)
-        } else if overrideDelegateType == nil &&
-            (
-            literal.FunctionType.ClrType == nil ||
-                this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
-        ) {
-            this.il.Token(this.outer.memberRefs.GetFunctionDelegateCtorRef(literal.FunctionType))
+        } else if overrideDelegateType == nil && this.FunctionTypeRequiresSymbolicDelegate(literal.FunctionType) {
+            this.il.Token(this.ResolveFunctionDelegateCtorRef(literal.FunctionType))
         } else {
             let delegateType = overrideDelegateType ??
                 this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
@@ -1105,12 +1137,11 @@ internal partial class MethodBodyEmitter {
             expression: "methodGroup.FunctionType"
         )
         var delegateType Type? = nil
-        if overrideDelegateType != nil ||
-            (functionType.ClrType != nil && !this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(functionType)) {
+        if overrideDelegateType != nil || !this.FunctionTypeRequiresSymbolicDelegate(functionType) {
             delegateType = overrideDelegateType ?? this.outer.signatures.ResolveDelegateClrType(functionType)
         }
         let delegateTypeHandle = if delegateType == nil {
-            this.outer.memberRefs.GetFunctionDelegateTypeSpec(functionType)
+            this.ResolveFunctionDelegateTypeSpec(functionType)
         } else {
             this.outer.memberRefs.GetTypeHandleForMember(delegateType)
         }
@@ -1124,7 +1155,7 @@ internal partial class MethodBodyEmitter {
         // ADR-0087 §3 R6: reified MemberRef when the method-group's
         // delegate shape carries type-parameter slots.
         if delegateType == nil {
-            this.il.Token(this.outer.memberRefs.GetFunctionDelegateCtorRef(functionType))
+            this.il.Token(this.ResolveFunctionDelegateCtorRef(functionType))
         } else {
             this.il.Token(this.outer.memberRefs.GetDelegateCtorReference(delegateType))
         }
@@ -1180,21 +1211,18 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException(
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
-        let isSymbolicImportedDelegate = delegateTypeSymbol is ImportedTypeSymbol impDelCheck &&
-            impDelCheck.OpenDefinition != nil &&
-            impDelCheck.HasSubstitutableTypeArgument &&
-            ClrTypeUtilities.IsDelegateType(impDelCheck.ClrType)
+        let isHandleBackedDelegate = MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateTypeSymbol)
+        let isSymbolicImportedDelegate = MethodBodyHandleQueries.IsConstructedLegacyDelegate(delegateTypeSymbol)
         let isSymbolicDelegate = delegateTypeSymbol is DelegateTypeSymbol ||
+            isHandleBackedDelegate ||
             isSymbolicImportedDelegate ||
-            (
-            delegateTypeSymbol is FunctionTypeSymbol fnType &&
-                (fnType.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType))
-        )
+            (delegateTypeSymbol is FunctionTypeSymbol fnType && this.FunctionTypeRequiresSymbolicDelegate(fnType))
         let delegateType Type? = if isSymbolicDelegate {
             nil
         } else {
-            let hostDelegate = delegateTypeSymbol.ClrType ??
-                throw InvalidOperationException(
+            let hostDelegate = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                delegateTypeSymbol,
+                this.outer.emitCtx.References,
                 "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
             )
             this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
@@ -1217,7 +1245,7 @@ internal partial class MethodBodyEmitter {
             let delegateTypeHandle = if delegateType == nil || TypeSymbol.RequiresSymbolicProjection(
                 delegateTypeSymbol
             ) {
-                this.outer.memberRefs.GetTypeOfToken(delegateTypeSymbol)
+                this.ResolveTypeOfToken(delegateTypeSymbol)
             } else {
                 this.outer.memberRefs.GetTypeHandleForMember(delegateType)
             }
@@ -1235,18 +1263,9 @@ internal partial class MethodBodyEmitter {
                 expression: "methodGroup.Receiver"
             )
             this.EmitExpression(instanceReceiver)
-            // Issue #420 (P3-1): the delegate ctor signature is
-            // `(object target, IntPtr ptr)` and `ldvirtftn` requires an
-            // object reference on the stack. The binder currently rejects
-            // method-group conversions whose receiver is a value type, but
-            // if that gate ever loosens (or a future codepath constructs
-            // a `BoundClrMethodGroupExpression` with a struct receiver),
-            // emitting the raw value would produce unverifiable IL that
-            // silently corrupts the stack. Defensively box value-type
-            // receivers so the emitted sequence stays verifiable.
-            if ReflectionMetadataEmitter.IsValueTypeSymbol(instanceReceiver.Type) {
+            if MethodBodyHandleQueries.IsValueType(instanceReceiver.Type) {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(instanceReceiver.Type))
+                this.il.Token(this.ResolveElementTypeToken(instanceReceiver.Type))
             }
             if method.IsVirtual && !method.IsFinal {
                 this.il.OpCode(ILOpCode.Dup)
@@ -1259,10 +1278,12 @@ internal partial class MethodBodyEmitter {
         }
         let delegateCtorHandle = if delegateTypeSymbol is DelegateTypeSymbol namedDelegate {
             this.outer.userTokens.ResolveDelegateCtorToken(namedDelegate)
+        } else if isHandleBackedDelegate {
+            this.ResolveHandleBackedDelegateCtorToken(delegateTypeSymbol)
         } else if delegateTypeSymbol is ImportedTypeSymbol impDel && isSymbolicImportedDelegate {
             this.outer.memberRefs.GetConstructedDelegateCtorRef(impDel)
         } else if delegateTypeSymbol is FunctionTypeSymbol symbolicFnType && isSymbolicDelegate {
-            this.outer.memberRefs.GetFunctionDelegateCtorRef(symbolicFnType)
+            this.ResolveFunctionDelegateCtorRef(symbolicFnType)
         } else {
             this.outer.memberRefs.GetDelegateCtorReference(delegateType!!)
         }
@@ -1282,10 +1303,10 @@ internal partial class MethodBodyEmitter {
         this.il.Token(delegateTypeHandle)
         this.il.Call(this.outer.wellKnown.GetTypeFromHandleReference())
         this.EmitExpression(receiver)
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) ||
+        if MethodBodyHandleQueries.IsValueType(receiver.Type) ||
             receiver.Type.StripToBareShape() is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
+            this.il.Token(this.ResolveElementTypeToken(receiver.Type))
         }
         if internReceiver {
             this.il.Call(this.outer.GetDelegateInternMethodHandle())
@@ -1362,14 +1383,15 @@ internal partial class MethodBodyEmitter {
         symbolicDelegateCtorRef EntityHandle?
     ) bool {
         if symbolicDelegateCtorRef != nil {
-            if cachedType is FunctionTypeSymbol cachedFn &&
-                (cachedFn.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(cachedFn)) {
-                return this.outer.memberRefs.GetFunctionDelegateCtorRef(cachedFn) == symbolicDelegateCtorRef
+            if cachedType is FunctionTypeSymbol cachedFn && this.FunctionTypeRequiresSymbolicDelegate(cachedFn) {
+                return this.ResolveFunctionDelegateCtorRef(cachedFn) == symbolicDelegateCtorRef
             }
-            if cachedType is ImportedTypeSymbol constructed &&
-                constructed.OpenDefinition != nil &&
-                constructed.HasSubstitutableTypeArgument &&
-                ClrTypeUtilities.IsDelegateType(constructed.ClrType) {
+            if MethodBodyHandleQueries.IsHandleBackedDelegateType(cachedType) {
+                return this.ResolveHandleBackedDelegateCtorToken(cachedType) == symbolicDelegateCtorRef
+            }
+            if cachedType is ImportedTypeSymbol constructed && MethodBodyHandleQueries.IsConstructedLegacyDelegate(
+                constructed
+            ) {
                 return this.outer.memberRefs.GetConstructedDelegateCtorRef(constructed) == symbolicDelegateCtorRef
             }
             return false
@@ -1378,13 +1400,16 @@ internal partial class MethodBodyEmitter {
             return cachedType is FunctionTypeSymbol
         }
         if cachedType is FunctionTypeSymbol {
-            if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType) {
+            if this.FunctionTypeRequiresSymbolicDelegate(literal.FunctionType) {
                 return false
             }
             let naturalClr = this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
             return naturalClr.IsSameAs(overrideDelegateType)
         }
-        if cachedType is ImportedTypeSymbol{ClrType: {} cachedClr} {
+        if cachedType is ImportedTypeSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            cachedType,
+            out var cachedClr
+        ) {
             let resolvedCached = this.outer.signatures.ResolveTargetDelegateClrType(cachedClr)
             return resolvedCached.IsSameAs(overrideDelegateType)
         }

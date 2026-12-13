@@ -152,12 +152,30 @@ shared class NullableLifting {
             return true
         }
         if nullable.UnderlyingType != nil {
-            let underlying = MetadataMemberLookup.StripModifiers(nullable.UnderlyingType)
+            var underlying = nullable.UnderlyingType
+            while true {
+                if underlying is MetadataModifiedTypeSymbol modified {
+                    underlying = modified.Unmodified
+                    continue
+                }
+                if underlying.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    underlying = annotatedBase
+                    continue
+                }
+                if underlying.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    underlying = platformUnderlying
+                    continue
+                }
+                break
+            }
             if underlying is MetadataTypeSymbol metadataDef && metadataDef.Kinds.IsValueType {
                 return true
             }
             if underlying is ConstructedMetadataTypeSymbol constructedMetadata &&
                 constructedMetadata.Definition.Kinds.IsValueType {
+                return true
+            }
+            if underlying is MetadataFunctionPointerTypeSymbol {
                 return true
             }
         }

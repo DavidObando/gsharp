@@ -48,24 +48,31 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Ldtoken)
         this.il.Token(token)
         this.il.OpCode(ILOpCode.Ldtoken)
-        this.il.Token(this.outer.memberRefs.GetTypeOfToken(declaringType))
+        this.il.Token(this.ResolveTypeOfToken(declaringType))
         this.il.OpCode(ILOpCode.Callvirt)
-        this.il.Token(
-            this
-                .outer
-                .memberRefs
-                .GetMethodReference(
-                Invariant.Required(
-                    Invariant.Required(
-                        node.Type.ClrType,
-                        "location keys have a runtime type",
-                        expression: "node.Type.ClrType"
-                    )
-                        .GetMethod("Field"),
-                    "the compiler-facing runtime key exposes Field",
-                    expression: "Invariant.Required(node.Type.ClrType, \"location keys have a runtime type\").GetMethod(\"Field\")"
-                )
+        var fieldMethodToken EntityHandle
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(node.Type) &&
+            MethodBodyHandleQueries.TryFindMetadataMethod(
+            node.Type,
+            "Field",
+            paramCount: -1,
+            requirePublicInstance: false,
+            out var mdFieldMethod
+        ) {
+            fieldMethodToken = this.GetMetadataTokenResolverFor(node.Type).ResolveMethodToken(mdFieldMethod, node.Type)
+        } else {
+            let keyClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                node.Type,
+                this.outer.emitCtx.References,
+                "location keys have a runtime type"
             )
-        )
+            let fieldMethod = Invariant.Required(
+                keyClr.GetMethod("Field"),
+                "the compiler-facing runtime key exposes Field",
+                expression: "keyClr.GetMethod(\"Field\")"
+            )
+            fieldMethodToken = this.outer.memberRefs.GetMethodReference(fieldMethod)
+        }
+        this.il.Token(fieldMethodToken)
     }
 }

@@ -92,14 +92,9 @@ internal partial class MethodBodyEmitter {
     /// Emits a `BoundAwaitExpression` inside a Runtime Async body using `AsyncHelpers` (ADR-0232 D4, #6340).
     private func EmitRuntimeAsyncAwaitExpression(node BoundAwaitExpression) {
         let operandType = node.Expression.Type
-        let bare = PlatformTypeSymbol.StripTopLevel(operandType)
-        let clrType = Invariant.Required(
-            bare.ClrType,
-            "an awaited operand has a resolved CLR type",
-            expression: "bare.ClrType"
-        )
+        let bare = MethodBodyHandleQueries.UnwrapModifiersAndAnnotations(operandType) ?? operandType
         if MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
-            clrType,
+            bare,
             this.outer.emitCtx.RuntimeAsyncCapabilities,
             out var kind
         ) {
@@ -137,6 +132,23 @@ internal partial class MethodBodyEmitter {
             this.il.Token(token)
             return
         }
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(bare) &&
+            MethodBodyHandleQueries.TryFindAnyOwnerImageSet(bare, out var imageSet) {
+            let importContext = this.outer.emitCtx.ImportContext ?? MetadataTypeSymbolQueries.GetOrCreateImportContext(
+                imageSet,
+                bare
+            )
+            if MetadataPatternShapes.TryResolveAwaitableShape(imageSet, bare, out var mdShape, importContext) &&
+                mdShape != nil {
+                this.EmitRuntimeAsyncHandleBackedAwaitExpression(node, bare, mdShape)
+                return
+            }
+        }
+        let clrType = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            bare,
+            this.outer.emitCtx.References,
+            "an awaited operand has a resolved CLR type"
+        )
         let shape = Invariant.Required(
             AwaitableShape.Resolve(clrType),
             "an eligible Runtime Async awaitable resolves an AwaitableShape",
@@ -191,7 +203,7 @@ internal partial class MethodBodyEmitter {
         if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
             this.il.LoadLocalAddress(awaiterSlot)
             this.il.OpCode(ILOpCode.Initobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(awaiterTypeSymbol))
+            this.il.Token(this.ResolveElementTypeToken(awaiterTypeSymbol))
         } else {
             this.il.OpCode(ILOpCode.Ldnull)
             this.il.StoreLocal(awaiterSlot)
@@ -199,8 +211,115 @@ internal partial class MethodBodyEmitter {
         if (awaitableIsValueType || bare is TypeParameterSymbol) && awaitableSlot >= 0 {
             this.il.LoadLocalAddress(awaitableSlot)
             this.il.OpCode(ILOpCode.Initobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(bare))
+            this.il.Token(this.ResolveElementTypeToken(bare))
         }
+    }
+
+    private func EmitRuntimeAsyncHandleBackedAwaitExpression(
+        node BoundAwaitExpression,
+        bare TypeSymbol,
+        shape MetadataAwaitableShape
+    ) {
+        let slots = Invariant.Required(
+            this.runtimeAsyncAwaitSlots,
+            "duck-typed Runtime Async awaits have planned scratch locals",
+            expression: "this.runtimeAsyncAwaitSlots"
+        )
+        let (awaitableSlot, awaiterSlot) = slots[node]
+        let awaiterTypeSymbol = node.AwaiterTypeSymbol ?? shape.AwaiterType
+        let awaitableIsValueType = MethodBodyHandleQueries.IsValueType(bare)
+        let awaiterIsValueType = MethodBodyHandleQueries.IsValueType(awaiterTypeSymbol)
+        let resolver = this.GetMetadataTokenResolverFor(bare)
+        // 1. Evaluate awaitable and call GetAwaiter().
+        this.EmitExpression(node.Expression)
+        if awaitableIsValueType || bare is TypeParameterSymbol {
+            this.il.StoreLocal(awaitableSlot)
+            this.EmitRuntimeAsyncMetadataReceiverCall(
+                awaitableSlot,
+                awaitableIsValueType,
+                bare,
+                shape.GetAwaiter.Method,
+                shape.GetAwaiter.DeclaringType
+            )
+        } else {
+            this.il.OpCode(ILOpCode.Callvirt)
+            this.il.Token(resolver.ResolveMethodToken(shape.GetAwaiter.Method, shape.GetAwaiter.DeclaringType))
+        }
+        this.il.StoreLocal(awaiterSlot)
+        // 2. Fast-path get_IsCompleted() check.
+        let completedLabel = this.il.DefineLabel()
+        let isCompletedGetterHandle = shape.IsCompletedProperty.Getter
+        if isCompletedGetterHandle.IsNil {
+            throw InvalidOperationException("an awaiter IsCompleted property has a getter")
+        }
+        let isCompletedGetter = shape.IsCompletedProperty.Owner.Module.GetMethodSymbol(isCompletedGetterHandle)
+        this.EmitRuntimeAsyncMetadataReceiverCall(
+            awaiterSlot,
+            awaiterIsValueType,
+            awaiterTypeSymbol,
+            isCompletedGetter,
+            shape.IsCompletedDeclaringType
+        )
+        this.il.Branch(ILOpCode.Brtrue, completedLabel)
+        // 3. Suspend by passing the awaiter by value to AsyncHelpers.[Unsafe]AwaitAwaiter<TAwaiter>.
+        this.il.LoadLocal(awaiterSlot)
+        let awaiterHelperOpenRef = if shape.ImplementsCriticalNotifyCompletion {
+            this.outer.wellKnown.GetAsyncHelpersUnsafeAwaitAwaiterOpenRef()
+        } else {
+            this.outer.wellKnown.GetAsyncHelpersAwaitAwaiterOpenRef()
+        }
+        let awaiterSpec = this.MakeSingleTypeArgMethodSpec(awaiterHelperOpenRef, awaiterTypeSymbol)
+        this.il.OpCode(ILOpCode.Call)
+        this.il.Token(awaiterSpec)
+        // 4. Resume and call GetResult().
+        this.il.MarkLabel(completedLabel)
+        this.EmitRuntimeAsyncMetadataReceiverCall(
+            awaiterSlot,
+            awaiterIsValueType,
+            awaiterTypeSymbol,
+            shape.GetResult.Method,
+            shape.GetResult.DeclaringType
+        )
+        // 5. Clear awaiter (and value-type awaitable) locals so loop iterations do not retain references.
+        if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
+            this.il.LoadLocalAddress(awaiterSlot)
+            this.il.OpCode(ILOpCode.Initobj)
+            this.il.Token(this.ResolveElementTypeToken(awaiterTypeSymbol))
+        } else {
+            this.il.OpCode(ILOpCode.Ldnull)
+            this.il.StoreLocal(awaiterSlot)
+        }
+        if (awaitableIsValueType || bare is TypeParameterSymbol) && awaitableSlot >= 0 {
+            this.il.LoadLocalAddress(awaitableSlot)
+            this.il.OpCode(ILOpCode.Initobj)
+            this.il.Token(this.ResolveElementTypeToken(bare))
+        }
+    }
+
+    private func EmitRuntimeAsyncMetadataReceiverCall(
+        receiverSlot int32,
+        receiverIsValueType bool,
+        receiverTypeSymbol TypeSymbol,
+        method MetadataMethodSymbol,
+        declaringType TypeSymbol
+    ) {
+        let methodDecl = method.Owner
+        let isVirtual = (method.Flags & MethodAttributes.Virtual) != 0
+        let requiresConstrained = receiverTypeSymbol is TypeParameterSymbol ||
+            (receiverIsValueType && (methodDecl.IsInterface || (isVirtual && !methodDecl.Kinds.IsValueType)))
+        if requiresConstrained {
+            this.il.LoadLocalAddress(receiverSlot)
+            this.il.OpCode(ILOpCode.Constrained)
+            this.il.Token(this.ResolveElementTypeToken(receiverTypeSymbol))
+            this.il.OpCode(ILOpCode.Callvirt)
+        } else if receiverIsValueType {
+            this.il.LoadLocalAddress(receiverSlot)
+            this.il.OpCode(ILOpCode.Call)
+        } else {
+            this.il.LoadLocal(receiverSlot)
+            this.il.OpCode(ILOpCode.Callvirt)
+        }
+        this.il.Token(this.GetMetadataTokenResolverFor(declaringType).ResolveMethodToken(method, declaringType))
     }
 
     private func EmitRuntimeAsyncReceiverCall(
@@ -220,7 +339,7 @@ internal partial class MethodBodyEmitter {
         if requiresConstrained {
             this.il.LoadLocalAddress(receiverSlot)
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiverTypeSymbol))
+            this.il.Token(this.ResolveElementTypeToken(receiverTypeSymbol))
             this.il.OpCode(ILOpCode.Callvirt)
         } else if receiverIsValueType {
             this.il.LoadLocalAddress(receiverSlot)
@@ -235,7 +354,14 @@ internal partial class MethodBodyEmitter {
     private func MakeSingleTypeArgMethodSpec(openMethodRef MemberReferenceHandle, typeArg TypeSymbol) EntityHandle {
         let sigBlob = BlobBuilder()
         let argsEncoder = BlobEncoder(sigBlob).MethodSpecificationSignature(1)
-        this.outer.signatures.EncodeTypeSymbol(argsEncoder.AddArgument(), typeArg)
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(typeArg) {
+            this
+                .GetMetadataTokenResolverFor(typeArg)
+                .SymbolEmitter
+                .EncodeType(argsEncoder.AddArgument(), typeArg, applyRemaps: true)
+        } else {
+            this.outer.signatures.EncodeTypeSymbol(argsEncoder.AddArgument(), typeArg)
+        }
         return this
             .outer
             .emitCtx
@@ -244,6 +370,23 @@ internal partial class MethodBodyEmitter {
     }
 
     shared {
+        /// Classifies the eight target-corlib BCL awaitable types with specialized `AsyncHelpers.Await` overloads
+        /// across both handle-backed and legacy symbols (ADR-0232 D4).
+        internal func TryClassifySpecializedRuntimeAwaitable(
+            type TypeSymbol?,
+            capabilities RuntimeAsyncCapabilities?,
+            out kind SpecializedRuntimeAwaitKind
+        ) bool {
+            if MethodBodyHandleQueries.TryClassifyHandleBackedRuntimeAwaitable(type, capabilities, out kind) {
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
+                return TryClassifySpecializedRuntimeAwaitable(clrType, capabilities, out kind)
+            }
+            kind = default(SpecializedRuntimeAwaitKind)
+            return false
+        }
+
         /// Classifies the eight target-corlib BCL awaitable types with specialized `AsyncHelpers.Await` overloads (ADR-0232 D4).
         /// Non-corlib namesake types return `false` and fall back to the general `AwaitAwaiter`/`UnsafeAwaitAwaiter` path.
         internal func TryClassifySpecializedRuntimeAwaitable(
