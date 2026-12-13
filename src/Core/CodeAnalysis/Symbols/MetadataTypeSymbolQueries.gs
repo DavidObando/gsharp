@@ -445,17 +445,31 @@ internal shared class MetadataTypeSymbolQueries {
             clrType = nil
             return false
         }
-        if type.ClrType is {} existing {
-            clrType = existing
-            return true
-        }
         let current = UnwrapModifiersAndPlatform(type)
         if current == nil {
             clrType = nil
             return false
         }
-        if current.ClrType is {} unwrappedClr {
-            clrType = unwrappedClr
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
+            if !TryGetReflectionType(nullableUnderlying, references, out var innerClr, allowSymbolicErasure) {
+                clrType = nil
+                return false
+            }
+            if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
+                clrType = nil
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(innerClr, references)
+            try {
+                clrType = nullableOpen.MakeGenericType(mapped)
+                return true
+            } catch (ArgumentException) {
+                clrType = nil
+                return false
+            }
+        }
+        if current.ClrType is {} existing {
+            clrType = existing
             return true
         }
         if current is MetadataTypeSymbol metadataType {
@@ -610,27 +624,6 @@ internal shared class MetadataTypeSymbolQueries {
         allowSymbolicErasure bool,
         @NotNullWhen(true) out argClr Type?
     ) bool {
-        if arg.TryGetStatedNullableUnderlying(out var nullableArg) && IsValueType(nullableArg) {
-            if !TryGetReflectionType(nullableArg, references, out var innerArg, allowSymbolicErasure) {
-                if allowSymbolicErasure && TypeSymbol.RequiresSymbolicProjection(arg) {
-                    return TryResolveObjectReflectionType(references, out argClr)
-                }
-                argClr = nil
-                return false
-            }
-            if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
-                argClr = nil
-                return false
-            }
-            let mapped = MapToReferencesPreservingArrayShape(innerArg, references)
-            try {
-                argClr = nullableOpen.MakeGenericType(mapped)
-                return true
-            } catch (ArgumentException) {
-                argClr = nil
-                return false
-            }
-        }
         if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
             argClr = MapToReferencesPreservingArrayShape(resolved, references)
             return true
@@ -643,7 +636,7 @@ internal shared class MetadataTypeSymbolQueries {
         return false
     }
 
-    private func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
+    internal func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
         if references == nil || references.IsHostBacked {
             return type
         }

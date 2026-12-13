@@ -110,10 +110,7 @@ internal class RuntimeAsyncMethodPlan {
                     nullableOpen == nil {
                     return nil
                 }
-                let mappedInner = references.MapClrTypeToReferences(innerVt)
-                if mappedInner == nil {
-                    return nil
-                }
+                let mappedInner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerVt, references)
                 return nullableOpen.MakeGenericType(mappedInner)
             }
             var inner Type? = MetadataTypeSymbolQueries.TryResolveAsyncInnerReflectionType(returnType, references)
@@ -127,7 +124,7 @@ internal class RuntimeAsyncMethodPlan {
                 }
                 return nil
             }
-            return references.MapClrTypeToReferences(inner) ?? inner
+            return MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(inner, references)
         }
     }
 }

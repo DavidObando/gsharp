@@ -276,7 +276,9 @@ shared class AsyncStateMachineTypeBuilder {
                 nullableOpen == nil {
                 return nil
             }
-            inner = nullableOpen.MakeGenericType(references.MapClrTypeToReferences(innerVt)!!)
+            inner = nullableOpen.MakeGenericType(
+                MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerVt, references)
+            )
         } else {
             // Issue #2381: reconstruct the true closed CLR shape for imported
             // generics and resolve handle-backed return types through references.
@@ -322,7 +324,7 @@ shared class AsyncStateMachineTypeBuilder {
                 // constructing Task`1. Under the SDK build path Task`1 is loaded via a
                 // MetadataLoadContext, and MakeGenericType requires the type argument to
                 // come from that same context (issues #290 and #291).
-                inner = references.MapClrTypeToReferences(inner)
+                inner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(inner, references)
             }
         }
         return if references.TryResolveType(wrapperOpenName, requireExternalVisibility: false, out var open_) {

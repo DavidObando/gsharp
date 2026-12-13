@@ -1047,6 +1047,79 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
     }
 
     @Fact
+    func Round4_WithReferences_AsyncBuilder_And_RuntimeAsyncPlan_Preserve_NonVectorRank1Array_ReturnType() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{typeof(object).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let nonVecInt32 = set.GetNonVectorArray(TypeSymbol.Int32)
+        let listOfNonVecInt32 = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nonVecInt32))
+
+        let kickoff = FunctionSymbol("GetMatrix", ImmutableArray[ParameterSymbol].Empty, listOfNonVecInt32){
+            IsAsync = true
+        }
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundReturnStatement(nil, BoundDefaultExpression(nil, listOfNonVecInt32))
+            )
+        )
+        let plan = AsyncStateMachineRewriter.RewriteSingle(kickoff, body, resolver, "P")
+        Assert.NotNull(plan)
+        let builderArg = plan!!.StateMachine.BuilderInfo.BuilderType.GetGenericArguments()[0]
+        let builderListArg = builderArg.GetGenericArguments()[0]
+        Assert.True(builderListArg.IsArray)
+        Assert.Equal(1, builderListArg.GetArrayRank())
+        Assert.False(builderListArg.IsSZArray)
+
+        let runtimePlan = RuntimeAsyncMethodPlan.TryCreate(kickoff, body, resolver)
+        Assert.NotNull(runtimePlan)
+        let taskListArg = runtimePlan!!.TaskClrType.GetGenericArguments()[0].GetGenericArguments()[0]
+        Assert.True(taskListArg.IsArray)
+        Assert.Equal(1, taskListArg.GetArrayRank())
+        Assert.False(taskListArg.IsSZArray)
+    }
+
+    @Fact
+    func Round4_MetadataModifiedValueNullable_Resolves_To_NullableT_Standalone_InArray_And_InGeneric() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{typeof(object).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let isVolatile = RequireType(coreLib, "System.Runtime.CompilerServices.IsVolatile")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let modNullableInt32 = set.GetModified(
+            nullableInt32,
+            ImmutableArray.Create(MetadataCustomModifier(isVolatile, isRequired: true))
+        )
+        let modNullableInt32Arr = set.GetArray(modNullableInt32)
+        let listOfModNullableInt32 = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](modNullableInt32))
+
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(modNullableInt32, resolver, out var clrModNullable))
+        Assert.Equal("System.Nullable`1", clrModNullable.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.Int32", clrModNullable.GetGenericArguments()[0].FullName)
+
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(modNullableInt32Arr, resolver, out var clrModNullableArr)
+        )
+        Assert.True(clrModNullableArr.IsSZArray)
+        let arrElem = clrModNullableArr.GetElementType()!!
+        Assert.Equal("System.Nullable`1", arrElem.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.Int32", arrElem.GetGenericArguments()[0].FullName)
+
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(listOfModNullableInt32, resolver, out var clrListModNullable)
+        )
+        let listArg = clrListModNullable.GetGenericArguments()[0]
+        Assert.Equal("System.Nullable`1", listArg.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.Int32", listArg.GetGenericArguments()[0].FullName)
+    }
+
+    @Fact
     func CodeFixes_IndexFullName_And_InterfaceSlotMatching_Handle_HandleBacked_Symbols() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!
