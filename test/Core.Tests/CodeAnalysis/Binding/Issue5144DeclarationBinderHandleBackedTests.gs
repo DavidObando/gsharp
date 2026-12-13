@@ -1212,6 +1212,349 @@ open class Issue5144DeclarationBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 8. Round-2 Copilot review regression tests (Findings 1–7)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_Tuple_Sequence_AsyncSequence_And_Map_Aliases_Match_HandleBacked_Interfaces() {
+        let libBytes = EmitGSharpLibraryImage("AliasShapesLib5144", `
+            package AliasShapesLib5144
+            import System
+            import System.Collections.Generic
+
+            interface IAliasContracts {
+                func GetPair() ValueTuple[int32, string];
+                func GetItems() IEnumerable[int32];
+                func GetAsyncItems() IAsyncEnumerable[string];
+                func GetLookup() Dictionary[string, int32];
+                func MakeGenericPair[T](item T) ValueTuple[T, int32];
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("AliasShapesLib5144")!!
+        let iAlias = RequireType(mod, "AliasShapesLib5144.IAliasContracts")
+        Assert.Null(iAlias.ClrType)
+
+        let good = MakeSourceClass("GoodAliases", ImmutableArray.Create[TypeSymbol](iAlias))
+        let uTp = TypeParameterSymbol("U", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true
+        }
+        let pairMethod = MakeMethod(
+            "MakeGenericPair",
+            ImmutableArray.Create(ParameterSymbol("item", uTp)),
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](uTp, TypeSymbol.Int32)),
+            Accessibility.Public
+        )
+        pairMethod.TypeParameters = ImmutableArray.Create(uTp)
+        good.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod(
+                    "GetPair",
+                    ImmutableArray[ParameterSymbol].Empty,
+                    TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String)),
+                    Accessibility.Public
+                ),
+                MakeMethod(
+                    "GetItems",
+                    ImmutableArray[ParameterSymbol].Empty,
+                    SequenceTypeSymbol.Get(TypeSymbol.Int32),
+                    Accessibility.Public
+                ),
+                MakeMethod(
+                    "GetAsyncItems",
+                    ImmutableArray[ParameterSymbol].Empty,
+                    AsyncSequenceTypeSymbol.Get(TypeSymbol.String),
+                    Accessibility.Public
+                ),
+                MakeMethod(
+                    "GetLookup",
+                    ImmutableArray[ParameterSymbol].Empty,
+                    MapTypeSymbol.Get(TypeSymbol.String, TypeSymbol.Int32),
+                    Accessibility.Public
+                ),
+                pairMethod
+            )
+        )
+        Assert.Empty(RunInterfaceVerification(good))
+
+        // Mismatched tuple element type must still report GS0187.
+        let badTuple = MakeSourceClass("BadTupleAlias", ImmutableArray.Create[TypeSymbol](iAlias))
+        badTuple.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod(
+                    "GetPair",
+                    ImmutableArray[ParameterSymbol].Empty,
+                    TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32)),
+                    Accessibility.Public
+                )
+            )
+        )
+        Assert.Contains(RunInterfaceVerification(badTuple), (d Diagnostic) -> d.Id == "GS0187")
+    }
+
+    @Fact
+    func Round2_Finding2_FunctionPointer_Signatures_Match_HandleBacked_MetadataFunctionPointer() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let int32Def = RequireType(coreLib, "System.Int32")
+        let stringDef = RequireType(coreLib, "System.String")
+        let callConvCdeclDef = RequireType(coreLib, "System.Runtime.CompilerServices.CallConvCdecl")
+        let inAttrDef = RequireType(coreLib, "System.Runtime.InteropServices.InAttribute")
+
+        // Managed delegate*<int32, string>
+        let managedMetaFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Default)),
+            requiredParameterCount: 1,
+            returnType: stringDef,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](int32Def),
+            ownerImageSet: set
+        )
+        let managedSourceFp = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            TypeSymbol.String
+        )
+        let cdeclSourceFp = FunctionPointerTypeSymbol.Get(
+            System.Runtime.InteropServices.CallingConvention.Cdecl,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            TypeSymbol.String
+        )
+        Assert.Null(managedMetaFp.ClrType)
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(managedSourceFp, managedMetaFp))
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(managedMetaFp, managedSourceFp))
+        Assert.False(DeclarationBinder.ConformanceSignaturesEquivalent(cdeclSourceFp, managedMetaFp))
+
+        // Unmanaged extended delegate* unmanaged[Cdecl]<int32, int32>
+        let cdeclModReturn = MetadataModifiedTypeSymbol(
+            int32Def,
+            ImmutableArray.Create(MetadataCustomModifier(callConvCdeclDef, isRequired: false))
+        )
+        let unmanagedExtMetaFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Unmanaged)),
+            requiredParameterCount: 1,
+            returnType: cdeclModReturn,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](int32Def),
+            ownerImageSet: set
+        )
+        let unmanagedExtSourceFp = FunctionPointerTypeSymbol.GetUnmanagedExtended(
+            ImmutableArray.Create("Cdecl"),
+            ImmutableArray.Create(typeof(System.Runtime.CompilerServices.CallConvCdecl)),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            TypeSymbol.Int32
+        )
+        Assert.True(DeclarationBinder.ConformanceSignaturesEquivalent(unmanagedExtSourceFp, unmanagedExtMetaFp))
+
+        // Ref-kind distinction (`in int32` via modreq(InAttribute) vs `ref int32`) must NOT match.
+        let inByRefInt = MetadataModifiedTypeSymbol(
+            ByRefTypeSymbol.Get(int32Def),
+            ImmutableArray.Create(MetadataCustomModifier(inAttrDef, isRequired: true))
+        )
+        let inMetaFp = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(byte(SignatureKind.Method) | byte(SignatureCallingConvention.Default)),
+            requiredParameterCount: 1,
+            returnType: int32Def,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](inByRefInt),
+            ownerImageSet: set
+        )
+        let refSourceFp = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](ByRefTypeSymbol.Get(TypeSymbol.Int32)),
+            TypeSymbol.Int32
+        )
+        Assert.False(DeclarationBinder.ConformanceSignaturesEquivalent(refSourceFp, inMetaFp))
+    }
+
+    @Fact
+    func Round2_Finding3_Own_Private_Members_Satisfy_HandleBacked_Interface_While_Inherited_Private_Does_Not() {
+        let libBytes = EmitGSharpLibraryImage("OwnPrivateLib5144", `
+            package OwnPrivateLib5144
+            import System
+
+            interface IAllKinds {
+                func Run() int32;
+                prop Name string { get; }
+                event Ping Action
+                shared {
+                    func Build() int32;
+                }
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("OwnPrivateLib5144")!!
+        let iAll = RequireType(mod, "OwnPrivateLib5144.IAllKinds")
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let actionDef = RequireType(coreLib, "System.Action")
+
+        // Own private/internal members on implementing type satisfy all 4 slots.
+        let ownImpl = MakeSourceClass("OwnPrivateImpl", ImmutableArray.Create[TypeSymbol](iAll))
+        ownImpl.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod("Run", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32, Accessibility.Private)
+            )
+        )
+        ownImpl.SetProperties(
+            ImmutableArray.Create(
+                PropertySymbol(
+                    "Name",
+                    TypeSymbol.String,
+                    Accessibility.Internal,
+                    hasGetter: true,
+                    hasSetter: false,
+                    isAutoProperty: true,
+                    isVirtual: false,
+                    isOverride: false
+                )
+            )
+        )
+        ownImpl.SetEvents(
+            ImmutableArray.Create(
+                EventSymbol(
+                    "Ping",
+                    actionDef,
+                    Accessibility.Private,
+                    isFieldLike: true,
+                    isVirtual: false,
+                    isOverride: false
+                )
+            )
+        )
+        ownImpl.SetStaticMethods(
+            ImmutableArray.Create(
+                MakeMethod("Build", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32, Accessibility.Private)
+            )
+        )
+        Assert.Empty(RunInterfaceVerification(ownImpl))
+
+        // Inherited private method on Base must NOT satisfy IAllKinds on Derived.
+        let privateBase = MakeSourceClass("PrivateBase", ImmutableArray[TypeSymbol].Empty)
+        privateBase.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod("Run", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32, Accessibility.Private)
+            )
+        )
+        let derivedFromPrivate = MakeSourceClass("DerivedFromPrivate", ImmutableArray.Create[TypeSymbol](iAll))
+        derivedFromPrivate.SetBaseClass(privateBase)
+        Assert.Contains(RunInterfaceVerification(derivedFromPrivate), (d Diagnostic) -> d.Id == "GS0187")
+    }
+
+    @Fact
+    func Round2_Finding4_ConstructedMetadataGeneric_Invariance_Rejects_NullableElementMismatch() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let ilistDef = RequireType(coreLib, "System.Collections.Generic.IList`1")
+        let stringDef = RequireType(coreLib, "System.String")
+
+        let ctx = CompilationImportContext(set)
+        let listOfNullableStr = ctx.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringDef))
+        )
+        let listOfNonNullStr = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringDef))
+        let ilistOfNonNullStr = ctx.GetConstructed(ilistDef, ImmutableArray.Create[TypeSymbol](stringDef))
+
+        Assert.Null(listOfNullableStr.ClrType)
+        Assert.Null(ilistOfNonNullStr.ClrType)
+        Assert.True(DeclarationBinder.ConstraintBoundSatisfies(listOfNonNullStr, ilistOfNonNullStr))
+        Assert.False(DeclarationBinder.ConstraintBoundSatisfies(listOfNullableStr, ilistOfNonNullStr))
+    }
+
+    @Fact
+    func Round2_Finding5_And_6_NestedMetadata_FamilyAccess_And_PrivateHiding_Base() {
+        let nestedBytes = BuildNestedVisibilityHierarchyImage("NestedVisLib5144")
+        let set = BuildImageSetWithCustomImages(nestedBytes)
+        let mod = set.FindModule("NestedVisLib5144")!!
+
+        let attrBase = RequireType(mod, "N5144.AttrBase")
+        let attrDerived = RequireType(mod, "N5144.AttrDerived")
+        let protectedTag = RequireType(mod, "N5144.AttrBase+ProtectedTagAttribute")
+        let publicBaseTag = RequireType(mod, "N5144.AttrBase+PublicTagAttribute")
+        Assert.Null(attrBase.ClrType)
+        Assert.Null(attrDerived.ClrType)
+
+        // Finding 5: protected nested attribute denied outside derived class, allowed inside derived class.
+        let unrelatedClass = MakeSourceClass("UnrelatedClass", ImmutableArray[TypeSymbol].Empty)
+        let derivedClass = MakeSourceClass("SourceDerived", ImmutableArray[TypeSymbol].Empty, importedBase: attrBase)
+        Assert.False(DeclarationBinderHandleQueries.HasMetadataFamilyAccess(attrBase, unrelatedClass))
+        Assert.True(DeclarationBinderHandleQueries.HasMetadataFamilyAccess(attrBase, derivedClass))
+
+        Assert.False(
+            DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                attrBase,
+                "ProtectedTagAttribute",
+                preferredArity: -1,
+                consumerAssemblyName: nil,
+                out _,
+                (decl MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                    decl,
+                    unrelatedClass
+                )
+            )
+        )
+        Assert.True(
+            DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                attrBase,
+                "ProtectedTagAttribute",
+                preferredArity: -1,
+                consumerAssemblyName: nil,
+                out var resolvedProtected,
+                (decl MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(decl, derivedClass)
+            )
+        )
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(resolvedProtected, protectedTag))
+
+        // Finding 6: private nested type on Derived hides public nested type on Base (stops hierarchy walk).
+        Assert.True(
+            DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                attrBase,
+                "PublicTagAttribute",
+                preferredArity: -1,
+                consumerAssemblyName: nil,
+                out var resolvedBasePublic
+            )
+        )
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(resolvedBasePublic, publicBaseTag))
+        Assert.False(
+            DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                attrDerived,
+                "PublicTagAttribute",
+                preferredArity: -1,
+                consumerAssemblyName: nil,
+                out _
+            )
+        )
+    }
+
+    @Fact
+    func Round2_Finding7_AttributeConstructor_With_Omitted_Optional_InvalidParam_Reports_GS0585() {
+        let optBadBytes = BuildOptionalBadParamAttrImage("OptBadAttrLib5144")
+        let set = BuildImageSetWithCustomImages(optBadBytes)
+        let mod = set.FindModule("OptBadAttrLib5144")!!
+        let optBadAttr = RequireType(mod, "N5144.OptBadAttr")
+        Assert.Null(optBadAttr.ClrType)
+
+        let diagBag = DiagnosticBag()
+        let dummyLoc = TextLocation(SourceText.From("class C {}"), TextSpan(0, 5))
+        let omittedBound = MakeBoundAttr(
+            optBadAttr,
+            ImmutableArray.Create(BoundAttributeArgument(nil, "ok", TypeSymbol.String))
+        )
+        Assert.False(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                optBadAttr,
+                omittedBound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                diagBag
+            )
+        )
+        Assert.Contains(
+            diagBag,
+            (d Diagnostic) -> d.Id == "GS0585" && d.Message.Contains("when", StringComparison.Ordinal)
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -1905,6 +2248,183 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             cfrBlob.WriteSerializedString("UnsupportedStringFeature")
             cfrBlob.WriteUInt16(0)
             let _ = mb.AddCustomAttribute(ctorStr, cfrCtorRef, mb.GetOrAddBlob(cfrBlob))
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildNestedVisibilityHierarchyImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Object"))
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+
+            let baseDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("AttrBase"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let protectedNested = mb.AddTypeDefinition(
+                TypeAttributes.NestedFamily | TypeAttributes.Class,
+                default(StringHandle),
+                mb.GetOrAddString("ProtectedTagAttribute"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            mb.AddNestedType(protectedNested, baseDef)
+
+            let publicNested = mb.AddTypeDefinition(
+                TypeAttributes.NestedPublic | TypeAttributes.Class,
+                default(StringHandle),
+                mb.GetOrAddString("PublicTagAttribute"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            mb.AddNestedType(publicNested, baseDef)
+
+            let derivedDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("AttrDerived"),
+                baseDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let hidingPrivateNested = mb.AddTypeDefinition(
+                TypeAttributes.NestedPrivate | TypeAttributes.Class,
+                default(StringHandle),
+                mb.GetOrAddString("PublicTagAttribute"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            mb.AddNestedType(hidingPrivateNested, derivedDef)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildOptionalBadParamAttrImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+            let dateTimeRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("DateTime")
+            )
+
+            let labelParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("label"), 1)
+            let whenParam = mb.AddParameter(
+                ParameterAttributes.Optional | ParameterAttributes.HasDefault,
+                mb.GetOrAddString("when"),
+                2
+            )
+            let _ = mb.AddConstant(whenParam, nil)
+
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    p.AddParameter().Type().String()
+                    p.AddParameter().Type().Type(dateTimeRef, isValueType: true)
+                }
+            )
+            let optCtor = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(ctorSig),
+                -1,
+                labelParam
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("OptBadAttr"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                optCtor
+            )
 
             let peBuilder = ManagedPEBuilder(
                 PEHeaderBuilder.CreateLibraryHeader(),

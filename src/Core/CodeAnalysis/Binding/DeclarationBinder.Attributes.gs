@@ -1145,15 +1145,26 @@ internal partial class DeclarationBinder {
                     current = nested
                     continue
                 }
-                if DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
-                    current!!,
-                    segments[i],
-                    arity,
-                    $scope.ConsumerAssemblyName,
-                    out var nestedMeta
-                ) {
-                    current = nestedMeta
-                    continue
+                if DeclarationBinderHandleQueries.TryGetMetadataDefinition(current!!, out _) {
+                    let canAccessProtectedMeta = (
+                        declaring MetadataTypeSymbol
+                    ) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                        declaring,
+                        binderCtx.CurrentContainingType
+                    )
+                    if DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                        current!!,
+                        segments[i],
+                        arity,
+                        $scope.ConsumerAssemblyName,
+                        out var nestedMeta,
+                        canAccessProtectedMeta
+                    ) {
+                        current = nestedMeta
+                        continue
+                    }
+                    resolved = false
+                    break
                 }
                 let containingType Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(
                     current!!,

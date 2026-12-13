@@ -3207,45 +3207,86 @@ internal partial class DeclarationBinder {
                     b is PointerTypeSymbol rightPointer &&
                     TypeSignaturesEquivalent(leftPointer.PointeeType, rightPointer.PointeeType, typeParamMap)
             }
-            if a is FunctionPointerTypeSymbol || b is FunctionPointerTypeSymbol {
-                return a is FunctionPointerTypeSymbol leftPointer &&
-                    b is FunctionPointerTypeSymbol rightPointer &&
-                    leftPointer.SignatureEquals(
-                    rightPointer,
+            if a is FunctionPointerTypeSymbol ||
+                b is FunctionPointerTypeSymbol ||
+                a is MetadataFunctionPointerTypeSymbol ||
+                b is MetadataFunctionPointerTypeSymbol {
+                return DeclarationBinderHandleQueries.FunctionPointersEquivalent(
+                    a,
+                    b,
                     (left TypeSymbol, right TypeSymbol) -> TypeSignaturesEquivalent(left, right, typeParamMap)
                 )
             }
-            let aIsSequence = SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
+            let aIsSequence = DeclarationBinderHandleQueries.TryGetEnumerableInterfaceShape(
                 a,
-                out var aSequenceDefinition,
+                out var aSequenceIsAsync,
                 out var aSequenceElement
             )
-            let bIsSequence = SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
+            let bIsSequence = DeclarationBinderHandleQueries.TryGetEnumerableInterfaceShape(
                 b,
-                out var bSequenceDefinition,
+                out var bSequenceIsAsync,
                 out var bSequenceElement
             )
             if aIsSequence || bIsSequence {
                 return aIsSequence &&
                     bIsSequence &&
-                    aSequenceDefinition != nil &&
-                    bSequenceDefinition != nil &&
-                    ClrTypeUtilities.AreSame(aSequenceDefinition, bSequenceDefinition) &&
-                    TypeSignaturesEquivalent(aSequenceElement, bSequenceElement, typeParamMap)
+                    aSequenceIsAsync == bSequenceIsAsync &&
+                    TypeSignaturesEquivalent(aSequenceElement!!, bSequenceElement!!, typeParamMap)
             }
-            let aIsTuple = TupleTypeSymbol.TryGetTupleShape(a, out var aTupleElements)
-            let bIsTuple = TupleTypeSymbol.TryGetTupleShape(b, out var bTupleElements)
+            let aIsTuple = DeclarationBinderHandleQueries.TryGetTupleShape(a, out var aTupleElements)
+            let bIsTuple = DeclarationBinderHandleQueries.TryGetTupleShape(b, out var bTupleElements)
             if aIsTuple || bIsTuple {
                 return aIsTuple && bIsTuple && TypeArgumentsEquivalent(aTupleElements, bTupleElements, typeParamMap)
             }
             if conformanceMatchingDepth > 0 {
-                let aIsMap = MapTypeSymbol.TryGetMapShape(a, out var aKeyType, out var aValueType)
-                let bIsMap = MapTypeSymbol.TryGetMapShape(b, out var bKeyType, out var bValueType)
+                let aIsMap = DeclarationBinderHandleQueries.TryGetMapShape(a, out var aKeyType, out var aValueType)
+                let bIsMap = DeclarationBinderHandleQueries.TryGetMapShape(b, out var bKeyType, out var bValueType)
                 if aIsMap || bIsMap {
                     return aIsMap &&
                         bIsMap &&
-                        TypeSignaturesEquivalent(aKeyType, bKeyType, typeParamMap) &&
-                        TypeSignaturesEquivalent(aValueType, bValueType, typeParamMap)
+                        TypeSignaturesEquivalent(aKeyType!!, bKeyType!!, typeParamMap) &&
+                        TypeSignaturesEquivalent(aValueType!!, bValueType!!, typeParamMap)
+                }
+                if (a is ChannelTypeSymbol || b is ChannelTypeSymbol) &&
+                    (
+                    MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var chSetA) ||
+                        MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var chSetB)
+                ) {
+                    let chSet = if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var saSet) {
+                        saSet
+                    } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var sbSet) {
+                        sbSet
+                    } else {
+                        default(ReferenceImageSet?)
+                    }
+                    if chSet != nil {
+                        let chCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(chSet, a)
+                        let projA = if a is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
+                            chSet,
+                            a,
+                            out var pa,
+                            chCtx
+                        ) &&
+                            pa != nil {
+                            pa
+                        } else {
+                            a
+                        }
+                        let projB = if b is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
+                            chSet,
+                            b,
+                            out var pb,
+                            chCtx
+                        ) &&
+                            pb != nil {
+                            pb
+                        } else {
+                            b
+                        }
+                        if !object.ReferenceEquals(projA, a) || !object.ReferenceEquals(projB, b) {
+                            return TypeSignaturesEquivalent(projA, projB, typeParamMap)
+                        }
+                    }
                 }
                 let aIsFunction = TryGetNaturalFunctionShape(
                     a,

@@ -4416,8 +4416,10 @@ internal partial class DeclarationBinder {
             }
         }
         for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
             for rawCandidate in current.Methods {
-                if rawCandidate.HasExplicitInterfaceClause || rawCandidate.Accessibility != Accessibility.Public {
+                if rawCandidate.HasExplicitInterfaceClause ||
+                    (isInherited && rawCandidate.Accessibility != Accessibility.Public) {
                     continue
                 }
                 let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
@@ -4541,7 +4543,8 @@ internal partial class DeclarationBinder {
         for current in structSymbol.GetHierarchy() {
             let isInherited = !object.ReferenceEquals(current, structSymbol)
             for candidate in current.Properties {
-                if candidate.HasExplicitInterfaceClause || candidate.Accessibility != Accessibility.Public {
+                if candidate.HasExplicitInterfaceClause ||
+                    (isInherited && candidate.Accessibility != Accessibility.Public) {
                     continue
                 }
                 if isInherited &&
@@ -4590,9 +4593,10 @@ internal partial class DeclarationBinder {
             }
         }
         for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
             for candidate in current.Events {
                 if candidate.HasExplicitInterfaceClause ||
-                    candidate.Accessibility != Accessibility.Public ||
+                    (isInherited && candidate.Accessibility != Accessibility.Public) ||
                     candidate.Name != eventName {
                     continue
                 }
@@ -4634,8 +4638,10 @@ internal partial class DeclarationBinder {
             }
         }
         for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
             for rawCandidate in current.StaticMethods {
-                if rawCandidate.HasExplicitInterfaceClause || rawCandidate.Accessibility != Accessibility.Public {
+                if rawCandidate.HasExplicitInterfaceClause ||
+                    (isInherited && rawCandidate.Accessibility != Accessibility.Public) {
                     continue
                 }
                 let candidate = SubstituteStaticMethodForOwner(current, rawCandidate)
@@ -4689,7 +4695,8 @@ internal partial class DeclarationBinder {
         for current in structSymbol.GetHierarchy() {
             let isInherited = !object.ReferenceEquals(current, structSymbol)
             for candidate in current.StaticProperties {
-                if candidate.HasExplicitInterfaceClause || candidate.Accessibility != Accessibility.Public {
+                if candidate.HasExplicitInterfaceClause ||
+                    (isInherited && candidate.Accessibility != Accessibility.Public) {
                     continue
                 }
                 if isInherited &&
@@ -4738,9 +4745,10 @@ internal partial class DeclarationBinder {
             }
         }
         for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
             for candidate in current.StaticEvents {
                 if candidate.HasExplicitInterfaceClause ||
-                    candidate.Accessibility != Accessibility.Public ||
+                    (isInherited && candidate.Accessibility != Accessibility.Public) ||
                     candidate.Name != eventName {
                     continue
                 }
@@ -7366,8 +7374,16 @@ internal partial class DeclarationBinder {
                     }
                 }
             }
+            let requiredIsConstructedMetadata = DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                required,
+                out _,
+                out var reqCheckMetaArgs,
+                out _
+            ) &&
+                !reqCheckMetaArgs.IsDefaultOrEmpty
             if MetadataTypeSymbolQueries.IsImportedInterface(required) &&
                 !TryGetClrGenericConstraintShape(required, out _, out _) &&
+                !requiredIsConstructedMetadata &&
                 ClrTypeImplementsInterface(candidate, required) {
                 return true
             }

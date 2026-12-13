@@ -854,14 +854,54 @@ internal shared class DeclarationBinderHandleQueries {
     // Nested metadata type lookup & handle-backed attribute validation
     // -------------------------------------------------------------------------
 
+    /// Tells whether [`currentContainingType`](paramref) has lexical CLR family (`protected`) access
+    /// to a member or nested type declared on [`declaringDef`](paramref).
+    internal func HasMetadataFamilyAccess(declaringDef MetadataTypeSymbol, currentContainingType TypeSymbol?) bool {
+        for var type TypeSymbol? = currentContainingType; type != nil; type = type?.ContainingType {
+            if type is not StructSymbol{IsClass: true} enclosingClass {
+                continue
+            }
+            let importedBase = GetNearestImportedBase(enclosingClass)
+            if importedBase == nil {
+                continue
+            }
+            if TryGetMetadataDefinition(importedBase, out var baseDef) {
+                var walk MetadataTypeSymbol? = baseDef
+                let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                while walk != nil && visited.Add(walk) {
+                    if MetadataTypeSymbolQueries.AreSameDefinition(walk, declaringDef) {
+                        return true
+                    }
+                    walk = TryGetMetadataBaseDefinition(walk)
+                }
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var baseClr) {
+                var walkClr Type? = baseClr
+                while walkClr != nil {
+                    let walkDef = if walkClr.IsGenericType {
+                        walkClr.GetGenericTypeDefinition()
+                    } else {
+                        walkClr
+                    }
+                    if MetadataDefinitionMatchesReflection(declaringDef, walkDef) {
+                        return true
+                    }
+                    walkClr = walkClr.BaseType
+                }
+            }
+        }
+        return false
+    }
+
     /// Resolves a nested type inside a handle-backed (cref:MetadataTypeSymbol) or
     /// (cref:ConstructedMetadataTypeSymbol), walking its base chain and constructing with enclosing arguments.
+    /// Stops immediately when an inaccessible nested declaration on a derived type hides a base declaration.
     internal func TryResolveNestedMetadataType(
         containingType TypeSymbol?,
         simpleName string,
         preferredArity int32,
         consumerAssemblyName string?,
-        @NotNullWhen(true) out nestedType TypeSymbol?
+        @NotNullWhen(true) out nestedType TypeSymbol?,
+        canAccessProtected((MetadataTypeSymbol) -> bool)? = nil
     ) bool {
         nestedType = nil
         if !TryGetMetadataDefinitionAndArgs(containingType, out var ownerDef, out var ownerArgs, out var imageSet) {
@@ -875,14 +915,27 @@ internal shared class DeclarationBinderHandleQueries {
                 break
             }
             var found MetadataTypeSymbol? = nil
+            var foundInaccessible = false
             if preferredArity > 0 {
                 found = FindDirectNestedMetadataType(
                     curDef,
                     simpleName + "`" + preferredArity.ToString(),
-                    consumerAssemblyName
+                    consumerAssemblyName,
+                    canAccessProtected,
+                    out var arityInaccessible
                 )
+                foundInaccessible |= arityInaccessible
             }
-            found ??= FindDirectNestedMetadataType(curDef, simpleName, consumerAssemblyName)
+            if found == nil {
+                found = FindDirectNestedMetadataType(
+                    curDef,
+                    simpleName,
+                    consumerAssemblyName,
+                    canAccessProtected,
+                    out var plainInaccessible
+                )
+                foundInaccessible |= plainInaccessible
+            }
             if found != nil {
                 if !found.GenericParameters.IsEmpty &&
                     !curArgs.IsDefaultOrEmpty &&
@@ -903,6 +956,9 @@ internal shared class DeclarationBinderHandleQueries {
                 nestedType = found
                 return true
             }
+            if foundInaccessible {
+                return false
+            }
             current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
         }
         return false
@@ -911,8 +967,11 @@ internal shared class DeclarationBinderHandleQueries {
     private func FindDirectNestedMetadataType(
         owner MetadataTypeSymbol,
         metadataName string,
-        consumerAssemblyName string?
+        consumerAssemblyName string?,
+        canAccessProtected((MetadataTypeSymbol) -> bool)?,
+        out foundInaccessible bool
     ) MetadataTypeSymbol? {
+        foundInaccessible = false
         let module = owner.Module
         let reader = module.Reader
         let typeDef = reader.GetTypeDefinition(owner.Handle)
@@ -922,14 +981,20 @@ internal shared class DeclarationBinderHandleQueries {
                 continue
             }
             let visibility = nestedDef.Attributes & TypeAttributes.VisibilityMask
-            let isAccessible = visibility == TypeAttributes.NestedPublic ||
-                (
-                (visibility == TypeAttributes.NestedAssembly || visibility == TypeAttributes.NestedFamORAssem) &&
-                    module.GrantsInternalAccessTo(consumerAssemblyName)
-            )
+            let hasInternal = module.GrantsInternalAccessTo(consumerAssemblyName)
+            let hasFamily = canAccessProtected != nil && canAccessProtected(owner)
+            let isAccessible = switch visibility {
+                case TypeAttributes.NestedPublic: true
+                case TypeAttributes.NestedFamily: hasFamily
+                case TypeAttributes.NestedAssembly: hasInternal
+                case TypeAttributes.NestedFamORAssem: hasInternal || hasFamily
+                case TypeAttributes.NestedFamANDAssem: hasInternal && hasFamily
+                default: false
+            }
             if isAccessible {
                 return module.GetTypeSymbol(nestedHandle)
             }
+            foundInaccessible = true
         }
         return nil
     }
@@ -988,18 +1053,21 @@ internal shared class DeclarationBinderHandleQueries {
             method MetadataMethodSymbol,
             form AttrCtorArgForm,
             conversions[]AttrArgConvKind,
-            parameterCount int32
+            parameterCount int32,
+            invalidParameter MetadataParameter?
         ) {
             Method = method
             Form = form
             Conversions = conversions
             ParameterCount = parameterCount
+            InvalidParameter = invalidParameter
         }
 
         internal prop Method MetadataMethodSymbol
         internal prop Form AttrCtorArgForm
         internal prop Conversions[]AttrArgConvKind
         internal prop ParameterCount int32
+        internal prop InvalidParameter MetadataParameter?
     }
 
     /// Validates a handle-backed attribute application's constructor parameter types and
@@ -1150,7 +1218,7 @@ internal shared class DeclarationBinderHandleQueries {
                 if invalidParam == nil {
                     sawProjectableCandidate = true
                 }
-                candidates.Add(AttrCtorCandidate(ctor, form, conversions, parameters.Length))
+                candidates.Add(AttrCtorCandidate(ctor, form, conversions, parameters.Length, invalidParam))
                 break
             }
         }
@@ -1179,11 +1247,15 @@ internal shared class DeclarationBinderHandleQueries {
                 break
             }
         }
-        return if bestIndex >= 0 {
-            candidates[bestIndex].Method
-        } else {
-            nil
+        if bestIndex >= 0 {
+            let winner = candidates[bestIndex]
+            if winner.InvalidParameter is {} badWinnerParam {
+                unsupportedParameter = badWinnerParam
+                return nil
+            }
+            return winner.Method
         }
+        return nil
     }
 
     private func TryMapAttrCtorArguments(
@@ -2140,6 +2212,269 @@ internal shared class DeclarationBinderHandleQueries {
     // -------------------------------------------------------------------------
     // Generic / natural function / interface closure helpers
     // -------------------------------------------------------------------------
+
+    /// Extracts `IEnumerable<T>` / `IAsyncEnumerable<T>` shape across source sequence aliases,
+    /// handle-backed metadata constructions, and legacy reflection types.
+    internal func TryGetEnumerableInterfaceShape(
+        type TypeSymbol,
+        out isAsync bool,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if stripped is SequenceTypeSymbol seq {
+            isAsync = false
+            elementType = seq.ElementType
+            return true
+        }
+        if stripped is AsyncSequenceTypeSymbol asyncSeq {
+            isAsync = true
+            elementType = asyncSeq.ElementType
+            return true
+        }
+        if stripped is ConstructedMetadataTypeSymbol con && con.TypeArguments.Length == 1 {
+            let fullName = con.Definition.FullName
+            if string.Equals(fullName, "System.Collections.Generic.IEnumerable`1", StringComparison.Ordinal) {
+                isAsync = false
+                elementType = con.TypeArguments[0]
+                return true
+            }
+            if string.Equals(fullName, "System.Collections.Generic.IAsyncEnumerable`1", StringComparison.Ordinal) {
+                isAsync = true
+                elementType = con.TypeArguments[0]
+                return true
+            }
+        }
+        if SequenceTypeSymbol.TryGetEnumerableInterfaceShape(type, out var legacyDef, out var legacyElem) &&
+            legacyDef != nil &&
+            legacyElem != nil {
+            isAsync = string.Equals(
+                legacyDef.FullName,
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                StringComparison.Ordinal
+            )
+            elementType = legacyElem
+            return true
+        }
+        isAsync = false
+        elementType = nil
+        return false
+    }
+
+    /// Extracts tuple element types across `TupleTypeSymbol`, handle-backed `System.ValueTuple`2..8`
+    /// (flattening `TRest` chains), and legacy reflection shapes.
+    internal func TryGetTupleShape(type TypeSymbol, out elementTypes ImmutableArray[TypeSymbol]) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if stripped is TupleTypeSymbol tuple {
+            elementTypes = tuple.ElementTypes
+            return true
+        }
+        if stripped is ConstructedMetadataTypeSymbol con && TryFlattenMetadataValueTuple(con, out elementTypes) {
+            return true
+        }
+        return TupleTypeSymbol.TryGetTupleShape(type, out elementTypes)
+    }
+
+    private func TryFlattenMetadataValueTuple(
+        constructed ConstructedMetadataTypeSymbol,
+        out elementTypes ImmutableArray[TypeSymbol]
+    ) bool {
+        elementTypes = default(ImmutableArray[TypeSymbol])
+        let arity = constructed.TypeArguments.Length
+        if arity < 2 || arity > 8 {
+            return false
+        }
+        if !string.Equals(constructed.Definition.FullName, "System.ValueTuple`$arity", StringComparison.Ordinal) {
+            return false
+        }
+        if arity < 8 {
+            elementTypes = constructed.TypeArguments
+            return true
+        }
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](8)
+        var current ConstructedMetadataTypeSymbol = constructed
+        var depth = 0
+        while depth < 64 {
+            let args = current.TypeArguments
+            if args.Length < 8 {
+                if !string.Equals(
+                    current.Definition.FullName,
+                    "System.ValueTuple`${args.Length}",
+                    StringComparison.Ordinal
+                ) {
+                    return false
+                }
+                for arg in args {
+                    builder.Add(arg)
+                }
+                elementTypes = builder.ToImmutable()
+                return true
+            }
+            if args.Length != 8 || !string.Equals(
+                current.Definition.FullName,
+                "System.ValueTuple`8",
+                StringComparison.Ordinal
+            ) {
+                return false
+            }
+            for var i = 0; i < 7; i++ {
+                builder.Add(args[i])
+            }
+            let rest = MetadataModifiers.Strip(args[7])
+            if rest is not ConstructedMetadataTypeSymbol nextTuple ||
+                nextTuple.TypeArguments.Length < 1 ||
+                nextTuple.TypeArguments.Length > 8 {
+                return false
+            }
+            current = nextTuple
+            depth++
+        }
+        return false
+    }
+
+    /// Extracts `map[K, V]` / `System.Collections.Generic.Dictionary`2` shape across source,
+    /// handle-backed metadata, and legacy reflection symbols.
+    internal func TryGetMapShape(
+        type TypeSymbol,
+        @NotNullWhen(true) out keyType TypeSymbol?,
+        @NotNullWhen(true) out valueType TypeSymbol?
+    ) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if stripped is MapTypeSymbol mapSymbol {
+            keyType = mapSymbol.KeyType
+            valueType = mapSymbol.ValueType
+            return true
+        }
+        if stripped is ConstructedMetadataTypeSymbol con && con.TypeArguments.Length == 2 && string.Equals(
+            con.Definition.FullName,
+            "System.Collections.Generic.Dictionary`2",
+            StringComparison.Ordinal
+        ) {
+            keyType = con.TypeArguments[0]
+            valueType = con.TypeArguments[1]
+            return true
+        }
+        return MapTypeSymbol.TryGetMapShape(type, out keyType, out valueType)
+    }
+
+    /// Compares two function-pointer types across (cref:FunctionPointerTypeSymbol) and
+    /// (cref:MetadataFunctionPointerTypeSymbol), preserving calling conventions, unmanaged conventions,
+    /// ref kinds (`ByRefTypeSymbol` + `modreq(InAttribute)`), and caller-supplied type equivalence.
+    internal func FunctionPointersEquivalent(
+        left TypeSymbol,
+        right TypeSymbol,
+        equivalent(TypeSymbol, TypeSymbol) -> bool
+    ) bool {
+        let a = MetadataModifiers.Strip(left)
+        let b = MetadataModifiers.Strip(right)
+        if a is FunctionPointerTypeSymbol srcA && b is FunctionPointerTypeSymbol srcB {
+            return srcA.SignatureEquals(srcB, equivalent)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaA && b is MetadataFunctionPointerTypeSymbol metaB {
+            if metaA.Header.RawValue != metaB.Header.RawValue ||
+                metaA.RequiredParameterCount != metaB.RequiredParameterCount ||
+                metaA.ParameterTypes.Length != metaB.ParameterTypes.Length ||
+                metaA.UnmanagedConventions.Length != metaB.UnmanagedConventions.Length {
+                return false
+            }
+            for var i = 0; i < metaA.UnmanagedConventions.Length; i++ {
+                if !equivalent(metaA.UnmanagedConventions[i], metaB.UnmanagedConventions[i]) {
+                    return false
+                }
+            }
+            if HasRequiredModifier(metaA.ReturnType, InAttributeFullName) != HasRequiredModifier(
+                metaB.ReturnType,
+                InAttributeFullName
+            ) ||
+                !equivalent(metaA.ReturnType, metaB.ReturnType) {
+                return false
+            }
+            for var i = 0; i < metaA.ParameterTypes.Length; i++ {
+                if HasRequiredModifier(metaA.ParameterTypes[i], InAttributeFullName) != HasRequiredModifier(
+                    metaB.ParameterTypes[i],
+                    InAttributeFullName
+                ) ||
+                    !equivalent(metaA.ParameterTypes[i], metaB.ParameterTypes[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is FunctionPointerTypeSymbol srcLeft && b is MetadataFunctionPointerTypeSymbol metaRight {
+            return SourceAndMetadataFunctionPointersEquivalent(srcLeft, metaRight, equivalent)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaLeft && b is FunctionPointerTypeSymbol srcRight {
+            return SourceAndMetadataFunctionPointersEquivalent(srcRight, metaLeft, equivalent)
+        }
+        return false
+    }
+
+    private func SourceAndMetadataFunctionPointersEquivalent(
+        sourceFp FunctionPointerTypeSymbol,
+        metaFp MetadataFunctionPointerTypeSymbol,
+        equivalent(TypeSymbol, TypeSymbol) -> bool
+    ) bool {
+        if metaFp.Header.IsInstance ||
+            metaFp.RequiredParameterCount != metaFp.ParameterTypes.Length ||
+            sourceFp.ParameterTypes.Length != metaFp.ParameterTypes.Length {
+            return false
+        }
+        let cc = metaFp.Header.CallingConvention
+        let metaConvs = metaFp.UnmanagedConventions
+        if sourceFp.IsManaged {
+            if cc != SignatureCallingConvention.Default || !metaConvs.IsEmpty {
+                return false
+            }
+        } else if sourceFp.IsUnmanagedExtended {
+            if cc != SignatureCallingConvention.Unmanaged || metaConvs.Length != sourceFp.UnmanagedConventions.Length {
+                return false
+            }
+            for var i = 0; i < metaConvs.Length; i++ {
+                if !CallingConventionTypeMatchesShortName(metaConvs[i], sourceFp.UnmanagedConventions[i]) {
+                    return false
+                }
+            }
+        } else {
+            let expectedCc = switch sourceFp.CallingConvention {
+                case System.Runtime.InteropServices.CallingConvention.Cdecl: SignatureCallingConvention.CDecl
+                case System.Runtime.InteropServices.CallingConvention.StdCall: SignatureCallingConvention.StdCall
+                case System.Runtime.InteropServices.CallingConvention.ThisCall: SignatureCallingConvention.ThisCall
+                case System.Runtime.InteropServices.CallingConvention.FastCall: SignatureCallingConvention.FastCall
+                default: SignatureCallingConvention.Default
+            }
+            if expectedCc == SignatureCallingConvention.Default || cc != expectedCc || !metaConvs.IsEmpty {
+                return false
+            }
+        }
+        if HasRequiredModifier(sourceFp.ReturnType, InAttributeFullName) != HasRequiredModifier(
+            metaFp.ReturnType,
+            InAttributeFullName
+        ) ||
+            !equivalent(sourceFp.ReturnType, metaFp.ReturnType) {
+            return false
+        }
+        for var i = 0; i < sourceFp.ParameterTypes.Length; i++ {
+            if HasRequiredModifier(sourceFp.ParameterTypes[i], InAttributeFullName) != HasRequiredModifier(
+                metaFp.ParameterTypes[i],
+                InAttributeFullName
+            ) ||
+                !equivalent(sourceFp.ParameterTypes[i], metaFp.ParameterTypes[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func CallingConventionTypeMatchesShortName(modifierType TypeSymbol, expectedShortName string) bool {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        if !MetadataTypeSymbolQueries.TryGetFullName(modifierType, out var fullName) {
+            return false
+        }
+        return fullName.StartsWith(prefix, StringComparison.Ordinal) && string.Equals(
+            fullName.Substring(prefix.Length),
+            expectedShortName,
+            StringComparison.Ordinal
+        )
+    }
 
     /// Extracts natural `System.Action` / `System.Func` shape from a handle-backed metadata type.
     internal func TryGetMetadataNaturalFunctionShape(
