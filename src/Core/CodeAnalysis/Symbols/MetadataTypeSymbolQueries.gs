@@ -454,6 +454,10 @@ internal shared class MetadataTypeSymbolQueries {
             clrType = nil
             return false
         }
+        if current.ClrType is {} unwrappedClr {
+            clrType = unwrappedClr
+            return true
+        }
         if current is MetadataTypeSymbol metadataType {
             return TryResolveMetadataDefinitionReflectionType(metadataType, references, out clrType)
         }
@@ -618,11 +622,7 @@ internal shared class MetadataTypeSymbolQueries {
                 argClr = nil
                 return false
             }
-            let mapped = if references != nil {
-                references.MapClrTypeToReferences(innerArg) ?? innerArg
-            } else {
-                innerArg
-            }
+            let mapped = MapToReferencesPreservingArrayShape(innerArg, references)
             try {
                 argClr = nullableOpen.MakeGenericType(mapped)
                 return true
@@ -632,11 +632,7 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
-            argClr = if references != nil {
-                references.MapClrTypeToReferences(resolved) ?? resolved
-            } else {
-                resolved
-            }
+            argClr = MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }
         if (allowSymbolicErasure || TypeSymbol.RequiresSymbolicProjection(arg)) &&
@@ -644,6 +640,80 @@ internal shared class MetadataTypeSymbolQueries {
             return TryResolveObjectReflectionType(references, out argClr)
         }
         argClr = nil
+        return false
+    }
+
+    private func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
+        if references == nil || references.IsHostBacked {
+            return type
+        }
+        if type.IsArray {
+            let elem = type.GetElementType()!!
+            let mappedElem = MapToReferencesPreservingArrayShape(elem, references)
+            if object.ReferenceEquals(mappedElem, elem) {
+                return type
+            }
+            return if type.IsSZArray {
+                mappedElem.MakeArrayType()
+            } else {
+                mappedElem.MakeArrayType(type.GetArrayRank())
+            }
+        }
+        if type.IsByRef {
+            let elem = type.GetElementType()!!
+            let mappedElem = MapToReferencesPreservingArrayShape(elem, references)
+            return if object.ReferenceEquals(mappedElem, elem) {
+                type
+            } else {
+                mappedElem.MakeByRefType()
+            }
+        }
+        if type.IsPointer {
+            let elem = type.GetElementType()!!
+            let mappedElem = MapToReferencesPreservingArrayShape(elem, references)
+            return if object.ReferenceEquals(mappedElem, elem) {
+                type
+            } else {
+                mappedElem.MakePointerType()
+            }
+        }
+        if type.IsGenericType && !type.IsGenericTypeDefinition {
+            let def = type.GetGenericTypeDefinition()
+            let mappedDef = MapToReferencesPreservingArrayShape(def, references)
+            let args = type.GetGenericArguments()
+            let mappedArgs = [args.Length]Type
+            var changed = !object.ReferenceEquals(mappedDef, def)
+            for var i = 0; i < args.Length; i++ {
+                mappedArgs[i] = MapToReferencesPreservingArrayShape(args[i], references)
+                if !object.ReferenceEquals(mappedArgs[i], args[i]) {
+                    changed = true
+                }
+            }
+            return if !changed {
+                type
+            } else {
+                mappedDef.MakeGenericType(mappedArgs)
+            }
+        }
+        if IsOwnedByResolverMetadataContext(type, references) {
+            return type
+        }
+        return references.MapClrTypeToReferences(type) ?? type
+    }
+
+    private func IsOwnedByResolverMetadataContext(type Type, references ReferenceResolver) bool {
+        let asm = type.Assembly
+        if !ReferenceResolver.IsExternalMetadataLoadContextAssembly(asm) {
+            return false
+        }
+        for refAsm in references.Assemblies {
+            if object.ReferenceEquals(refAsm, asm) {
+                return true
+            }
+        }
+        if type.FullName is {} fullName && references.TryResolveType(fullName, out var inResolver) {
+            return object.ReferenceEquals(inResolver.Assembly, asm)
+        }
         return false
     }
 

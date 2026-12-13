@@ -31,6 +31,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
         private let builderField FieldSymbol
         private let fieldMap Dictionary[VariableSymbol, FieldSymbol]
         private let awaiterPoolFields Dictionary[Type, FieldSymbol]
+        private let symbolicAwaiterPoolFields Dictionary[string, FieldSymbol] = Dictionary[string, FieldSymbol](
+            StringComparer.Ordinal
+        )
         private let awaitTryDispatch TryDispatchPlan
         private let yieldTryDispatch IteratorTryDispatchPlan
         // Await registration can reenter MoveNext and change the shared state.
@@ -76,6 +79,26 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             this.builderField = builderField
             this.fieldMap = fieldMap
             this.awaiterPoolFields = awaiterPoolFields
+            // Recover all synthesized `<>u__N` awaiter pool fields in declaration order from `smClass.Fields`
+            // so distinct symbolic awaiters that erase to the same CLR type (e.g. `ValueTaskAwaiter[LocalA]`
+            // and `ValueTaskAwaiter[LocalB]`) keep distinct pool slots even through the legacy `Dictionary[Type, FieldSymbol]` API.
+            for var i = 0; i < plan.AwaiterTypes.Length; i++ {
+                let (clrPoolKey, fieldType) = plan.AwaiterTypes[i]
+                let expectedName = "<>u__" + (i + 1).ToString()
+                for smField in smClass.Fields {
+                    if smField.Name == expectedName && object.ReferenceEquals(smField.Type, fieldType) {
+                        let symbolicKey = SynthesizedStateMachineType.GetAwaiterPoolKey(clrPoolKey, fieldType)
+                        this.symbolicAwaiterPoolFields[symbolicKey] = smField
+                        break
+                    }
+                }
+            }
+            for kvp in awaiterPoolFields {
+                let symbolicKey = SynthesizedStateMachineType.GetAwaiterPoolKey(kvp.Key, kvp.Value.Type)
+                if !this.symbolicAwaiterPoolFields.ContainsKey(symbolicKey) {
+                    this.symbolicAwaiterPoolFields[symbolicKey] = kvp.Value
+                }
+            }
             // Create resume labels for awaits (non-negative states).
             let awaitResumeMap = Dictionary[BoundAwaitExpression, AwaitResumePoint]()
             for kvp in plan.AwaitStates.OrderBy((p KeyValuePair[BoundAwaitExpression, int32]) -> p.Value) {
@@ -554,14 +577,30 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
                     shape.SubstitutedAwaiterType ??
                     TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
-                // Get the pooled awaiter field.
-                let poolKey = if awaiterClrType.IsValueType {
+                // Get the pooled awaiter field by symbolic identity key so distinct handle-backed
+                // constructions sharing an erased reflection type never collide on one slot.
+                let symbolicPoolKey = SynthesizedStateMachineType.GetAwaiterPoolKey(awaiterClrType, awaiterTypeSymbol)
+                let clrPoolKey = if awaiterClrType.IsValueType {
                     awaiterClrType
                 } else {
                     typeof(object)
                 }
-                if !ctx.awaiterPoolFields.TryGetValue(poolKey, out var awaiterField) {
-                    throw InvalidOperationException("No awaiter pool field for type '${awaiterClrType.FullName}'.")
+                var awaiterField FieldSymbol? = nil
+                if !ctx.symbolicAwaiterPoolFields.TryGetValue(symbolicPoolKey, out awaiterField) {
+                    if ctx.awaiterPoolFields.TryGetValue(clrPoolKey, out var fallbackField) &&
+                        (
+                        !awaiterClrType.IsValueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            fallbackField.Type,
+                            awaiterTypeSymbol
+                        )
+                    ) {
+                        awaiterField = fallbackField
+                    }
+                }
+                if awaiterField == nil {
+                    throw InvalidOperationException(
+                        "No awaiter pool field for type '${awaiterTypeSymbol.Name}' ('${awaiterClrType.FullName}')."
+                    )
                 }
                 let resumeLabel = ctx.awaitResumeLabels[awaitState]
                 let resumeAfterLabel = ctx.awaitResumeAfterLabels[awaitState]
@@ -633,7 +672,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     nil,
                     awaiterLocal,
                     awaiterClrType,
-                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape),
+                    awaiterTypeSymbol,
                     shape.ImplementsCriticalNotifyCompletion
                 )
                 stmts.Add(BuildContext.Stmt(awaitOnCompletedMarker))

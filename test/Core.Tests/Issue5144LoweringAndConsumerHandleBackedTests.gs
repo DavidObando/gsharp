@@ -785,6 +785,268 @@ open class Issue5144LoweringAndConsumerHandleBackedTests {
     }
 
     @Fact
+    func Round3_AsyncIterator_AwaitOnCompletedMarker_Preserves_SubstitutedAwaiterType() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let context = CompilationImportContext(set)
+
+        let tree = SyntaxTree.Parse("package P\nstruct LocalPayload { var A int32 }\nfunc Main() {}\n")
+        let compilation = Compilation(resolver, tree)
+        let localPayload = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let valueTaskDef = RequireType(coreLib, "System.Threading.Tasks.ValueTask`1")
+        let vt = context.GetConstructed(valueTaskDef, ImmutableArray.Create[TypeSymbol](localPayload))
+
+        let pkg = PackageSymbol("P", declaration: nil)
+        let asyncEnumerableType = TypeSymbol.FromClrType(typeof(IAsyncEnumerable[int32]))
+        let function = FunctionSymbol(
+            "singleAwait",
+            ImmutableArray[ParameterSymbol].Empty,
+            asyncEnumerableType,
+            $package: pkg
+        )
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(nil, BoundAwaitExpression(nil, BoundDefaultExpression(nil, vt), localPayload)),
+                BoundYieldStatement(nil, BoundLiteralExpression(nil, 1))
+            )
+        )
+        let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        functions.Add(function, body)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            functions.ToImmutable(),
+            entryPoint: nil,
+            statement: BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+            structs: ImmutableArray.Create(localPayload),
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
+        )
+
+        let plan = Assert.Single(AsyncIteratorRewriter.Rewrite(program, resolver).Plans)
+        let stateField = FieldSymbol("<>1__state", TypeSymbol.Int32, Accessibility.Public)
+        let currentField = FieldSymbol("<>2__current", TypeSymbol.Int32, Accessibility.Public)
+        let promiseField = FieldSymbol(
+            "<>v__promiseOfValueOrEnd",
+            TypeSymbol.FromClrType(typeof(System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore[bool])),
+            Accessibility.Public
+        )
+        let disposeModeField = FieldSymbol("<>w__disposeMode", TypeSymbol.Bool, Accessibility.Public)
+        let disposeExceptionField = FieldSymbol(
+            "<>x__disposeException",
+            TypeSymbol.FromClrType(typeof(Exception)),
+            Accessibility.Public
+        )
+        let builderField = FieldSymbol(
+            "<>t__builder",
+            TypeSymbol.FromClrType(typeof(System.Runtime.CompilerServices.AsyncIteratorMethodBuilder)),
+            Accessibility.Public
+        )
+        let awaiterField = FieldSymbol("<>u__1", plan.AwaiterTypes[0].FieldType, Accessibility.Public)
+        let smClass = StructSymbol(
+            name: "<singleAwait>d__1",
+            fields: ImmutableArray.Create(
+                stateField,
+                currentField,
+                promiseField,
+                disposeModeField,
+                disposeExceptionField,
+                builderField,
+                awaiterField
+            ),
+            accessibility: Accessibility.Internal,
+            declaration: nil,
+            packageName: "P",
+            isData: false,
+            isInline: false,
+            isClass: true
+        )
+        let moveNextBody = AsyncIteratorMoveNextBodyBuilder.Build(
+            plan,
+            smClass,
+            ParameterSymbol("this", cast[TypeSymbol](smClass)),
+            stateField,
+            currentField,
+            promiseField,
+            disposeModeField,
+            disposeExceptionField,
+            builderField,
+            Dictionary[VariableSymbol, FieldSymbol](),
+            Dictionary[Type, FieldSymbol]{[plan.AwaiterTypes[0].PoolKey] = awaiterField}
+        )
+        let marker = Assert.Single(moveNextBody.Descendants().OfType[BoundStateMachineAwaitOnCompleted]())
+        let markerType = Assert.IsType[ConstructedMetadataTypeSymbol](marker.AwaiterTypeSymbol)
+        Assert.Equal("System.Runtime.CompilerServices.ValueTaskAwaiter`1", markerType.Definition.FullName)
+        Assert.Same(localPayload, markerType.TypeArguments[0])
+    }
+
+    @Fact
+    func Round3_AsyncIterator_DistinctHandleBackedValueTaskAwaiters_Use_DistinctPoolFields() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let context = CompilationImportContext(set)
+
+        let tree = SyntaxTree.Parse(
+            "package P\nstruct LocalA { var A int32 }\nstruct LocalB { var B int64 }\nfunc Main() {}\n"
+        )
+        let compilation = Compilation(resolver, tree)
+        let localA = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalA")
+        let localB = compilation.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalB")
+
+        let valueTaskDef = RequireType(coreLib, "System.Threading.Tasks.ValueTask`1")
+        let vtA = context.GetConstructed(valueTaskDef, ImmutableArray.Create[TypeSymbol](localA))
+        let vtB = context.GetConstructed(valueTaskDef, ImmutableArray.Create[TypeSymbol](localB))
+
+        let pkg = PackageSymbol("P", declaration: nil)
+        let asyncEnumerableType = TypeSymbol.FromClrType(typeof(IAsyncEnumerable[int32]))
+        let function = FunctionSymbol("gen", ImmutableArray[ParameterSymbol].Empty, asyncEnumerableType, $package: pkg)
+        let awaitA = BoundAwaitExpression(nil, BoundDefaultExpression(nil, vtA), localA)
+        let awaitB = BoundAwaitExpression(nil, BoundDefaultExpression(nil, vtB), localB)
+        let body = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(nil, awaitA),
+                BoundExpressionStatement(nil, awaitB),
+                BoundYieldStatement(nil, BoundLiteralExpression(nil, 1))
+            )
+        )
+        let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        functions.Add(function, body)
+        let program = BoundProgram(
+            pkg,
+            ImmutableArray.Create(pkg),
+            ImmutableArray[Diagnostic].Empty,
+            functions.ToImmutable(),
+            entryPoint: nil,
+            statement: BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+            structs: ImmutableArray.Create(localA, localB),
+            interfaces: ImmutableArray[InterfaceSymbol].Empty
+        )
+
+        let plan = Assert.Single(AsyncIteratorRewriter.Rewrite(program, resolver).Plans)
+        Assert.Equal(2, plan.AwaiterTypes.Length)
+        let awaiterTypeA = Assert.IsType[ConstructedMetadataTypeSymbol](plan.AwaiterTypes[0].FieldType)
+        let awaiterTypeB = Assert.IsType[ConstructedMetadataTypeSymbol](plan.AwaiterTypes[1].FieldType)
+        Assert.Same(localA, awaiterTypeA.TypeArguments[0])
+        Assert.Same(localB, awaiterTypeB.TypeArguments[0])
+
+        let stateField = FieldSymbol("<>1__state", TypeSymbol.Int32, Accessibility.Public)
+        let currentField = FieldSymbol("<>2__current", TypeSymbol.Int32, Accessibility.Public)
+        let promiseField = FieldSymbol(
+            "<>v__promiseOfValueOrEnd",
+            TypeSymbol.FromClrType(typeof(System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore[bool])),
+            Accessibility.Public
+        )
+        let disposeModeField = FieldSymbol("<>w__disposeMode", TypeSymbol.Bool, Accessibility.Public)
+        let disposeExceptionField = FieldSymbol(
+            "<>x__disposeException",
+            TypeSymbol.FromClrType(typeof(Exception)),
+            Accessibility.Public
+        )
+        let builderField = FieldSymbol(
+            "<>t__builder",
+            TypeSymbol.FromClrType(typeof(System.Runtime.CompilerServices.AsyncIteratorMethodBuilder)),
+            Accessibility.Public
+        )
+        let fieldBuilder = ImmutableArray.CreateBuilder[FieldSymbol]()
+        fieldBuilder.Add(stateField)
+        fieldBuilder.Add(currentField)
+        fieldBuilder.Add(promiseField)
+        fieldBuilder.Add(disposeModeField)
+        fieldBuilder.Add(disposeExceptionField)
+        fieldBuilder.Add(builderField)
+        let awaiterPoolFields = Dictionary[Type, FieldSymbol]()
+        let awaiterFields = List[FieldSymbol]()
+        var ordinal = 1
+        for (poolKey, fieldType) in plan.AwaiterTypes {
+            let field = FieldSymbol("<>u__" + ordinal++.ToString(), fieldType, Accessibility.Public)
+            fieldBuilder.Add(field)
+            awaiterFields.Add(field)
+            awaiterPoolFields[poolKey] = field
+        }
+        let smClass = StructSymbol(
+            name: "<gen>d__1",
+            fields: fieldBuilder.ToImmutable(),
+            accessibility: Accessibility.Internal,
+            declaration: nil,
+            packageName: "P",
+            isData: false,
+            isInline: false,
+            isClass: true
+        )
+        let moveNextBody = AsyncIteratorMoveNextBodyBuilder.Build(
+            plan,
+            smClass,
+            ParameterSymbol("this", cast[TypeSymbol](smClass)),
+            stateField,
+            currentField,
+            promiseField,
+            disposeModeField,
+            disposeExceptionField,
+            builderField,
+            Dictionary[VariableSymbol, FieldSymbol](),
+            awaiterPoolFields
+        )
+
+        let assignedAwaiterFields = moveNextBody
+            .Descendants()
+            .OfType[BoundFieldAssignmentExpression]()
+            .Select((a BoundFieldAssignmentExpression) -> a.Field)
+            .Where((f FieldSymbol) -> f.Name.StartsWith("<>u__", StringComparison.Ordinal))
+            .Distinct()
+            .ToList()
+        Assert.Equal(2, assignedAwaiterFields.Count)
+        Assert.Contains(awaiterFields[0], assignedAwaiterFields)
+        Assert.Contains(awaiterFields[1], assignedAwaiterFields)
+    }
+
+    @Fact
+    func Round3_MetadataModifiedPrimitive_Resolves_Directly_And_Inside_Arrays_And_Generics() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{typeof(object).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let isVolatile = RequireType(coreLib, "System.Runtime.CompilerServices.IsVolatile")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let modInt32 = set.GetModified(
+            TypeSymbol.Int32,
+            ImmutableArray.Create(MetadataCustomModifier(isVolatile, isRequired: true))
+        )
+        let modInt32Arr = set.GetArray(modInt32)
+        let listOfModInt32 = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](modInt32))
+
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(modInt32, resolver, out var clrModInt))
+        Assert.Equal("System.Int32", clrModInt.FullName)
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(modInt32Arr, resolver, out var clrModIntArr))
+        Assert.True(clrModIntArr.IsSZArray)
+        Assert.Equal("System.Int32", clrModIntArr.GetElementType()!!.FullName)
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(listOfModInt32, resolver, out var clrListModInt))
+        Assert.Equal("System.Int32", clrListModInt.GetGenericArguments()[0].FullName)
+    }
+
+    @Fact
+    func Round3_WithReferences_NonVectorRank1Array_Preserved_In_GenericArgument() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{typeof(object).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let nonVecInt32 = set.GetNonVectorArray(TypeSymbol.Int32)
+        let listOfNonVecInt32 = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nonVecInt32))
+        Assert.True(MetadataTypeSymbolQueries.TryGetReflectionType(listOfNonVecInt32, resolver, out var clrListNonVec))
+        let arg = clrListNonVec.GetGenericArguments()[0]
+        Assert.True(arg.IsArray)
+        Assert.Equal(1, arg.GetArrayRank())
+        Assert.False(arg.IsSZArray)
+        Assert.Equal("System.Int32", arg.GetElementType()!!.FullName)
+    }
+
+    @Fact
     func CodeFixes_IndexFullName_And_InterfaceSlotMatching_Handle_HandleBacked_Symbols() {
         using let resolver = HandleResolver()
         let set = resolver.ImageSet!!

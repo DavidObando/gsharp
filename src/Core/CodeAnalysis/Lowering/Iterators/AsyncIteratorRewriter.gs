@@ -148,23 +148,21 @@ shared class AsyncIteratorRewriter {
         let collector = AsyncIteratorRewriter.AwaiterTypeCollector(references)
         collector.Visit(body)
         let result = ImmutableArray.CreateBuilder[(Type, TypeSymbol)]()
-        let seen = HashSet[Type]()
-        var hasReferenceAwaiter = false
+        let seen = HashSet[string](StringComparer.Ordinal)
         for (awaiterClrType, awaiterTypeSymbol) in collector.AwaiterTypes {
+            let poolKey = SynthesizedStateMachineType.GetAwaiterPoolKey(awaiterClrType, awaiterTypeSymbol)
+            if !seen.Add(poolKey) {
+                continue
+            }
             if awaiterClrType.IsValueType {
-                if seen.Add(awaiterClrType) {
-                    result.Add((awaiterClrType, awaiterTypeSymbol))
-                }
+                result.Add((awaiterClrType, awaiterTypeSymbol))
             } else {
-                if !hasReferenceAwaiter {
-                    hasReferenceAwaiter = true
-                    result.Add(
-                        (
-                            typeof(object),
-                            TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
-                        )
+                result.Add(
+                    (
+                        typeof(object),
+                        TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
                     )
-                }
+                )
             }
         }
         return result.ToImmutable()
