@@ -11,7 +11,6 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
 import System.Linq
-import System.Reflection
 import System.Runtime.CompilerServices
 
 /// Issue #4989: the language server's one read of what the binder decided.
@@ -101,71 +100,28 @@ shared class BoundSemantics {
     }
 
     /// Tells whether [`symbol`](paramref) stands for a member of an imported CLR type.
-    func IsImportedMember(symbol Symbol?) bool -> switch symbol {
-        case ImportedFunctionSymbol _: true
-        case property is PropertySymbol: property.ImportedMember != nil
-        case field is FieldSymbol: field.ImportedMember != nil
-        case clrEvent is EventSymbol: clrEvent.ImportedMember != nil
-        default: false
-    }
+    func IsImportedMember(symbol Symbol?) bool -> ImportedSymbolQueries.IsImportedMember(symbol)
 
     /// Tells whether [`symbol`](paramref) is an extension: an extension function declared in source, or an
     /// imported static method marked with the extension attribute.
-    func IsExtensionMember(symbol Symbol?) bool -> switch symbol {
-        case function is ImportedFunctionSymbol: HasExtensionAttribute(function.Method)
-        case function is FunctionSymbol: function.IsExtension
-        default: false
-    }
+    func IsExtensionMember(symbol Symbol?) bool -> ImportedSymbolQueries.IsExtensionMember(symbol)
 
     /// Tells whether [`member`](paramref), as [`LookupMembers`](cref:LookupMembers) listed it for
     /// [`receiver`](paramref), is an extension appended for the receiver, which a call writes on a value.
     /// A static method of the receiver's own class that carries the extension attribute (`Enumerable.Select`
     /// on `Enumerable`) is a static member of its type, not an extension of it.
-    func IsReceiverExtension(member Symbol?, receiver TypeSymbol) bool {
-        if !IsExtensionMember(member) {
-            return false
-        }
-        if member is ImportedFunctionSymbol imported {
-            var type = receiver
-            while type is NullableTypeSymbol or PlatformTypeSymbol {
-                type = if type is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
-                } else {
-                    cast[PlatformTypeSymbol](type).UnderlyingType
-                }
-            }
-            let owner = imported.Method.DeclaringType
-            let own = type.ClrType
-            return owner == nil || own == nil || !string.Equals(owner.FullName, own.FullName, StringComparison.Ordinal)
-        }
-        return true
-    }
+    func IsReceiverExtension(member Symbol?, receiver TypeSymbol) bool -> ImportedSymbolQueries.IsReceiverExtension(
+        member,
+        receiver
+    )
 
-    // The attribute is read as metadata, by name: a method of a project's reference set comes from a
-    // MetadataLoadContext, where IsDefined is not supported (as in the compiler's own check).
-    private func HasExtensionAttribute(method MethodInfo) bool {
-        if !method.IsStatic {
-            return false
-        }
-        try {
-            return method.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.ExtensionAttribute"
-            )
-        } catch (Exception) {
-            return false
-        }
-    }
-
-    /// Gets the reflected member behind an imported member symbol, for documentation and for
-    /// cross-assembly definitions, until imported symbols carry handles (ADR-0209 stage 6).
-    func GetMemberInfo(symbol Symbol?) MemberInfo? -> switch symbol {
-        case function is ImportedFunctionSymbol: function.Method
-        case function is FunctionSymbol: function.ImportedMember
-        case property is PropertySymbol: property.ImportedMember
-        case field is FieldSymbol: field.ImportedMember
-        case clrEvent is EventSymbol: clrEvent.ImportedMember
-        default: default(MemberInfo?)
+    /// Gets handle-backed metadata identity for an imported member symbol (ADR-0209 PR 6b).
+    internal func GetImportedMemberMetadata(
+        symbol Symbol?
+    ) ImportedMemberMetadata? -> if ImportedSymbolQueries.TryGetMemberMetadata(symbol, out var metadata) {
+        metadata
+    } else {
+        default(ImportedMemberMetadata?)
     }
 
     /// Gets the symbol a simple name resolves to at [`token`](paramref)'s position, by the scope

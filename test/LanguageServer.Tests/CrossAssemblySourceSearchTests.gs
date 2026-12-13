@@ -36,7 +36,7 @@ open class CrossAssemblySourceSearchTests {
             // type is only consulted for its simple name (matches the declared interface).
             let ok = CrossAssemblyDefinitionResolver.TryResolveTypeBySourceSearch(
                 objDll,
-                typeof(IAuthCallbackBroker),
+                "IAuthCallbackBroker",
                 out var location
             )
             Assert.True(ok)
@@ -56,7 +56,7 @@ open class CrossAssemblySourceSearchTests {
         // A NuGet/SDK assembly path with no obj/bin project root must not match anything.
         let ok = CrossAssemblyDefinitionResolver.TryResolveTypeBySourceSearch(
             "/usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.0/System.Runtime.dll",
-            typeof(IDummyAuthCallbackBroker),
+            "IDummyAuthCallbackBroker",
             out var location
         )
         Assert.False(ok)
@@ -85,7 +85,7 @@ open class CrossAssemblySourceSearchTests {
 `)
             let ok = CrossAssemblyDefinitionResolver.TryResolveMemberBySourceSearch(
                 objDll,
-                typeof(CoreAuthService),
+                "CoreAuthService",
                 "ToCliRegion",
                 out var location
             )

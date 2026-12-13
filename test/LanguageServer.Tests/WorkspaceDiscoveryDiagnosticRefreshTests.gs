@@ -127,13 +127,15 @@ class Example {
                     8,
                     (_ int32) -> {
                         Assert.Equal(
-                            typeof(Uri),
-                            BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token))
+                            "System.Uri",
+                            BoundSemantics
+                                .GetImportedMemberMetadata(BoundSemantics.GetImportedSymbol(compilation, token))
                                 ?.DeclaringType
+                                ?.MetadataFullName
                         )
                         Assert.Equal(
                             name,
-                            BoundSemantics.GetMemberInfo(
+                            BoundSemantics.GetImportedMemberMetadata(
                                 BoundSemantics.GetImportedSymbol(currentCompilation, currentToken)
                             )
                                 ?.Name
@@ -142,7 +144,7 @@ class Example {
                         Assert.Equal(source, snapshot.SyntaxTree.Text.ToString())
                         if !object.ReferenceEquals(current.SyntaxTree, snapshot.SyntaxTree) {
                             Assert.Null(
-                                BoundSemantics.GetMemberInfo(
+                                BoundSemantics.GetImportedMemberMetadata(
                                     BoundSemantics.GetImportedSymbol(currentCompilation, token)
                                 )
                             )

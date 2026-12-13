@@ -15,7 +15,6 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
-import System.Reflection
 import System.Runtime.CompilerServices
 import System.Threading
 import System.Threading.Tasks
@@ -284,7 +283,7 @@ shared class SemanticLookup {
                     (token.Parent is StructLiteralExpressionSyntax sl && TokenMatches(sl.TypeIdentifier, token))
             ) &&
                 token.SyntaxTree != nil &&
-                !this.globals.ContainsKey(token.Text) && SemanticLookup.ResolveImportedClrType(
+                !this.globals.ContainsKey(token.Text) && SemanticLookup.ResolveImportedType(
                 token.SyntaxTree,
                 this.compilation,
                 token
@@ -1178,24 +1177,24 @@ shared class SemanticLookup {
         let _ = model.GetReferences(TypeSymbol.Void)
     }
 
-    /// Resolves [`token`](paramref) to an imported CLR (cref:Type) (#5900).
-    func ResolveImportedClrType(
+    /// Resolves [`token`](paramref) to an imported (cref:TypeSymbol) (#5900, ADR-0209 PR 6b).
+    func ResolveImportedType(
         tree SyntaxTree,
         compilation Compilation,
         token SyntaxToken?,
         includeAttributeSuffixFallback bool = false
-    ) Type? {
+    ) TypeSymbol? {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken || string.IsNullOrEmpty(token.Text) {
             return nil
         }
         let segments = ExtractQualifiedTypeSegments(token)
         if segments.Count == 0 {
-            return ResolveImportedClrType(tree, compilation, token.Text, includeAttributeSuffixFallback)
+            return ResolveImportedType(tree, compilation, token.Text, includeAttributeSuffixFallback)
         }
         if segments.Count == 1 {
             let (name, arity) = segments[0]
             if arity > 0 {
-                let genericMatch = ResolveImportedClrType(
+                let genericMatch = ResolveImportedType(
                     tree,
                     compilation,
                     "$name`$arity",
@@ -1205,9 +1204,9 @@ shared class SemanticLookup {
                     return genericMatch
                 }
             }
-            return ResolveImportedClrType(tree, compilation, name, includeAttributeSuffixFallback)
+            return ResolveImportedType(tree, compilation, name, includeAttributeSuffixFallback)
         }
-        var currentType Type? = nil
+        var currentType TypeSymbol? = nil
         var namespacePrefix = string.Empty
         let resolver = compilation.References ?? ReferenceResolver.Default()
         for var i = 0; i < segments.Count; i++ {
@@ -1219,9 +1218,10 @@ shared class SemanticLookup {
             }
             let isLast = i == segments.Count - 1
             if currentType != nil {
-                var nested Type? = currentType.GetNestedType(mangledSeg, BindingFlags.Public | BindingFlags.NonPublic)
+                var nested TypeSymbol? = nil
+                let _ = resolver.TryResolveNestedTypeSymbol(currentType, mangledSeg, out nested)
                 if nested == nil && segArity > 0 {
-                    nested = currentType.GetNestedType(segName, BindingFlags.Public | BindingFlags.NonPublic)
+                    let _ = resolver.TryResolveNestedTypeSymbol(currentType, segName, out nested)
                 }
                 if nested == nil {
                     return nil
@@ -1232,7 +1232,7 @@ shared class SemanticLookup {
             if string.IsNullOrEmpty(namespacePrefix) && segArity == 0 {
                 let expanded = ExpandImportAlias(tree, segName)
                 if !string.Equals(expanded, segName, StringComparison.Ordinal) {
-                    if resolver.TryResolveType(expanded, out var aliasedType) {
+                    if resolver.TryResolveTypeSymbol(expanded, out var aliasedType) {
                         currentType = aliasedType
                     } else {
                         namespacePrefix = expanded
@@ -1245,7 +1245,7 @@ shared class SemanticLookup {
             } else {
                 "$namespacePrefix.$mangledSeg"
             }
-            var resolved Type? = ResolveImportedClrType(
+            var resolved TypeSymbol? = ResolveImportedType(
                 tree,
                 compilation,
                 candidatePath,
@@ -1257,7 +1257,7 @@ shared class SemanticLookup {
                 } else {
                     "$namespacePrefix.$segName"
                 }
-                resolved = ResolveImportedClrType(
+                resolved = ResolveImportedType(
                     tree,
                     compilation,
                     unmangledPath,
@@ -1479,33 +1479,33 @@ shared class SemanticLookup {
         }
     }
 
-    /// Resolves a bare type name (e.g. `Console`) to a CLR (cref:Type)
+    /// Resolves a bare type name (e.g. `Console`) to an imported (cref:TypeSymbol)
     /// reachable through the document's `import` declarations, the implicit
-    /// `System` namespace, or a fully-qualified name.
+    /// `System` namespace, or a fully-qualified name (ADR-0209 PR 6b).
     /// @param tree The syntax tree providing import context.
     /// @param compilation The compilation supplying the reference resolver.
     /// @param name The simple or aliased type name to resolve.
     /// @param includeAttributeSuffixFallback When `true`, also tries the C#-style
     /// `<name>Attribute` fallback (used for annotation hover, e.g. `@Obsolete`).
-    /// @returns The resolved CLR type, or `null` when no match is found.
-    func ResolveImportedClrType(
+    /// @returns The resolved imported type symbol, or `null` when no match is found.
+    func ResolveImportedType(
         tree SyntaxTree,
         compilation Compilation,
         name string,
         includeAttributeSuffixFallback bool = false
-    ) Type? {
+    ) TypeSymbol? {
         if string.IsNullOrEmpty(name) {
             return nil
         }
         let resolver = compilation.References ?? ReferenceResolver.Default()
         for candidate in GetCandidateTypeNames(tree, name) {
-            if resolver.TryResolveType(candidate, out var type) {
+            if resolver.TryResolveTypeSymbol(candidate, out var type) {
                 return type
             }
         }
         if includeAttributeSuffixFallback && !name.EndsWith("Attribute", StringComparison.Ordinal) {
             for candidate in GetCandidateTypeNames(tree, name + "Attribute") {
-                if resolver.TryResolveType(candidate, out var type) {
+                if resolver.TryResolveTypeSymbol(candidate, out var type) {
                     return type
                 }
             }
@@ -1548,10 +1548,8 @@ shared class SemanticLookup {
     }
 
     func CanRename(symbol Symbol?) bool {
-        return symbol != nil &&
-            !(symbol is ImportedTypeSymbol) &&
-            !(symbol is ImportedClassSymbol) &&
-            !(symbol is ImportedFunctionSymbol) &&
+        return symbol != nil && !ImportedSymbolQueries.IsImportedType(symbol) &&
+            !ImportedSymbolQueries.IsImportedMember(symbol) &&
             !(symbol is TypeParameterSymbol) &&
             !object.ReferenceEquals(symbol, TypeSymbol.Bool) && !object.ReferenceEquals(symbol, TypeSymbol.Int32) &&
             !object.ReferenceEquals(symbol, TypeSymbol.String) && !object.ReferenceEquals(symbol, TypeSymbol.Void) &&

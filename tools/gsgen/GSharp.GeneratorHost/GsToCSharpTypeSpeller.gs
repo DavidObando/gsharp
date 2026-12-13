@@ -123,7 +123,7 @@ class GsToCSharpTypeSpeller {
                     recordFallback
                 )
             }
-            case enumSymbol is EnumSymbol when enumSymbol.ClrType == nil {
+            case enumSymbol is EnumSymbol when ImportedSymbolQueries.IsSourceAggregate(enumSymbol) {
                 return SpellUserType(
                     enumSymbol.ContainingType,
                     enumSymbol.PackageName,
@@ -134,7 +134,7 @@ class GsToCSharpTypeSpeller {
                     recordFallback
                 )
             }
-            case iface is InterfaceSymbol when iface.ClrType == nil {
+            case iface is InterfaceSymbol when ImportedSymbolQueries.IsSourceAggregate(iface) {
                 return SpellUserType(
                     iface.ContainingType,
                     iface.PackageName,
@@ -145,7 +145,7 @@ class GsToCSharpTypeSpeller {
                     recordFallback
                 )
             }
-            case structSymbol is StructSymbol when structSymbol.ClrType == nil {
+            case structSymbol is StructSymbol when ImportedSymbolQueries.IsSourceAggregate(structSymbol) {
                 return SpellUserType(
                     structSymbol.ContainingType,
                     structSymbol.PackageName,
@@ -156,23 +156,24 @@ class GsToCSharpTypeSpeller {
                     recordFallback
                 )
             }
-            case imported is ImportedTypeSymbol {
-                return SpellImported(imported, eraseReferenceNullability, recordFallback)
-            }
         }
-        // A built-in primitive is a plain TypeSymbol (not a subclass) carrying a
-        // CLR type; map it to the C# keyword.
-        if type!!.GetType() == typeof(TypeSymbol) && type!!.ClrType != nil && PrimitiveKeywords.TryGetValue(
-            type!!.ClrType!!,
-            out var keyword
-        ) {
+        // Map built-in primitive TypeSymbols to their C# keywords by symbol identity.
+        if ImportedSymbolQueries.TryGetBuiltInCSharpKeyword(type, out var keyword) {
             return keyword
         }
-        // An imported aggregate (StructSymbol/InterfaceSymbol/EnumSymbol) that
-        // carries a CLR type, or any other CLR-backed symbol, spells from its
-        // CLR type.
-        if type!!.ClrType != nil {
-            return SpellClrType(type!!.ClrType, default(ImmutableArray[TypeSymbol]))
+        // Spell handle-backed metadata types and imported aggregates through the shared symbol query.
+        if ImportedSymbolQueries.TrySpellCSharpImportedType(
+            type!!,
+            (argument TypeSymbol) -> SpellCore(argument, eraseReferenceNullability, recordFallback),
+            FallbackType,
+            (anon string) -> if recordFallback {
+                Fallback(anon)
+            } else {
+                FallbackType
+            },
+            out var importedSpelling
+        ) {
+            return importedSpelling
         }
         return if recordFallback {
             Fallback(type!!.Name)
@@ -238,7 +239,7 @@ class GsToCSharpTypeSpeller {
         eraseReferenceNullability bool,
         recordFallback bool
     ) string {
-        if containingType is StructSymbol structContainer && structContainer.ClrType == nil {
+        if containingType is StructSymbol structContainer && ImportedSymbolQueries.IsSourceAggregate(structContainer) {
             let containerDef = structContainer.Definition ?? structContainer
             let ownTypeParameters = containerDef.DeclaredTypeParameters
             if !enclosingTypeArguments.IsDefaultOrEmpty {
@@ -269,7 +270,7 @@ class GsToCSharpTypeSpeller {
                 recordFallback
             )
         }
-        if containingType is InterfaceSymbol ifaceContainer && ifaceContainer.ClrType == nil {
+        if containingType is InterfaceSymbol ifaceContainer && ImportedSymbolQueries.IsSourceAggregate(ifaceContainer) {
             let containerDef = ifaceContainer.Definition ?? ifaceContainer
             let ownTypeParameters = containerDef.DeclaredTypeParameters
             if !enclosingTypeArguments.IsDefaultOrEmpty {
@@ -303,81 +304,6 @@ class GsToCSharpTypeSpeller {
         return SpellCore(containingType, eraseReferenceNullability, recordFallback)
     }
 
-    private func SpellImported(
-        imported ImportedTypeSymbol,
-        eraseReferenceNullability bool,
-        recordFallback bool
-    ) string {
-        // Prefer the symbolic type arguments (#313 constructions such as
-        // `List[T]`) so the open definition + symbolic args reconstruct the
-        // strongly-typed shape rather than the type-erased `<object>` closure.
-        if !imported.TypeArguments.IsDefaultOrEmpty && imported.OpenDefinition != nil {
-            let baseName string? = StripGenericArity(imported.OpenDefinition.FullName ?? imported.OpenDefinition!!.Name)
-            let args = string.Join(
-                ", ",
-                imported.TypeArguments.Select(
-                    (argument TypeSymbol) -> SpellCore(argument, eraseReferenceNullability, recordFallback)
-                )
-            )
-            return "global::$baseName<$args>"
-        }
-        if imported.ClrType != nil {
-            return SpellClrType(imported.ClrType, default(ImmutableArray[TypeSymbol]))
-        }
-        return if recordFallback {
-            Fallback(imported.Name)
-        } else {
-            FallbackType
-        }
-    }
-
-    private func SpellClrType(clrType Type?, unused ImmutableArray[TypeSymbol]) string {
-        if PrimitiveKeywords.TryGetValue(clrType!!, out var keyword) {
-            return keyword
-        }
-        if clrType!!.IsArray {
-            let element Type? = clrType!!.GetElementType()
-            return (
-                if element != nil {
-                    SpellClrType(element, default(ImmutableArray[TypeSymbol]))
-                } else {
-                    FallbackType
-                }
-            ) +
-                "[]"
-        }
-        if clrType!!.IsPointer {
-            let element Type? = clrType!!.GetElementType()
-            return (
-                if element != nil {
-                    SpellClrType(element, default(ImmutableArray[TypeSymbol]))
-                } else {
-                    FallbackType
-                }
-            ) +
-                "*"
-        }
-        if clrType!!.IsGenericType && !clrType!!.IsGenericTypeDefinition {
-            let definition = clrType!!.GetGenericTypeDefinition()
-            let baseName string? = StripGenericArity(definition.FullName ?? definition.Name)
-            let args = string.Join(
-                ", ",
-                clrType!!.GetGenericArguments().Select((a Type) -> SpellClrType(a, default(ImmutableArray[TypeSymbol])))
-            )
-            return "global::$baseName<$args>"
-        }
-        let fullName string? = clrType!!.FullName
-        if string.IsNullOrEmpty(fullName) {
-            // A generic parameter (T) or otherwise anonymous CLR type: use the bare name.
-            return if string.IsNullOrEmpty(clrType!!.Name) {
-                Fallback("<anonymous-clr-type>")
-            } else {
-                clrType!!.Name
-            }
-        }
-        return "global::" + StripGenericArity(fullName)
-    }
-
     private func Fallback(typeName string) string {
         if !fallbacks.Contains(typeName) {
             fallbacks.Add(typeName)
@@ -402,42 +328,5 @@ class GsToCSharpTypeSpeller {
             eraseReferenceNullability: true,
             recordFallback: false
         )
-
-        // Reverse of cs2gs CSharpTypeMapper.MapPredefinedName, keyed by the CLR type
-        // the built-in G# TypeSymbol carries (e.g. TypeSymbol.Int32.ClrType == typeof(int)).
-        private let PrimitiveKeywords Dictionary[Type, string] = Dictionary[Type, string]{
-            [typeof(bool)] = "bool",
-            [typeof(uint8)] = "byte",
-            [typeof(int8)] = "sbyte",
-            [typeof(int16)] = "short",
-            [typeof(uint16)] = "ushort",
-            [typeof(int32)] = "int",
-            [typeof(uint32)] = "uint",
-            [typeof(int64)] = "long",
-            [typeof(uint64)] = "ulong",
-            [typeof(float32)] = "float",
-            [typeof(float64)] = "double",
-            [typeof(decimal)] = "decimal",
-            [typeof(char)] = "char",
-            [typeof(string)] = "string",
-            [typeof(object)] = "object",
-            [typeof(nint)] = "nint",
-            [typeof(nuint)] = "nuint",
-            [typeof(Void)] = "void"
-        }
-
-        private func StripGenericArity(metadataName string?) string? {
-            var metadataName = metadataName
-            if string.IsNullOrEmpty(metadataName) {
-                return metadataName
-            }
-            // `System.Collections.Generic.List`1` -> `System.Collections.Generic.List`.
-            let tick = metadataName.IndexOf('`')
-            if tick >= 0 {
-                metadataName = metadataName.Substring(0, tick)
-            }
-            // Nested CLR types use `+`; C# spells them with `.`.
-            return metadataName.Replace('+', '.')
-        }
     }
 }

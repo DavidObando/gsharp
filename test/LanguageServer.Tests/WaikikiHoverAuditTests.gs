@@ -2413,16 +2413,8 @@ class Consumer {
         }
 
         private func ExpectedOracleSignature(symbol Symbol, compilation Compilation, tok SyntaxToken) string {
-            if BoundSemantics.IsImportedMember(symbol) && SemanticLookup.ResolveSymbol(compilation, tok) == nil &&
-                BoundSemantics.GetMemberInfo(symbol) is {} memberInfo {
-                return switch memberInfo {
-                    case propInfo is PropertyInfo: SymbolDisplay.ToDisplayString(propInfo, SymbolDisplayFormat.Hover)
-                    case fieldInfo is FieldInfo: SymbolDisplay.ToDisplayString(fieldInfo, SymbolDisplayFormat.Hover)
-                    case eventInfo is EventInfo: SymbolDisplay.ToDisplayString(eventInfo, SymbolDisplayFormat.Hover)
-                    case methodInfo is MethodInfo: SymbolDisplay.ToDisplayString(methodInfo, SymbolDisplayFormat.Hover)
-                    case ctorInfo is ConstructorInfo: SymbolDisplay.ToDisplayString(ctorInfo, SymbolDisplayFormat.Hover)
-                    default: SymbolDisplay.ToDisplayString(symbol, SymbolDisplayFormat.Hover, compilation)
-                }
+            if BoundSemantics.IsImportedMember(symbol) && SemanticLookup.ResolveSymbol(compilation, tok) == nil {
+                return SymbolDisplay.ToImportedDisplayString(symbol, SymbolDisplayFormat.Hover, compilation)
             }
             return SymbolDisplay.ToDisplayString(symbol, SymbolDisplayFormat.Hover, compilation)
         }
