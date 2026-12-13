@@ -694,9 +694,10 @@ internal partial class MethodBodyEmitter {
         if ConversionMetadataHelpers.IsWellKnownStringType(to) && ConversionMetadataHelpers.TryGetArrayShape(
             from,
             out _,
-            out _,
+            out var fromIsVector,
             out var fromCharElement
         ) &&
+            fromIsVector &&
             ConversionMetadataHelpers.IsCharType(fromCharElement) {
             let stringCtorRef = this.GetStringFromCharArrayCtorRef(to, from)
             if !stringCtorRef.IsNil {

@@ -896,6 +896,16 @@ internal class ConversionClassifier {
         trackNarrowing bool
     ) BoundExpression {
         var expression = expression
+        var type = ConversionMetadataHelpers.CanonicalizeValueNullable(type)
+        if expression.Type != nil &&
+            !expression.Type.IsStatedNullable &&
+            ConversionMetadataHelpers.TryGetValueNullableUnderlying(expression.Type, out _) &&
+            type != nil &&
+            type != TypeSymbol.Error &&
+            !Conversion.Classify(expression.Type, type).IsIdentity {
+            let canonicalSource = ConversionMetadataHelpers.CanonicalizeValueNullable(expression.Type)!!
+            expression = BoundConversionExpression(expression.Syntax, canonicalSource, expression)
+        }
         if (callParameter == nil || callParameter.RefKind == RefKind.None) && type is PointerTypeSymbol {
             binderCtx.RecordPointerEscapedArgument(expression)
         }

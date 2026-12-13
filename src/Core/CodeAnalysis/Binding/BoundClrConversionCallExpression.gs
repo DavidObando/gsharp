@@ -312,14 +312,7 @@ class BoundClrConversionCallExpression : BoundExpression {
         }
 
         private func CanonicalizeValueNullable(type TypeSymbol) TypeSymbol ->
-        if !type.IsStatedNullable && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
-            type,
-            out var valueUnderlying
-        ) {
-            NullableTypeSymbol.Get(valueUnderlying)
-        } else {
-            type
-        }
+        ConversionMetadataHelpers.CanonicalizeValueNullable(type) ?? type
 
         private func GetEffectiveOperandType(source TypeSymbol, method MethodInfo?) TypeSymbol ->
         if !source.IsStatedNullable && !ConversionMetadataHelpers.IsValueTypeNullable(source) &&
@@ -372,7 +365,7 @@ class BoundClrConversionCallExpression : BoundExpression {
             out declaredResult TypeSymbol
         ) bool {
             declaredResult = target
-            if !source.TryGetStatedNullableUnderlying(out var sourceUnderlyingRaw) || method.GetParameters() is not{
+            if !ConversionMetadataHelpers.TryGetValueNullableUnderlying(source, out _) || method.GetParameters() is not{
                 Length: 1
             } parameters {
                 return false

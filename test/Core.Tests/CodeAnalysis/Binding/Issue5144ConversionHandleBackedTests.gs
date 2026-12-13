@@ -1631,6 +1631,172 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 13. Round-5 Copilot review regressions (binding-side):
+    //     - Predefined conversions with raw ConstructedMetadataTypeSymbol(Nullable<V>):
+    //       direct wrapping (int32 -> raw Nullable<int32>) & lifted numeric
+    //       (raw Nullable<int32> -> raw Nullable<int64>) bind & emit cleanly
+    //     - Direct op_Implicit(int?) -> Meter accepts raw ConstructedMetadataTypeSymbol(Nullable<int32>)
+    //     - Non-SZ char arrays (char[,] / char[*]) are NOT classified as char[] -> string
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round5Regressions_RawMetadataNullable_PredefinedConversions_DirectNullableOp_And_NonSzCharArrays() {
+        using let fixture = CSharpFixture(
+            "namespace R5Bind5144 {\n" +
+                "    public readonly struct Meter {\n" +
+                "        public readonly int Value;\n" +
+                "        public Meter(int v) { Value = v; }\n" +
+                "        public static implicit operator Meter(int? v) => new Meter(v ?? 0);\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R5Bind5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R5Bind5144Lib")!!
+        let meter = RequireType(mod, "R5Bind5144.Meter")
+        let nullableDef = RequireWellKnown(set, "System.Nullable`1")
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let int64Meta = RequireWellKnown(set, "System.Int64")
+        let charMeta = RequireWellKnown(set, "System.Char")
+
+        let rawNullableInt32 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let rawNullableInt64 = set.GetConstructed(nullableDef, ImmutableArray.Create[TypeSymbol](int64Meta))
+        Assert.Null(rawNullableInt32.ClrType)
+        Assert.Null(rawNullableInt64.ClrType)
+
+        // Finding 2 (PRRT_kwDOCzQNb87Dfhgv): direct op_Implicit(int?) -> Meter accepts raw Nullable<int32>.
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                rawNullableInt32,
+                meter,
+                allowExplicit: false,
+                out var directOpRes
+            )
+        )
+        Assert.False(directOpRes.IsLifted)
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                directOpRes.OwnerType,
+                directOpRes.Method,
+                resolver,
+                out var directOpMethod
+            )
+        )
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(rawNullableInt32, meter, directOpMethod)
+        )
+
+        // Finding 1 (PRRT_kwDOCzQNb87DfhgF): predefined direct wrapping (int32 -> raw Nullable<int32>) and
+        // lifted numeric conversion (raw Nullable<int32> -> raw Nullable<int64>) canonicalize cleanly and emit.
+        let binderCtx = BinderContext(BoundScope(parent: nil, references: resolver))
+        let classifier = ConversionClassifier(
+            binderCtx,
+            MemberLookup(binderCtx),
+            bindExpression: (s ExpressionSyntax) -> BoundErrorExpression(s),
+            bindExpressionWithTargetType: (s ExpressionSyntax, _ TypeSymbol) -> BoundErrorExpression(s),
+            isFormattableStringTargetType: (_ TypeSymbol) -> false,
+            bindInterpolatedStringAsFormattable: (
+                s InterpolatedStringExpressionSyntax,
+                _ TypeSymbol
+            ) -> BoundErrorExpression(s),
+            createErasedFunctionLiteralAdapter: (l BoundFunctionLiteralExpression, _ FunctionTypeSymbol, _ bool) -> l,
+            createClrMethodGroupAdapter: (g BoundClrMethodGroupExpression, _ FunctionTypeSymbol) -> g,
+            createUserMethodGroupAdapter: (g BoundMethodGroupExpression) -> g,
+            getMethodGroupObservableReturnType: (_ FunctionSymbol, r TypeSymbol) -> r,
+            isLvalue: (_ BoundExpression) -> false,
+            getRefKindFromModifier: (_ SyntaxToken?) -> RefKind.None,
+            refKindToString: (_ RefKind) -> string.Empty,
+            bindNativeProtocolConversion: (_ TextLocation, e BoundExpression, _ TypeSymbol) -> e,
+            canConvertNativeProtocol: (_ TypeSymbol, _ TypeSymbol) -> false,
+            getCurrentFunction: () -> default(FunctionSymbol?)
+        )
+
+        let intParam = ParameterSymbol("n", TypeSymbol.Int32)
+        let boundWrap = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, intParam),
+            rawNullableInt32,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+        Assert.True(boundWrap.Type.IsStatedNullable)
+
+        let rawInt32Param = ParameterSymbol("ni", rawNullableInt32)
+        let boundLiftedWiden = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, rawInt32Param),
+            rawNullableInt64,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+        Assert.True(boundLiftedWiden.Type.IsStatedNullable)
+
+        let boundDirectMeter = classifier.BindConversion(
+            default(TextLocation),
+            BoundVariableExpression(nil, rawInt32Param),
+            meter,
+            allowExplicit: false
+        )
+        Assert.Empty(binderCtx.Diagnostics)
+        let directMeterCall = Assert.IsType[BoundClrConversionCallExpression](boundDirectMeter)
+        Assert.False(directMeterCall.IsLifted)
+
+        // Emit all three functions into a real PE and verify Nullable<T> members are referenced.
+        let wrapFn = FunctionSymbol("WrapRaw", ImmutableArray.Create(intParam), boundWrap.Type)
+        let liftWidenFn = FunctionSymbol("LiftWidenRaw", ImmutableArray.Create(rawInt32Param), boundLiftedWiden.Type)
+        let directMeterFn = FunctionSymbol("DirectMeter", ImmutableArray.Create(rawInt32Param), meter)
+
+        let baseProgram = BindProgram("package ConsumerR5\npublic func Dummy() int32 -> 0\n", resolver)
+        let fnMap = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        fnMap.Add(
+            wrapFn,
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundWrap)))
+        )
+        fnMap.Add(
+            liftWidenFn,
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundLiftedWiden)))
+        )
+        fnMap.Add(
+            directMeterFn,
+            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, boundDirectMeter)))
+        )
+        let emitProgram = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            fnMap.ToImmutable(),
+            entryPoint: nil,
+            baseProgram.Statement,
+            baseProgram.Structs
+        )
+        using let ms = MemoryStream()
+        ReflectionMetadataEmitter.Emit(emitProgram, ms, references: resolver, assemblyName: "ConsumerR5Emit")
+        using let peReader = PEReader(ImmutableArray.Create(ms.ToArray()))
+        let reader = peReader.GetMetadataReader()
+        var foundGetHasValue = false
+        var foundOpImplicit = false
+        for mrHandle in reader.MemberReferences {
+            let name = reader.GetString(reader.GetMemberReference(mrHandle).Name)
+            if name == "get_HasValue" {
+                foundGetHasValue = true
+            }
+            if name == "op_Implicit" {
+                foundOpImplicit = true
+            }
+        }
+        Assert.True(foundGetHasValue)
+        Assert.True(foundOpImplicit)
+
+        // Non-SZ char arrays (`char[,]` and `char[*]`) MUST NOT classify as convertible to `string`.
+        let char2d = RectangularArrayTypeSymbol.Get(charMeta, 2)
+        let charNonVector = set.GetNonVectorArray(charMeta)
+        Assert.False(Conversion.Classify(char2d, TypeSymbol.String).Exists)
+        Assert.False(Conversion.Classify(charNonVector, TypeSymbol.String).Exists)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

@@ -1637,7 +1637,13 @@ class Conversion {
             // rendering of C# `new string(char[])`) is a real conversion with a
             // dedicated emit path and remains.
             if (to == TypeSymbol.String || MetadataTypeSymbolQueries.HasFullName(to, "System.String")) &&
-                ConversionMetadataHelpers.TryGetArrayShape(from, out _, out _, out var fromCharElement) &&
+                ConversionMetadataHelpers.TryGetArrayShape(
+                from,
+                out _,
+                out var fromIsVector,
+                out var fromCharElement
+            ) &&
+                fromIsVector &&
                 ConversionMetadataHelpers.IsCharType(fromCharElement) {
                 return Conversion.Explicit
             }

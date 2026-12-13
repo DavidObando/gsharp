@@ -803,6 +803,20 @@ internal shared class ConversionMetadataHelpers {
     /// Tells whether [`type`](paramref) represents a value-type `System.Nullable<V>`.
     internal func IsValueTypeNullable(type TypeSymbol?) bool -> TryGetValueNullableUnderlying(type, out _)
 
+    /// Canonicalizes a raw value-nullable representation (such as `ConstructedMetadataTypeSymbol(System.Nullable<V>)`
+    /// or a legacy `ImportedTypeSymbol(System.Nullable<V>)`) into G#'s canonical stated `NullableTypeSymbol(V)`,
+    /// normalizing built-in primitive underlyings (e.g. `MetadataTypeSymbol(System.Int32)` → `TypeSymbol.Int32`) so
+    /// downstream binding, slot planning, and emission see one uniform stated-nullable shape.
+    internal func CanonicalizeValueNullable(type TypeSymbol?) TypeSymbol? {
+        if type == nil || type.IsStatedNullable {
+            return type
+        }
+        if TryGetValueNullableUnderlying(type, out var underlying) {
+            return NullableTypeSymbol.Get(NormalizeBuiltInPrimitive(underlying))
+        }
+        return type
+    }
+
     /// Projects element and type-argument positions across handle-backed, native, and legacy representations.
     internal func GetElementPositions(type TypeSymbol) ImmutableArray[TypeSymbol] {
         if type is MetadataModifiedTypeSymbol modified {

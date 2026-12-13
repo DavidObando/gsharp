@@ -1287,9 +1287,29 @@ open partial class TypeSymbol : Symbol {
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftKeyType, rightKeyType) &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftValueType, rightValueType)
             }
-            if left.IsStatedNullable || right.IsStatedNullable {
-                return left.TryGetStatedNullableUnderlying(out var leftUnderlying) &&
-                    right.TryGetStatedNullableUnderlying(out var rightUnderlying) &&
+            let TryGetNullableShape = func (symbol TypeSymbol, out underlying TypeSymbol?) bool {
+                if symbol.TryGetStatedNullableUnderlying(out var stated) {
+                    underlying = stated
+                    return true
+                }
+                if symbol is ConstructedMetadataTypeSymbol con &&
+                    con.TypeArguments.Length == 1 &&
+                    con
+                    .Definition
+                    .Module
+                    .Set
+                    .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
+                    underlying = con.TypeArguments[0]
+                    return true
+                }
+                underlying = nil
+                return false
+            }
+            let leftIsNullable = TryGetNullableShape(left, out var leftUnderlying)
+            let rightIsNullable = TryGetNullableShape(right, out var rightUnderlying)
+            if leftIsNullable || rightIsNullable {
+                return leftIsNullable &&
+                    rightIsNullable &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftUnderlying, rightUnderlying)
             }
             if (left is TupleTypeSymbol || right is TupleTypeSymbol) && TupleTypeSymbol.TryGetTupleShape(
@@ -1365,6 +1385,27 @@ open partial class TypeSymbol : Symbol {
             }
             if left is MetadataTypeSymbol leftMeta && right is MetadataTypeSymbol rightMeta {
                 return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
+            }
+            if left is MetadataTypeSymbol leftBuiltInMeta {
+                let leftSpecial = MetadataTypeSubstitution.TryGetSpecialType(
+                    leftBuiltInMeta.Module.Set,
+                    leftBuiltInMeta
+                )
+                if leftSpecial != SpecialType.None && leftSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(
+                    right
+                ) {
+                    return true
+                }
+            }
+            if right is MetadataTypeSymbol rightBuiltInMeta {
+                let rightSpecial = MetadataTypeSubstitution.TryGetSpecialType(
+                    rightBuiltInMeta.Module.Set,
+                    rightBuiltInMeta
+                )
+                if rightSpecial != SpecialType.None &&
+                    rightSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(left) {
+                    return true
+                }
             }
             if left is ConstructedMetadataTypeSymbol leftCon && right is ConstructedMetadataTypeSymbol rightCon {
                 return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
