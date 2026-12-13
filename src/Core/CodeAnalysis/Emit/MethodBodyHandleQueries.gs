@@ -631,14 +631,126 @@ internal shared class MethodBodyHandleQueries {
         return false
     }
 
+    /// Tells whether converting an already-materialized function/delegate value from [`source`](paramref)
+    /// to [`target`](paramref) keeps a compatible CLR delegate shape (either directly reusable or
+    /// adaptable via `ldvirtftn Invoke / newobj` without boxing or invalid variance on unconstrained
+    /// or interface-constrained type parameters).
+    internal func KeepsHandleBackedFunctionValueDelegate(source TypeSymbol?, target TypeSymbol?) bool {
+        let src = UnwrapReferenceNullableAndModifiers(source)
+        let tgt = UnwrapReferenceNullableAndModifiers(target)
+        if src == nil || tgt == nil {
+            return false
+        }
+        if src is FunctionTypeSymbol && IsSystemDelegateBase(tgt) {
+            return true
+        }
+        if CanReuseHandleBackedDelegate(src, tgt) {
+            return true
+        }
+        if !TryExtractDelegateInvokeShape(src, out var srcParams, out var srcRet) ||
+            !TryExtractDelegateInvokeShape(tgt, out var tgtParams, out var tgtRet) {
+            return false
+        }
+        if srcParams.Length != tgtParams.Length || FunctionTypeSymbol.IsVoidReturn(
+            srcRet
+        ) != FunctionTypeSymbol.IsVoidReturn(tgtRet) {
+            return false
+        }
+        for var i = 0; i < srcParams.Length; i++ {
+            if !IsDelegateSlotReusable(producer: tgtParams[i], consumer: srcParams[i], allowVariance: true) {
+                return false
+            }
+        }
+        if !FunctionTypeSymbol.IsVoidReturn(srcRet) &&
+            !IsDelegateSlotReusable(producer: srcRet, consumer: tgtRet, allowVariance: true) {
+            return false
+        }
+        return true
+    }
+
+    private func TryExtractDelegateInvokeShape(
+        type TypeSymbol,
+        out paramTypes ImmutableArray[TypeSymbol],
+        out returnType TypeSymbol
+    ) bool {
+        if type is FunctionTypeSymbol fn {
+            paramTypes = fn.ParameterTypes
+            returnType = fn.ReturnType
+            return true
+        }
+        if TryGetMetadataDefinition(type, out var def) &&
+            def.Kinds.IsDelegate &&
+            TryFindMetadataMethod(type, "Invoke", paramCount: -1, requirePublicInstance: false, out var invoke) {
+            let set = def.Module.Set
+            let typeArgs = MetadataUserTokenResolver.GetGenericTypeArguments(type)
+            let sig = if !typeArgs.IsDefaultOrEmpty {
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, type)
+                MetadataTypeSubstitution.SubstituteMethodSignature(
+                    set,
+                    invoke,
+                    typeArgs,
+                    ImmutableArray[TypeSymbol].Empty,
+                    context
+                )
+            } else {
+                invoke.Signature
+            }
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](sig.Parameters.Length)
+            for p in sig.Parameters {
+                builder.Add(p.Type)
+            }
+            paramTypes = builder.MoveToImmutable()
+            returnType = sig.ReturnType
+            return true
+        }
+        paramTypes = ImmutableArray[TypeSymbol].Empty
+        returnType = TypeSymbol.Void
+        return false
+    }
+
     private func IsDelegateSlotReusable(producer TypeSymbol, consumer TypeSymbol, allowVariance bool) bool {
         if AreSameRuntimeType(producer, consumer) {
             return true
         }
-        if !allowVariance || IsValueType(producer) || IsValueType(consumer) {
+        if !allowVariance {
+            return false
+        }
+        var fallbackSet ReferenceImageSet? = nil
+        if TryFindAnyOwnerImageSet(producer, out var prodSet) {
+            fallbackSet = prodSet
+        } else if TryFindAnyOwnerImageSet(consumer, out var consSet) {
+            fallbackSet = consSet
+        }
+        if !IsReferenceTypeForDelegateVariance(producer, fallbackSet) ||
+            !IsReferenceTypeForDelegateVariance(consumer, fallbackSet) {
             return false
         }
         return IsReferenceOrInterfaceAssignable(producer, consumer)
+    }
+
+    private func IsReferenceTypeForDelegateVariance(type TypeSymbol?, fallbackImageSet ReferenceImageSet?) bool {
+        let bare = UnwrapModifiersAndAnnotations(type)
+        if bare == nil || IsValueType(bare) {
+            return false
+        }
+        let runtime = if bare.TryGetStatedNullableUnderlying(out var inner) {
+            UnwrapModifiersAndAnnotations(inner) ?? inner
+        } else {
+            bare
+        }
+        let imageSet = if MetadataTypeSymbolQueries.TryGetOwnerImageSet(runtime, out var ownSet) {
+            ownSet
+        } else {
+            fallbackImageSet
+        }
+        if imageSet != nil {
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, runtime)
+            return MetadataAssignability.IsReferenceTypeForVariance(imageSet, runtime, context)
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(runtime, out var clr) {
+            return ClrTypeUtilities.IsReferenceTypeForVariance(clr)
+        }
+        return false
     }
 
     /// Tells whether [`type`](paramref) is an imported delegate type (handle-backed or legacy).
@@ -878,6 +990,9 @@ internal shared class MethodBodyHandleQueries {
         let bare = UnwrapModifiersAndAnnotations(type)
         if bare == nil || bare.IsStatedNullable {
             return SpecialType.None
+        }
+        if bare is MetadataFunctionPointerTypeSymbol {
+            return SpecialType.IntPtr
         }
         let direct = MetadataStructLayout.GetBuiltInSpecialType(bare)
         if direct != SpecialType.None {

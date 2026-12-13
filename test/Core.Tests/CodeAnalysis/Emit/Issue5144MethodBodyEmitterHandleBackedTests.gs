@@ -1587,7 +1587,213 @@ open class Issue5144MethodBodyEmitterHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
-    // 11. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
+    // 11. Round-3 Review Regressions: TypeParam Delegate Variance, Nullable FnPtr
+    //     Lift/Default (`NullableLifting.IsValueTypeNullable`), and FnPtr Numerics
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Unconstrained_And_InterfaceConstrained_TypeParam_Delegate_Variance_Is_Rejected() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let objectType = RequireType(coreLib, "System.Object")
+        let comparableType = RequireType(coreLib, "System.IComparable")
+        let func1Def = RequireType(coreLib, "System.Func`1")
+        let handleFuncObj = set.GetConstructed(func1Def, ImmutableArray.Create[TypeSymbol](objectType))
+
+        let unconstrainedT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let ifaceConstrainedT = TypeParameterSymbol(
+            "TIface",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        ifaceConstrainedT.ClrInterfaceConstraint = comparableType
+        let classConstrainedT = TypeParameterSymbol(
+            "TClass",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        classConstrainedT.HasReferenceTypeConstraint = true
+
+        let arrowUnconstrained = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, unconstrainedT)
+        let arrowIface = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, ifaceConstrainedT)
+        let arrowClass = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, classConstrainedT)
+
+        // Unconstrained T and interface-constrained T may close over a struct, so () -> T
+        // MUST NOT be reused OR adapted into Func<object>!
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowUnconstrained, handleFuncObj))
+        Assert.False(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowUnconstrained, handleFuncObj))
+        Assert.False(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowIface, handleFuncObj))
+        Assert.False(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowIface, handleFuncObj))
+
+        // Class-constrained T is provably a reference type, so () -> T IS covariantly reusable as Func<object>.
+        Assert.True(MethodBodyHandleQueries.CanReuseHandleBackedDelegate(arrowClass, handleFuncObj))
+        Assert.True(MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(arrowClass, handleFuncObj))
+
+        // Emit-side guard: rejected cases MUST throw InvalidOperationException rather than falling through
+        // to an invalid `ldvirtftn / newobj` delegate adapter!
+        let fUnconstrainedVar = LocalVariableSymbol("fu", isReadOnly: true, arrowUnconstrained)
+        let fIfaceVar = LocalVariableSymbol("fi", isReadOnly: true, arrowIface)
+        let locals = Dictionary[VariableSymbol, int32]()
+        locals[fUnconstrainedVar] = 0
+        locals[fIfaceVar] = 1
+
+        Assert.Throws[InvalidOperationException](
+            () -> EmitRawExpressions(
+                resolver,
+                locals,
+                []BoundExpression{
+                    BoundConversionExpression(nil, handleFuncObj, BoundVariableExpression(nil, fUnconstrainedVar))
+                }
+            )
+        )
+        Assert.Throws[InvalidOperationException](
+            () -> EmitRawExpressions(
+                resolver,
+                locals,
+                []BoundExpression{
+                    BoundConversionExpression(nil, handleFuncObj, BoundVariableExpression(nil, fIfaceVar))
+                }
+            )
+        )
+    }
+
+    @Fact
+    func Nullable_MetadataFunctionPointer_Lift_And_Default_Emit_Newobj_And_Initobj_And_Execute() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let mdFnPtr = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            0,
+            TypeSymbol.Void,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let nullableMdFnPtr = NullableTypeSymbol.Get(mdFnPtr)
+
+        Assert.True(NullableLifting.IsValueTypeNullable(nullableMdFnPtr))
+        Assert.True(nullableMdFnPtr.IsValueTypeNullable)
+
+        let pkg = PackageSymbol("NullFnPtrLift5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        let p = ParameterSymbol("fp", mdFnPtr)
+        let liftFn = FunctionSymbol("LiftMdFnPtr", ImmutableArray.Create(p), nullableMdFnPtr, $package: pkg)
+        functions[liftFn] = ReturnBlock(
+            BoundConversionExpression(nil, nullableMdFnPtr, BoundVariableExpression(nil, p))
+        )
+
+        let defaultFn = FunctionSymbol(
+            "DefaultNullableMdFnPtr",
+            ImmutableArray[ParameterSymbol].Empty,
+            nullableMdFnPtr,
+            $package: pkg
+        )
+        functions[defaultFn] = ReturnBlock(BoundDefaultExpression(nil, nullableMdFnPtr))
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "NullFnPtrLift5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        let liftInstrs = DecodeMethodIl(pe, reader, "LiftMdFnPtr")
+        let liftCtor = Assert.Single(liftInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Newobj))
+        Assert.Contains("Nullable`1<System.IntPtr>::.ctor", DescribeToken(reader, liftCtor.Token))
+
+        let defInstrs = DecodeMethodIl(pe, reader, "DefaultNullableMdFnPtr")
+        let initObj = Assert.Single(defInstrs.Where((i DecodedInstruction) -> i.OpCode == ILOpCode.Initobj))
+        Assert.Contains("Nullable`1<System.IntPtr>", DescribeToken(reader, initObj.Token))
+        Assert.DoesNotContain(defInstrs, (i DecodedInstruction) -> i.OpCode == ILOpCode.Ldnull)
+
+        // Defensive guard: unlowered `nil -> fnptr?` conversion MUST throw loudly (NEVER emit ldnull).
+        Assert.Throws[InvalidOperationException](
+            () -> EmitRawExpressions(
+                resolver,
+                Dictionary[VariableSymbol, int32](),
+                []BoundExpression{
+                    BoundConversionExpression(nil, nullableMdFnPtr, BoundLiteralExpression(nil, nil, TypeSymbol.Null))
+                }
+            )
+        )
+
+        // Execute live!
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "NullFnPtrLift5144",
+            (host Type) -> {
+                Assert.Equal(nint(5678), host.GetMethod("LiftMdFnPtr")!!.Invoke(nil, []object? {nint(5678)}))
+                Assert.Null(host.GetMethod("DefaultNullableMdFnPtr")!!.Invoke(nil, nil))
+            }
+        )
+    }
+
+    @Fact
+    func MetadataFunctionPointer_Numeric_Conversions_Emit_IntPtr_Shape_And_Execute() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let mdFnPtr = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            0,
+            TypeSymbol.Void,
+            ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+
+        Assert.Equal(SpecialType.IntPtr, MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(mdFnPtr))
+
+        let pkg = PackageSymbol("FnPtrNum5144", declaration: nil)
+        let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+
+        let fpParam = ParameterSymbol("fp", mdFnPtr)
+        let i32Param = ParameterSymbol("x", TypeSymbol.Int32)
+
+        let toI64Fn = FunctionSymbol("FnPtrToInt64", ImmutableArray.Create(fpParam), TypeSymbol.Int64, $package: pkg)
+        functions[toI64Fn] = ReturnBlock(
+            BoundConversionExpression(nil, TypeSymbol.Int64, BoundVariableExpression(nil, fpParam))
+        )
+
+        let fromI32Fn = FunctionSymbol("Int32ToFnPtr", ImmutableArray.Create(i32Param), mdFnPtr, $package: pkg)
+        functions[fromI32Fn] = ReturnBlock(
+            BoundConversionExpression(nil, mdFnPtr, BoundVariableExpression(nil, i32Param))
+        )
+
+        let toI32Fn = FunctionSymbol("FnPtrToInt32", ImmutableArray.Create(fpParam), TypeSymbol.Int32, $package: pkg)
+        functions[toI32Fn] = ReturnBlock(
+            BoundConversionExpression(nil, TypeSymbol.Int32, BoundVariableExpression(nil, fpParam))
+        )
+
+        let peBytes = EmitProgramAssembly(resolver, pkg, functions, "FnPtrNum5144")
+        using let pe = PEReader(ImmutableArray.Create(peBytes))
+        let reader = pe.GetMetadataReader()
+
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "FnPtrToInt64"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_i8
+        )
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "Int32ToFnPtr"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_i
+        )
+        Assert.Contains(
+            DecodeMethodIl(pe, reader, "FnPtrToInt32"),
+            (i DecodedInstruction) -> i.OpCode == ILOpCode.Conv_i4
+        )
+
+        ExecuteInCollectibleAssembly(
+            peBytes,
+            "FnPtrNum5144",
+            (host Type) -> {
+                Assert.Equal(int64(42), host.GetMethod("FnPtrToInt64")!!.Invoke(nil, []object? {nint(42)}))
+                Assert.Equal(nint(99), host.GetMethod("Int32ToFnPtr")!!.Invoke(nil, []object? {99}))
+                Assert.Equal(77, host.GetMethod("FnPtrToInt32")!!.Invoke(nil, []object? {nint(77)}))
+            }
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. End-to-end `mlc` vs `compare` SHA-256 byte-identical PE output + 0 disagreements
     // -------------------------------------------------------------------------
 
     @Fact

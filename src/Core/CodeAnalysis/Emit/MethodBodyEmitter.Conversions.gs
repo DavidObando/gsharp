@@ -131,13 +131,30 @@ internal partial class MethodBodyEmitter {
         // `castclass`, which keeps the reference or throws. A value that is already a valid target reference needs
         // no IL. A method group is bound to the target delegate by the arms below.
         if delegateSourceType is FunctionTypeSymbol && !(conv.Expression is BoundFunctionLiteralExpression) {
+            let targetIsHandleBacked = MethodBodyHandleQueries.IsHandleBackedDelegateType(delegateTargetType)
             let canReuseHandleBacked = MethodBodyHandleQueries.CanReuseHandleBackedDelegate(
                 delegateSourceType,
                 delegateTargetType
             )
-            if !canReuseHandleBacked && !Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type) {
-                if !Conversion.HasCheckedReferenceConversion(conv.Expression.Type, conv.Type) ||
-                    !Conversion.ChecksFunctionValueDelegate(conv.Expression.Type, conv.Type) {
+            let keepsDelegate = canReuseHandleBacked ||
+                (
+                if targetIsHandleBacked {
+                    MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(
+                        delegateSourceType,
+                        delegateTargetType
+                    )
+                } else {
+                    Conversion.KeepsFunctionValueDelegate(conv.Expression.Type, conv.Type)
+                }
+            )
+            if !keepsDelegate {
+                let checkedCastValid = if targetIsHandleBacked {
+                    MethodBodyHandleQueries.CanReuseHandleBackedDelegate(delegateTargetType, delegateSourceType)
+                } else {
+                    Conversion.HasCheckedReferenceConversion(conv.Expression.Type, conv.Type) &&
+                        Conversion.ChecksFunctionValueDelegate(conv.Expression.Type, conv.Type)
+                }
+                if !checkedCastValid {
                     throw InvalidOperationException(
                         "Conversion from '${conv.Expression.Type.Name}' to '${conv.Type.Name}' needs a function literal."
                     )
@@ -204,6 +221,17 @@ internal partial class MethodBodyEmitter {
                 MethodBodyHandleQueries.CanReuseHandleBackedDelegate(delegateSourceType, delegateTargetType) {
                 this.EmitExpression(conv.Expression)
                 return
+            }
+            if !MethodBodyHandleQueries.KeepsHandleBackedFunctionValueDelegate(delegateSourceType, delegateTargetType) {
+                if MethodBodyHandleQueries.CanReuseHandleBackedDelegate(delegateTargetType, delegateSourceType) {
+                    this.EmitExpression(conv.Expression)
+                    this.il.OpCode(ILOpCode.Castclass)
+                    this.il.Token(this.ResolveElementTypeToken(delegateTargetType))
+                    return
+                }
+                throw InvalidOperationException(
+                    "Conversion from '${conv.Expression.Type.Name}' to '${conv.Type.Name}' needs a function literal."
+                )
             }
             let invokeHandle = this.ResolveHandleBackedDelegateInvokeToken(delegateSourceType)
             let ctor = if this.FunctionTypeRequiresSymbolicDelegate(delegateTargetFn) {
@@ -343,23 +371,6 @@ internal partial class MethodBodyEmitter {
             } else {
                 this.il.OpCode(ILOpCode.Conv_i4)
             }
-            return
-        }
-        if (
-            from is FunctionPointerTypeSymbol or
-                MetadataFunctionPointerTypeSymbol &&
-                (
-                to == TypeSymbol.NInt ||
-                    to == TypeSymbol.NUInt ||
-                    to is FunctionPointerTypeSymbol or
-                    MetadataFunctionPointerTypeSymbol
-            )
-        ) ||
-            (
-            to is FunctionPointerTypeSymbol or
-                MetadataFunctionPointerTypeSymbol &&
-                (from == TypeSymbol.NInt || from == TypeSymbol.NUInt)
-        ) {
             return
         }
         // Phase 3.C.2 / ADR-0001: `nil` flows into a nullable reference slot;
