@@ -476,6 +476,103 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func ValidateUnscopedRefMetadataParameterContracts(
+        implementation FunctionSymbol,
+        slot MetadataMethodSymbol,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefMetadataParameterContracts(
+            implementation.Parameters,
+            slot,
+            slotDescription,
+            implOffset,
+            excludeTrailingValueParameter: false
+        )
+    }
+
+    private func ValidateUnscopedRefMetadataParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotMethod MetadataMethodSymbol?,
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        excludeTrailingValueParameter bool = false
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotMethod == nil {
+            return
+        }
+        let module = slotMethod.Owner.Module
+        if !DeclarationBinderHandleQueries.MetadataUsesUpdatedEscapeRules(module) {
+            return
+        }
+        let slotParameters = slotMethod.Signature.Parameters
+        let slotCount = if excludeTrailingValueParameter && slotParameters.Length > 0 {
+            slotParameters.Length - 1
+        } else {
+            slotParameters.Length
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                !DeclarationBinderHandleQueries.HasMetadataUnscopedRef(module, slotParam.Handle) &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                let slotParamName = if string.IsNullOrEmpty(slotParam.Name) {
+                    "arg$i"
+                } else {
+                    slotParam.Name
+                }
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
+                )
+            }
+        }
+    }
+
+    private func ValidateUnscopedRefMetadataPropertyContract(
+        implementation PropertySymbol,
+        slotProperty MetadataPropertySymbol,
+        slotGetter MetadataMethodSymbol?,
+        slotSetter MetadataMethodSymbol?,
+        slotDescription string,
+        enforceInterfaceContract bool = false
+    ) {
+        ValidateUnscopedRefMetadataParameterContracts(
+            implementation.Parameters,
+            slotGetter ?? slotSetter,
+            slotDescription,
+            excludeTrailingValueParameter: slotGetter == nil
+        )
+        let annotation = FindUnscopedRefAttribute(implementation.Attributes)
+        if slotGetter != nil && implementation.HasGetter {
+            ValidateUnscopedRefContract(
+                annotation,
+                enforceInterfaceContract,
+                DeclarationBinderHandleQueries.HasMetadataPropertyUnscopedRef(slotProperty, slotGetter),
+                slotDescription + " getter"
+            )
+        }
+        if slotSetter != nil && implementation.HasSetter {
+            ValidateUnscopedRefContract(
+                annotation,
+                enforceInterfaceContract,
+                DeclarationBinderHandleQueries.HasMetadataPropertyUnscopedRef(slotProperty, slotSetter),
+                slotDescription + " setter"
+            )
+        }
+    }
+
     private func ValidateUnscopedRefParameter(parameter ParameterSymbol) {
         let annotation BoundAttribute? = FindUnscopedRefAttribute(parameter.Attributes)
         if annotation == nil {

@@ -2469,6 +2469,539 @@ internal partial class DeclarationBinder {
                 }
             }
         }
+        VerifyHandleBackedReimplementedGenericMethodConstraints(syntax, structSymbol)
+    }
+
+    private func VerifyHandleBackedReimplementedGenericMethodConstraints(
+        syntax StructDeclarationSyntax,
+        structSymbol StructSymbol
+    ) {
+        for slotOwnerSymbol in EnumerateHandleBackedClrInterfaceClosure(structSymbol) {
+            if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                slotOwnerSymbol,
+                out var slotOwnerDef,
+                out var slotOwnerArgs,
+                out var imageSet
+            ) ||
+                !slotOwnerDef.IsInterface {
+                continue
+            }
+            let sourceOrigin = FindNearestSourceClrInterfaceOrigin(structSymbol.BaseClass, slotOwnerSymbol)
+            if sourceOrigin == nil && !BaseImplementsClrInterface(structSymbol, slotOwnerSymbol) {
+                continue
+            }
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, slotOwnerSymbol)
+            for slot in slotOwnerDef.Methods {
+                if (slot.Flags & MethodAttributes.SpecialName) != 0 ||
+                    (slot.Flags & MethodAttributes.Static) != 0 ||
+                    (slot.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                    slot.GenericParameters.Parameters.IsEmpty {
+                    continue
+                }
+                if !TryFindReimplementedHandleBackedInterfaceMethod(
+                    structSymbol,
+                    slotOwnerSymbol,
+                    slot,
+                    slotOwnerArgs,
+                    imageSet,
+                    context,
+                    sourceOrigin,
+                    out var sourceImpl,
+                    out var sourceDeclaringType,
+                    out var metaImpl,
+                    out var metaDeclaringType
+                ) {
+                    continue
+                }
+                if metaImpl != nil && metaDeclaringType != nil {
+                    if TryFindUnsatisfiedMetadataForMetadataGenericConstraint(
+                        metaImpl,
+                        metaDeclaringType,
+                        slot,
+                        slotOwnerArgs,
+                        imageSet,
+                        context,
+                        out var slotParamName,
+                        out var candParamName,
+                        out var missingConstraint
+                    ) {
+                        Diagnostics.ReportTypeParameterDoesNotForwardConstraint(
+                            syntax.Identifier.Location,
+                            slotParamName,
+                            candParamName,
+                            missingConstraint
+                        )
+                    }
+                } else if sourceImpl != nil && sourceDeclaringType != nil {
+                    if TryFindUnsatisfiedSourceForMetadataGenericConstraint(
+                        sourceImpl,
+                        sourceDeclaringType,
+                        slot,
+                        slotOwnerArgs,
+                        imageSet,
+                        context,
+                        out var slotParamName,
+                        out var candParamName,
+                        out var missingConstraint
+                    ) {
+                        Diagnostics.ReportTypeParameterDoesNotForwardConstraint(
+                            syntax.Identifier.Location,
+                            slotParamName,
+                            candParamName,
+                            missingConstraint
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func TryFindReimplementedHandleBackedInterfaceMethod(
+        structSymbol StructSymbol,
+        slotOwnerSymbol TypeSymbol,
+        slot MetadataMethodSymbol,
+        slotOwnerArgs ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        sourceOrigin StructSymbol?,
+        out sourceImpl FunctionSymbol?,
+        out sourceDeclaringType StructSymbol?,
+        out metaImpl MetadataMethodSymbol?,
+        out metaDeclaringType TypeSymbol?
+    ) bool {
+        sourceImpl = nil
+        sourceDeclaringType = nil
+        metaImpl = nil
+        metaDeclaringType = nil
+        for candidate in structSymbol.Methods {
+            if candidate.HasExplicitInterfaceClause &&
+                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
+                ExactInterfaceTypeMatches(owner, slotOwnerSymbol) &&
+                SourceMethodMatchesMetadataInterfaceSlot(candidate, slot, slotOwnerArgs, imageSet, context) {
+                return false
+            }
+        }
+        let originDef = sourceOrigin?.Definition ?? sourceOrigin
+        for current in structSymbol.GetHierarchy() {
+            if originDef != nil && object.ReferenceEquals(current.Definition ?? current, originDef) {
+                break
+            }
+            for rawCandidate in current.Methods {
+                if !MemberLookup.IsImplicitInterfaceImplementationCandidate(rawCandidate) ||
+                    rawCandidate.ExplicitInterfaceSlotContainingType != nil ||
+                    (
+                    !object.ReferenceEquals(current, structSymbol) && rawCandidate.Accessibility != Accessibility.Public
+                ) ||
+                    !IsOverrideIntroducedBelowOrigin(rawCandidate, structSymbol, sourceOrigin, importedOrigin: nil) {
+                    continue
+                }
+                let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
+                if SourceMethodMatchesMetadataInterfaceSlot(candidate, slot, slotOwnerArgs, imageSet, context) {
+                    sourceImpl = candidate
+                    sourceDeclaringType = current
+                    return true
+                }
+            }
+        }
+        if sourceOrigin != nil {
+            return false
+        }
+        let importedBase = DeclarationBinderHandleQueries.GetNearestImportedBase(structSymbol)
+        if importedBase == nil || !DeclarationBinderHandleQueries.TryGetMetadataDefinition(importedBase, out _) {
+            return false
+        }
+        let baseCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        let importedOrigin = FindHandleBackedInterfaceOriginType(imageSet, importedBase, slotOwnerSymbol, baseCtx)
+        if importedOrigin == nil {
+            return false
+        }
+        let (slotRawReturn, slotParams) = MetadataNullability.ApplyMethodSignature(slot, slotOwnerArgs, context)
+        let slotReturnRef = DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(slot, slotRawReturn)
+        let slotReturnType = DeclarationBinderHandleQueries.PeelMetadataByRef(slotRawReturn)
+        let slotArity = slot.GenericParameters.Parameters.Length
+        var walk TypeSymbol? = importedBase
+        var depth = 0
+        while walk != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            walk,
+            out var walkDef,
+            out var walkArgs,
+            out _
+        ) &&
+            !MetadataTypeSymbolQueries.AreSameDefinition(walkDef, importedOrigin) {
+            for candidate in walkDef.GetMethods(slot.Name) {
+                if (candidate.Flags & MethodAttributes.SpecialName) != 0 ||
+                    (candidate.Flags & MethodAttributes.Static) != 0 ||
+                    (candidate.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                    candidate.GenericParameters.Parameters.Length != slotArity {
+                    continue
+                }
+                if !IsMetadataMethodIntroducedBelowOrigin(imageSet, candidate, walkDef, importedOrigin, baseCtx) {
+                    continue
+                }
+                let (candRawReturn, candParams) = MetadataNullability.ApplyMethodSignature(candidate, walkArgs, baseCtx)
+                if candParams.Length != slotParams.Length ||
+                    DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(
+                    candidate,
+                    candRawReturn
+                ) != slotReturnRef {
+                    continue
+                }
+                var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+                if slotArity > 0 {
+                    typeParamMap = Dictionary[TypeParameterSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+                    for var i = 0; i < slotArity; i++ {
+                        typeParamMap[slot.GenericParameters.Parameters[i]] = candidate.GenericParameters.Parameters[i]
+                    }
+                }
+                if !ConformanceSignaturesEquivalent(
+                    DeclarationBinderHandleQueries.PeelMetadataByRef(candRawReturn),
+                    slotReturnType,
+                    typeParamMap
+                ) {
+                    continue
+                }
+                var allParamsMatch = true
+                for var i = 0; i < slotParams.Length; i++ {
+                    if DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
+                        candParams[i]
+                    ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i]) ||
+                        !ConformanceSignaturesEquivalent(
+                        DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
+                        DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
+                        typeParamMap
+                    ) {
+                        allParamsMatch = false
+                        break
+                    }
+                }
+                if allParamsMatch {
+                    metaImpl = candidate
+                    metaDeclaringType = walk
+                    return true
+                }
+            }
+            walk = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, walk, baseCtx)
+            depth++
+        }
+        return false
+    }
+
+    private func FindHandleBackedInterfaceOriginType(
+        imageSet ReferenceImageSet,
+        importedBase TypeSymbol,
+        slotOwner TypeSymbol,
+        context CompilationImportContext
+    ) MetadataTypeSymbol? {
+        if !ClrTypeImplementsInterface(importedBase, slotOwner) {
+            return nil
+        }
+        var current TypeSymbol? = importedBase
+        var fallback MetadataTypeSymbol? = nil
+        var depth = 0
+        while current != nil && depth < 64 && DeclarationBinderHandleQueries.TryGetMetadataDefinition(
+            current,
+            out var curDef
+        ) {
+            for rel in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(imageSet, current, context) {
+                if ExactInterfaceTypeMatches(rel, slotOwner) || ClrTypeImplementsInterface(rel, slotOwner) {
+                    return curDef
+                }
+            }
+            let nextBase = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
+            if nextBase == nil || !ClrTypeImplementsInterface(nextBase, slotOwner) {
+                fallback = curDef
+                break
+            }
+            current = nextBase
+            depth++
+        }
+        return fallback
+    }
+
+    private func IsMetadataMethodIntroducedBelowOrigin(
+        imageSet ReferenceImageSet,
+        candidate MetadataMethodSymbol,
+        declaringDef MetadataTypeSymbol,
+        originDef MetadataTypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        if MetadataTypeSymbolQueries.AreSameDefinition(declaringDef, originDef) {
+            return false
+        }
+        let baseSlot = MetadataOverrideSlots.GetVirtualBaseSlot(imageSet, candidate, context)
+        let introducedDef = baseSlot.Owner
+        if MetadataTypeSymbolQueries.AreSameDefinition(introducedDef, originDef) {
+            return false
+        }
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        visited.Add(introducedDef)
+        var walk TypeSymbol? = introducedDef.BaseType
+        while walk != nil && DeclarationBinderHandleQueries.TryGetMetadataDefinition(walk, out var walkDef) &&
+            visited.Add(walkDef) {
+            if MetadataTypeSymbolQueries.AreSameDefinition(walkDef, originDef) {
+                return true
+            }
+            walk = walkDef.BaseType
+        }
+        return false
+    }
+
+    private func TryFindUnsatisfiedSourceForMetadataGenericConstraint(
+        candidate FunctionSymbol,
+        declaringType StructSymbol,
+        slot MetadataMethodSymbol,
+        slotOwnerArgs ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        out slotParamName string,
+        out candidateParamName string,
+        out missingConstraint string
+    ) bool {
+        slotParamName = string.Empty
+        candidateParamName = string.Empty
+        missingConstraint = string.Empty
+        let slotParams = slot.GenericParameters.Parameters
+        if candidate.TypeParameters.IsDefaultOrEmpty ||
+            slotParams.IsEmpty ||
+            candidate.TypeParameters.Length != slotParams.Length {
+            return false
+        }
+        for var i = 0; i < slotParams.Length; i++ {
+            let candTp = candidate.TypeParameters[i]
+            let slotTp = slotParams[i]
+            let slotAttrs = slot.GenericParameters.Attributes[i]
+            let slotBounds = DeclarationBinderHandleQueries.GetMetadataMethodParamConstraintBounds(
+                slot,
+                i,
+                slotOwnerArgs,
+                imageSet,
+                context
+            )
+            let slotNullState = DeclarationBinderHandleQueries.GetMetadataMethodParamNullabilityState(slot, i)
+            let slotHasUnmanaged = DeclarationBinderHandleQueries.HasMetadataMethodParamUnmanagedConstraint(slot, i)
+            let slotHasNotNull = DeclarationBinderHandleQueries.HasMetadataMethodParamNotNullConstraint(slot, i)
+            let slotProvesNotNull = (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 ||
+                slotHasUnmanaged ||
+                slotHasNotNull ||
+                (
+                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                    slotNullState == ClrNullabilityState.NotAnnotated
+            ) ||
+                SlotBoundsProveNotNull(slotBounds)
+            let slotAllowsObliviousNonNullClass = (
+                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                    slotNullState == ClrNullabilityState.Oblivious
+            ) ||
+                MetadataBoundsAllowObliviousNonNullClass(slotBounds)
+
+            if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "allows ref struct"
+                return true
+            }
+            if candTp.HasUnmanagedConstraint && !slotHasUnmanaged {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "unmanaged"
+                return true
+            }
+            if candTp.HasValueTypeConstraint &&
+                (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "struct"
+                return true
+            }
+            if candTp.HasReferenceTypeConstraint {
+                let slotHasRef = (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                    SlotBoundsImplyReferenceType(slotBounds)
+                let candRequiresNonNullClass = !candTp.HasNullableReferenceTypeConstraint
+                let slotSatisfiesNonNullClass = slotProvesNotNull || slotAllowsObliviousNonNullClass
+                if !slotHasRef || (candRequiresNonNullClass && !slotSatisfiesNonNullClass) {
+                    slotParamName = slotTp.Name
+                    candidateParamName = candTp.Name
+                    missingConstraint = "class"
+                    return true
+                }
+            }
+            if candTp.HasNotNullConstraint && !slotProvesNotNull {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "notnull"
+                return true
+            }
+            if candTp.HasDefaultConstructorConstraint &&
+                (
+                slotAttrs & (
+                    GenericParameterAttributes.DefaultConstructorConstraint |
+                    GenericParameterAttributes.NotNullableValueTypeConstraint
+                )
+            ) == 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "new()"
+                return true
+            }
+            if candTp.ConstraintReferenceType is {} rawBound {
+                let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
+                if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
+                    slotParamName = slotTp.Name
+                    candidateParamName = candTp.Name
+                    missingConstraint = SymbolDisplay.ToTypeDisplayString(projectedBound)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func TryFindUnsatisfiedMetadataForMetadataGenericConstraint(
+        candidate MetadataMethodSymbol,
+        candidateOwner TypeSymbol,
+        slot MetadataMethodSymbol,
+        slotOwnerArgs ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        out slotParamName string,
+        out candidateParamName string,
+        out missingConstraint string
+    ) bool {
+        slotParamName = string.Empty
+        candidateParamName = string.Empty
+        missingConstraint = string.Empty
+        let candParams = candidate.GenericParameters.Parameters
+        let slotParams = slot.GenericParameters.Parameters
+        if candParams.IsEmpty || slotParams.IsEmpty || candParams.Length != slotParams.Length {
+            return false
+        }
+        let candArgs = if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            candidateOwner,
+            out _,
+            out var parsedCandArgs,
+            out _
+        ) {
+            parsedCandArgs
+        } else {
+            ImmutableArray[TypeSymbol].Empty
+        }
+        let candCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, candidateOwner)
+        for var i = 0; i < slotParams.Length; i++ {
+            let candTp = candParams[i]
+            let slotTp = slotParams[i]
+            let candAttrs = candidate.GenericParameters.Attributes[i]
+            let slotAttrs = slot.GenericParameters.Attributes[i]
+            let candBounds = DeclarationBinderHandleQueries.GetMetadataMethodParamConstraintBounds(
+                candidate,
+                i,
+                candArgs,
+                imageSet,
+                candCtx
+            )
+            let slotBounds = DeclarationBinderHandleQueries.GetMetadataMethodParamConstraintBounds(
+                slot,
+                i,
+                slotOwnerArgs,
+                imageSet,
+                context
+            )
+            let slotNullState = DeclarationBinderHandleQueries.GetMetadataMethodParamNullabilityState(slot, i)
+            let candNullState = DeclarationBinderHandleQueries.GetMetadataMethodParamNullabilityState(candidate, i)
+            let slotHasUnmanaged = DeclarationBinderHandleQueries.HasMetadataMethodParamUnmanagedConstraint(slot, i)
+            let candHasUnmanaged = DeclarationBinderHandleQueries.HasMetadataMethodParamUnmanagedConstraint(
+                candidate,
+                i
+            )
+            let slotHasNotNull = DeclarationBinderHandleQueries.HasMetadataMethodParamNotNullConstraint(slot, i)
+            let candHasNotNull = DeclarationBinderHandleQueries.HasMetadataMethodParamNotNullConstraint(candidate, i)
+            let slotProvesNotNull = (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 ||
+                slotHasUnmanaged ||
+                slotHasNotNull ||
+                (
+                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                    slotNullState == ClrNullabilityState.NotAnnotated
+            ) ||
+                SlotBoundsProveNotNull(slotBounds)
+            let slotAllowsObliviousNonNullClass = (
+                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                    slotNullState == ClrNullabilityState.Oblivious
+            ) ||
+                MetadataBoundsAllowObliviousNonNullClass(slotBounds)
+
+            if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 &&
+                (candAttrs & GenericParameterAttributes.AllowByRefLike) == 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "allows ref struct"
+                return true
+            }
+            if candHasUnmanaged && !slotHasUnmanaged {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "unmanaged"
+                return true
+            }
+            if (candAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 &&
+                (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "struct"
+                return true
+            }
+            if (candAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
+                let slotHasRef = (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                    SlotBoundsImplyReferenceType(slotBounds)
+                let candRequiresNonNullClass = candNullState == ClrNullabilityState.NotAnnotated
+                let slotSatisfiesNonNullClass = slotProvesNotNull || slotAllowsObliviousNonNullClass
+                if !slotHasRef || (candRequiresNonNullClass && !slotSatisfiesNonNullClass) {
+                    slotParamName = slotTp.Name
+                    candidateParamName = candTp.Name
+                    missingConstraint = "class"
+                    return true
+                }
+            }
+            if candHasNotNull && !slotProvesNotNull {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "notnull"
+                return true
+            }
+            if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
+                (
+                slotAttrs & (
+                    GenericParameterAttributes.DefaultConstructorConstraint |
+                    GenericParameterAttributes.NotNullableValueTypeConstraint
+                )
+            ) == 0 {
+                slotParamName = slotTp.Name
+                candidateParamName = candTp.Name
+                missingConstraint = "new()"
+                return true
+            }
+            for candBound in candBounds {
+                if MetadataTypeSymbolQueries.HasFullName(candBound, "System.ValueType") &&
+                    (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
+                    continue
+                }
+                if !SlotBoundsSatisfyBound(slotBounds, candBound, slotProvesNotNull) {
+                    slotParamName = slotTp.Name
+                    candidateParamName = candTp.Name
+                    missingConstraint = SymbolDisplay.ToTypeDisplayString(candBound)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func MetadataBoundsAllowObliviousNonNullClass(bounds ImmutableArray[TypeSymbol]) bool {
+        for bound in bounds {
+            if bound.ReferenceNullability == ReferenceNullabilityKind.Platform &&
+                TypeBoundImpliesNonUniversalReferenceType(bound) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #949: verifies a class against a CLR generic interface that is
@@ -2782,9 +3315,21 @@ internal partial class DeclarationBinder {
                 method.ExplicitInterfaceSlot = bridgedSlot
             }
             method.ExplicitInterfaceSlotContainingType = target
+            let interfaceName = SymbolDisplay.ToTypeDisplayString(target)
             ReportUnsupportedMetadataInterfaceMethod(
                 method.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
                 slot
+            )
+            ValidateUnscopedRefContract(
+                method,
+                enforceContract: true,
+                DeclarationBinderHandleQueries.HasMetadataUnscopedRef(targetDef.Module, slot.Handle),
+                "implemented member '$interfaceName.${slot.Name}'"
+            )
+            ValidateUnscopedRefMetadataParameterContracts(
+                method,
+                slot,
+                "implemented member '$interfaceName.${slot.Name}'"
             )
             break
         }
@@ -2849,11 +3394,28 @@ internal partial class DeclarationBinder {
                 property.ExplicitInterfaceSetterSlot = bridgedSetter
             }
             property.ExplicitInterfaceSlotContainingType = target
+            let interfaceName = SymbolDisplay.ToTypeDisplayString(target)
             ReportUnsupportedMetadataInterfaceProperty(
                 property.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
                 slot,
                 property.HasGetter,
                 property.HasSetter
+            )
+            ValidateUnscopedRefMetadataPropertyContract(
+                property,
+                slot,
+                if hasPublicGetter {
+                    getter
+                } else {
+                    nil
+                },
+                if hasPublicSetter {
+                    setter
+                } else {
+                    nil
+                },
+                "implemented property '$interfaceName.${slot.Name}'",
+                enforceInterfaceContract: true
             )
             break
         }
@@ -2961,9 +3523,21 @@ internal partial class DeclarationBinder {
                 method.ExplicitInterfaceSlot = bridgedSlot
             }
             method.ExplicitInterfaceSlotContainingType = target
+            let interfaceName = SymbolDisplay.ToTypeDisplayString(target)
             ReportUnsupportedMetadataInterfaceMethod(
                 method.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
                 slot
+            )
+            ValidateUnscopedRefContract(
+                method,
+                enforceContract: true,
+                DeclarationBinderHandleQueries.HasMetadataUnscopedRef(targetDef.Module, slot.Handle),
+                "implemented member '$interfaceName.${slot.Name}'"
+            )
+            ValidateUnscopedRefMetadataParameterContracts(
+                method,
+                slot,
+                "implemented member '$interfaceName.${slot.Name}'"
             )
             break
         }
@@ -3028,11 +3602,28 @@ internal partial class DeclarationBinder {
                 property.ExplicitInterfaceSetterSlot = bridgedSetter
             }
             property.ExplicitInterfaceSlotContainingType = target
+            let interfaceName = SymbolDisplay.ToTypeDisplayString(target)
             ReportUnsupportedMetadataInterfaceProperty(
                 property.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
                 slot,
                 property.HasGetter,
                 property.HasSetter
+            )
+            ValidateUnscopedRefMetadataPropertyContract(
+                property,
+                slot,
+                if getterVirtual {
+                    getter
+                } else {
+                    nil
+                },
+                if setterVirtual {
+                    setter
+                } else {
+                    nil
+                },
+                "implemented property '$interfaceName.${slot.Name}'",
+                enforceInterfaceContract: true
             )
             break
         }
@@ -3218,6 +3809,11 @@ internal partial class DeclarationBinder {
                         DeclarationBinderHandleQueries.HasMetadataUnscopedRef(ifaceDef.Module, mdMethod.Handle),
                         "implemented member '$interfaceName.${mdMethod.Name}'"
                     )
+                    ValidateUnscopedRefMetadataParameterContracts(
+                        implementation,
+                        mdMethod,
+                        "implemented member '$interfaceName.${mdMethod.Name}'"
+                    )
                 },
                 reportMissing: () -> Diagnostics.ReportInterfaceMethodNotImplemented(
                     syntax.Identifier.Location,
@@ -3247,6 +3843,16 @@ internal partial class DeclarationBinder {
             if !hasPublicGetter && !hasPublicSetter {
                 continue
             }
+            let pubGetter = if hasPublicGetter {
+                getter
+            } else {
+                nil
+            }
+            let pubSetter = if hasPublicSetter {
+                setter
+            } else {
+                nil
+            }
             let requiresGetter = hasPublicGetter && (getter!!.Flags & MethodAttributes.Abstract) != 0
             let requiresSetter = hasPublicSetter && (setter!!.Flags & MethodAttributes.Abstract) != 0
             let isRequired = (requiresGetter || requiresSetter) &&
@@ -3254,39 +3860,28 @@ internal partial class DeclarationBinder {
                 !ImportedHandleBackedBaseSatisfiesInterfaceProperty(
                 structSymbol,
                 mdProp,
-                if hasPublicGetter {
-                    getter
-                } else {
-                    nil
-                },
-                if hasPublicSetter {
-                    setter
-                } else {
-                    nil
-                },
+                pubGetter,
+                pubSetter,
                 ifaceArgs,
                 imageSet,
                 context
             )
+            var implPropDeclaringType StructSymbol? = nil
             VerifyClrInterfaceMember(
                 isRequired: isRequired,
-                findImplementation: () -> FindHandleBackedInterfacePropertyImplementation(
+                findImplementation: () -> FindHandleBackedInterfacePropertyImplementationOrField(
                     structSymbol,
                     interfaceType,
                     mdProp,
-                    if hasPublicGetter {
-                        getter
-                    } else {
-                        nil
-                    },
-                    if hasPublicSetter {
-                        setter
-                    } else {
-                        nil
-                    },
+                    pubGetter,
+                    pubSetter,
                     ifaceArgs,
                     imageSet,
-                    context
+                    context,
+                    requiresGetter,
+                    requiresSetter,
+                    requiresGetter || requiresSetter,
+                    out implPropDeclaringType
                 ),
                 validateImplementation: (implProp PropertySymbol) -> {
                     if !implProp.HasExplicitInterfaceClause {
@@ -3297,7 +3892,23 @@ internal partial class DeclarationBinder {
                             implProp.HasSetter
                         )
                     }
-                    if requiresGetter && !implProp.HasGetter {
+                    ValidateUnscopedRefMetadataPropertyContract(
+                        implProp,
+                        mdProp,
+                        pubGetter,
+                        pubSetter,
+                        "implemented property '$interfaceName.${mdProp.Name}'",
+                        enforceInterfaceContract: true
+                    )
+                    let isOwnProp = implPropDeclaringType == nil || object.ReferenceEquals(
+                        implPropDeclaringType,
+                        structSymbol
+                    )
+                    let hasAccessibleGetter = implProp.HasGetter &&
+                        (isOwnProp || implProp.GetterAccessibility == Accessibility.Public)
+                    let hasAccessibleSetter = implProp.HasSetter &&
+                        (isOwnProp || implProp.SetterAccessibility == Accessibility.Public)
+                    if requiresGetter && !hasAccessibleGetter {
                         Diagnostics.ReportInterfaceMethodNotImplemented(
                             syntax.Identifier.Location,
                             structSymbol,
@@ -3305,7 +3916,7 @@ internal partial class DeclarationBinder {
                             mdProp.Name + " (getter)"
                         )
                     }
-                    if requiresSetter && !implProp.HasSetter {
+                    if requiresSetter && !hasAccessibleSetter {
                         Diagnostics.ReportInterfaceMethodNotImplemented(
                             syntax.Identifier.Location,
                             structSymbol,
@@ -3378,37 +3989,7 @@ internal partial class DeclarationBinder {
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol
     ) {
-        let seen = List[TypeSymbol]()
-        let closure = List[TypeSymbol]()
-        for declared in structSymbol.ImplementedClrInterfaces {
-            if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-                declared,
-                out var declDef,
-                out _,
-                out var imageSet
-            ) ||
-                !declDef.IsInterface {
-                continue
-            }
-            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, declared)
-            let candidates = List[TypeSymbol]{declared}
-            for inherited in MetadataAssignability.GetAllInterfaces(imageSet, declared, context) {
-                candidates.Add(inherited)
-            }
-            for candidate in candidates {
-                var already = false
-                for existing in seen {
-                    if ExactInterfaceTypeMatches(existing, candidate) {
-                        already = true
-                        break
-                    }
-                }
-                if !already {
-                    seen.Add(candidate)
-                    closure.Add(candidate)
-                }
-            }
-        }
+        let closure = EnumerateHandleBackedClrInterfaceClosure(structSymbol)
         for iface in closure {
             if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
                 iface,
@@ -3437,7 +4018,8 @@ internal partial class DeclarationBinder {
                     context
                 )
                 if impl == nil {
-                    if (slot.Flags & MethodAttributes.Abstract) != 0 && !satisfiedByBase {
+                    if IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, slot, imageSet) &&
+                        !satisfiedByBase {
                         Diagnostics.ReportStaticVirtualInterfaceMethodNotImplemented(
                             syntax.Identifier.Location,
                             structSymbol,
@@ -3450,10 +4032,23 @@ internal partial class DeclarationBinder {
                             )
                         )
                     }
-                } else if !impl.HasExplicitInterfaceClause {
-                    ReportUnsupportedMetadataInterfaceMethod(
-                        impl.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
-                        slot
+                } else {
+                    if !impl.HasExplicitInterfaceClause {
+                        ReportUnsupportedMetadataInterfaceMethod(
+                            impl.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            slot
+                        )
+                    }
+                    ValidateUnscopedRefContract(
+                        impl,
+                        enforceContract: true,
+                        DeclarationBinderHandleQueries.HasMetadataUnscopedRef(ifaceDef.Module, slot.Handle),
+                        "implemented member '$interfaceName.${slot.Name}'"
+                    )
+                    ValidateUnscopedRefMetadataParameterContracts(
+                        impl,
+                        slot,
+                        "implemented member '$interfaceName.${slot.Name}'"
                     )
                 }
             }
@@ -3477,25 +4072,32 @@ internal partial class DeclarationBinder {
                 if !getterVirtual && !setterVirtual {
                     continue
                 }
-                let requiresGetter = getterVirtual && (getter!!.Flags & MethodAttributes.Abstract) != 0
-                let requiresSetter = setterVirtual && (setter!!.Flags & MethodAttributes.Abstract) != 0
+                let virtGetter = if getterVirtual {
+                    getter
+                } else {
+                    nil
+                }
+                let virtSetter = if setterVirtual {
+                    setter
+                } else {
+                    nil
+                }
+                let requiresGetter = getterVirtual &&
+                    IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, virtGetter, imageSet)
+                let requiresSetter = setterVirtual &&
+                    IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, virtSetter, imageSet)
                 let implProp = FindHandleBackedStaticPropertyImplementation(
                     structSymbol,
                     iface,
                     slotProp,
-                    if getterVirtual {
-                        getter
-                    } else {
-                        nil
-                    },
-                    if setterVirtual {
-                        setter
-                    } else {
-                        nil
-                    },
+                    virtGetter,
+                    virtSetter,
                     ifaceArgs,
                     imageSet,
-                    context
+                    context,
+                    requiresGetter,
+                    requiresSetter,
+                    out var implPropDeclaringType
                 )
                 if implProp == nil {
                     if (requiresGetter || requiresSetter) && !satisfiedByBase {
@@ -3517,7 +4119,23 @@ internal partial class DeclarationBinder {
                         implProp.HasSetter
                     )
                 }
-                if requiresGetter && !implProp.HasGetter {
+                ValidateUnscopedRefMetadataPropertyContract(
+                    implProp,
+                    slotProp,
+                    virtGetter,
+                    virtSetter,
+                    "implemented property '$interfaceName.${slotProp.Name}'",
+                    enforceInterfaceContract: true
+                )
+                let isOwnProp = implPropDeclaringType == nil || object.ReferenceEquals(
+                    implPropDeclaringType,
+                    structSymbol
+                )
+                let hasAccessibleGetter = implProp.HasGetter &&
+                    (isOwnProp || implProp.GetterAccessibility == Accessibility.Public)
+                let hasAccessibleSetter = implProp.HasSetter &&
+                    (isOwnProp || implProp.SetterAccessibility == Accessibility.Public)
+                if requiresGetter && !hasAccessibleGetter {
                     Diagnostics.ReportStaticVirtualInterfacePropertyNotImplemented(
                         syntax.Identifier.Location,
                         structSymbol.Name,
@@ -3526,7 +4144,7 @@ internal partial class DeclarationBinder {
                         "getter"
                     )
                 }
-                if requiresSetter && !implProp.HasSetter {
+                if requiresSetter && !hasAccessibleSetter {
                     Diagnostics.ReportStaticVirtualInterfacePropertyNotImplemented(
                         syntax.Identifier.Location,
                         structSymbol.Name,
@@ -3556,8 +4174,10 @@ internal partial class DeclarationBinder {
                 if !adderVirtual && !removerVirtual {
                     continue
                 }
-                let isAbstract = (adderVirtual && (adder!!.Flags & MethodAttributes.Abstract) != 0) ||
-                    (removerVirtual && (remover!!.Flags & MethodAttributes.Abstract) != 0)
+                let isAbstract = (
+                    adderVirtual && IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, adder, imageSet)
+                ) ||
+                    (removerVirtual && IsHandleBackedInterfaceSlotAbstractInClosure(closure, iface, remover, imageSet))
                 let slotHandlerType = MetadataNullability.ApplyEventHandlerType(slotEvent, ifaceArgs, context)
                 let implEvent = FindHandleBackedStaticEventImplementation(
                     structSymbol,
@@ -3582,6 +4202,66 @@ internal partial class DeclarationBinder {
                 }
             }
         }
+    }
+
+    private func IsHandleBackedInterfaceSlotAbstractInClosure(
+        closure IReadOnlyList[TypeSymbol],
+        slotOwnerSymbol TypeSymbol,
+        slot MetadataMethodSymbol?,
+        imageSet ReferenceImageSet
+    ) bool {
+        if slot == nil {
+            return false
+        }
+        let mostSpecific = List[(Owner TypeSymbol, IsAbstract bool)]{
+            (slotOwnerSymbol, (slot.Flags & MethodAttributes.Abstract) != 0)
+        }
+        for candidateOwner in closure {
+            if ExactInterfaceTypeMatches(candidateOwner, slotOwnerSymbol) ||
+                !ClrTypeImplementsInterface(candidateOwner, slotOwnerSymbol) {
+                continue
+            }
+            let candCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, candidateOwner)
+            let rows = MetadataOverrideSlots.GetMethodImplRows(imageSet, candidateOwner, out _, candCtx)
+            for row in rows {
+                if row.Declaration.Handle != slot.Handle || !MetadataTypeSymbolQueries.AreSameDefinition(
+                    row.Declaration.Owner,
+                    slot.Owner
+                ) {
+                    continue
+                }
+                if !ExactInterfaceTypeMatches(row.DeclarationOwner, slotOwnerSymbol) &&
+                    !MetadataAssignability.AreStructurallyEqual(
+                    imageSet,
+                    row.DeclarationOwner,
+                    slotOwnerSymbol,
+                    candCtx
+                ) {
+                    continue
+                }
+                let overrideIsAbstract = (row.Body.Flags & MethodAttributes.Abstract) != 0
+                var shadowedByMoreSpecific = false
+                for existing in mostSpecific {
+                    if ClrTypeImplementsInterface(existing.Owner, candidateOwner) {
+                        shadowedByMoreSpecific = true
+                        break
+                    }
+                }
+                if shadowedByMoreSpecific {
+                    break
+                }
+                for var i = mostSpecific.Count - 1; i >= 0; i-- {
+                    let existing = mostSpecific[i]
+                    if ExactInterfaceTypeMatches(existing.Owner, slotOwnerSymbol) ||
+                        ClrTypeImplementsInterface(candidateOwner, existing.Owner) {
+                        mostSpecific.RemoveAt(i)
+                    }
+                }
+                mostSpecific.Add((candidateOwner, overrideIsAbstract))
+                break
+            }
+        }
+        return mostSpecific.Count != 1 || mostSpecific[0].IsAbstract
     }
 
     private func SourceMethodMatchesMetadataInterfaceSlot(
@@ -3613,7 +4293,8 @@ internal partial class DeclarationBinder {
         if method.Parameters.Length != slotParameters.Length {
             return false
         }
-        if method.ReturnRefKind != DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(slot, rawReturn) {
+        let slotReturnRef = DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(slot, rawReturn)
+        if method.ReturnRefKind != slotReturnRef {
             return false
         }
         var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -3624,7 +4305,20 @@ internal partial class DeclarationBinder {
             }
         }
         let slotReturnType = DeclarationBinderHandleQueries.PeelMetadataByRef(rawReturn)
-        if !ConformanceSignaturesEquivalent(method.Type, slotReturnType, typeParamMap) {
+        let returnMatches = if !method.IsAsync || AsyncIteratorDetection.IsAsyncIteratorReturnType(method.Type) {
+            ConformanceSignaturesEquivalent(method.Type, slotReturnType, typeParamMap)
+        } else if method.IsAsyncVoid {
+            slotReturnRef == RefKind.None && MetadataTypeSymbolQueries.IsVoidType(slotReturnType)
+        } else {
+            slotReturnRef == RefKind.None && DeclarationBinderHandleQueries.TryUnwrapMetadataTaskReturnType(
+                slotReturnType,
+                out var awaitedReturn,
+                out var isValueTask
+            ) &&
+                isValueTask == method.AsyncReturnsValueTask &&
+                ConformanceSignaturesEquivalent(method.Type, awaitedReturn, typeParamMap)
+        }
+        if !returnMatches {
             return false
         }
         for var i = 0; i < method.Parameters.Length; i++ {
@@ -3701,18 +4395,15 @@ internal partial class DeclarationBinder {
         imageSet ReferenceImageSet,
         context CompilationImportContext
     ) FunctionSymbol? {
-        for candidate in structSymbol.Methods {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                SourceMethodMatchesMetadataInterfaceSlot(candidate, slot, declaringTypeArguments, imageSet, context) {
-                return candidate
-            }
-        }
         for current in structSymbol.GetHierarchy() {
-            for candidate in current.Methods {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
+            for rawCandidate in current.Methods {
+                if !rawCandidate.HasExplicitInterfaceClause ||
+                    rawCandidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
+                    continue
+                }
+                let owner = current.SubstituteMemberType(rawOwner) ?? rawOwner
+                let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
+                if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -3720,11 +4411,98 @@ internal partial class DeclarationBinder {
                     imageSet,
                     context
                 ) {
-                    return candidate
+                    return rawCandidate
+                }
+            }
+        }
+        for current in structSymbol.GetHierarchy() {
+            for rawCandidate in current.Methods {
+                if rawCandidate.HasExplicitInterfaceClause || rawCandidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
+                if SourceMethodMatchesMetadataInterfaceSlot(
+                    candidate,
+                    slot,
+                    declaringTypeArguments,
+                    imageSet,
+                    context
+                ) {
+                    return rawCandidate
                 }
             }
         }
         return nil
+    }
+
+    private func FindHandleBackedInterfacePropertyImplementationOrField(
+        structSymbol StructSymbol,
+        interfaceType TypeSymbol,
+        slot MetadataPropertySymbol,
+        getter MetadataMethodSymbol?,
+        setter MetadataMethodSymbol?,
+        declaringTypeArguments ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        requiresGetter bool,
+        requiresSetter bool,
+        isRequired bool,
+        out declaringType StructSymbol?
+    ) PropertySymbol? {
+        let implementation = FindHandleBackedInterfacePropertyImplementation(
+            structSymbol,
+            interfaceType,
+            slot,
+            getter,
+            setter,
+            declaringTypeArguments,
+            imageSet,
+            context,
+            requiresGetter,
+            requiresSetter,
+            out declaringType
+        )
+        if implementation != nil || !isRequired {
+            return implementation
+        }
+        if !slot.Signature.Parameters.IsEmpty || !structSymbol.TryGetFieldIncludingInherited(
+            slot.Name,
+            out var field,
+            out var matchingDeclaringType
+        ) {
+            return nil
+        }
+        if field.Accessibility != Accessibility.Public {
+            return nil
+        }
+        let rawPropType = MetadataNullability.ApplyPropertyType(slot, declaringTypeArguments, context)
+        if DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(slot, rawPropType) != RefKind.None {
+            return nil
+        }
+        let slotPropType = DeclarationBinderHandleQueries.PeelMetadataByRef(rawPropType)
+        if !ConformanceSignaturesEquivalent(field.Type, slotPropType) {
+            return nil
+        }
+        if setter != nil && field.IsReadOnly {
+            return nil
+        }
+        let contractIsInitOnly = requiresSetter && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(setter)
+        let synthesized = PropertySymbol(
+            name: slot.Name,
+            type: field.Type,
+            accessibility: Accessibility.Public,
+            hasGetter: true,
+            hasSetter: requiresSetter,
+            isAutoProperty: true,
+            isVirtual: false,
+            isOverride: false,
+            isInitOnly: contractIsInitOnly
+        )
+        synthesized.BackingField = matchingDeclaringType?.GetDefinitionField(field) ?? field
+        synthesized.BackingFieldDeclaringType = matchingDeclaringType
+        structSymbol.SetProperties(structSymbol.Properties.Add(synthesized))
+        declaringType = structSymbol
+        return synthesized
     }
 
     private func FindHandleBackedInterfacePropertyImplementation(
@@ -3735,28 +4513,17 @@ internal partial class DeclarationBinder {
         setter MetadataMethodSymbol?,
         declaringTypeArguments ImmutableArray[TypeSymbol],
         imageSet ReferenceImageSet,
-        context CompilationImportContext
+        context CompilationImportContext,
+        requiresGetter bool,
+        requiresSetter bool,
+        out declaringType StructSymbol?
     ) PropertySymbol? {
-        for candidate in GetMembersIncludingInherited(structSymbol, (type StructSymbol) -> type.Properties) {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                SourcePropertyMatchesMetadataInterfaceSlot(
-                candidate,
-                slot,
-                getter,
-                setter,
-                declaringTypeArguments,
-                imageSet,
-                context
-            ) {
-                return candidate
-            }
-        }
+        declaringType = nil
         for current in structSymbol.GetHierarchy() {
             for candidate in current.Properties {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
+                if candidate.HasExplicitInterfaceClause &&
+                    candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
+                    ExactInterfaceTypeMatches(current.SubstituteMemberType(rawOwner) ?? rawOwner, interfaceType) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -3766,6 +4533,34 @@ internal partial class DeclarationBinder {
                     imageSet,
                     context
                 ) {
+                    declaringType = current
+                    return candidate
+                }
+            }
+        }
+        for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
+            for candidate in current.Properties {
+                if candidate.HasExplicitInterfaceClause || candidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                if isInherited &&
+                    (
+                    (requiresGetter && candidate.HasGetter && candidate.GetterAccessibility != Accessibility.Public) ||
+                        (requiresSetter && candidate.HasSetter && candidate.SetterAccessibility != Accessibility.Public)
+                ) {
+                    continue
+                }
+                if SourcePropertyMatchesMetadataInterfaceSlot(
+                    candidate,
+                    slot,
+                    getter,
+                    setter,
+                    declaringTypeArguments,
+                    imageSet,
+                    context
+                ) {
+                    declaringType = current
                     return candidate
                 }
             }
@@ -3779,21 +4574,30 @@ internal partial class DeclarationBinder {
         eventName string,
         slotHandlerType TypeSymbol
     ) EventSymbol? {
-        for candidate in structSymbol.Events {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                candidate.Name == eventName &&
-                ConformanceSignaturesEquivalent(candidate.Type, slotHandlerType) {
-                return candidate
+        for current in structSymbol.GetHierarchy() {
+            for candidate in current.Events {
+                if !candidate.HasExplicitInterfaceClause ||
+                    candidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
+                    continue
+                }
+                let owner = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner)
+                let projectedType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
+                if ExactInterfaceTypeMatches(owner, interfaceType) &&
+                    candidate.Name == eventName &&
+                    ConformanceSignaturesEquivalent(projectedType, slotHandlerType) {
+                    return candidate
+                }
             }
         }
         for current in structSymbol.GetHierarchy() {
             for candidate in current.Events {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
-                    candidate.Name == eventName &&
-                    ConformanceSignaturesEquivalent(candidate.Type, slotHandlerType) {
+                if candidate.HasExplicitInterfaceClause ||
+                    candidate.Accessibility != Accessibility.Public ||
+                    candidate.Name != eventName {
+                    continue
+                }
+                let projectedType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
+                if ConformanceSignaturesEquivalent(projectedType, slotHandlerType) {
                     return candidate
                 }
             }
@@ -3809,18 +4613,15 @@ internal partial class DeclarationBinder {
         imageSet ReferenceImageSet,
         context CompilationImportContext
     ) FunctionSymbol? {
-        for candidate in structSymbol.StaticMethods {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                SourceMethodMatchesMetadataInterfaceSlot(candidate, slot, declaringTypeArguments, imageSet, context) {
-                return candidate
-            }
-        }
         for current in structSymbol.GetHierarchy() {
-            for candidate in current.StaticMethods {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
+            for rawCandidate in current.StaticMethods {
+                if !rawCandidate.HasExplicitInterfaceClause ||
+                    rawCandidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
+                    continue
+                }
+                let owner = current.SubstituteMemberType(rawOwner) ?? rawOwner
+                let candidate = SubstituteStaticMethodForOwner(current, rawCandidate)
+                if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -3828,7 +4629,24 @@ internal partial class DeclarationBinder {
                     imageSet,
                     context
                 ) {
-                    return candidate
+                    return rawCandidate
+                }
+            }
+        }
+        for current in structSymbol.GetHierarchy() {
+            for rawCandidate in current.StaticMethods {
+                if rawCandidate.HasExplicitInterfaceClause || rawCandidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                let candidate = SubstituteStaticMethodForOwner(current, rawCandidate)
+                if SourceMethodMatchesMetadataInterfaceSlot(
+                    candidate,
+                    slot,
+                    declaringTypeArguments,
+                    imageSet,
+                    context
+                ) {
+                    return rawCandidate
                 }
             }
         }
@@ -3843,28 +4661,17 @@ internal partial class DeclarationBinder {
         setter MetadataMethodSymbol?,
         declaringTypeArguments ImmutableArray[TypeSymbol],
         imageSet ReferenceImageSet,
-        context CompilationImportContext
+        context CompilationImportContext,
+        requiresGetter bool,
+        requiresSetter bool,
+        out declaringType StructSymbol?
     ) PropertySymbol? {
-        for candidate in GetMembersIncludingInherited(structSymbol, (type StructSymbol) -> type.StaticProperties) {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                SourcePropertyMatchesMetadataInterfaceSlot(
-                candidate,
-                slot,
-                getter,
-                setter,
-                declaringTypeArguments,
-                imageSet,
-                context
-            ) {
-                return candidate
-            }
-        }
+        declaringType = nil
         for current in structSymbol.GetHierarchy() {
             for candidate in current.StaticProperties {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
+                if candidate.HasExplicitInterfaceClause &&
+                    candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
+                    ExactInterfaceTypeMatches(current.SubstituteMemberType(rawOwner) ?? rawOwner, interfaceType) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
                     candidate,
                     slot,
@@ -3874,6 +4681,34 @@ internal partial class DeclarationBinder {
                     imageSet,
                     context
                 ) {
+                    declaringType = current
+                    return candidate
+                }
+            }
+        }
+        for current in structSymbol.GetHierarchy() {
+            let isInherited = !object.ReferenceEquals(current, structSymbol)
+            for candidate in current.StaticProperties {
+                if candidate.HasExplicitInterfaceClause || candidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                if isInherited &&
+                    (
+                    (requiresGetter && candidate.HasGetter && candidate.GetterAccessibility != Accessibility.Public) ||
+                        (requiresSetter && candidate.HasSetter && candidate.SetterAccessibility != Accessibility.Public)
+                ) {
+                    continue
+                }
+                if SourcePropertyMatchesMetadataInterfaceSlot(
+                    candidate,
+                    slot,
+                    getter,
+                    setter,
+                    declaringTypeArguments,
+                    imageSet,
+                    context
+                ) {
+                    declaringType = current
                     return candidate
                 }
             }
@@ -3887,21 +4722,30 @@ internal partial class DeclarationBinder {
         eventName string,
         slotHandlerType TypeSymbol
     ) EventSymbol? {
-        for candidate in structSymbol.StaticEvents {
-            if candidate.HasExplicitInterfaceClause &&
-                candidate.ExplicitInterfaceSlotContainingType is {} owner &&
-                ExactInterfaceTypeMatches(owner, interfaceType) &&
-                candidate.Name == eventName &&
-                ConformanceSignaturesEquivalent(candidate.Type, slotHandlerType) {
-                return candidate
+        for current in structSymbol.GetHierarchy() {
+            for candidate in current.StaticEvents {
+                if !candidate.HasExplicitInterfaceClause ||
+                    candidate.ExplicitInterfaceSlotContainingType is not{} rawOwner {
+                    continue
+                }
+                let owner = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner)
+                let projectedType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
+                if ExactInterfaceTypeMatches(owner, interfaceType) &&
+                    candidate.Name == eventName &&
+                    ConformanceSignaturesEquivalent(projectedType, slotHandlerType) {
+                    return candidate
+                }
             }
         }
         for current in structSymbol.GetHierarchy() {
             for candidate in current.StaticEvents {
-                if !candidate.HasExplicitInterfaceClause &&
-                    candidate.Accessibility == Accessibility.Public &&
-                    candidate.Name == eventName &&
-                    ConformanceSignaturesEquivalent(candidate.Type, slotHandlerType) {
+                if candidate.HasExplicitInterfaceClause ||
+                    candidate.Accessibility != Accessibility.Public ||
+                    candidate.Name != eventName {
+                    continue
+                }
+                let projectedType = DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
+                if ConformanceSignaturesEquivalent(projectedType, slotHandlerType) {
                     return candidate
                 }
             }
@@ -4942,11 +5786,54 @@ internal partial class DeclarationBinder {
             return nil
         }
 
+        internal func EnumerateHandleBackedClrInterfaceClosure(structSymbol StructSymbol) List[TypeSymbol] {
+            let seen = List[TypeSymbol]()
+            let closure = List[TypeSymbol]()
+            if structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                return closure
+            }
+            for declared in structSymbol.ImplementedClrInterfaces {
+                if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    declared,
+                    out var declDef,
+                    out _,
+                    out var imageSet
+                ) ||
+                    !declDef.IsInterface {
+                    continue
+                }
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, declared)
+                let candidates = List[TypeSymbol]{declared}
+                for inherited in MetadataAssignability.GetAllInterfaces(imageSet, declared, context) {
+                    candidates.Add(inherited)
+                }
+                for candidate in candidates {
+                    var already = false
+                    for existing in seen {
+                        if ExactInterfaceTypeMatches(existing, candidate) {
+                            already = true
+                            break
+                        }
+                    }
+                    if !already {
+                        seen.Add(candidate)
+                        closure.Add(candidate)
+                    }
+                }
+            }
+            return closure
+        }
+
         internal func FindNearestSourceClrInterfaceOrigin(baseClass StructSymbol?, slotOwner TypeSymbol) StructSymbol? {
             if baseClass == nil {
                 return nil
             }
             for ancestor in baseClass.GetHierarchy() {
+                for handleCandidate in EnumerateHandleBackedClrInterfaceClosure(ancestor) {
+                    if ExactInterfaceTypeMatches(handleCandidate, slotOwner) {
+                        return ancestor
+                    }
+                }
                 for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
                     let candidateOwner = symbolicIface ??
                         (

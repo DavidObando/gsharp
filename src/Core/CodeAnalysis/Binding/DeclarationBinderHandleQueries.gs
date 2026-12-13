@@ -477,23 +477,22 @@ internal shared class DeclarationBinderHandleQueries {
         return definition.Module.IsCoreLibrary && IsPlatformAssemblyName(clrType.Assembly.GetName())
     }
 
-    /// Tells whether [`type`](paramref) represents `System.Threading.CancellationToken`.
+    /// Tells whether [`type`](paramref) represents non-nullable `System.Threading.CancellationToken`.
     internal func IsCancellationToken(type TypeSymbol?) bool {
         if type == nil {
             return false
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) {
-            return legacyClr.IsSameAs(typeof(System.Threading.CancellationToken))
-        }
-        var current = UnwrapModifiersAndPlatformKeepingStatedNullable(type)
-        if current != nil && current.TryGetStatedNullableUnderlying(out var underlying) {
-            current = UnwrapModifiersAndPlatformKeepingStatedNullable(underlying)
+        let current = UnwrapModifiersAndPlatformKeepingStatedNullable(type)
+        if current == nil || current.IsStatedNullable {
+            return false
         }
         if current is MetadataTypeSymbol md {
             return string.Equals(md.FullName, CancellationTokenFullName, StringComparison.Ordinal) &&
                 md.GenericParameters.IsEmpty
         }
-        return false
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var legacyClr) && legacyClr.IsSameAs(
+            typeof(System.Threading.CancellationToken)
+        )
     }
 
     /// Tells whether [`type`](paramref) denotes `System.Decimal`.
@@ -964,8 +963,49 @@ internal shared class DeclarationBinderHandleQueries {
         return false
     }
 
+    private enum AttrCtorArgForm {
+        Normal,
+        Defaulted,
+        ParamsExpanded
+    }
+
+    private enum AttrArgConvKind {
+        Exact,
+        CovariantArray,
+        BoxingPrimitive,
+        BoxingEnum,
+        BoxingType,
+        BoxingArray,
+        UntypedNullToOtherReference,
+        UntypedNullToReferenceArray,
+        UntypedNullToObjectArray,
+        UntypedNullToObject,
+        NotApplicable
+    }
+
+    private class AttrCtorCandidate {
+        internal init(
+            method MetadataMethodSymbol,
+            form AttrCtorArgForm,
+            conversions[]AttrArgConvKind,
+            parameterCount int32
+        ) {
+            Method = method
+            Form = form
+            Conversions = conversions
+            ParameterCount = parameterCount
+        }
+
+        internal prop Method MetadataMethodSymbol
+        internal prop Form AttrCtorArgForm
+        internal prop Conversions[]AttrArgConvKind
+        internal prop ParameterCount int32
+    }
+
     /// Validates a handle-backed attribute application's constructor parameter types and
     /// `[CompilerFeatureRequired]` constraints without touching reflection.
+    /// Uses full argument-conversion ranking matching `CustomAttributeEncoder` so overload selection
+    /// picks the true winning constructor.
     /// @returns `false` when an invalid constructor parameter type caused the attribute to be rejected.
     internal func ValidateMetadataAttributeApplication(
         attrType TypeSymbol,
@@ -978,41 +1018,18 @@ internal shared class DeclarationBinderHandleQueries {
             return true
         }
         let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, attrType)
-        var resolvedCtor MetadataMethodSymbol? = nil
-        var offendingParam MetadataParameter? = nil
-        var sawValidSlotCandidate = false
-        let posCount = bound.PositionalArguments.Length
+        let resolvedCtor = ResolveBestMetadataAttributeConstructor(
+            imageSet,
+            context,
+            attrDef,
+            attrArgs,
+            bound,
+            isValidAttributeParameterType,
+            out var hasDuplicateOrConflict,
+            out var offendingParam
+        )
 
-        for ctor in attrDef.Constructors {
-            if (ctor.Flags & MethodAttributes.Static) != 0 ||
-                (ctor.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
-                continue
-            }
-            let sig = if !attrArgs.IsDefaultOrEmpty {
-                MetadataTypeSubstitution.SubstituteMethodSignature(imageSet, ctor, attrArgs, context: context)
-            } else {
-                ctor.Signature
-            }
-            let parameters = sig.Parameters
-            if !ConstructorMatchesPositionalArityAndNames(parameters, bound.PositionalArguments) {
-                continue
-            }
-            var invalidParam MetadataParameter? = nil
-            for p in parameters {
-                if !isValidAttributeParameterType(p.Type) {
-                    invalidParam = p
-                    break
-                }
-            }
-            if invalidParam == nil {
-                sawValidSlotCandidate = true
-                resolvedCtor ??= ctor
-            } else {
-                offendingParam ??= invalidParam
-            }
-        }
-
-        if !sawValidSlotCandidate && offendingParam is {} badParam {
+        if !hasDuplicateOrConflict && offendingParam is {} badParam {
             diagnostics.ReportAttributeConstructorParameterInvalidType(
                 attrLocation,
                 if string.IsNullOrEmpty(badParam.Name) {
@@ -1073,49 +1090,559 @@ internal shared class DeclarationBinderHandleQueries {
         return true
     }
 
-    private func ConstructorMatchesPositionalArityAndNames(
+    private func ResolveBestMetadataAttributeConstructor(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        attrDef MetadataTypeSymbol,
+        attrArgs ImmutableArray[TypeSymbol],
+        bound BoundAttribute,
+        isValidAttributeParameterType(TypeSymbol?) -> bool,
+        out hasDuplicateOrConflict bool,
+        out unsupportedParameter MetadataParameter?
+    ) MetadataMethodSymbol? {
+        hasDuplicateOrConflict = false
+        unsupportedParameter = nil
+        var sawProjectableCandidate = false
+        let candidates = List[AttrCtorCandidate]()
+        let forms = []AttrCtorArgForm{AttrCtorArgForm.Normal, AttrCtorArgForm.Defaulted, AttrCtorArgForm.ParamsExpanded}
+
+        for ctor in attrDef.Constructors {
+            if (ctor.Flags & MethodAttributes.Static) != 0 ||
+                (ctor.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            let sig = if !attrArgs.IsDefaultOrEmpty {
+                MetadataTypeSubstitution.SubstituteMethodSignature(imageSet, ctor, attrArgs, context: context)
+            } else {
+                ctor.Signature
+            }
+            let parameters = sig.Parameters
+            var invalidParam MetadataParameter? = nil
+            for p in parameters {
+                if !isValidAttributeParameterType(p.Type) {
+                    invalidParam = p
+                    break
+                }
+            }
+            for form in forms {
+                if !TryMapAttrCtorArguments(
+                    imageSet,
+                    context,
+                    parameters,
+                    bound.PositionalArguments,
+                    form,
+                    out var conversions,
+                    out var dupOrConflict,
+                    out var isSlotMatch
+                ) {
+                    if dupOrConflict {
+                        hasDuplicateOrConflict = true
+                    }
+                    if isSlotMatch {
+                        if invalidParam == nil {
+                            sawProjectableCandidate = true
+                        } else {
+                            unsupportedParameter ??= invalidParam
+                        }
+                    }
+                    continue
+                }
+                if invalidParam == nil {
+                    sawProjectableCandidate = true
+                }
+                candidates.Add(AttrCtorCandidate(ctor, form, conversions, parameters.Length))
+                break
+            }
+        }
+
+        if candidates.Count == 0 {
+            if sawProjectableCandidate {
+                unsupportedParameter = nil
+            }
+            return nil
+        }
+        unsupportedParameter = nil
+        var bestIndex = -1
+        for var i = 0; i < candidates.Count; i++ {
+            var beatsAll = true
+            for var j = 0; j < candidates.Count; j++ {
+                if i == j {
+                    continue
+                }
+                if !IsBetterAttrCtorCandidate(candidates[i], candidates[j]) {
+                    beatsAll = false
+                    break
+                }
+            }
+            if beatsAll {
+                bestIndex = i
+                break
+            }
+        }
+        return if bestIndex >= 0 {
+            candidates[bestIndex].Method
+        } else {
+            nil
+        }
+    }
+
+    private func TryMapAttrCtorArguments(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
         parameters ImmutableArray[MetadataParameter],
-        arguments ImmutableArray[BoundAttributeArgument]
+        arguments ImmutableArray[BoundAttributeArgument],
+        desiredForm AttrCtorArgForm,
+        out conversions[]AttrArgConvKind,
+        out hasDuplicateOrConflict bool,
+        out isSlotMatch bool
     ) bool {
-        let paramCount = parameters.Length
-        let argCount = arguments.Length
-        let hasParams = paramCount > 0 && parameters[paramCount - 1].IsParams
-        if !hasParams && argCount > paramCount {
+        conversions = Array.Empty[AttrArgConvKind]()
+        hasDuplicateOrConflict = false
+        isSlotMatch = false
+        let expanded = desiredForm == AttrCtorArgForm.ParamsExpanded
+        let hasParams = !parameters.IsEmpty &&
+            parameters[parameters.Length - 1].IsParams &&
+            TryGetVectorElementTypeForAttr(parameters[parameters.Length - 1].Type, out _)
+        if expanded && !hasParams {
             return false
         }
-        let filled = [paramCount]bool
-        var nextPos = 0
-        for arg in arguments {
+        let fixedCount = if expanded && hasParams {
+            parameters.Length - 1
+        } else {
+            parameters.Length
+        }
+        if !expanded && arguments.Length > parameters.Length {
+            return false
+        }
+
+        let parameterNames = [parameters.Length]string
+        for var i = 0; i < parameters.Length; i++ {
+            parameterNames[i] = parameters[i].Name
+        }
+
+        let slots = [parameters.Length]BoundAttributeArgument?
+        let filled = [parameters.Length]bool
+        let slotIndices = [arguments.Length]int32
+        let expandedTail = List[BoundAttributeArgument]()
+        var seenNamed = false
+
+        for var sourceIndex = 0; sourceIndex < arguments.Length; sourceIndex++ {
+            let arg = arguments[sourceIndex]
+            var paramIndex = -1
             if arg.Name is {} argName {
-                var idx = -1
-                for var i = 0; i < paramCount; i++ {
-                    if parameters[i].Name == argName {
-                        idx = i
+                seenNamed = true
+                for var i = 0; i < parameters.Length; i++ {
+                    if parameters[i].Name == argName || SyntaxFacts.GetEmittedIdentifier(
+                        parameters[i].Name,
+                        IdentifierNameContext.Parameter,
+                        parameterNames
+                    ) == argName {
+                        paramIndex = i
                         break
                     }
                 }
-                if idx < 0 || filled[idx] {
+                if paramIndex < 0 {
                     return false
                 }
-                filled[idx] = true
+                if expanded && paramIndex >= fixedCount {
+                    return false
+                }
             } else {
-                if nextPos < paramCount {
-                    if filled[nextPos] {
-                        return false
-                    }
-                    filled[nextPos] = true
-                    nextPos++
-                } else if !hasParams {
+                if seenNamed {
+                    return false
+                }
+                if sourceIndex < fixedCount {
+                    paramIndex = sourceIndex
+                } else if expanded {
+                    expandedTail.Add(arg)
+                    slotIndices[sourceIndex] = -expandedTail.Count
+                    continue
+                } else {
                     return false
                 }
             }
+            if filled[paramIndex] {
+                hasDuplicateOrConflict = true
+                return false
+            }
+            filled[paramIndex] = true
+            slots[paramIndex] = arg
+            slotIndices[sourceIndex] = paramIndex
         }
-        for var i = 0; i < paramCount; i++ {
-            if !filled[i] && !parameters[i].IsOptional && !(hasParams && i == paramCount - 1) {
+
+        var usedDefault = false
+        for var i = 0; i < fixedCount; i++ {
+            if !filled[i] {
+                if !parameters[i].IsOptional || (!parameters[i].IsNullDefault && !parameters[i].HasDefaultValue) {
+                    return false
+                }
+                usedDefault = true
+                filled[i] = true
+            }
+        }
+        if !expanded {
+            for var i = fixedCount; i < parameters.Length; i++ {
+                if !filled[i] {
+                    return false
+                }
+            }
+            if (desiredForm == AttrCtorArgForm.Normal && usedDefault) ||
+                (desiredForm == AttrCtorArgForm.Defaulted && !usedDefault) {
                 return false
             }
         }
+
+        isSlotMatch = true
+        let slotConversions = [parameters.Length]AttrArgConvKind
+        for var i = 0; i < fixedCount; i++ {
+            if slots[i] is not{} supplied {
+                continue
+            }
+            let conv = ClassifyAttrArgConversion(imageSet, context, supplied.Value, parameters[i].Type, supplied.Type)
+            if conv == AttrArgConvKind.NotApplicable {
+                return false
+            }
+            slotConversions[i] = conv
+        }
+
+        let argConversions = [arguments.Length]AttrArgConvKind
+        if !expanded {
+            for var i = 0; i < arguments.Length; i++ {
+                argConversions[i] = slotConversions[slotIndices[i]]
+            }
+            conversions = argConversions
+            return true
+        }
+        if !TryGetVectorElementTypeForAttr(parameters[parameters.Length - 1].Type, out var paramsElem) {
+            return false
+        }
+        let tailConversions = [expandedTail.Count]AttrArgConvKind
+        for var i = 0; i < expandedTail.Count; i++ {
+            let conv = ClassifyAttrArgConversion(
+                imageSet,
+                context,
+                expandedTail[i].Value,
+                paramsElem,
+                expandedTail[i].Type
+            )
+            if conv == AttrArgConvKind.NotApplicable {
+                return false
+            }
+            tailConversions[i] = conv
+        }
+        for var i = 0; i < arguments.Length; i++ {
+            let idx = slotIndices[i]
+            argConversions[i] = if idx >= 0 {
+                slotConversions[idx]
+            } else {
+                tailConversions[-1 - idx]
+            }
+        }
+        conversions = argConversions
         return true
+    }
+
+    private func ClassifyAttrArgConversion(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        value object?,
+        parameterType TypeSymbol,
+        argumentType TypeSymbol?
+    ) AttrArgConvKind {
+        let unwrappedParam = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(parameterType)
+        if unwrappedParam == nil {
+            return AttrArgConvKind.NotApplicable
+        }
+        let argIsTyped = argumentType != nil && !object.ReferenceEquals(argumentType, TypeSymbol.Null) &&
+            !object.ReferenceEquals(argumentType, TypeSymbol.Error)
+        let unwrappedArg = if argIsTyped {
+            MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argumentType)
+        } else {
+            default(TypeSymbol?)
+        }
+        let paramSpecial = TryGetBuiltInOrMetadataSpecialType(unwrappedParam)
+        let argSpecial = if unwrappedArg != nil {
+            TryGetBuiltInOrMetadataSpecialType(unwrappedArg)
+        } else {
+            SpecialType.None
+        }
+        let argIsObject = argIsTyped && argSpecial == SpecialType.Object
+
+        if paramSpecial == SpecialType.Object {
+            if value == nil {
+                return if argIsObject {
+                    AttrArgConvKind.Exact
+                } else if argIsTyped {
+                    if TryGetVectorElementTypeForAttr(unwrappedArg, out _) {
+                        AttrArgConvKind.BoxingArray
+                    } else if IsSystemType(unwrappedArg) {
+                        AttrArgConvKind.BoxingType
+                    } else if IsEnumLikeType(unwrappedArg) {
+                        AttrArgConvKind.BoxingEnum
+                    } else {
+                        AttrArgConvKind.BoxingPrimitive
+                    }
+                } else {
+                    AttrArgConvKind.UntypedNullToObject
+                }
+            }
+            if argIsObject {
+                return AttrArgConvKind.Exact
+            }
+            if value is BoundAttributeArgument boxed {
+                return ClassifyAttrArgConversion(imageSet, context, boxed.Value, parameterType, boxed.Type)
+            }
+            if value is System.Array {
+                return AttrArgConvKind.BoxingArray
+            }
+            if value is Type || value is TypeSymbol {
+                return AttrArgConvKind.BoxingType
+            }
+            if argIsTyped && IsEnumLikeType(unwrappedArg) {
+                return AttrArgConvKind.BoxingEnum
+            }
+            if value is Enum {
+                return AttrArgConvKind.BoxingEnum
+            }
+            if value is bool ||
+                value is char ||
+                value is int8 ||
+                value is uint8 ||
+                value is int16 ||
+                value is uint16 ||
+                value is int32 ||
+                value is uint32 ||
+                value is int64 ||
+                value is uint64 ||
+                value is float32 ||
+                value is float64 ||
+                value is string {
+                return AttrArgConvKind.BoxingPrimitive
+            }
+            return AttrArgConvKind.NotApplicable
+        }
+
+        if argIsObject {
+            return AttrArgConvKind.NotApplicable
+        }
+        let paramIsValueType = MetadataAssignability.IsValueType(imageSet, unwrappedParam)
+        if argumentType?.IsStatedNullable == true && paramIsValueType {
+            return AttrArgConvKind.NotApplicable
+        }
+
+        if value == nil {
+            if paramIsValueType {
+                return AttrArgConvKind.NotApplicable
+            }
+            if argIsTyped && unwrappedArg != nil {
+                if AreSameImportedType(unwrappedParam, unwrappedArg) {
+                    return AttrArgConvKind.Exact
+                }
+                if TryGetVectorElementTypeForAttr(unwrappedParam, out var nullParamElem) &&
+                    TryGetBuiltInOrMetadataSpecialType(nullParamElem) == SpecialType.Object &&
+                    TryGetVectorElementTypeForAttr(unwrappedArg, out var nullArgElem) &&
+                    !MetadataAssignability.IsValueType(imageSet, nullArgElem) {
+                    return AttrArgConvKind.CovariantArray
+                }
+                return AttrArgConvKind.NotApplicable
+            }
+            if TryGetVectorElementTypeForAttr(unwrappedParam, out var untypedNullElem) {
+                return if TryGetBuiltInOrMetadataSpecialType(untypedNullElem) == SpecialType.Object {
+                    AttrArgConvKind.UntypedNullToObjectArray
+                } else {
+                    AttrArgConvKind.UntypedNullToReferenceArray
+                }
+            }
+            if paramSpecial == SpecialType.String || IsSystemType(unwrappedParam) {
+                return AttrArgConvKind.UntypedNullToOtherReference
+            }
+            return AttrArgConvKind.NotApplicable
+        }
+
+        let paramIsEnum = IsEnumLikeType(unwrappedParam)
+        let argIsEnum = argIsTyped && IsEnumLikeType(unwrappedArg)
+        if argIsTyped {
+            if paramIsEnum != argIsEnum {
+                return AttrArgConvKind.NotApplicable
+            }
+            if paramIsEnum {
+                return if AreSameImportedType(unwrappedParam, unwrappedArg) {
+                    AttrArgConvKind.Exact
+                } else {
+                    AttrArgConvKind.NotApplicable
+                }
+            }
+        } else if paramIsEnum && TryGetMetadataDefinition(unwrappedParam, out var enumDef) {
+            return if ValueMatchesPrimitiveSpecialType(TryGetMetadataEnumUnderlyingSpecialType(enumDef), value) {
+                AttrArgConvKind.Exact
+            } else {
+                AttrArgConvKind.NotApplicable
+            }
+        }
+
+        if TryGetVectorElementTypeForAttr(unwrappedParam, out var paramElem) {
+            if value is not System.Array rawArray {
+                return AttrArgConvKind.NotApplicable
+            }
+            let unwrappedParamElem = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(paramElem)!!
+            let paramElemIsObject = TryGetBuiltInOrMetadataSpecialType(unwrappedParamElem) == SpecialType.Object
+            var arrayConv = AttrArgConvKind.Exact
+            if argIsTyped {
+                if !TryGetVectorElementTypeForAttr(unwrappedArg, out var argElem) {
+                    return AttrArgConvKind.NotApplicable
+                }
+                let unwrappedArgElem = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argElem)!!
+                if paramElemIsObject {
+                    if TryGetBuiltInOrMetadataSpecialType(unwrappedArgElem) == SpecialType.Object {
+                        arrayConv = AttrArgConvKind.Exact
+                    } else if !MetadataAssignability.IsValueType(imageSet, unwrappedArgElem) {
+                        arrayConv = AttrArgConvKind.CovariantArray
+                    } else {
+                        return AttrArgConvKind.NotApplicable
+                    }
+                } else if !AreSameImportedType(unwrappedParamElem, unwrappedArgElem) {
+                    return AttrArgConvKind.NotApplicable
+                }
+            }
+            for var i = 0; i < rawArray.Length; i++ {
+                let item = rawArray.GetValue(i)
+                let inner = if item is BoundAttributeArgument argItem {
+                    ClassifyAttrArgConversion(imageSet, context, argItem.Value, unwrappedParamElem, argItem.Type)
+                } else {
+                    ClassifyAttrArgConversion(imageSet, context, item, unwrappedParamElem, nil)
+                }
+                if inner == AttrArgConvKind.NotApplicable {
+                    return AttrArgConvKind.NotApplicable
+                }
+            }
+            return arrayConv
+        }
+
+        if IsSystemType(unwrappedParam) {
+            return if value is Type || value is TypeSymbol {
+                AttrArgConvKind.Exact
+            } else {
+                AttrArgConvKind.NotApplicable
+            }
+        }
+
+        if paramSpecial == SpecialType.String {
+            return if value is string {
+                AttrArgConvKind.Exact
+            } else {
+                AttrArgConvKind.NotApplicable
+            }
+        }
+
+        if paramSpecial != SpecialType.None && ValueMatchesPrimitiveSpecialType(paramSpecial, value) {
+            if argIsTyped && argSpecial != SpecialType.None && argSpecial != paramSpecial {
+                return AttrArgConvKind.NotApplicable
+            }
+            return AttrArgConvKind.Exact
+        }
+
+        return AttrArgConvKind.NotApplicable
+    }
+
+    private func TryGetVectorElementTypeForAttr(type TypeSymbol?, @NotNullWhen(true) out elementType TypeSymbol?) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        switch bare {
+            case mdArr is MetadataArrayTypeSymbol when mdArr.IsVector {
+                elementType = mdArr.ElementType
+                return true
+            }
+            case slice is SliceTypeSymbol {
+                elementType = slice.ElementType
+                return true
+            }
+            case fixedArr is ArrayTypeSymbol {
+                elementType = fixedArr.ElementType
+                return true
+            }
+            default {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+                    clr.IsSZArray &&
+                    clr.GetElementType() is {} elemClr {
+                    elementType = TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+                    return true
+                }
+                elementType = nil
+                return false
+            }
+        }
+    }
+
+    private func ValueMatchesPrimitiveSpecialType(special SpecialType, value object) bool -> switch special {
+        case SpecialType.Boolean: value is bool
+        case SpecialType.Char: value is char
+        case SpecialType.SByte: value is int8
+        case SpecialType.Byte: value is uint8
+        case SpecialType.Int16: value is int16
+        case SpecialType.UInt16: value is uint16
+        case SpecialType.Int32: value is int32
+        case SpecialType.UInt32: value is uint32
+        case SpecialType.Int64: value is int64
+        case SpecialType.UInt64: value is uint64
+        case SpecialType.Single: value is float32
+        case SpecialType.Double: value is float64
+        default: false
+    }
+
+    private func IsBetterAttrCtorCandidate(a AttrCtorCandidate, b AttrCtorCandidate) bool {
+        var hasStrictlyBetter = false
+        for var i = 0; i < a.Conversions.Length; i++ {
+            let cmp = CompareAttrArgConversions(a.Conversions[i], b.Conversions[i])
+            if cmp > 0 {
+                return false
+            }
+            if cmp < 0 {
+                hasStrictlyBetter = true
+            }
+        }
+        if hasStrictlyBetter {
+            return true
+        }
+        if a.Form != b.Form {
+            return int32(a.Form) < int32(b.Form)
+        }
+        return a.Form == AttrCtorArgForm.ParamsExpanded && a.ParameterCount > b.ParameterCount
+    }
+
+    private func CompareAttrArgConversions(a AttrArgConvKind, b AttrArgConvKind) int32 {
+        if a == b {
+            return 0
+        }
+        if a == AttrArgConvKind.Exact {
+            return -1
+        }
+        if b == AttrArgConvKind.Exact {
+            return 1
+        }
+        if a == AttrArgConvKind.CovariantArray {
+            return -1
+        }
+        if b == AttrArgConvKind.CovariantArray {
+            return 1
+        }
+        let aIsSpecificNull = a == AttrArgConvKind.UntypedNullToOtherReference ||
+            a == AttrArgConvKind.UntypedNullToReferenceArray ||
+            a == AttrArgConvKind.UntypedNullToObjectArray
+        let bIsSpecificNull = b == AttrArgConvKind.UntypedNullToOtherReference ||
+            b == AttrArgConvKind.UntypedNullToReferenceArray ||
+            b == AttrArgConvKind.UntypedNullToObjectArray
+        if aIsSpecificNull && b == AttrArgConvKind.UntypedNullToObject {
+            return -1
+        }
+        if bIsSpecificNull && a == AttrArgConvKind.UntypedNullToObject {
+            return 1
+        }
+        if a == AttrArgConvKind.UntypedNullToReferenceArray && b == AttrArgConvKind.UntypedNullToObjectArray {
+            return -1
+        }
+        if b == AttrArgConvKind.UntypedNullToReferenceArray && a == AttrArgConvKind.UntypedNullToObjectArray {
+            return 1
+        }
+        return 0
     }
 
     private func TryFindPublicInstanceMetadataProperty(
@@ -1247,9 +1774,221 @@ internal shared class DeclarationBinderHandleQueries {
     internal func IsMetadataInitOnlySetter(setter MetadataMethodSymbol?) bool -> setter != nil &&
         HasRequiredModifier(setter.Signature.ReturnType, IsExternalInitFullName)
 
-    /// Tells whether a handle-backed entity carries `[System.Diagnostics.CodeAnalysis.UnscopedRefAttribute]`.
-    internal func HasMetadataUnscopedRef(module MetadataModule, entity EntityHandle) bool ->
-    MetadataAttributes.HasAttribute(module.Reader, entity, UnscopedRefNamespace, UnscopedRefName)
+    /// Tells whether a handle-backed entity carries the platform runtime
+    /// `[System.Diagnostics.CodeAnalysis.UnscopedRefAttribute]`, resolving the attribute constructor's
+    /// declaring type and verifying platform assembly identity via (cref:KnownAttributes.IsUnscopedRefType).
+    internal func HasMetadataUnscopedRef(module MetadataModule, entity EntityHandle) bool {
+        if entity.IsNil {
+            return false
+        }
+        let reader = module.Reader
+        try {
+            for handle in reader.GetCustomAttributes(entity) {
+                let attribute = reader.GetCustomAttribute(handle)
+                if MetadataAccessibility.TryResolveAttributeType(module, attribute.Constructor, out var attrType) &&
+                    KnownAttributes.IsUnscopedRefType(attrType) {
+                    return true
+                }
+            }
+        } catch (BadImageFormatException) {
+            return false
+        }
+        return false
+    }
+
+    /// Tells whether a handle-backed property or its accessor carries the platform runtime `[UnscopedRefAttribute]`.
+    internal func HasMetadataPropertyUnscopedRef(
+        property MetadataPropertySymbol,
+        accessor MetadataMethodSymbol?
+    ) bool -> HasMetadataUnscopedRef(property.Owner.Module, property.Handle) ||
+        (accessor != nil && HasMetadataUnscopedRef(accessor.Owner.Module, accessor.Handle))
+
+    /// Tells whether [`module`](paramref) opts into C# 11 updated ref-safety rules (`[module: RefSafetyRules(11)]`).
+    internal func MetadataUsesUpdatedEscapeRules(module MetadataModule) bool {
+        let reader = module.Reader
+        try {
+            for handle in reader.GetCustomAttributes(EntityHandle.ModuleDefinition) {
+                let attribute = reader.GetCustomAttribute(handle)
+                if !MetadataAccessibility.TryResolveAttributeType(module, attribute.Constructor, out var attrType) ||
+                    !KnownAttributes.IsRefSafetyRulesType(attrType) {
+                    continue
+                }
+                var blob = reader.GetBlobReader(attribute.Value)
+                if blob.RemainingBytes >= 6 && blob.ReadUInt16() == 0x0001 && blob.ReadInt32() == 11 {
+                    return true
+                }
+            }
+        } catch (BadImageFormatException) {
+            return false
+        }
+        return false
+    }
+
+    /// Unwraps a handle-backed or legacy `Task` / `Task<T>` / `ValueTask` / `ValueTask<T>` return type
+    /// into its logical awaited result type.
+    internal func TryUnwrapMetadataTaskReturnType(
+        type TypeSymbol?,
+        @NotNullWhen(true) out awaited TypeSymbol?,
+        out isValueTask bool
+    ) bool {
+        awaited = nil
+        isValueTask = false
+        if type == nil {
+            return false
+        }
+        let stripped = UnwrapModifiersAndPlatformKeepingStatedNullable(type)?.StripTopLevelReferenceNullability()
+        if stripped == nil || stripped.IsValueTypeNullable {
+            return false
+        }
+        if stripped is MetadataTypeSymbol md && md.GenericParameters.IsEmpty {
+            if string.Equals(md.FullName, "System.Threading.Tasks.Task", StringComparison.Ordinal) {
+                awaited = TypeSymbol.Void
+                isValueTask = false
+                return true
+            }
+            if string.Equals(md.FullName, ValueTaskFullName, StringComparison.Ordinal) {
+                awaited = TypeSymbol.Void
+                isValueTask = true
+                return true
+            }
+        }
+        if stripped is ConstructedMetadataTypeSymbol con && con.TypeArguments.Length == 1 {
+            if string.Equals(con.Definition.FullName, "System.Threading.Tasks.Task`1", StringComparison.Ordinal) {
+                awaited = con.TypeArguments[0].StripTopLevelPlatform()
+                isValueTask = false
+                return true
+            }
+            if string.Equals(con.Definition.FullName, GenericValueTaskFullName, StringComparison.Ordinal) {
+                awaited = con.TypeArguments[0].StripTopLevelPlatform()
+                isValueTask = true
+                return true
+            }
+        }
+        return AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(type, out awaited, out isValueTask)
+    }
+
+    /// Tells whether generic method parameter [`parameterIndex`](paramref) on [`method`](paramref)
+    /// carries `[System.Runtime.CompilerServices.IsUnmanagedAttribute]`.
+    internal func HasMetadataMethodParamUnmanagedConstraint(method MetadataMethodSymbol, parameterIndex int32) bool {
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let gpHandles = reader.GetMethodDefinition(method.Handle).GetGenericParameters()
+        for gpHandle in gpHandles {
+            let gp = reader.GetGenericParameter(gpHandle)
+            if gp.Index == parameterIndex {
+                return MetadataAttributes.HasAttribute(
+                    reader,
+                    gpHandle,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    "IsUnmanagedAttribute"
+                )
+            }
+        }
+        return false
+    }
+
+    /// Reads the declared top-level nullability state of generic method parameter [`parameterIndex`](paramref)
+    /// on [`method`](paramref) through the nullability funnel.
+    internal func GetMetadataMethodParamNullabilityState(
+        method MetadataMethodSymbol,
+        parameterIndex int32
+    ) ClrNullabilityState {
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let methodDef = reader.GetMethodDefinition(method.Handle)
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, methodDef.GetDeclaringType())
+        for gpHandle in methodDef.GetGenericParameters() {
+            if reader.GetGenericParameter(gpHandle).Index == parameterIndex {
+                let flags = MetadataNullability.ReadFlags(module, gpHandle, holders)
+                let applied = MetadataNullability.ApplyPositionSubstituted(
+                    module.Set,
+                    TypeSymbol.Object,
+                    flags,
+                    MetadataTypeMap.Empty
+                )
+                return switch applied.ReferenceNullability {
+                    case ReferenceNullabilityKind.NotNull: ClrNullabilityState.NotAnnotated
+                    case ReferenceNullabilityKind.Nullable: ClrNullabilityState.Annotated
+                    default: ClrNullabilityState.Oblivious
+                }
+            }
+        }
+        return ClrNullabilityState.Oblivious
+    }
+
+    /// Tells whether generic method parameter [`parameterIndex`](paramref) on [`method`](paramref)
+    /// carries a C# `notnull` constraint (`[Nullable(1)]` / `[NullableContext(1)]` without `class`/`struct`).
+    internal func HasMetadataMethodParamNotNullConstraint(method MetadataMethodSymbol, parameterIndex int32) bool {
+        let attrs = method.GenericParameters.Attributes[parameterIndex]
+        if (
+            attrs & (
+                GenericParameterAttributes.ReferenceTypeConstraint |
+                GenericParameterAttributes.NotNullableValueTypeConstraint
+            )
+        ) != 0 {
+            return false
+        }
+        return GetMetadataMethodParamNullabilityState(method, parameterIndex) == ClrNullabilityState.NotAnnotated
+    }
+
+    /// Returns the substituted, nullability-applied constraint bounds of generic method parameter
+    /// [`parameterIndex`](paramref) on [`method`](paramref) owned by a type with [`declaringArgs`](paramref).
+    internal func GetMetadataMethodParamConstraintBounds(
+        method MetadataMethodSymbol,
+        parameterIndex int32,
+        declaringArgs ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        context CompilationImportContext
+    ) ImmutableArray[TypeSymbol] {
+        let rawConstraints = method.GenericParameters.Constraints[parameterIndex]
+        if rawConstraints.IsDefaultOrEmpty {
+            return ImmutableArray[TypeSymbol].Empty
+        }
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let methodDef = reader.GetMethodDefinition(method.Handle)
+        let holders = MetadataNullability.ContextHolders(module, method.Handle, methodDef.GetDeclaringType())
+        var constraintHandles = default(GenericParameterConstraintHandleCollection)
+        var hasHandles = false
+        for gpHandle in methodDef.GetGenericParameters() {
+            if reader.GetGenericParameter(gpHandle).Index == parameterIndex {
+                constraintHandles = reader.GetGenericParameter(gpHandle).GetConstraints()
+                hasHandles = true
+                break
+            }
+        }
+        let typeMap = if declaringArgs.IsDefaultOrEmpty {
+            MetadataTypeMap.Empty
+        } else {
+            MetadataTypeMap.ForType(method.Owner, declaringArgs)
+        }
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawConstraints.Length)
+        var idx = 0
+        if hasHandles {
+            for cHandle in constraintHandles {
+                if idx >= rawConstraints.Length {
+                    break
+                }
+                let flags = MetadataNullability.ReadFlags(module, cHandle, holders)
+                builder.Add(
+                    MetadataNullability.ApplyPositionSubstituted(
+                        imageSet,
+                        rawConstraints[idx],
+                        flags,
+                        typeMap,
+                        liftNullDefault: false,
+                        context: context
+                    )
+                )
+                idx++
+            }
+        }
+        while idx < rawConstraints.Length {
+            builder.Add(MetadataTypeSubstitution.Substitute(imageSet, rawConstraints[idx], typeMap, context))
+            idx++
+        }
+        return builder.MoveToImmutable()
+    }
 
     /// Peels top-level modifiers and `ByRefTypeSymbol` from a decoded signature type.
     internal func PeelMetadataByRef(type TypeSymbol) TypeSymbol {
@@ -1258,6 +1997,33 @@ internal shared class DeclarationBinderHandleQueries {
             return MetadataModifiers.Strip(byRef.PointeeType)
         }
         return stripped
+    }
+
+    /// Substitutes [`owner`](paramref)'s generic type arguments across [`type`](paramref),
+    /// handling both source/legacy symbols and handle-backed metadata constructions.
+    internal func SubstituteTypeForStructOwner(owner StructSymbol, type TypeSymbol) TypeSymbol {
+        let baseSubstituted = owner.SubstituteMemberType(type) ?? type
+        if owner.Definition is not{} def || object.ReferenceEquals(def, owner) {
+            return baseSubstituted
+        }
+        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(baseSubstituted, out var imageSet) {
+            return baseSubstituted
+        }
+        let effectiveParams = StructSymbol.CollectEnclosingTypeParameters(def).AddRange(def.TypeParameters)
+        let effectiveArgs = Conversion.GetEffectiveStructTypeArguments(owner)
+        if effectiveParams.IsDefaultOrEmpty ||
+            effectiveArgs.IsDefaultOrEmpty ||
+            effectiveParams.Length != effectiveArgs.Length {
+            return baseSubstituted
+        }
+        let typeMap = MetadataTypeMap(
+            effectiveParams,
+            effectiveArgs,
+            ImmutableArray[TypeParameterSymbol].Empty,
+            ImmutableArray[TypeSymbol].Empty
+        )
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, baseSubstituted)
+        return MetadataTypeSubstitution.Substitute(imageSet, baseSubstituted, typeMap, context)
     }
 
     /// Tells whether [`method`](paramref) on [`ownerDef`](paramref) is an accessor of a static

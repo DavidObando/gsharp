@@ -808,6 +808,410 @@ open class Issue5144DeclarationBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 7. Round-1 Copilot review regression tests (Findings 1–11)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round1_Finding1_And_2_UnscopedRef_Parameter_Property_Static_And_SpoofedAttribute_Contracts() {
+        let spoofedIfaceBytes = BuildSpoofedUnscopedRefInterfaceImage("SpoofedUnscopedIface5144")
+        let refSafetyLibBytes = BuildRefSafety11InterfaceImage("RefSafetyContracts5144")
+        let set = BuildImageSetWithCustomImages(spoofedIfaceBytes, refSafetyLibBytes)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let unscopedAttrDef = RequireType(coreLib, "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute")
+
+        // Finding 2: non-platform lookalike UnscopedRefAttribute must NOT relax ref-safety contract.
+        let spoofedMod = set.FindModule("SpoofedUnscopedIface5144")!!
+        let spoofedIface = RequireType(spoofedMod, "N5144.ISpoofedUnscoped")
+        let spoofedMethod = spoofedIface.GetMethods("Run")[0]
+        Assert.False(DeclarationBinderHandleQueries.HasMetadataUnscopedRef(spoofedMod, spoofedMethod.Handle))
+
+        let spoofedImplClass = MakeSourceClass("SpoofedImpl", ImmutableArray.Create[TypeSymbol](spoofedIface))
+        let spoofedImplMethod = MakeMethod(
+            "Run",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Int32,
+            Accessibility.Public
+        )
+        spoofedImplMethod.SetAttributes(ImmutableArray.Create(MakeBoundAttr(unscopedAttrDef)))
+        spoofedImplClass.SetMethods(ImmutableArray.Create(spoofedImplMethod))
+        Assert.Contains(RunInterfaceVerification(spoofedImplClass), (d Diagnostic) -> d.Id == "GS0590")
+
+        // Finding 1a: parameter @UnscopedRef on instance method against RefSafetyRules(11) handle-backed interface.
+        let contractsMod = set.FindModule("RefSafetyContracts5144")!!
+        Assert.True(DeclarationBinderHandleQueries.MetadataUsesUpdatedEscapeRules(contractsMod))
+        Assert.False(DeclarationBinderHandleQueries.MetadataUsesUpdatedEscapeRules(spoofedMod))
+        let iParam = RequireType(contractsMod, "N5144.IParamContract")
+        let paramClass = MakeSourceClass("ParamImpl", ImmutableArray.Create[TypeSymbol](iParam))
+        let implParam = ParameterSymbol("x", TypeSymbol.Int32, refKind: RefKind.Ref)
+        implParam.SetAttributes(ImmutableArray.Create(MakeBoundAttr(unscopedAttrDef)))
+        let implTouch = MakeMethod("Touch", ImmutableArray.Create(implParam), TypeSymbol.Int32, Accessibility.Public)
+        paramClass.SetMethods(ImmutableArray.Create(implTouch))
+        Assert.Contains(RunInterfaceVerification(paramClass), (d Diagnostic) -> d.Id == "GS0590")
+
+        // Finding 1b: property @UnscopedRef on instance property against handle-backed interface.
+        let iProp = RequireType(contractsMod, "N5144.IPropContract")
+        let propClass = MakeSourceClass("PropImpl", ImmutableArray.Create[TypeSymbol](iProp))
+        let implProp = PropertySymbol(
+            "Value",
+            TypeSymbol.Int32,
+            Accessibility.Public,
+            hasGetter: true,
+            hasSetter: false,
+            isAutoProperty: true,
+            isVirtual: false,
+            isOverride: false
+        )
+        implProp.SetAttributes(ImmutableArray.Create(MakeBoundAttr(unscopedAttrDef)))
+        propClass.SetProperties(ImmutableArray.Create(implProp))
+        Assert.Contains(RunInterfaceVerification(propClass), (d Diagnostic) -> d.Id == "GS0590")
+
+        // Finding 1c: static virtual method @UnscopedRef (method & parameter) against handle-backed interface.
+        let iStatic = RequireType(contractsMod, "N5144.IStaticUnscopedContract")
+        let staticClass = MakeSourceClass("StaticImpl", ImmutableArray.Create[TypeSymbol](iStatic))
+        let staticParam = ParameterSymbol("x", TypeSymbol.Int32, refKind: RefKind.Ref)
+        staticParam.SetAttributes(ImmutableArray.Create(MakeBoundAttr(unscopedAttrDef)))
+        let staticMake = MakeMethod("Make", ImmutableArray.Create(staticParam), TypeSymbol.Int32, Accessibility.Public)
+        staticMake.SetAttributes(ImmutableArray.Create(MakeBoundAttr(unscopedAttrDef)))
+        staticClass.SetStaticMethods(ImmutableArray.Create(staticMake))
+        let staticDiags = RunInterfaceVerification(staticClass)
+        Assert.True(
+            staticDiags.Count((d Diagnostic) -> d.Id == "GS0590") >= 2,
+            "Expected GS0590 on both static method and parameter"
+        )
+    }
+
+    @Fact
+    func Round1_Finding3_FieldBacked_Property_Satisfies_HandleBacked_Interface_Contract() {
+        let libBytes = EmitGSharpLibraryImage("FieldPropLib5144", `
+            package FieldPropLib5144
+            interface IFieldProp {
+                prop Count int32 { get; }
+                prop Name string { get; set; }
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("FieldPropLib5144")!!
+        let iFieldProp = RequireType(mod, "FieldPropLib5144.IFieldProp")
+
+        // Public fields (including inherited) satisfy read-only and read-write contracts.
+        let baseClass = MakeSourceClass(
+            "FieldBase",
+            ImmutableArray[TypeSymbol].Empty,
+            fields: ImmutableArray.Create(
+                FieldSymbol("Count", TypeSymbol.Int32, Accessibility.Public, isReadOnly: true)
+            )
+        )
+        let derivedGood = MakeSourceClass(
+            "FieldDerivedGood",
+            ImmutableArray.Create[TypeSymbol](iFieldProp),
+            fields: ImmutableArray.Create(
+                FieldSymbol("Name", TypeSymbol.String, Accessibility.Public, isReadOnly: false)
+            )
+        )
+        derivedGood.SetBaseClass(baseClass)
+        Assert.Empty(RunInterfaceVerification(derivedGood))
+        Assert.Contains(derivedGood.Properties, (p PropertySymbol) -> p.Name == "Count" && p.BackingField != nil)
+        Assert.Contains(derivedGood.Properties, (p PropertySymbol) -> p.Name == "Name" && p.BackingField != nil)
+
+        // Read-only field cannot satisfy read-write property contract -> GS0187.
+        let derivedReadOnly = MakeSourceClass(
+            "FieldDerivedReadOnly",
+            ImmutableArray.Create[TypeSymbol](iFieldProp),
+            fields: ImmutableArray.Create(
+                FieldSymbol("Name", TypeSymbol.String, Accessibility.Public, isReadOnly: true)
+            )
+        )
+        derivedReadOnly.SetBaseClass(baseClass)
+        Assert.Contains(RunInterfaceVerification(derivedReadOnly), (d Diagnostic) -> d.Id == "GS0187")
+    }
+
+    @Fact
+    func Round1_Finding4_StaticVirtual_DefaultImpl_In_Derived_Interface_Closure_Satisfies_Base_Slot() {
+        let dimBytes = BuildStaticVirtualDefaultImplImage("StaticDimLib5144")
+        let set = BuildImageSetWithCustomImages(dimBytes)
+        let mod = set.FindModule("StaticDimLib5144")!!
+        let iBase = RequireType(mod, "N5144.IStaticBase")
+        let iDerived = RequireType(mod, "N5144.IStaticDerived")
+
+        // Implementing IBase directly without Create() must fail.
+        let missingOnBase = MakeSourceClass("MissingOnBase", ImmutableArray.Create[TypeSymbol](iBase))
+        Assert.NotEmpty(RunInterfaceVerification(missingOnBase))
+
+        // Implementing IDerived (which supplies a non-abstract MethodImpl default for IBase.Create) must succeed.
+        let satisfiedByDerivedDim = MakeSourceClass("SatisfiedByDim", ImmutableArray.Create[TypeSymbol](iDerived))
+        Assert.Empty(RunInterfaceVerification(satisfiedByDerivedDim))
+    }
+
+    @Fact
+    func Round1_Finding5_AsyncMethod_Implements_HandleBacked_Task_And_ValueTask_Interface_Slots() {
+        let libBytes = EmitGSharpLibraryImage("AsyncSlotLib5144", `
+            package AsyncSlotLib5144
+            import System.Threading.Tasks
+
+            interface IAsyncContracts {
+                func FetchAsync() Task[string];
+                func CountAsync() ValueTask[int32];
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("AsyncSlotLib5144")!!
+        let iAsync = RequireType(mod, "AsyncSlotLib5144.IAsyncContracts")
+
+        let goodAsync = MakeSourceClass("GoodAsyncImpl", ImmutableArray.Create[TypeSymbol](iAsync))
+        let fetchMethod = MakeMethod(
+            "FetchAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.String,
+            Accessibility.Public
+        )
+        fetchMethod.IsAsync = true
+        fetchMethod.AsyncReturnsValueTask = false
+        let countMethod = MakeMethod(
+            "CountAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Int32,
+            Accessibility.Public
+        )
+        countMethod.IsAsync = true
+        countMethod.AsyncReturnsValueTask = true
+        goodAsync.SetMethods(ImmutableArray.Create(fetchMethod, countMethod))
+        Assert.Empty(RunInterfaceVerification(goodAsync))
+
+        // Envelope mismatch (ValueTask instead of Task) must fail with GS0187.
+        let badEnvelope = MakeSourceClass("BadEnvelopeImpl", ImmutableArray.Create[TypeSymbol](iAsync))
+        let wrongFetch = MakeMethod(
+            "FetchAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.String,
+            Accessibility.Public
+        )
+        wrongFetch.IsAsync = true
+        wrongFetch.AsyncReturnsValueTask = true
+        badEnvelope.SetMethods(ImmutableArray.Create(wrongFetch, countMethod))
+        Assert.Contains(RunInterfaceVerification(badEnvelope), (d Diagnostic) -> d.Id == "GS0187")
+    }
+
+    @Fact
+    func Round1_Finding6_7_8_Inherited_Explicit_GenericBase_And_PrivateAccessor_Contracts() {
+        let libBytes = EmitGSharpLibraryImage("InheritedContractsLib5144", `
+            package InheritedContractsLib5144
+            import System
+
+            interface IWork {
+                func Work(x int32) string;
+            }
+
+            interface IGenericWork[T] {
+                func Inspect(item T) int32;
+                event Changed Action[T]
+            }
+
+            interface IReadWriteProp {
+                prop Label string { get; set; }
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("InheritedContractsLib5144")!!
+        let iWork = RequireType(mod, "InheritedContractsLib5144.IWork")
+        let iGenWorkDef = RequireType(mod, "InheritedContractsLib5144.IGenericWork`1")
+        let iGenWorkInt = set.GetConstructed(iGenWorkDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iReadWrite = RequireType(mod, "InheritedContractsLib5144.IReadWriteProp")
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let action1Def = RequireType(coreLib, "System.Action`1")
+
+        // Finding 6: inherited explicit implementation on source base satisfies re-listed interface on Derived.
+        let explicitBase = MakeSourceClass("ExplicitBase", ImmutableArray.Create[TypeSymbol](iWork))
+        let explicitDeclTree = SyntaxTree.Parse(
+            SourceText.From(
+                "package VerifyTest\nclass ExplicitBase { func (IWork) Work(x int32) string -> \"\" }",
+                "eb.gs"
+            )
+        )
+        let explicitDecl = explicitDeclTree.Root.Members.OfType[StructDeclarationSyntax]().First().Methods[0]
+        let baseExplicitMethod = MakeMethod(
+            "Work",
+            ImmutableArray.Create(ParameterSymbol("x", TypeSymbol.Int32)),
+            TypeSymbol.String,
+            Accessibility.Private,
+            declaration: explicitDecl
+        )
+        baseExplicitMethod.ExplicitInterfaceClauseTarget = iWork
+        baseExplicitMethod.ExplicitInterfaceSlotContainingType = iWork
+        explicitBase.SetMethods(ImmutableArray.Create(baseExplicitMethod))
+
+        let derivedFromExplicit = MakeSourceClass("DerivedFromExplicit", ImmutableArray.Create[TypeSymbol](iWork))
+        derivedFromExplicit.SetBaseClass(explicitBase)
+        Assert.Empty(RunInterfaceVerification(derivedFromExplicit))
+
+        // Finding 7: generic source Base[T] methods and events are projected onto Base[int32] for Derived.
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let genericBaseDef = MakeSourceClass(
+            "GenericBase",
+            ImmutableArray[TypeSymbol].Empty,
+            typeParameters: ImmutableArray.Create(tp)
+        )
+        genericBaseDef.SetMethods(
+            ImmutableArray.Create(
+                MakeMethod(
+                    "Inspect",
+                    ImmutableArray.Create(ParameterSymbol("item", tp)),
+                    TypeSymbol.Int32,
+                    Accessibility.Public
+                )
+            )
+        )
+        let ctx = CompilationImportContext(set)
+        let actionOfT = ctx.GetConstructed(action1Def, ImmutableArray.Create[TypeSymbol](tp))
+        genericBaseDef.SetEvents(
+            ImmutableArray.Create(
+                EventSymbol(
+                    "Changed",
+                    actionOfT,
+                    Accessibility.Public,
+                    isFieldLike: true,
+                    isVirtual: false,
+                    isOverride: false
+                )
+            )
+        )
+        let constructedBase = StructSymbol.Construct(
+            genericBaseDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let derivedFromGeneric = MakeSourceClass("DerivedFromGeneric", ImmutableArray.Create[TypeSymbol](iGenWorkInt))
+        derivedFromGeneric.SetBaseClass(constructedBase)
+        Assert.Empty(RunInterfaceVerification(derivedFromGeneric))
+
+        // Finding 8: inherited property with private setter must NOT satisfy read-write interface contract -> GS0187.
+        let propBase = MakeSourceClass("PropBase", ImmutableArray[TypeSymbol].Empty)
+        propBase.SetProperties(
+            ImmutableArray.Create(
+                PropertySymbol(
+                    "Label",
+                    TypeSymbol.String,
+                    Accessibility.Public,
+                    hasGetter: true,
+                    hasSetter: true,
+                    isAutoProperty: true,
+                    isVirtual: false,
+                    isOverride: false,
+                    getterAccessibility: Accessibility.Public,
+                    setterAccessibility: Accessibility.Private
+                )
+            )
+        )
+        let derivedBadSetter = MakeSourceClass("DerivedBadSetter", ImmutableArray.Create[TypeSymbol](iReadWrite))
+        derivedBadSetter.SetBaseClass(propBase)
+        Assert.Contains(RunInterfaceVerification(derivedBadSetter), (d Diagnostic) -> d.Id == "GS0187")
+    }
+
+    @Fact
+    func Round1_Finding9_Reimplemented_GenericMethod_StricterConstraint_Reports_GS0580() {
+        let libBytes = EmitGSharpLibraryImage("ReimplGenericLib5144", `
+            package ReimplGenericLib5144
+            interface IGenericOp {
+                func Run[T](value T) int32;
+            }
+            `)
+        let set = BuildImageSetWithCustomImages(libBytes)
+        let mod = set.FindModule("ReimplGenericLib5144")!!
+        let iGenericOp = RequireType(mod, "ReimplGenericLib5144.IGenericOp")
+
+        // Base implements IGenericOp with unconstrained Run[T].
+        let baseClass = MakeSourceClass("GenBase", ImmutableArray.Create[TypeSymbol](iGenericOp))
+        let baseTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true
+        }
+        let baseRun = MakeMethod(
+            "Run",
+            ImmutableArray.Create(ParameterSymbol("value", baseTp)),
+            TypeSymbol.Int32,
+            Accessibility.Public
+        )
+        baseRun.TypeParameters = ImmutableArray.Create(baseTp)
+        baseClass.SetMethods(ImmutableArray.Create(baseRun))
+
+        // Mid hides Run[T] with stricter `class` constraint.
+        let midClass = MakeSourceClass("GenMid", ImmutableArray[TypeSymbol].Empty)
+        midClass.SetBaseClass(baseClass)
+        let strictTp = TypeParameterSymbol("U", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            IsMethodTypeParameter = true,
+            HasReferenceTypeConstraint = true
+        }
+        let midRun = MakeMethod(
+            "Run",
+            ImmutableArray.Create(ParameterSymbol("value", strictTp)),
+            TypeSymbol.Int32,
+            Accessibility.Public
+        )
+        midRun.TypeParameters = ImmutableArray.Create(strictTp)
+        midClass.SetMethods(ImmutableArray.Create(midRun))
+
+        // Derived re-lists IGenericOp -> must report GS0580.
+        let derived = MakeSourceClass("GenDerived", ImmutableArray.Create[TypeSymbol](iGenericOp))
+        derived.SetBaseClass(midClass)
+        Assert.Contains(RunInterfaceVerification(derived), (d Diagnostic) -> d.Id == "GS0580")
+    }
+
+    @Fact
+    func Round1_Finding10_NullableCancellationToken_Is_Rejected() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let tokenDef = RequireType(coreLib, "System.Threading.CancellationToken")
+        let nullableToken = NullableTypeSymbol.Get(tokenDef)
+
+        Assert.Null(tokenDef.ClrType)
+        Assert.True(DeclarationBinderHandleQueries.IsCancellationToken(tokenDef))
+        Assert.False(DeclarationBinderHandleQueries.IsCancellationToken(nullableToken))
+    }
+
+    @Fact
+    func Round1_Finding11_AttributeConstructor_OverloadRanking_Selects_True_Overload_For_CompilerFeatureRequired() {
+        let overloadedAttrBytes = BuildOverloadedCompilerFeatureAttrImage("OverloadedAttrLib5144")
+        let set = BuildImageSetWithCustomImages(overloadedAttrBytes)
+        let mod = set.FindModule("OverloadedAttrLib5144")!!
+        let attrDef = RequireType(mod, "N5144.OverloadedFeatureAttr")
+        Assert.Null(attrDef.ClrType)
+
+        let dummyLoc = TextLocation(SourceText.From("class C {}"), TextSpan(0, 5))
+
+        // @OverloadedFeatureAttr(1) must select .ctor(int32) (supported) -> 0 diagnostics!
+        let intDiags = DiagnosticBag()
+        let intBound = MakeBoundAttr(attrDef, ImmutableArray.Create(BoundAttributeArgument(nil, 1, TypeSymbol.Int32)))
+        Assert.True(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrDef,
+                intBound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                intDiags
+            )
+        )
+        Assert.Empty(intDiags)
+
+        // @OverloadedFeatureAttr("hi") must select .ctor(string) (marked CompilerFeatureRequired) -> GS0613!
+        let strDiags = DiagnosticBag()
+        let strBound = MakeBoundAttr(
+            attrDef,
+            ImmutableArray.Create(BoundAttributeArgument(nil, "hi", TypeSymbol.String))
+        )
+        Assert.True(
+            DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrDef,
+                strBound,
+                dummyLoc,
+                DeclarationBinder.IsValidAttributeParameterType,
+                strDiags
+            )
+        )
+        Assert.Contains(
+            strDiags,
+            (d Diagnostic) -> d.Message.Contains("UnsupportedStringFeature", StringComparison.Ordinal)
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -872,13 +1276,19 @@ open class Issue5144DeclarationBinderHandleBackedTests {
         private func MakeSourceClass(
             name string,
             implementedClrInterfaces ImmutableArray[TypeSymbol],
-            importedBase TypeSymbol? = nil
+            importedBase TypeSymbol? = nil,
+            fields ImmutableArray[FieldSymbol] = default(ImmutableArray[FieldSymbol]),
+            typeParameters ImmutableArray[TypeParameterSymbol] = default(ImmutableArray[TypeParameterSymbol])
         ) StructSymbol {
             let tree = SyntaxTree.Parse(SourceText.From("package VerifyTest\nclass $name {}", "verify.gs"))
             let decl = tree.Root.Members.OfType[StructDeclarationSyntax]().First()
             let sym = StructSymbol(
                 name,
-                ImmutableArray[FieldSymbol].Empty,
+                if fields.IsDefault {
+                    ImmutableArray[FieldSymbol].Empty
+                } else {
+                    fields
+                },
                 Accessibility.Public,
                 decl,
                 "VerifyTest",
@@ -886,6 +1296,9 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 isInline: false,
                 isClass: true
             )
+            if !typeParameters.IsDefaultOrEmpty {
+                sym.SetTypeParameters(typeParameters)
+            }
             sym.SetImplementedClrInterfaces(implementedClrInterfaces)
             if importedBase != nil {
                 sym.SetImportedBaseType(importedBase)
@@ -1057,6 +1470,441 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 MetadataTokens.FieldDefinitionHandle(2),
                 badCtor
             )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildRefSafety11InterfaceImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let coreLibPkt = []uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}
+            let coreLibRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Private.CoreLib"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                mb.GetOrAddBlob(coreLibPkt),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let refSafetyRef = mb.AddTypeReference(
+                coreLibRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("RefSafetyRulesAttribute")
+            )
+            let intCtorSig = BlobBuilder()
+            BlobEncoder(intCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let refSafetyCtor = mb.AddMemberReference(
+                refSafetyRef,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(intCtorSig)
+            )
+            let refSafetyBlob = BlobBuilder()
+            refSafetyBlob.WriteUInt16(0x0001)
+            refSafetyBlob.WriteInt32(11)
+            refSafetyBlob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(EntityHandle.ModuleDefinition, refSafetyCtor, mb.GetOrAddBlob(refSafetyBlob))
+
+            // IParamContract: int32 Touch(ref int32 x)
+            let touchParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1)
+            let touchSig = BlobBuilder()
+            BlobEncoder(touchSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
+            )
+            let touchMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Touch"),
+                mb.GetOrAddBlob(touchSig),
+                -1,
+                touchParam
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IParamContract"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                touchMethod
+            )
+
+            // IPropContract: prop Value int32 { get; }
+            let getSig = BlobBuilder()
+            BlobEncoder(getSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let getMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_Value"),
+                mb.GetOrAddBlob(getSig),
+                -1,
+                MetadataTokens.ParameterHandle(2)
+            )
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let propDef = mb.AddProperty(PropertyAttributes.None, mb.GetOrAddString("Value"), mb.GetOrAddBlob(propSig))
+            mb.AddMethodSemantics(propDef, MethodSemanticsAttributes.Getter, getMethod)
+            let iPropDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IPropContract"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                getMethod
+            )
+            mb.AddPropertyMap(iPropDef, propDef)
+
+            // IStaticUnscopedContract: static abstract int32 Make(ref int32 x)
+            let makeParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1)
+            let makeSig = BlobBuilder()
+            BlobEncoder(makeSig).MethodSignature(isInstanceMethod: false).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
+            )
+            let makeMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig |
+                MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Make"),
+                mb.GetOrAddBlob(makeSig),
+                -1,
+                makeParam
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IStaticUnscopedContract"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                makeMethod
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildSpoofedUnscopedRefInterfaceImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+
+            // Define spoofed non-platform UnscopedRefAttribute with parameterless .ctor.
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            let spoofCtor = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(ctorSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("System.Diagnostics.CodeAnalysis"),
+                mb.GetOrAddString("UnscopedRefAttribute"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofCtor
+            )
+
+            // Define interface ISpoofedUnscoped with method Run() carrying the spoofed UnscopedRefAttribute.
+            let runSig = BlobBuilder()
+            BlobEncoder(runSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let runMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Run"),
+                mb.GetOrAddBlob(runSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ISpoofedUnscoped"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                runMethod
+            )
+            let emptyAttrBlob = BlobBuilder()
+            emptyAttrBlob.WriteUInt16(0x0001)
+            emptyAttrBlob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(runMethod, spoofCtor, mb.GetOrAddBlob(emptyAttrBlob))
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildStaticVirtualDefaultImplImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+
+            let createSig = BlobBuilder()
+            BlobEncoder(createSig).MethodSignature(isInstanceMethod: false).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            let createSigHandle = mb.GetOrAddBlob(createSig)
+
+            let baseCreate = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Abstract |
+                MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Create"),
+                createSigHandle,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let iBaseDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IStaticBase"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                baseCreate
+            )
+
+            let derivedCreate = mb.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("N5144.IStaticBase.Create"),
+                createSigHandle,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let iDerivedDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IStaticDerived"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                derivedCreate
+            )
+            let _ = mb.AddInterfaceImplementation(iDerivedDef, iBaseDef)
+            let _ = mb.AddMethodImplementation(iDerivedDef, derivedCreate, baseCreate)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func BuildOverloadedCompilerFeatureAttrImage(assemblyName string)[]uint8 {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let attrRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Attribute"))
+            let cfrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("CompilerFeatureRequiredAttribute")
+            )
+            let strCtorSig = BlobBuilder()
+            BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().String()
+            )
+            let strCtorSigHandle = mb.GetOrAddBlob(strCtorSig)
+            let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), strCtorSigHandle)
+
+            let intCtorSig = BlobBuilder()
+            BlobEncoder(intCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+
+            // Overload 1 (declared FIRST): .ctor(string s) with [CompilerFeatureRequired("UnsupportedStringFeature")].
+            let sParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("s"), 1)
+            let ctorStr = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                strCtorSigHandle,
+                -1,
+                sParam
+            )
+            // Overload 2 (declared SECOND): .ctor(int32 n) — supported.
+            let nParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("n"), 1)
+            let _ = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+                MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString(".ctor"),
+                mb.GetOrAddBlob(intCtorSig),
+                -1,
+                nParam
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("OverloadedFeatureAttr"),
+                attrRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                ctorStr
+            )
+
+            let cfrBlob = BlobBuilder()
+            cfrBlob.WriteUInt16(0x0001)
+            cfrBlob.WriteSerializedString("UnsupportedStringFeature")
+            cfrBlob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(ctorStr, cfrCtorRef, mb.GetOrAddBlob(cfrBlob))
 
             let peBuilder = ManagedPEBuilder(
                 PEHeaderBuilder.CreateLibraryHeader(),
