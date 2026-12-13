@@ -1500,7 +1500,12 @@ internal partial class MethodBodyEmitter {
                 return Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true}
             }
             // Standard CLR reference upcast and interface implementation across handle-backed and legacy models.
-            if MethodBodyHandleQueries.IsReferenceOrInterfaceAssignable(a, b) {
+            // Never classify a type parameter (bare or reference-nullable) as a no-op widening here: ILVerify
+            // requires `box !T` on the evaluation stack even for `T : class` / `T : Base` when widening to
+            // `object`, a base class, or an interface.
+            if !(a is TypeParameterSymbol) &&
+                !(a != nil && a.TryGetStatedNullableUnderlying(out var aTpInner) && aTpInner is TypeParameterSymbol) &&
+                MethodBodyHandleQueries.IsReferenceOrInterfaceAssignable(a, b) {
                 return true
             }
             if (a is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol or MetadataArrayTypeSymbol) &&
