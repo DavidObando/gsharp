@@ -6,6 +6,8 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
+import System
+import System.Collections.Immutable
 import System.Reflection
 
 /// User-defined conversion resolved to a public static `op_Implicit` or
@@ -200,24 +202,19 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                let symbolicOwner = TryFindMatchingOpenOwner(source, openDeclaring) ??
-                    TryFindMatchingOpenOwner(target, openDeclaring)
-                if symbolicOwner == nil {
+                if !TryFindMatchingOpenOwnerTypeArguments(source, openDeclaring, out var openOwnerArgs) &&
+                    !TryFindMatchingOpenOwnerTypeArguments(target, openDeclaring, out openOwnerArgs) {
                     return false
                 }
                 declaredParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                     parameters[0],
                     openDeclaring,
-                    symbolicOwner.TypeArguments
+                    openOwnerArgs
                 )
                 if ClrNullability.HasAllowNull(parameters[0]) {
                     declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
                 }
-                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                    method,
-                    openDeclaring,
-                    symbolicOwner.TypeArguments
-                )
+                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
                 return true
             }
             if method.DeclaringType is {IsGenericType: true} closedDeclaring {
@@ -248,15 +245,62 @@ class BoundClrConversionCallExpression : BoundExpression {
             return current
         }
 
-        private func TryFindMatchingOpenOwner(candidate TypeSymbol, openDeclaring Type) ImportedTypeSymbol? {
+        private func TryFindMatchingOpenOwnerTypeArguments(
+            candidate TypeSymbol,
+            openDeclaring Type,
+            out typeArguments ImmutableArray[TypeSymbol]
+        ) bool {
             let unwrapped = UnwrapOperatorOwnerCandidate(candidate)
             if MemberLookup.GetProjectionReceiverImportedType(unwrapped) is {} imported &&
                 imported.OpenDefinition is {} openDef &&
                 !imported.TypeArguments.IsDefaultOrEmpty &&
                 ClrTypeUtilities.AreSame(openDef, openDeclaring) {
-                return imported
+                typeArguments = imported.TypeArguments
+                return true
             }
-            return nil
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(unwrapped, out var metaDef, out var metaArgs) &&
+                !metaArgs.IsDefaultOrEmpty {
+                if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                    metaDef,
+                    references: nil,
+                    out var resolvedOpenClr
+                ) &&
+                    ClrTypeUtilities.AreSame(resolvedOpenClr, openDeclaring) {
+                    typeArguments = metaArgs
+                    return true
+                }
+                if string.Equals(metaDef.FullName, openDeclaring.FullName, StringComparison.Ordinal) &&
+                    MetadataModuleMatchesReflectionType(metaDef.Module, openDeclaring) {
+                    typeArguments = metaArgs
+                    return true
+                }
+            }
+            typeArguments = ImmutableArray[TypeSymbol].Empty
+            return false
+        }
+
+        private func MetadataModuleMatchesReflectionType(module MetadataModule, clrType Type) bool {
+            let metaMvid = module.Reader.GetGuid(module.Reader.GetModuleDefinition().Mvid)
+            try {
+                if metaMvid != Guid.Empty && clrType.Module.ModuleVersionId == metaMvid {
+                    return true
+                }
+            } catch (Exception) { }
+            if module.IsCoreLibrary {
+                let asmName = clrType.Assembly.GetName().Name
+                return string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(asmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    asmName,
+                    "mscorlib",
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
+                    string.Equals(asmName, "netstandard", StringComparison.OrdinalIgnoreCase)
+            }
+            return string.Equals(
+                module.Identity.Name,
+                clrType.Assembly.GetName().Name,
+                StringComparison.OrdinalIgnoreCase
+            )
         }
 
         private func TryFindMatchingClosedOwner(candidate TypeSymbol, closedDeclaring Type) TypeSymbol? {
@@ -342,43 +386,20 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                let sourceUnderlying = sourceUnderlyingRaw.StripReferenceNullability(deep: false)
-                let bareTarget = target.StripReferenceNullability(deep: false)
-                let targetUnderlying = if bareTarget.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
-                    nullableTargetUnderlying.StripReferenceNullability(deep: false)
-                } else {
-                    bareTarget
-                }
-                let symbolicOwner ImportedTypeSymbol? = if sourceUnderlying is ImportedTypeSymbol{
-                    OpenDefinition: {} sourceOpen
-                } importedSource &&
-                    !importedSource.TypeArguments.IsDefaultOrEmpty &&
-                    ClrTypeUtilities.AreSame(sourceOpen, openDeclaring) {
-                    importedSource
-                } else if targetUnderlying is ImportedTypeSymbol{OpenDefinition: {} targetOpen} importedTarget &&
-                    !importedTarget.TypeArguments.IsDefaultOrEmpty &&
-                    ClrTypeUtilities.AreSame(targetOpen, openDeclaring) {
-                    importedTarget
-                } else {
-                    nil
-                }
-                if symbolicOwner == nil {
+                if !TryFindMatchingOpenOwnerTypeArguments(source, openDeclaring, out var openOwnerArgs) &&
+                    !TryFindMatchingOpenOwnerTypeArguments(target, openDeclaring, out openOwnerArgs) {
                     return false
                 }
                 let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                     parameters[0],
                     openDeclaring,
-                    symbolicOwner.TypeArguments
+                    openOwnerArgs
                 )
                     .StripToBareShape()
                 if !Conversion.ClassifyNonStructural(source, mappedParameter).IsIdentity {
                     return false
                 }
-                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                    method,
-                    openDeclaring,
-                    symbolicOwner.TypeArguments
-                )
+                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
                 return true
             }
             if !ClrTypeUtilities.AreSame(parameters[0].ParameterType, NullableLifting.GetEffectiveClrType(source)) {
@@ -395,10 +416,16 @@ class BoundClrConversionCallExpression : BoundExpression {
             function FunctionSymbol?,
             functionOwnerType StructSymbol?
         ) bool {
-            if !sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) || !CanLiftTo(conversionType) {
+            if !ConversionMetadataHelpers.TryGetValueNullableUnderlying(sourceType, out var sourceUnderlying) ||
+                !CanLiftTo(conversionType) {
                 return false
             }
-            let target = if conversionType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+            let target = if ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                conversionType,
+                out var valueTargetUnderlying
+            ) {
+                valueTargetUnderlying
+            } else if conversionType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
                 targetUnderlying
             } else {
                 conversionType
@@ -419,17 +446,70 @@ class BoundClrConversionCallExpression : BoundExpression {
                 )
             }
             let parameters = method?.GetParameters()
-            return parameters != nil &&
-                parameters.Length == 1 &&
-                !parameters[0].ParameterType.IsByRef &&
-                method != nil &&
-                method.ReturnType.IsByRef == false &&
-                ClrTypeUtilities.AreSame(parameters[0].ParameterType, sourceUnderlying.ClrType) &&
+            if parameters == nil ||
+                parameters.Length != 1 ||
+                parameters[0].ParameterType.IsByRef ||
+                method == nil ||
+                method.ReturnType.IsByRef {
+                return false
+            }
+            if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring &&
                 (
-                ClrTypeUtilities.AreSame(method.ReturnType, target.ClrType) || ClrTypeUtilities.AreSame(
-                    method.ReturnType,
-                    NullableLifting.GetEffectiveClrType(conversionType)
+                TryFindMatchingOpenOwnerTypeArguments(sourceType, openDeclaring, out var openOwnerArgs) ||
+                    TryFindMatchingOpenOwnerTypeArguments(conversionType, openDeclaring, out openOwnerArgs)
+            ) {
+                let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                    parameters[0],
+                    openDeclaring,
+                    openOwnerArgs
                 )
+                    .StripToBareShape()
+                let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
+                    .StripToBareShape()
+                return Conversion.ClassifyNonStructural(sourceUnderlying, mappedParameter).IsIdentity &&
+                    (
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, target) ||
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, conversionType)
+                )
+            }
+            let sourceUnderlyingClr = if MetadataTypeSymbolQueries.TryGetReflectionType(
+                sourceUnderlying,
+                references: nil,
+                out var resolvedSrcClr,
+                allowSymbolicErasure: true
+            ) {
+                resolvedSrcClr
+            } else {
+                nil
+            }
+            let targetClr = if MetadataTypeSymbolQueries.TryGetReflectionType(
+                target,
+                references: nil,
+                out var resolvedTgtClr,
+                allowSymbolicErasure: true
+            ) {
+                resolvedTgtClr
+            } else {
+                nil
+            }
+            let effectiveConvClr = NullableLifting.GetEffectiveClrType(conversionType) ??
+                if MetadataTypeSymbolQueries.TryGetReflectionType(
+                conversionType,
+                references: nil,
+                out var resolvedConvClr,
+                allowSymbolicErasure: true
+            ) {
+                resolvedConvClr
+            } else {
+                nil
+            }
+            return sourceUnderlyingClr != nil && ClrTypeUtilities.AreSame(
+                parameters[0].ParameterType,
+                sourceUnderlyingClr
+            ) &&
+                (
+                (targetClr != nil && ClrTypeUtilities.AreSame(method.ReturnType, targetClr)) ||
+                    (effectiveConvClr != nil && ClrTypeUtilities.AreSame(method.ReturnType, effectiveConvClr))
             )
         }
     }

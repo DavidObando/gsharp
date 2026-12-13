@@ -4779,6 +4779,12 @@ class Conversion {
             if targetDefinition.Kinds.IsValueType {
                 return false
             }
+            if !clrArgumentBoundary &&
+                !nominalOnly &&
+                from.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+                to.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                return false
+            }
             let active = activeConstructedReferenceConversions ?? {
                 let created = List[ActiveConversionPair]()
                 activeConstructedReferenceConversions = created

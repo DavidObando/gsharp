@@ -546,6 +546,189 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-1 CI + Copilot review regressions: cycle-safe TryGetOwnerImageSet,
+    //    nullable constructed generic rejection, SpecialName, exact operator
+    //    slot matching, open generic operator bridge, lifted value/ref conversions,
+    //    [In] ref delegate flags, nested generic specializations, and
+    //    [return: NotNullIfNotNull] handle-backed operator narrowing
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func TryGetOwnerImageSet_And_Classify_AreCycleSafe_OnSelfReferentialGenericStruct() {
+        using let resolver = ReferenceResolver.Default()
+        let source = "package Cycle5144\n" +
+            "import System\n" +
+            "public class CycleNode : IComparable[CycleNode] {\n" +
+            "    public func CompareTo(other CycleNode?) int32 -> 0\n" +
+            "}\n"
+        let program = BindProgram(source, resolver)
+        let cycleNode = program.Structs.Single((s StructSymbol) -> s.Name == "CycleNode")
+
+        Assert.False(ConversionMetadataHelpers.TryGetOwnerImageSet(cycleNode, out _))
+        Assert.False(ConversionMetadataHelpers.ContainsOpenGenericParameters(cycleNode))
+        Assert.True(Conversion.Classify(cycleNode, TypeSymbol.Object).IsImplicit)
+    }
+
+    @Fact
+    func Conversion_HandleBacked_NullableConstructedGeneric_RejectedForNonNullTarget() {
+        let set = BuildImageSetWithLibraries([][]uint8{})
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let int32Meta = RequireWellKnown(set, "System.Int32")
+        let listInt = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let iEnumInt = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let nullableListInt = NullableTypeSymbol.Get(listInt)
+
+        Assert.Null(listInt.ClrType)
+        Assert.False(Conversion.Classify(nullableListInt, listInt).IsImplicit)
+        Assert.False(Conversion.Classify(nullableListInt, iEnumInt).IsImplicit)
+        Assert.True(Conversion.Classify(nullableListInt, NullableTypeSymbol.Get(listInt)).IsIdentity)
+        Assert.True(Conversion.Classify(nullableListInt, NullableTypeSymbol.Get(iEnumInt)).IsImplicit)
+    }
+
+    @Fact
+    func ConversionMetadataHelpers_ReviewRegressions_Operators_Lifting_Delegates_And_NotNullIfNotNull() {
+        let libBytes = EmitLibraryBytes(
+            "package DemoReview\n" +
+                "import System.Diagnostics.CodeAnalysis\n" +
+                "import System.Runtime.InteropServices\n" +
+                "public struct OrdinaryMethodHolder {\n" +
+                "    shared {\n" +
+                "        public func op_Implicit(v int32) OrdinaryMethodHolder -> OrdinaryMethodHolder{}\n" +
+                "    }\n" +
+                "}\n" +
+                "public struct FloatMeter {\n" +
+                "    public let Value float64\n" +
+                "    public init(value float64) { Value = value }\n" +
+                "}\n" +
+                "public func operator implicit (v float64) FloatMeter -> FloatMeter(v)\n" +
+                "public struct Token {\n" +
+                "    public let Id int32\n" +
+                "    public init(id int32) { Id = id }\n" +
+                "}\n" +
+                "public class Box {\n" +
+                "    public let Id int32\n" +
+                "    public init(id int32) { Id = id }\n" +
+                "}\n" +
+                "public func operator implicit (t Token) int32 -> t.Id\n" +
+                "public func operator implicit (t Token) Box -> Box(t.Id)\n" +
+                "public struct GenericBox[T] {\n" +
+                "    public let Value T\n" +
+                "    public init(value T) { Value = value }\n" +
+                "}\n" +
+                "public func operator implicit (v T) GenericBox[T] -> GenericBox[T](v)\n" +
+                "public class TagName {\n" +
+                "    public let Name string\n" +
+                "    public init(name string) { Name = name }\n" +
+                "}\n" +
+                "@return: NotNullIfNotNull(\"text\")\n" +
+                "public func operator implicit (text string?) TagName? -> if text != nil { TagName(text!!) } else { nil }\n",
+            "DemoReviewLib"
+        )
+        let set = BuildImageSetWithLibraries([][]uint8{libBytes})
+        let demoModule = set.FindModule("DemoReviewLib")!!
+        let ordinaryHolder = RequireType(demoModule, "DemoReview.OrdinaryMethodHolder")
+        let floatMeter = RequireType(demoModule, "DemoReview.FloatMeter")
+        let token = RequireType(demoModule, "DemoReview.Token")
+        let box = RequireType(demoModule, "DemoReview.Box")
+        let genericBoxDef = RequireType(demoModule, "DemoReview.GenericBox`1")
+        let tagName = RequireType(demoModule, "DemoReview.TagName")
+        let spanDef = RequireWellKnown(set, "System.Span`1")
+        let roSpanDef = RequireWellKnown(set, "System.ReadOnlySpan`1")
+
+        // Finding 2 (PRRT_kwDOCzQNb87Dc_OM): ordinary method named `op_Implicit` without SpecialName is rejected.
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.Int32, ordinaryHolder))
+
+        // Finding 3 (PRRT_kwDOCzQNb87Dc_OR): op_Implicit(float64) -> FloatMeter accepts float64, rejects int32.
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.Float64, floatMeter))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.Int32, floatMeter))
+
+        // Finding 4 (PRRT_kwDOCzQNb87Dc_OY): open generic operator bridge preserves symbolic type arguments.
+        using let sampleResolver = SampleReferences.CreateResolver()
+        let localProgram = BindProgram(
+            "package LocalBridge\npublic struct LocalPayload { public var V int32 }\n",
+            sampleResolver
+        )
+        let localSourceStruct = localProgram.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(set)
+        let spanLocal = importCtx.GetConstructed(spanDef, ImmutableArray.Create[TypeSymbol](localSourceStruct))
+        let roSpanLocal = importCtx.GetConstructed(roSpanDef, ImmutableArray.Create[TypeSymbol](localSourceStruct))
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                spanLocal,
+                roSpanLocal,
+                allowExplicit: false,
+                out var spanRes
+            )
+        )
+        Assert.True(
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+                spanRes.OwnerType,
+                spanRes.Method,
+                sampleResolver,
+                out var bridgedMethod
+            )
+        )
+        Assert.True(bridgedMethod.DeclaringType!!.IsGenericTypeDefinition)
+        Assert.True(
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(spanLocal, roSpanLocal, bridgedMethod)
+        )
+
+        // Finding 5 (PRRT_kwDOCzQNb87Dc_Od): NullableTypeSymbol.Get(metadataStruct) is recognized as handle-backed,
+        // enabling lifted Token? -> int32?.
+        let nullableToken = NullableTypeSymbol.Get(token)
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        Assert.True(ConversionMetadataHelpers.IsHandleBackedType(nullableToken))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableToken, nullableInt32))
+
+        // Finding 6 (PRRT_kwDOCzQNb87Dc_Oi): C# `[In] ref int` (ParameterAttributes.In without IsReadOnlyAttribute)
+        // decodes as RefKind.In, matching DelegateRefKindUtilities.GetParameterRefKind.
+        using let csharpInRefFixture = CSharpFixture(
+            "using System.Runtime.InteropServices;\n" +
+                "namespace N5144InRef {\n" +
+                "    public delegate int InAttrRefDel([In] ref int a, ref int b, out int c);\n" +
+                "}\n",
+            assemblyName: "InAttrRefDel5144"
+        )
+        using let handleMode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let inRefResolver = ReferenceResolver.WithReferences([]string{csharpInRefFixture.AssemblyPath})
+        let inRefSet = inRefResolver.ImageSet!!
+        let inRefModule = inRefSet.FindModule("InAttrRefDel5144")!!
+        let inAttrRefDel = RequireType(inRefModule, "N5144InRef.InAttrRefDel")
+        Assert.Null(inAttrRefDel.ClrType)
+        Assert.True(inAttrRefDel.Kinds.IsDelegate)
+        let delRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(inAttrRefDel, 3, out _)
+        Assert.Equal(RefKind.In, delRefKinds[0])
+        Assert.Equal(RefKind.Ref, delRefKinds[1])
+        Assert.Equal(RefKind.Out, delRefKinds[2])
+
+        // Finding 7 (PRRT_kwDOCzQNb87Dc_Or): distinct specializations of GenericBox<T> are not deduplicated away.
+        let boxInt = set.GetConstructed(genericBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let boxBoxInt = set.GetConstructed(genericBoxDef, ImmutableArray.Create[TypeSymbol](boxInt))
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(boxInt, boxBoxInt))
+
+        // Finding 8 (PRRT_kwDOCzQNb87Dc_O5): lifted value-struct -> reference class (Token? -> Box?).
+        let nullableBox = NullableTypeSymbol.Get(box)
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableToken, nullableBox))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableToken, box))
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableToken,
+                nullableBox,
+                allowExplicit: false,
+                out var liftedBoxRes
+            )
+        )
+        Assert.True(liftedBoxRes.IsLifted)
+
+        // Finding 9 (PRRT_kwDOCzQNb87Dc_PA): `[return: NotNullIfNotNull("text")]` narrows TagName? to TagName for non-null string.
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.True(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(TypeSymbol.String, tagName))
+        Assert.False(ConversionClassifier.HasUserDefinedImplicitConversionForTypes(nullableString, tagName))
+        Assert.True(ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(nullableString, tagName))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
