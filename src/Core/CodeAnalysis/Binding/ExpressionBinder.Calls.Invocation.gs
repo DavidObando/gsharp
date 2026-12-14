@@ -4022,7 +4022,7 @@ internal partial class ExpressionBinder {
                 if defaultCount == 1 && singleDefault != nil && !singleDefault.IsGeneric {
                     PrefixBindingContext.AddFixedSignatureCall(ce)
                 } else if defaultCount == 0 {
-                    let inheritedBaseClr = GetInheritedClrBaseType(structRecv) ?? typeof(object)
+                    let inheritedBaseClr = GetInheritedClrBaseType(structRecv, $scope.References) ?? typeof(object)
                     let inheritedCandidates = List[MethodInfo](
                         MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(inheritedBaseClr, methodName)
                     )
@@ -5024,7 +5024,7 @@ internal partial class ExpressionBinder {
             // callable through any receiver expression, leaking accessibility.
             let inheritedDerived StructSymbol? = receiver?.Type as StructSymbol
             if inheritedDerived != nil {
-                let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived) ?? typeof(object)
+                let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
                 let allowProtectedInherited = IsCurrentThisReceiver(receiver) ||
                     IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
                 if !hasUnresolvedTypeArguments &&
@@ -5828,7 +5828,7 @@ internal partial class ExpressionBinder {
                 // parameters (#2840).
                 if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved && hasUserClassArg {
                     let erasedArgTypes = cast[[]Type?](argTypes.Clone())
-                    if TryProjectUserClassArgumentInterfaces(arguments, argTypes) {
+                    if TryProjectUserClassArgumentInterfaces(arguments, argTypes, $scope.References) {
                         let projectedResolution = ClrOverloadResolution.Resolve(
                             candidates,
                             argTypes,
@@ -7314,7 +7314,9 @@ internal partial class ExpressionBinder {
                 Diagnostics.TruncateTo(diagnosticMark)
             }
             if underlyingType is StructSymbol inheritedDerived &&
-                (GetInheritedClrBaseType(inheritedDerived) ?? typeof(object)) is Type inheritedBaseClr &&
+                (
+                GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
+            ) is Type inheritedBaseClr &&
                 TryBindInheritedClrInstanceCall(
                 narrowedReceiver,
                 inheritedBaseClr,
@@ -7932,7 +7934,7 @@ internal partial class ExpressionBinder {
             return candidates
         }
         if receiverType is StructSymbol derived {
-            let baseClr = GetInheritedClrBaseType(derived) ?? typeof(object)
+            let baseClr = GetInheritedClrBaseType(derived, $scope.References) ?? typeof(object)
             candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(baseClr, methodName))
             for protectedCandidate in CollectBaseClrMethodCandidates(baseClr, methodName) {
                 if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {

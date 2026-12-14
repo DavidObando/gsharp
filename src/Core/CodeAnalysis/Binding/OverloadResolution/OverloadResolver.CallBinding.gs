@@ -772,7 +772,10 @@ internal partial class OverloadResolver {
     }
 
     private func GetInheritedImportedStaticCallBase(derived StructSymbol, name string) Type? {
-        if !derived.IsClass || ExpressionBinder.GetInheritedClrBaseType(derived) is not{} importedBase {
+        if !derived.IsClass || ExpressionBinder.GetInheritedClrBaseType(
+            derived,
+            binderCtx.References
+        ) is not{} importedBase {
             return nil
         }
         let probe = Scope.CreateImportedClassSymbol(importedBase, nil).WithFamilyAccessBase(importedBase)
@@ -921,7 +924,8 @@ internal partial class OverloadResolver {
         if effThis?.Type is StructSymbol receiverStruct {
             // An imported type with the same simple name as an inherited CLR
             // method must not turn an implicit-receiver call into construction.
-            let inheritedClr = ExpressionBinder.GetInheritedClrBaseType(receiverStruct) ?? typeof(object)
+            let inheritedClr = ExpressionBinder.GetInheritedClrBaseType(receiverStruct, binderCtx.References) ??
+                typeof(object)
             if MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(inheritedClr, name).Count > 0 {
                 return true
             }
@@ -958,7 +962,8 @@ internal partial class OverloadResolver {
         }
         let effThis = GetEffectiveThisParameter()
         if effThis?.Type is StructSymbol receiverStruct {
-            let inheritedClr = ExpressionBinder.GetInheritedClrBaseType(receiverStruct) ?? typeof(object)
+            let inheritedClr = ExpressionBinder.GetInheritedClrBaseType(receiverStruct, binderCtx.References) ??
+                typeof(object)
             if MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(inheritedClr, name).Count > 0 {
                 return false
             }
@@ -1861,7 +1866,7 @@ internal partial class OverloadResolver {
                     return BoundErrorExpression(nil)
                 }
                 let implicitBaseClr = if effThis.Type is StructSymbol inheritedReceiver {
-                    ExpressionBinder.GetInheritedClrBaseType(inheritedReceiver) ?? typeof(object)
+                    ExpressionBinder.GetInheritedClrBaseType(inheritedReceiver, binderCtx.References) ?? typeof(object)
                 } else {
                     typeof(object)
                 }

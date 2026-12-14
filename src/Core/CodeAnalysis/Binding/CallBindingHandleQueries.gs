@@ -938,7 +938,11 @@ internal shared class CallBindingHandleQueries {
         parameterOffset int32,
         references ReferenceResolver?
     ) bool {
-        let delegateClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(targetFunctionType, references)
+        let delegateClr = if TryGetReflectionTypeExtended(targetFunctionType, references, out var resolvedDelegateClr) {
+            resolvedDelegateClr
+        } else {
+            default(Type?)
+        }
         let invoke MethodInfo? = delegateClr?.GetMethodSafe("Invoke")
         if invoke != nil {
             let invokeParameters = invoke.GetParameters()
@@ -986,6 +990,20 @@ internal shared class CallBindingHandleQueries {
     // Numeric widening & ranking without reflection (OverloadResolver.Candidates)
     // -------------------------------------------------------------------------
 
+    private let SignedBeatsUnsigned Dictionary[string, HashSet[string]] = Dictionary[string, HashSet[string]](
+        StringComparer.Ordinal
+    ){
+        ["System.SByte"] = HashSet[string](StringComparer.Ordinal){
+            "System.Byte",
+            "System.UInt16",
+            "System.UInt32",
+            "System.UInt64"
+        },
+        ["System.Int16"] = HashSet[string](StringComparer.Ordinal){"System.UInt16", "System.UInt32", "System.UInt64"},
+        ["System.Int32"] = HashSet[string](StringComparer.Ordinal){"System.UInt32", "System.UInt64"},
+        ["System.Int64"] = HashSet[string](StringComparer.Ordinal){"System.UInt64"}
+    }
+
     internal func CompareNumericConversionTargetsForSymbols(
         paramA TypeSymbol?,
         paramB TypeSymbol?,
@@ -994,20 +1012,51 @@ internal shared class CallBindingHandleQueries {
         if source == nil || !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out var sourceName) {
             return 0
         }
-        let targetA = UnwrapByRefAndNullableForNumericTarget(paramA)
-        let targetB = UnwrapByRefAndNullableForNumericTarget(paramB)
-        if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetA, out var nameA) ||
-            !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetB, out var nameB) {
+        let targetA = UnwrapByRefForNumericTarget(paramA)
+        let targetB = UnwrapByRefForNumericTarget(paramB)
+        let isValueNullableA = targetA != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+            targetA,
+            out var underlyingA
+        )
+        let isValueNullableB = targetB != nil && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+            targetB,
+            out var underlyingB
+        )
+        let nonNullNumericA = !isValueNullableA && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
+            targetA,
+            out var nameA
+        )
+        let nonNullNumericB = !isValueNullableB && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
+            targetB,
+            out var nameB
+        )
+        // Preserve actual identity conversions, not matches against a nullable target's underlying type.
+        if (nonNullNumericA && string.Equals(nameA, sourceName, StringComparison.Ordinal)) ||
+            (nonNullNumericB && string.Equals(nameB, sourceName, StringComparison.Ordinal)) {
             return 0
         }
-        if string.Equals(nameA, sourceName, StringComparison.Ordinal) || string.Equals(
-            nameB,
-            sourceName,
-            StringComparison.Ordinal
-        ) {
-            return 0
+        if nonNullNumericA && nonNullNumericB {
+            return CompareNumericTargetFullNames(nameA!!, nameB!!)
         }
-        return CompareNumericTargetFullNames(nameA, nameB)
+        let numericA = isValueNullableA && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
+            underlyingA,
+            out var underlyingNameA
+        )
+        let numericB = isValueNullableB && ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(
+            underlyingB,
+            out var underlyingNameB
+        )
+        if numericA && numericB {
+            return CompareNumericTargetFullNames(underlyingNameA!!, underlyingNameB!!)
+        }
+        // A nullable value boxes as its underlying value or null, including conversions to implemented interfaces.
+        if numericA && targetB != nil && !ConversionMetadataHelpers.IsValueType(targetB) {
+            return CompareReferenceTargetsForSymbols(underlyingA!!, targetB)
+        }
+        if numericB && targetA != nil && !ConversionMetadataHelpers.IsValueType(targetA) {
+            return CompareReferenceTargetsForSymbols(targetA, underlyingB!!)
+        }
+        return 0
     }
 
     internal func CompareNumericTargetsForSymbols(paramA TypeSymbol?, paramB TypeSymbol?, source TypeSymbol?) int32 {
@@ -1029,12 +1078,21 @@ internal shared class CallBindingHandleQueries {
         type
     }
 
-    private func UnwrapByRefAndNullableForNumericTarget(type TypeSymbol?) TypeSymbol? {
-        let peeled = UnwrapByRefForNumericTarget(type)
-        if peeled != nil && peeled.TryGetValueNullableUnderlying(out var underlying) {
-            return underlying
+    private func CompareReferenceTargetsForSymbols(t1 TypeSymbol, t2 TypeSymbol) int32 {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(t1, t2) {
+            return 0
         }
-        return peeled
+        let c1To2 = Conversion.Classify(t1, t2)
+        let c2To1 = Conversion.Classify(t2, t1)
+        let t1ToT2 = c1To2.IsImplicit && !c1To2.IsIdentity
+        let t2ToT1 = c2To1.IsImplicit && !c2To1.IsIdentity
+        if t1ToT2 && !t2ToT1 {
+            return -1
+        }
+        if t2ToT1 && !t1ToT2 {
+            return 1
+        }
+        return 0
     }
 
     private func CompareNumericTargetFullNames(nameA string, nameB string) int32 {
@@ -1049,30 +1107,13 @@ internal shared class CallBindingHandleQueries {
         if bToA && !aToB {
             return 1
         }
-        return CompareSignedUnsignedPreference(nameA, nameB)
-    }
-
-    private func CompareSignedUnsignedPreference(nameA string, nameB string) int32 {
-        // C# §12.6.4.5: signed beats unsigned when neither widens to the other.
-        let aSigned = IsSignedIntegralName(nameA)
-        let bSigned = IsSignedIntegralName(nameB)
-        if aSigned && !bSigned && IsUnsignedIntegralName(nameB) {
+        if SignedBeatsUnsigned.TryGetValue(nameA, out var aBeats) && aBeats.Contains(nameB) {
             return -1
         }
-        if bSigned && !aSigned && IsUnsignedIntegralName(nameA) {
+        if SignedBeatsUnsigned.TryGetValue(nameB, out var bBeats) && bBeats.Contains(nameA) {
             return 1
         }
         return 0
-    }
-
-    private func IsSignedIntegralName(name string) bool -> switch name {
-        case "System.SByte", "System.Int16", "System.Int32", "System.Int64", "System.IntPtr": true
-        default: false
-    }
-
-    private func IsUnsignedIntegralName(name string) bool -> switch name {
-        case "System.Byte", "System.UInt16", "System.UInt32", "System.UInt64", "System.UIntPtr": true
-        default: false
     }
 
     // -------------------------------------------------------------------------
@@ -1080,7 +1121,8 @@ internal shared class CallBindingHandleQueries {
     // -------------------------------------------------------------------------
 
     /// Checks whether an imported symbol (handle-backed or legacy) satisfies a reflection
-    /// base-class or interface constraint [`constraint`](paramref), using strict MVID/corelib identity.
+    /// base-class or interface constraint [`constraint`](paramref), preserving complete generic
+    /// arguments, declared variance, and strict MVID/corelib identity.
     internal func ImportedSymbolSatisfiesReflectionConstraint(symbol TypeSymbol?, constraint Type) bool {
         if symbol == nil {
             return false
@@ -1099,14 +1141,106 @@ internal shared class CallBindingHandleQueries {
             if constraint.IsSameAs(typeof(object)) {
                 return true
             }
-            return MemberLookupHandleQueries.TryGetMetadataDeclaringContext(
-                symbol,
+            if !ConversionMetadataHelpers.TryGetOwnerImageSet(symbol, out var set) {
+                return false
+            }
+            let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, symbol)
+            if !TryResolveReflectionConstraintToMetadataSymbol(
+                set,
+                ctx,
                 constraint,
-                out _,
-                out _,
-                out _,
-                out _
-            )
+                depth: 0,
+                out var constraintSymbol
+            ) {
+                return false
+            }
+            return ConversionMetadataHelpers.IsMetadataAssignableTo(symbol, constraintSymbol)
+        }
+        return false
+    }
+
+    private func TryResolveReflectionConstraintToMetadataSymbol(
+        set ReferenceImageSet,
+        ctx CompilationImportContext,
+        reflectionType Type,
+        depth int32,
+        @NotNullWhen(true) out symbol TypeSymbol?
+    ) bool {
+        symbol = nil
+        if depth >= MaxTypeWalkDepth ||
+            reflectionType.IsGenericParameter ||
+            reflectionType.IsByRef ||
+            reflectionType.IsPointer ||
+            reflectionType.IsFunctionPointer {
+            return false
+        }
+        if NullableLifting.GetValueTypeNullableUnderlyingClr(reflectionType) is {} nullableInner {
+            if !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, nullableInner, depth + 1, out var innerSym) {
+                return false
+            }
+            symbol = NullableTypeSymbol.Get(innerSym)
+            return true
+        }
+        if reflectionType.IsArray {
+            if reflectionType.GetElementType() is not{} elemClr ||
+                !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, elemClr, depth + 1, out var elemSym) {
+                return false
+            }
+            if reflectionType.IsSZArray {
+                symbol = SliceTypeSymbol.Get(elemSym)
+                return true
+            }
+            let rank = reflectionType.GetArrayRank()
+            symbol = if rank == 1 {
+                MetadataArrayTypeSymbol(elemSym, isVector: false, ownerImageSet: set)
+            } else {
+                RectangularArrayTypeSymbol.Get(elemSym, rank)
+            }
+            return true
+        }
+        let openDef = if reflectionType.IsGenericType && !reflectionType.IsGenericTypeDefinition {
+            reflectionType.GetGenericTypeDefinition()
+        } else {
+            reflectionType
+        }
+        if !TryFindMatchingMetadataDefinition(set, openDef, out var metaDef) {
+            return false
+        }
+        if reflectionType.IsGenericType && !reflectionType.IsGenericTypeDefinition {
+            let refArgs = reflectionType.GetGenericArguments()
+            if refArgs.Length != metaDef.GenericParameters.Length {
+                return false
+            }
+            let symArgs = ImmutableArray.CreateBuilder[TypeSymbol](refArgs.Length)
+            for refArg in refArgs {
+                if !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, refArg, depth + 1, out var symArg) {
+                    return false
+                }
+                symArgs.Add(symArg)
+            }
+            return MetadataTypeSubstitution.TryConstruct(set, metaDef, symArgs.MoveToImmutable(), out symbol, ctx)
+        }
+        symbol = metaDef
+        return true
+    }
+
+    private func TryFindMatchingMetadataDefinition(
+        set ReferenceImageSet,
+        reflectionDef Type,
+        @NotNullWhen(true) out found MetadataTypeSymbol?
+    ) bool {
+        found = nil
+        if reflectionDef.FullName is not{} fullName {
+            return false
+        }
+        for mod_ in set.Modules {
+            if mod_.TryGetDefinition(fullName, out var handle) {
+                let candidate = mod_.GetTypeSymbol(handle)
+                if MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(candidate, reflectionDef) {
+                    found = candidate
+                    return true
+                }
+            }
         }
         return false
     }
@@ -1293,6 +1427,18 @@ internal shared class CallBindingHandleQueries {
                 if ConversionMetadataHelpers.SymbolMatchesReflectionType(actualArg, expectedClr) {
                     return true
                 }
+                if ConversionMetadataHelpers.TryGetOwnerImageSet(actualArg, out var set) {
+                    let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, actualArg)
+                    if TryResolveReflectionConstraintToMetadataSymbol(
+                        set,
+                        ctx,
+                        expectedClr,
+                        depth: 0,
+                        out var expectedSym
+                    ) {
+                        return ConversionMetadataHelpers.IsMetadataAssignableTo(expectedSym, actualArg)
+                    }
+                }
                 if MemberLookupHandleQueries.TryGetReflectionType(actualArg, references: nil, out var bridgedActual) {
                     return ClrTypeUtilities.IsAssignableByName(bridgedActual, expectedClr)
                 }
@@ -1318,16 +1464,11 @@ internal shared class CallBindingHandleQueries {
         if type == nil {
             return false
         }
-        // Handle-backed metadata awaitable (`Task<T>`, `ValueTask<T>`, custom awaitables).
-        if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            type,
-            out var definition,
-            out var typeArgs,
-            out var imageSet
-        ) {
-            if TryGetMetadataAwaitableResultType(type, definition, typeArgs, imageSet, out element) {
-                return true
-            }
+        // Handle-backed metadata awaitable (`Task<T>`, `ValueTask<T>`, custom & interface-inherited awaitables).
+        // Delegates to canonical `MetadataPatternShapes.TryResolveAwaitableShape` so `INotifyCompletion`,
+        // `IsCompleted`, and interface-inherited `GetAwaiter`/`GetResult` match async lowering authoritatively.
+        if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(type, out _, out _, out var imageSet) {
+            return TryGetMetadataAwaitableResultType(type, imageSet, out element)
         }
         // Legacy symbolic ImportedTypeSymbol awaitable.
         let symbolicAwaitableCandidate = type.StripNullabilityAnnotation()
@@ -1375,158 +1516,47 @@ internal shared class CallBindingHandleQueries {
 
     private func TryGetMetadataAwaitableResultType(
         originalType TypeSymbol,
-        definition MetadataTypeSymbol,
-        typeArgs ImmutableArray[TypeSymbol],
         imageSet ReferenceImageSet,
         @NotNullWhen(true) out element TypeSymbol?
     ) bool {
         element = nil
         let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, originalType)
-        if !TryFindPublicInstanceParameterlessMethod(
-            imageSet,
-            ctx,
-            definition,
-            typeArgs,
-            "GetAwaiter",
-            out var getAwaiterMethod,
-            out var awaiterOwnerArgs
-        ) {
+        if !MetadataPatternShapes.TryResolveAwaitableShape(imageSet, originalType, out var shape, ctx) || shape == nil {
             return false
         }
-        let awaiterType = MetadataNullability.ApplyMethodReturnType(getAwaiterMethod, awaiterOwnerArgs, ctx)
-        if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            awaiterType,
-            out var awaiterDef,
-            out var awaiterArgs,
-            out var awaiterSet
-        ) {
-            return false
-        }
-        let awaiterCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(awaiterSet, awaiterType)
-        if !HasPublicInstanceBoolProperty(awaiterSet, awaiterCtx, awaiterDef, awaiterArgs, "IsCompleted") {
-            return false
-        }
-        if !TryFindPublicInstanceParameterlessMethod(
-            awaiterSet,
-            awaiterCtx,
-            awaiterDef,
-            awaiterArgs,
-            "GetResult",
-            out var getResultMethod,
-            out var getResultOwnerArgs
-        ) {
-            return false
-        }
+        let getResultMethod = shape.GetResult.Method
         if MetadataTypeSymbolQueries.IsVoidType(getResultMethod.Signature.ReturnType) {
             element = TypeSymbol.Void
             return true
         }
-        element = MetadataNullability.ApplyMethodReturnType(getResultMethod, getResultOwnerArgs, awaiterCtx)
+        var resultOwnerArgs = shape.GetResult.DeclaringTypeArguments
+        let annotatedAwaiter = MetadataNullability.ApplyMethodReturnType(
+            shape.GetAwaiter.Method,
+            shape.GetAwaiter.DeclaringTypeArguments,
+            ctx
+        )
+        if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            annotatedAwaiter,
+            out var awaiterDef,
+            out var awaiterArgs,
+            out _
+        ) {
+            if MetadataTypeSymbolQueries.AreSameDefinition(awaiterDef, getResultMethod.Owner) {
+                if !awaiterArgs.IsDefaultOrEmpty {
+                    resultOwnerArgs = awaiterArgs
+                }
+            } else if !getResultMethod.Owner.GenericParameters.IsEmpty {
+                let superArgs = ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(
+                    annotatedAwaiter,
+                    getResultMethod.Owner
+                )
+                if superArgs.Count == 1 && superArgs[0].Length == getResultMethod.Owner.GenericParameters.Length {
+                    resultOwnerArgs = superArgs[0]
+                }
+            }
+        }
+        element = MetadataNullability.ApplyMethodReturnType(getResultMethod, resultOwnerArgs, ctx)
         return true
-    }
-
-    private func TryFindPublicInstanceParameterlessMethod(
-        imageSet ReferenceImageSet,
-        ctx CompilationImportContext,
-        startDef MetadataTypeSymbol,
-        startArgs ImmutableArray[TypeSymbol],
-        name string,
-        @NotNullWhen(true) out found MetadataMethodSymbol?,
-        out ownerArgs ImmutableArray[TypeSymbol]
-    ) bool {
-        found = nil
-        ownerArgs = ImmutableArray[TypeSymbol].Empty
-        var currentDef MetadataTypeSymbol? = startDef
-        var currentArgs = startArgs
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        var depth = 0
-        while currentDef != nil && depth < MaxHierarchyDepth && visited.Add(currentDef) {
-            for method in currentDef.MemberIndex.GetMethods(name) {
-                if (method.Flags & MethodAttributes.Static) == 0 &&
-                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                    method.GenericParameters.Parameters.IsEmpty &&
-                    method.Signature.Parameters.IsEmpty {
-                    found = method
-                    ownerArgs = currentArgs
-                    return true
-                }
-            }
-            if currentDef.BaseType is {} rawBase {
-                let substituted = if !currentArgs.IsDefaultOrEmpty {
-                    MetadataTypeSubstitution.Substitute(
-                        imageSet,
-                        rawBase,
-                        MetadataTypeMap.ForType(currentDef, currentArgs),
-                        ctx
-                    )
-                } else {
-                    rawBase
-                }
-                if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-                    substituted,
-                    out var nextDef,
-                    out var nextArgs,
-                    out _
-                ) {
-                    currentDef = nextDef
-                    currentArgs = nextArgs
-                    depth++
-                    continue
-                }
-            }
-            break
-        }
-        return false
-    }
-
-    private func HasPublicInstanceBoolProperty(
-        imageSet ReferenceImageSet,
-        ctx CompilationImportContext,
-        startDef MetadataTypeSymbol,
-        startArgs ImmutableArray[TypeSymbol],
-        name string
-    ) bool {
-        var currentDef MetadataTypeSymbol? = startDef
-        var currentArgs = startArgs
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        var depth = 0
-        while currentDef != nil && depth < MaxHierarchyDepth && visited.Add(currentDef) {
-            for propSym in currentDef.MemberIndex.GetProperties(name) {
-                if propSym.Signature.Parameters.IsEmpty && !propSym.Getter.IsNil {
-                    let getter = currentDef.Module.GetMethodSymbol(propSym.Getter)
-                    if (getter.Flags & MethodAttributes.Static) == 0 &&
-                        (getter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                        MetadataTypeSymbolQueries.IsBoolType(propSym.Signature.ReturnType) {
-                        return true
-                    }
-                }
-            }
-            if currentDef.BaseType is {} rawBase {
-                let substituted = if !currentArgs.IsDefaultOrEmpty {
-                    MetadataTypeSubstitution.Substitute(
-                        imageSet,
-                        rawBase,
-                        MetadataTypeMap.ForType(currentDef, currentArgs),
-                        ctx
-                    )
-                } else {
-                    rawBase
-                }
-                if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-                    substituted,
-                    out var nextDef,
-                    out var nextArgs,
-                    out _
-                ) {
-                    currentDef = nextDef
-                    currentArgs = nextArgs
-                    depth++
-                    continue
-                }
-            }
-            break
-        }
-        return false
     }
 
     /// Tells whether a handle-backed or legacy imported [`receiverType`](paramref) exposes a public

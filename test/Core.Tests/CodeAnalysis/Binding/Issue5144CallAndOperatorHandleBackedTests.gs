@@ -638,8 +638,381 @@ open class Issue5144CallAndOperatorHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 5. Round-1 Copilot review regression tests (Findings 1–6)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round1_Finding1_NumericConversionTarget_Int32PrefersNullableInt32OverNullableInt64AndObject() {
+        // Direct comparer assertions matching ClrOverloadResolution.CompareNumericConversionTargets.
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let nullableInt64 = NullableTypeSymbol.Get(TypeSymbol.Int64)
+        Assert.Equal(
+            -1,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                nullableInt32,
+                nullableInt64,
+                TypeSymbol.Int32
+            )
+        )
+        Assert.Equal(
+            1,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                nullableInt64,
+                nullableInt32,
+                TypeSymbol.Int32
+            )
+        )
+        Assert.Equal(
+            -1,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                nullableInt32,
+                TypeSymbol.Object,
+                TypeSymbol.Int32
+            )
+        )
+        Assert.Equal(
+            1,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                TypeSymbol.Object,
+                nullableInt32,
+                TypeSymbol.Int32
+            )
+        )
+        // Actual non-nullable identity must stay 0 so Identity wins via conversion kind.
+        Assert.Equal(
+            0,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                TypeSymbol.Int32,
+                nullableInt32,
+                TypeSymbol.Int32
+            )
+        )
+
+        // End-to-end user overload selection in both mlc and handles modes.
+        let source = "package NumericNullableOverload5144\n" +
+            "public func PickNullable(x int32?) int32 -> 1\n" +
+            "public func PickNullable(x int64?) int32 -> 2\n" +
+            "public func PickBoxed(x int32?) int32 -> 10\n" +
+            "public func PickBoxed(x object) int32 -> 20\n" +
+            "public func UseBoth() int32 -> PickNullable(42) + PickBoxed(42)\n"
+
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = SampleReferences.CreateResolver()
+            let bound = BindProgram(source, resolver, assemblyName: "NumericNullableOverload5144")
+            let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.Empty(errors)
+
+            let useBothEntry = bound.OrderedFunctions.Single(
+                (kv KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> kv.Key.Name == "UseBoth"
+            )
+            let calls = List[BoundCallExpression]()
+            CollectBoundCalls(useBothEntry.Value, calls)
+            let nullableCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickNullable")
+            let boxedCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickBoxed")
+            Assert.True(
+                nullableCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var nullableSelected) &&
+                    nullableSelected == TypeSymbol.Int32
+            )
+            Assert.True(
+                boxedCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var boxedSelected) &&
+                    boxedSelected == TypeSymbol.Int32
+            )
+        }
+    }
+
+    @Fact
+    func Round1_Finding2_ImportedSymbolSatisfiesReflectionConstraint_EnforcesGenericArgumentsAndVariance() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let ctx = CompilationImportContext(set)
+
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let iListDef = RequireWellKnown(set, "System.Collections.Generic.IList`1")
+        let iComparerDef = RequireWellKnown(set, "System.Collections.Generic.IComparer`1")
+
+        let iListInt = ctx.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let listInt = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let listString = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iCompObj = ctx.GetConstructed(iComparerDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Object))
+        let iCompStr = ctx.GetConstructed(iComparerDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+
+        Assert.Null(iListInt.ClrType)
+        Assert.Null(listString.ClrType)
+
+        let reflInt = ResolveRefl(resolver, "System.Int32")
+        let reflStr = ResolveRefl(resolver, "System.String")
+        let reflObj = ResolveRefl(resolver, "System.Object")
+        let reflIListStr = ResolveRefl(resolver, "System.Collections.Generic.IList`1").MakeGenericType(reflStr)
+        let reflIListInt = ResolveRefl(resolver, "System.Collections.Generic.IList`1").MakeGenericType(reflInt)
+        let reflIEnumObj = ResolveRefl(resolver, "System.Collections.Generic.IEnumerable`1").MakeGenericType(reflObj)
+        let reflIEnumInt = ResolveRefl(resolver, "System.Collections.Generic.IEnumerable`1").MakeGenericType(reflInt)
+        let reflICompStr = ResolveRefl(resolver, "System.Collections.Generic.IComparer`1").MakeGenericType(reflStr)
+        let reflICompObj = ResolveRefl(resolver, "System.Collections.Generic.IComparer`1").MakeGenericType(reflObj)
+
+        // Invariant IList<T>: IList[int32] / List[int32] MUST NOT satisfy IList<string>.
+        Assert.False(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(iListInt, reflIListStr))
+        Assert.False(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(listInt, reflIListStr))
+        Assert.True(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(iListInt, reflIListInt))
+        Assert.True(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(listInt, reflIListInt))
+        Assert.True(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(listString, reflIListStr))
+
+        // Covariant IEnumerable<out T>
+        Assert.True(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(listString, reflIEnumObj))
+        Assert.False(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(listString, reflIEnumInt))
+
+        // Contravariant IComparer<in T>
+        Assert.True(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(iCompObj, reflICompStr))
+        Assert.False(CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(iCompStr, reflICompObj))
+    }
+
+    @Fact
+    func Round1_Finding3_AwaiterWithoutINotifyCompletion_ReportsNotAwaitableInsteadOfThrowingInLowering() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace BadAwait5144 {\n" +
+                "    public class NotNotifyAwaiter {\n" +
+                "        public bool IsCompleted => true;\n" +
+                "        public int GetResult() => 7;\n" +
+                "    }\n" +
+                "    public class BadAwaitable {\n" +
+                "        public NotNotifyAwaiter GetAwaiter() => new();\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "BadAwait5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("BadAwait5144Lib")!!
+        let badAwaitable = RequireType(mod_, "BadAwait5144.BadAwaitable")
+        Assert.Null(badAwaitable.ClrType)
+
+        // Metadata awaitable query must reject an awaiter lacking INotifyCompletion.
+        Assert.False(CallBindingHandleQueries.TryGetAwaitableResultType(badAwaitable, out _))
+
+        // End-to-end compilation must report a diagnostic cleanly and never throw in lowering.
+        let source = "package BadAwaitConsumer5144\n" +
+            "import System.Threading.Tasks\n" +
+            "import BadAwait5144\n" +
+            "public async func Run(x BadAwaitable) Task[int32] {\n" +
+            "    return await x\n" +
+            "}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "BadAwaitConsumer5144.gs"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree){
+            IsLibrary = true,
+            AssemblyName = "BadAwaitConsumer5144"
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(
+            peStream: stream,
+            pdbStream: nil,
+            refStream: nil,
+            assemblyName: "BadAwaitConsumer5144",
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.False(result.Success)
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+    }
+
+    @Fact
+    func Round1_Finding4_HandleBackedDelegateExactSignature_BindsDirectlyWithoutSynthesizingAdapter() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace DirectDel5144 {\n" +
+                "    public class Widget {\n" +
+                "        public int Tag { get; }\n" +
+                "        public Widget(int tag) { Tag = tag; }\n" +
+                "    }\n" +
+                "    public static class WidgetOps {\n" +
+                "        public static Widget Identity(Widget w) => w;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "DirectDel5144Lib"
+        )
+
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let mod_ = resolver.ImageSet!!.FindModule("DirectDel5144Lib")!!
+            let widgetSym = RequireType(mod_, "DirectDel5144.Widget")
+            Assert.Null(widgetSym.ClrType)
+
+            let fnType = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](widgetSym), widgetSym)
+            Assert.Null(fnType.ClrType)
+            let opsRefl = ResolveReflFromAssembly(resolver, "DirectDel5144Lib", "DirectDel5144.WidgetOps")
+            let identityMethod = opsRefl.GetMethod("Identity")!!
+            Assert.True(
+                CallBindingHandleQueries.IsExactDelegateMethodSignature(
+                    fnType,
+                    identityMethod,
+                    identityMethod.GetParameters(),
+                    parameterOffset: 0,
+                    resolver
+                )
+            )
+        }
+
+        // End-to-end mlc vs handles byte-identical PE parity (no extra adapter synthesized in handles mode).
+        let source = "package DirectDelConsumer5144\n" +
+            "import DirectDel5144\n" +
+            "public func MakeIdentity() (Widget) -> Widget {\n" +
+            "    let f (Widget) -> Widget = WidgetOps.Identity\n" +
+            "    return f\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "DirectDelConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "DirectDelConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
+    @Fact
+    func Round1_Finding5_InterfaceInheritedAwaitableMembers_ResolveFromReferenceOnlyDllWithNullability() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace IfaceAwait5144 {\n" +
+                "    public interface IAwaiterBase<T> : INotifyCompletion {\n" +
+                "        bool IsCompleted { get; }\n" +
+                "        T? GetResult();\n" +
+                "    }\n" +
+                "    public interface IAwaiterDerived<T> : IAwaiterBase<T> {}\n" +
+                "    public interface IAwaitableBase<T> {\n" +
+                "        IAwaiterDerived<T> GetAwaiter();\n" +
+                "    }\n" +
+                "    public interface IAwaitableDerived : IAwaitableBase<string> {}\n" +
+                "}\n",
+            assemblyName: "IfaceAwait5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("IfaceAwait5144Lib")!!
+        let iAwaitableDerived = RequireType(mod_, "IfaceAwait5144.IAwaitableDerived")
+        Assert.Null(iAwaitableDerived.ClrType)
+
+        // Pure handle-backed resolution (references: nil) finds interface-inherited GetAwaiter/IsCompleted/GetResult
+        // and preserves T? (`string?`) nullability.
+        Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(iAwaitableDerived, out var awaited))
+        Assert.True(awaited.IsStatedNullable)
+        Assert.True(awaited.TryGetReferenceNullableUnderlying(out var inner))
+        Assert.Equal(TypeSymbol.String, inner)
+
+        // End-to-end compilation in handles mode binds and emits `await` cleanly.
+        let source = "package IfaceAwaitConsumer5144\n" +
+            "import System.Threading.Tasks\n" +
+            "import IfaceAwait5144\n" +
+            "public async func ReadMaybe(a IAwaitableDerived) Task[string?] {\n" +
+            "    return await a\n" +
+            "}\n"
+        let bytes = EmitDeterministicBytes(source, resolver, assemblyName: "IfaceAwaitConsumer5144")
+        Assert.NotEmpty(bytes)
+    }
+
+    @Fact
+    func Round1_Finding6_InheritedClrBaseMethods_ResolveOnHandleBackedBaseFromReferenceOnlyDll() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace RemoteBase5144 {\n" +
+                "    public class RemoteBase {\n" +
+                "        public int BasePing() => 41;\n" +
+                "        protected int ProtectedPong() => 1;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RemoteBase5144Lib"
+        )
+
+        let source = "package RemoteSubConsumer5144\n" +
+            "import RemoteBase5144\n" +
+            "public class LocalSub : RemoteBase {\n" +
+            "    public func CallOwn() int32 -> this.BasePing() + BasePing() + this.ProtectedPong() + base.BasePing()\n" +
+            "}\n" +
+            "public func CallExternal(sub LocalSub) int32 -> sub.BasePing() + sub.CallOwn()\n"
+
+        // Direct API check: GetInheritedClrBaseType resolves reference-only handle-backed base when resolver is passed.
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let bound = BindProgram(source, handlesResolver, assemblyName: "RemoteSubConsumer5144")
+            let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.Empty(errors)
+            let localSub = bound.Structs.Single((s StructSymbol) -> s.Name == "LocalSub")
+            Assert.NotNull(localSub.ImportedBaseType)
+            let resolvedBase = ExpressionBinder.GetInheritedClrBaseType(localSub, handlesResolver)
+            Assert.NotNull(resolvedBase)
+            Assert.Equal("RemoteBase5144.RemoteBase", resolvedBase!!.FullName)
+        }
+
+        // End-to-end mlc vs handles byte-identical PE parity.
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "RemoteSubConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "RemoteSubConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
+    private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
+        if node == nil {
+            return
+        }
+        switch node {
+            case call is BoundCallExpression {
+                calls.Add(call)
+                for arg in call.Arguments {
+                    CollectBoundCalls(arg, calls)
+                }
+            }
+            case block is BoundBlockStatement {
+                for stmt in block.Statements {
+                    CollectBoundCalls(stmt, calls)
+                }
+            }
+            case ret is BoundReturnStatement {
+                CollectBoundCalls(ret.Expression, calls)
+            }
+            case bin is BoundBinaryExpression {
+                CollectBoundCalls(bin.Left, calls)
+                CollectBoundCalls(bin.Right, calls)
+            }
+            case conv is BoundConversionExpression {
+                CollectBoundCalls(conv.Expression, calls)
+            }
+            default { }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func BindProgram(source string, references ReferenceResolver, assemblyName string) BoundProgram {
+        let tree = SyntaxTree.Parse(SourceText.From(source, "CallOp5144.gs"))
+        using let compilation = Compilation(references, ownsReferences: false, tree){
+            IsLibrary = true,
+            AssemblyName = assemblyName
+        }
+        return compilation.GetBoundProgram(default(System.Threading.CancellationToken))
+    }
 
     private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string)[]uint8 {
         let tree = SyntaxTree.Parse(SourceText.From(source, "CallOpParity5144.gs"))
@@ -689,6 +1062,14 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             }
         }
         throw InvalidOperationException("Type '$fullName' not found in module '${module.Identity.Name}'.")
+    }
+
+    private func RequireWellKnown(set ReferenceImageSet, fullName string) MetadataTypeSymbol {
+        let key = set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)
+        Assert.NotNull(key)
+        let sym = set.GetTypeSymbol(key!!)
+        Assert.NotNull(sym)
+        return sym!!
     }
 
     private func RequireCoreLibType(set ReferenceImageSet, fullName string) MetadataTypeSymbol {

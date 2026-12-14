@@ -3495,7 +3495,8 @@ internal partial class ExpressionBinder {
             current?.LexicalEnclosingType ??
             GetEffectiveThisParameter()?.Type
         for var type TypeSymbol? = enclosing; type != nil; type = type!!.ContainingType {
-            if type is StructSymbol{IsClass: true} classSymbol && GetInheritedClrBaseType(classSymbol) is {} clrBase {
+            if type is StructSymbol{IsClass: true} classSymbol &&
+                GetInheritedClrBaseType(classSymbol, $scope.References) is {} clrBase {
                 return clrBase
             }
         }
@@ -3528,7 +3529,7 @@ internal partial class ExpressionBinder {
             GetEffectiveThisParameter()?.Type
         for var type TypeSymbol? = start; type != nil; type = type!!.ContainingType {
             if type is not StructSymbol{IsClass: true} enclosingClass ||
-                GetInheritedClrBaseType(enclosingClass) is not{} familyBase ||
+                GetInheritedClrBaseType(enclosingClass, $scope.References) is not{} familyBase ||
                 !IsSameOrDerivedClrType(familyBase, declaringType) {
                 continue
             }
@@ -7174,7 +7175,7 @@ internal partial class ExpressionBinder {
             if effThis?.Type is not StructSymbol thisStruct {
                 return false
             }
-            if GetInheritedClrBaseType(thisStruct) is not Type clrBase {
+            if GetInheritedClrBaseType(thisStruct, binderCtx.References) is not Type clrBase {
                 return false
             }
             let canAccessInternals = (clrType Type?) -> clrType?.Assembly is {} assembly &&
