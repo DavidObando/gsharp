@@ -1225,22 +1225,100 @@ internal shared class MetadataTypeSymbolQueries {
         @NotNullWhen(true) out clrType Type?,
         allowSymbolicErasure bool = false
     ) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, Type?]? = nil
+        var hitDepthLimit = false
+        return TryGetReflectionTypeCore(
+            type,
+            references,
+            allowSymbolicErasure,
+            depth: 0,
+            &visits,
+            &memo,
+            &hitDepthLimit,
+            out clrType
+        )
+    }
+
+    private func TryGetReflectionTypeCore(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if type == nil {
-            clrType = nil
+            return false
+        }
+        if depth >= MaxExactProjectionDepth {
+            hitDepthLimit = true
             return false
         }
         let current = UnwrapModifiersAndPlatform(type)
         if current == nil {
-            clrType = nil
             return false
         }
+        if memo != nil && memo.TryGetValue(current, out var cached) {
+            clrType = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, Type?](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = TryGetReflectionTypeUncached(
+            current,
+            references,
+            allowSymbolicErasure,
+            depth,
+            &visits,
+            &memo,
+            &subHitDepthLimit,
+            out clrType
+        )
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[current] = clrType
+            } else if !subHitDepthLimit {
+                activeMemo[current] = nil
+            }
+        }
+        return ok
+    }
+
+    private func TryGetReflectionTypeUncached(
+        current TypeSymbol,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
-            if !TryGetReflectionType(nullableUnderlying, references, out var innerClr, allowSymbolicErasure) {
-                clrType = nil
+            if !TryGetReflectionTypeCore(
+                nullableUnderlying,
+                references,
+                allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var innerClr
+            ) {
                 return false
             }
             if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
-                clrType = nil
                 return false
             }
             let mapped = MapToReferencesPreservingArrayShape(innerClr, references)
@@ -1262,7 +1340,6 @@ internal shared class MetadataTypeSymbolQueries {
         if current is ConstructedMetadataTypeSymbol constructed {
             if !TryResolveMetadataDefinitionReflectionType(constructed.Definition, references, out var openClr) ||
                 !openClr.IsGenericTypeDefinition {
-                clrType = nil
                 return false
             }
             let openParams = openClr.GetGenericArguments()
@@ -1278,11 +1355,14 @@ internal shared class MetadataTypeSymbolQueries {
                     constructed.TypeArguments[i],
                     references,
                     allowSymbolicErasure,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
                     out var argClr,
                     out var erasedToPlaceholder,
                     openParam
                 ) {
-                    clrType = nil
                     return false
                 }
                 usedPlaceholder |= erasedToPlaceholder
@@ -1308,9 +1388,12 @@ internal shared class MetadataTypeSymbolQueries {
                 metadataArray.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1330,9 +1413,12 @@ internal shared class MetadataTypeSymbolQueries {
                 rectArray.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1348,9 +1434,12 @@ internal shared class MetadataTypeSymbolQueries {
                 sliceType.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1366,9 +1455,12 @@ internal shared class MetadataTypeSymbolQueries {
                 arrayType.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1384,9 +1476,12 @@ internal shared class MetadataTypeSymbolQueries {
                 pointerType.PointeeType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var pointeeClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1402,9 +1497,12 @@ internal shared class MetadataTypeSymbolQueries {
                 byRefType.PointeeType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var pointeeClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -1415,7 +1513,6 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
         }
-        clrType = nil
         return false
     }
 
@@ -1423,19 +1520,47 @@ internal shared class MetadataTypeSymbolQueries {
         arg TypeSymbol,
         references ReferenceResolver?,
         allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out argClr Type?
-    ) bool -> TryResolveArgumentReflectionType(arg, references, allowSymbolicErasure, out argClr, out _, openParam: nil)
+    ) bool -> TryResolveArgumentReflectionType(
+        arg,
+        references,
+        allowSymbolicErasure,
+        depth,
+        &visits,
+        &memo,
+        &hitDepthLimit,
+        out argClr,
+        out _,
+        openParam: nil
+    )
 
     private func TryResolveArgumentReflectionType(
         arg TypeSymbol,
         references ReferenceResolver?,
         allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out argClr Type?,
         out erasedToPlaceholder bool,
         openParam Type?
     ) bool {
         erasedToPlaceholder = false
-        if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
+        if TryGetReflectionTypeCore(
+            arg,
+            references,
+            allowSymbolicErasure,
+            depth,
+            &visits,
+            &memo,
+            &hitDepthLimit,
+            out var resolved
+        ) {
             argClr = MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }

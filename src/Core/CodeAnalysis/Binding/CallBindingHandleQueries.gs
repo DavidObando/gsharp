@@ -20,7 +20,7 @@ import System.Reflection.Metadata.Ecma335
 /// `ExpressionBinder.gs`, `LambdaBinder`, `ExpressionBinder.UserIndexers`, and
 /// `ExpressionBinder.ManagedReferences` (ADR-0209 PR 6e-v).
 internal shared class CallBindingHandleQueries {
-    private const MaxTypeWalkDepth int32 = 64
+    private const MaxTypeWalkDepth int32 = MetadataTypeSymbolQueries.MaxExactProjectionDepth
     private const MaxHierarchyDepth int32 = 256
 
     // -------------------------------------------------------------------------
@@ -45,100 +45,251 @@ internal shared class CallBindingHandleQueries {
         if !ContainsHandleBackedSymbolExtended(type) {
             return false
         }
-        return HasConcreteClrBackingCore(type, depth: 0)
+        var visits = 0
+        var memo Dictionary[TypeSymbol, int32]? = nil
+        var hitDepthLimit = false
+        return HasConcreteClrBackingCore(type, depth: 0, &visits, &memo, &hitDepthLimit, out _)
     }
 
-    private func HasConcreteClrBackingCore(type TypeSymbol?, depth int32) bool {
-        if type == nil || depth >= MaxTypeWalkDepth {
+    private func HasConcreteClrBackingCore(
+        type TypeSymbol?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, int32]?,
+        ref hitDepthLimit bool,
+        out height int32
+    ) bool {
+        height = 0
+        if type == nil {
+            return false
+        }
+        if depth >= MaxTypeWalkDepth {
+            hitDepthLimit = true
             return false
         }
         if MemberLookupHandleQueries.HasLegacyClrType(type) {
             return true
         }
+        if memo != nil && memo.TryGetValue(type, out var cachedHeight) {
+            if cachedHeight < 0 {
+                return false
+            }
+            if depth + cachedHeight >= MaxTypeWalkDepth {
+                hitDepthLimit = true
+                return false
+            }
+            height = cachedHeight
+            return true
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = HasConcreteClrBackingUncached(type, depth, &visits, &memo, &subHitDepthLimit, out height)
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[type] = height
+            } else if !subHitDepthLimit {
+                activeMemo[type] = -1
+            }
+        }
+        return ok
+    }
+
+    private func HasConcreteClrBackingUncached(
+        type TypeSymbol,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, int32]?,
+        ref hitDepthLimit bool,
+        out height int32
+    ) bool {
+        height = 0
         let current = ConversionMetadataHelpers.StripModifiers(type)
         if current == nil {
             return false
         }
         if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return HasConcreteClrBackingCore(annotatedBase, depth + 1)
+            if !HasConcreteClrBackingCore(annotatedBase, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                return false
+            }
+            height = h + 1
+            return true
         }
         if current.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return HasConcreteClrBackingCore(platformUnderlying, depth + 1)
+            if !HasConcreteClrBackingCore(platformUnderlying, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                return false
+            }
+            height = h + 1
+            return true
         }
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return HasConcreteClrBackingCore(nullableUnderlying, depth + 1)
+            if !HasConcreteClrBackingCore(nullableUnderlying, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                return false
+            }
+            height = h + 1
+            return true
         }
         switch current {
             case MetadataTypeSymbol {
+                height = 0
                 return true
             }
             case constructed is ConstructedMetadataTypeSymbol {
+                var maxChildHeight = 0
                 for arg in constructed.TypeArguments {
-                    if !HasConcreteClrBackingCore(arg, depth + 1) {
+                    if !HasConcreteClrBackingCore(arg, depth + 1, &visits, &memo, &hitDepthLimit, out var childH) {
                         return false
                     }
+                    if childH + 1 > maxChildHeight {
+                        maxChildHeight = childH + 1
+                    }
                 }
+                height = maxChildHeight
                 return true
             }
             case metaArr is MetadataArrayTypeSymbol {
-                return HasConcreteClrBackingCore(metaArr.ElementType, depth + 1)
-            }
-            case metaFp is MetadataFunctionPointerTypeSymbol {
-                if !HasConcreteClrBackingCore(metaFp.ReturnType, depth + 1) {
+                if !HasConcreteClrBackingCore(
+                    metaArr.ElementType,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var h
+                ) {
                     return false
                 }
+                height = h + 1
+                return true
+            }
+            case metaFp is MetadataFunctionPointerTypeSymbol {
+                if !HasConcreteClrBackingCore(
+                    metaFp.ReturnType,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var retH
+                ) {
+                    return false
+                }
+                var maxChildHeight = retH + 1
                 for p in metaFp.ParameterTypes {
-                    if !HasConcreteClrBackingCore(p, depth + 1) {
+                    if !HasConcreteClrBackingCore(p, depth + 1, &visits, &memo, &hitDepthLimit, out var pH) {
                         return false
                     }
+                    if pH + 1 > maxChildHeight {
+                        maxChildHeight = pH + 1
+                    }
                 }
+                height = maxChildHeight
                 return true
             }
             case slice is SliceTypeSymbol {
-                return HasConcreteClrBackingCore(slice.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(slice.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case arr is ArrayTypeSymbol {
-                return HasConcreteClrBackingCore(arr.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(arr.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case rect is RectangularArrayTypeSymbol {
-                return HasConcreteClrBackingCore(rect.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(rect.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case ptr is PointerTypeSymbol {
-                return HasConcreteClrBackingCore(ptr.PointeeType, depth + 1)
+                if !HasConcreteClrBackingCore(ptr.PointeeType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case byRef is ByRefTypeSymbol {
-                return HasConcreteClrBackingCore(byRef.PointeeType, depth + 1)
+                if !HasConcreteClrBackingCore(byRef.PointeeType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case seq is SequenceTypeSymbol {
-                return HasConcreteClrBackingCore(seq.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(seq.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case aseq is AsyncSequenceTypeSymbol {
-                return HasConcreteClrBackingCore(aseq.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(aseq.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case ch is ChannelTypeSymbol {
-                return HasConcreteClrBackingCore(ch.ElementType, depth + 1)
+                if !HasConcreteClrBackingCore(ch.ElementType, depth + 1, &visits, &memo, &hitDepthLimit, out var h) {
+                    return false
+                }
+                height = h + 1
+                return true
             }
             case map_ is MapTypeSymbol {
-                return HasConcreteClrBackingCore(map_.KeyType, depth + 1) &&
-                    HasConcreteClrBackingCore(map_.ValueType, depth + 1)
+                if !HasConcreteClrBackingCore(map_.KeyType, depth + 1, &visits, &memo, &hitDepthLimit, out var kH) ||
+                    !HasConcreteClrBackingCore(map_.ValueType, depth + 1, &visits, &memo, &hitDepthLimit, out var vH) {
+                    return false
+                }
+                height = Math.Max(kH, vH) + 1
+                return true
             }
             case tuple is TupleTypeSymbol {
+                var maxChildHeight = 0
                 for elem in tuple.ElementTypes {
-                    if !HasConcreteClrBackingCore(elem, depth + 1) {
+                    if !HasConcreteClrBackingCore(elem, depth + 1, &visits, &memo, &hitDepthLimit, out var eH) {
                         return false
                     }
+                    if eH + 1 > maxChildHeight {
+                        maxChildHeight = eH + 1
+                    }
                 }
+                height = maxChildHeight
                 return true
             }
             case fn is FunctionTypeSymbol {
-                if fn.ReturnType != TypeSymbol.Void && !HasConcreteClrBackingCore(fn.ReturnType, depth + 1) {
-                    return false
-                }
-                for p in fn.ParameterTypes {
-                    if !HasConcreteClrBackingCore(p, depth + 1) {
+                var maxChildHeight = 0
+                if fn.ReturnType != TypeSymbol.Void {
+                    if !HasConcreteClrBackingCore(
+                        fn.ReturnType,
+                        depth + 1,
+                        &visits,
+                        &memo,
+                        &hitDepthLimit,
+                        out var rH
+                    ) {
                         return false
                     }
+                    maxChildHeight = rH + 1
                 }
+                for p in fn.ParameterTypes {
+                    if !HasConcreteClrBackingCore(p, depth + 1, &visits, &memo, &hitDepthLimit, out var pH) {
+                        return false
+                    }
+                    if pH + 1 > maxChildHeight {
+                        maxChildHeight = pH + 1
+                    }
+                }
+                height = maxChildHeight
                 return true
             }
             default {
@@ -1154,16 +1305,96 @@ internal shared class CallBindingHandleQueries {
         depth int32,
         @NotNullWhen(true) out symbol TypeSymbol?
     ) bool {
+        var visits = 0
+        var memo Dictionary[Type, TypeSymbol?]? = nil
+        var hitDepthLimit = false
+        return TryResolveReflectionConstraintToMetadataSymbolCore(
+            set,
+            ctx,
+            reflectionType,
+            depth,
+            &visits,
+            &memo,
+            &hitDepthLimit,
+            out symbol
+        )
+    }
+
+    private func TryResolveReflectionConstraintToMetadataSymbolCore(
+        set ReferenceImageSet,
+        ctx CompilationImportContext,
+        reflectionType Type,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[Type, TypeSymbol?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out symbol TypeSymbol?
+    ) bool {
         symbol = nil
-        if depth >= MaxTypeWalkDepth ||
-            reflectionType.IsGenericParameter ||
+        if depth >= MaxTypeWalkDepth {
+            hitDepthLimit = true
+            return false
+        }
+        if reflectionType.IsGenericParameter ||
             reflectionType.IsByRef ||
             reflectionType.IsPointer ||
             reflectionType.IsFunctionPointer {
             return false
         }
+        if memo != nil && memo.TryGetValue(reflectionType, out var cached) {
+            symbol = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[Type, TypeSymbol?](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = TryResolveReflectionConstraintToMetadataSymbolUncached(
+            set,
+            ctx,
+            reflectionType,
+            depth,
+            &visits,
+            &memo,
+            &subHitDepthLimit,
+            out symbol
+        )
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[reflectionType] = symbol
+            } else if !subHitDepthLimit {
+                activeMemo[reflectionType] = nil
+            }
+        }
+        return ok
+    }
+
+    private func TryResolveReflectionConstraintToMetadataSymbolUncached(
+        set ReferenceImageSet,
+        ctx CompilationImportContext,
+        reflectionType Type,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[Type, TypeSymbol?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out symbol TypeSymbol?
+    ) bool {
+        symbol = nil
         if NullableLifting.GetValueTypeNullableUnderlyingClr(reflectionType) is {} nullableInner {
-            if !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, nullableInner, depth + 1, out var innerSym) {
+            if !TryResolveReflectionConstraintToMetadataSymbolCore(
+                set,
+                ctx,
+                nullableInner,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var innerSym
+            ) {
                 return false
             }
             symbol = NullableTypeSymbol.Get(innerSym)
@@ -1171,7 +1402,16 @@ internal shared class CallBindingHandleQueries {
         }
         if reflectionType.IsArray {
             if reflectionType.GetElementType() is not{} elemClr ||
-                !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, elemClr, depth + 1, out var elemSym) {
+                !TryResolveReflectionConstraintToMetadataSymbolCore(
+                set,
+                ctx,
+                elemClr,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemSym
+            ) {
                 return false
             }
             if reflectionType.IsSZArray {
@@ -1201,7 +1441,16 @@ internal shared class CallBindingHandleQueries {
             }
             let symArgs = ImmutableArray.CreateBuilder[TypeSymbol](refArgs.Length)
             for refArg in refArgs {
-                if !TryResolveReflectionConstraintToMetadataSymbol(set, ctx, refArg, depth + 1, out var symArg) {
+                if !TryResolveReflectionConstraintToMetadataSymbolCore(
+                    set,
+                    ctx,
+                    refArg,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var symArg
+                ) {
                     return false
                 }
                 symArgs.Add(symArg)

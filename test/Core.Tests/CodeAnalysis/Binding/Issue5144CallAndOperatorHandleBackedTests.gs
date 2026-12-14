@@ -1828,6 +1828,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
         let sw = System.Diagnostics.Stopwatch.StartNew()
         Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagNode))
+        Assert.True(CallBindingHandleQueries.HasConcreteClrBacking(dagNode))
+        Assert.False(CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(dagNode))
         Assert.True(MetadataTypeSymbolQueries.TryGetExactReflectionType(dagNode, resolver, out var exactDagClr))
         Assert.True(
             CallBindingHandleQueries.TryGetEffectiveReflectionType(
@@ -1845,6 +1847,32 @@ open class Issue5144CallAndOperatorHandleBackedTests {
                 allowSymbolicErasure: false
             )
         )
+        Assert.True(
+            CallBindingHandleQueries.TryGetReflectionTypeExtended(
+                dagNode,
+                resolver,
+                out var extendedDagClr,
+                allowSymbolicErasure: true
+            )
+        )
+
+        // Also test a 30-level shared DAG rooted at a source type parameter: HasConcreteClrBacking &
+        // TryGetExactReflectionType return false in linear time, while erased reflection projection succeeds.
+        let openTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        var erasedDagNode TypeSymbol = openTp
+        for var i = 0; i < 30; i++ {
+            erasedDagNode = ctx.GetConstructed(pairDef, ImmutableArray.Create[TypeSymbol](erasedDagNode, erasedDagNode))
+        }
+        Assert.False(CallBindingHandleQueries.HasConcreteClrBacking(erasedDagNode))
+        Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(erasedDagNode, resolver, out _))
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                erasedDagNode,
+                resolver,
+                out var erasedDagClr,
+                allowSymbolicErasure: true
+            )
+        )
         sw.Stop()
         Assert.True(sw.ElapsedMilliseconds < 5000, "30-level shared DAG projection took ${sw.ElapsedMilliseconds}ms")
 
@@ -1859,6 +1887,15 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Equal("SharedDag5144.Widget", cursor.FullName)
         Assert.Same(exactDagClr.GetGenericTypeDefinition(), effectiveDagClr.GetGenericTypeDefinition())
         Assert.Same(exactDagClr.GetGenericTypeDefinition(), unwrappedDagClr.GetGenericTypeDefinition())
+        Assert.Same(exactDagClr.GetGenericTypeDefinition(), extendedDagClr.GetGenericTypeDefinition())
+        Assert.Equal("SharedDag5144.Pair`2", erasedDagClr.GetGenericTypeDefinition().FullName)
+
+        // Depth-limit preservation in HasConcreteClrBacking: exceeding MaxExactProjectionDepth still fails closed.
+        var overDepth TypeSymbol = widgetSym
+        for var i = 0; i < MetadataTypeSymbolQueries.MaxExactProjectionDepth; i++ {
+            overDepth = SliceTypeSymbol.Get(overDepth)
+        }
+        Assert.False(CallBindingHandleQueries.HasConcreteClrBacking(overDepth))
     }
 
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
