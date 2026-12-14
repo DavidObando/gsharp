@@ -122,14 +122,21 @@ const config: Config = {
       logo: {
         alt: 'G# logo',
         src: 'img/gsharp-logo.svg',
+        srcDark: 'img/gsharp-logo-dark.svg',
       },
       items: [
         {
           to: '/learn',
           activeBaseRegex:
-            '/(learn|trail|concurrency|docs/(next/|[0-9.]+/)?(intro|getting-started|tour|tutorials|guide|bridges|extensions))(/|$)',
+            '/(learn|trail|docs/(next/|[0-9.]+/)?(intro|getting-started|tutorials|guide|bridges|extensions))(/|$)',
           position: 'left',
           label: 'Learn',
+        },
+        {
+          to: '/docs/tour',
+          activeBaseRegex: '/docs/(next/|[0-9.]+/)?tour(/|$)',
+          position: 'left',
+          label: 'Tour',
         },
         {
           to: '/reference',
@@ -139,16 +146,21 @@ const config: Config = {
         },
         {
           to: '/tooling',
-          activeBaseRegex: '/(tooling|docs/(next/|[0-9.]+/)?tooling)(/|$)',
+          activeBaseRegex: '/(tooling|docs/(next/|[0-9.]+/)?(tooling|playground))(/|$)',
           position: 'left',
           label: 'Tooling',
         },
         {
-          to: '/project',
-          activeBaseRegex:
-            '/(project|docs/(next/|[0-9.]+/)?(release-notes|design-decisions|contributing))(/|$)',
-          label: 'Project',
+          to: '/showcase',
+          activeBaseRegex: '/showcase(/|$)',
           position: 'left',
+          label: 'Showcase',
+        },
+        {
+          to: '/concurrency',
+          activeBaseRegex: '/concurrency(/|$)',
+          position: 'left',
+          label: 'Concurrency',
         },
         {
           type: 'docsVersionDropdown',
@@ -199,6 +211,7 @@ const config: Config = {
           title: 'Project',
           items: [
             {label: 'About the project', to: '/project'},
+            {label: 'Built with G#', to: '/showcase'},
             {label: 'FAQ', to: '/docs/faq'},
             {label: 'Release notes', to: '/docs/release-notes'},
             {label: 'Design decisions', to: '/docs/design-decisions'},

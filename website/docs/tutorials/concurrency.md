@@ -44,11 +44,13 @@ scope {
 Console.WriteLine(<-results + <-results)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 42
 ```
+
+</CodeOutput>
 
 The children can run concurrently; their completion order is unspecified. The sum is deterministic, and both sends have finished when the scope exits. The buffer has room for both values, so the parent can receive them after the join. A bounded pipeline that consumes while workers run is shown in [Trail](trail.md).
 
@@ -84,13 +86,15 @@ runAll().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 a = 6
 b = 8
 done
 ```
+
+</CodeOutput>
 
 `runAll` returns `Task[int32]` — the compiler constructs `Task[T]` for
 any value-typed result (`int32`, `bool`, `float64`, …) automatically.
@@ -120,7 +124,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 tick 1
@@ -128,6 +132,8 @@ tick 2
 tick 3
 done
 ```
+
+</CodeOutput>
 
 The same is true of multiple awaits in one iteration, and of nested
 loops with awaits at different levels. You can rely on it as a basic
@@ -157,12 +163,14 @@ scope {
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 ran
 done
 ```
+
+</CodeOutput>
 
 Combine `scope` with `using` to make resource lifetimes obvious:
 
@@ -185,11 +193,13 @@ scope {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 total: 3
 ```
+
+</CodeOutput>
 
 ## What you learned
 

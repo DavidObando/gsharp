@@ -7,7 +7,78 @@ description: "Bring your C# and .NET experience to G#: compare syntax, data mode
 
 # G# for C# developers
 
-G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, but it chooses packages, functions, structural data types, channels, and explicit width-bearing primitives.
+G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, while choosing packages, top-level functions, structural data types, channels, and explicit width-bearing primitives.
+
+## At a glance: G# vs C#
+
+<Tabs groupId="csharp-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Users.gs"
+package Acme.Users
+
+import System
+import System.Collections.Generic
+import System.Linq
+
+data class User(Name string, Email string?)
+
+func display(user User) string {
+    if let email = user.Email {
+        return "${user.Name} <${email}>"
+    }
+    return user.Name
+}
+
+let users = List[User]{
+    User("Ada", "ada@example.com"),
+    User("Lin", nil),
+}
+
+for line in users.Select(u -> display(u)) {
+    Console.WriteLine(line)
+}
+```
+
+</TabItem>
+<TabItem value="csharp" label="C#">
+
+```csharp title="Users.cs"
+namespace Acme.Users;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+record User(string Name, string? Email);
+
+static class Program
+{
+    static string Display(User user)
+    {
+        if (user.Email is string email)
+            return $"{user.Name} <{email}>";
+        return user.Name;
+    }
+
+    static void Main()
+    {
+        var users = new List<User>
+        {
+            new("Ada", "ada@example.com"),
+            new("Lin", null),
+        };
+
+        foreach (var line in users.Select(Display))
+        {
+            Console.WriteLine(line);
+        }
+    }
+}
+```
+
+</TabItem>
+</Tabs>
 
 ## Quick comparison
 

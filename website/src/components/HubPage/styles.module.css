@@ -2,9 +2,21 @@
   padding-bottom: 4rem;
 }
 .header {
-  background: var(--gs-surface-alt);
-  border-bottom: 1px solid var(--gs-border);
+  background:
+    radial-gradient(500px circle at 84% 22%, var(--gs-hero-glow-b), transparent 60%),
+    radial-gradient(540px circle at 76% 86%, var(--gs-hero-glow-c), transparent 62%),
+    radial-gradient(circle at 1px 1px, var(--gs-hero-dot) 1px, transparent 0),
+    var(--gs-hero-bg);
+  background-size: auto, auto, 24px 24px, auto;
+  border-bottom: 1px solid var(--gs-hero-border);
   padding: 4.5rem 0 3.5rem;
+}
+[data-theme='dark'] .header {
+  background:
+    radial-gradient(520px circle at 12% 18%, var(--gs-hero-glow-a), transparent 65%),
+    radial-gradient(520px circle at 88% 82%, var(--gs-hero-glow-c), transparent 65%),
+    var(--gs-hero-bg);
+  background-size: auto;
 }
 .header h1 {
   font-size: clamp(2.8rem, 5.5vw, 4.5rem);

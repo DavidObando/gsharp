@@ -58,9 +58,13 @@ for value in values {
 Console.WriteLine(count)
 ```
 
+<CodeOutput>
+
 ```text
 3
 ```
+
+</CodeOutput>
 
 The formatter does not rewrite either spelling — author intent wins. Aliases are reserved type names: `type int = string` (and the equivalent `struct` / `class` / `enum` / `delegate` forms) is rejected with `GS0102` the same way `type int32 = string` already is.
 

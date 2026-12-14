@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800" fill="none">
+  <defs>
+    <linearGradient id="ocean-stroke" x1="80" y1="80" x2="720" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="50%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <path d="M400 56 696 227V569L400 740 104 569V227Z" stroke="url(#ocean-stroke)" stroke-width="2" opacity="0.5"/>
+  <path d="M400 144 620 271V525L400 652 180 525V271Z" stroke="url(#ocean-stroke)" stroke-width="1.5" opacity="0.35"/>
+  <path d="M400 232 544 315V481L400 564 256 481V315Z" fill="url(#ocean-stroke)" opacity="0.12"/>
+</svg>

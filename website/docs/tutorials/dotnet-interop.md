@@ -31,11 +31,13 @@ package ImplicitImport
 Console.WriteLine("Hello without import!")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello without import!
 ```
+
+</CodeOutput>
 
 Aliases disambiguate long namespace names:
 
@@ -49,11 +51,13 @@ import sys = System
 sys.Console.WriteLine("Hello from alias!")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello from alias!
 ```
+
+</CodeOutput>
 
 Importing a CLR type exposes its shared members, like C# `using static`:
 
@@ -67,12 +71,14 @@ Console.WriteLine(Abs(-7))
 Console.WriteLine(Max(3, 9))
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 7
 9
 ```
+
+</CodeOutput>
 
 ## 2. Construct and inherit CLR-facing classes
 
@@ -124,7 +130,7 @@ var a = Args{}
 Console.WriteLine(a.ToString())
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 True
@@ -134,6 +140,8 @@ True
 buffer
 GSharp.Example.ImportedBaseClass.Args
 ```
+
+</CodeOutput>
 
 ## 3. Add extension functions
 
@@ -167,12 +175,14 @@ Console.WriteLine(n.Abs())
 Console.WriteLine(one.Scale(10))
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 7
 10
 ```
+
+</CodeOutput>
 
 Generic extension functions use bracket type parameters:
 
@@ -211,7 +221,7 @@ Console.WriteLine(n.PickFirst(99, "ignored"))
 Console.WriteLine(n.PickFirst[string, int32]("kept", 0))
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 42
@@ -221,6 +231,8 @@ world
 99
 kept
 ```
+
+</CodeOutput>
 
 You can also call imported LINQ extension methods from G#:
 
@@ -261,7 +273,7 @@ Console.WriteLine(list.Where((x int32) -> x > 3).Count())
 Console.WriteLine(list.Sum())
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 2
@@ -273,6 +285,8 @@ Expected output:
 3
 21
 ```
+
+</CodeOutput>
 
 ## 4. Subscribe to events
 
@@ -295,12 +309,14 @@ domain.ProcessExit += (sender Object, e EventArgs) -> { Console.WriteLine("would
 Console.WriteLine("subscribed")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 subscribed
 would only fire if not removed
 ```
+
+</CodeOutput>
 
 ## 5. Convert functions to delegates
 
@@ -340,7 +356,7 @@ greet.Invoke()
 Console.WriteLine(bump.Invoke(1))
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 42
@@ -349,6 +365,8 @@ False
 hello from Action
 101
 ```
+
+</CodeOutput>
 
 System delegate types work too:
 
@@ -373,12 +391,14 @@ Console.WriteLine(d.Method.Name)
 Console.WriteLine(g.Method.Name)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 <lambda1>
 <lambda2>
 ```
+
+</CodeOutput>
 
 Method groups can convert to delegates, both for G# methods and CLR methods:
 
@@ -426,7 +446,7 @@ var a Action[string] = shout
 a.Invoke("method groups work")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 42
@@ -434,6 +454,8 @@ Expected output:
 10
 method groups work
 ```
+
+</CodeOutput>
 
 ```gsharp title="ClrMethodGroupToDelegate.gs"
 // file: ClrMethodGroupToDelegate.gs
@@ -469,13 +491,15 @@ append.Invoke("group")
 Console.WriteLine(sb.ToString())
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 hello from a static method group
 42
 instance method group
 ```
+
+</CodeOutput>
 
 Delegate invocation uses normal call syntax:
 
@@ -512,7 +536,7 @@ Console.WriteLine(increment(9))
 Console.WriteLine(increment.Invoke(9))
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 42
@@ -523,6 +547,8 @@ hello from Action
 10
 10
 ```
+
+</CodeOutput>
 
 ## 6. Use operators and optional arguments
 
@@ -571,7 +597,7 @@ Console.WriteLine(p != q)
 Console.WriteLine(p == Vector2{X: 1, Y: 2})
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 4
@@ -582,6 +608,8 @@ False
 True
 True
 ```
+
+</CodeOutput>
 
 Optional CLR arguments can be omitted at the call site. G# user-defined functions can also declare compile-time-constant defaults, and imported CLR metadata exposes defaults too:
 
@@ -614,7 +642,7 @@ for kv in counts {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 1
@@ -622,6 +650,8 @@ Expected output:
 0
 3
 ```
+
+</CodeOutput>
 
 ## What you learned
 

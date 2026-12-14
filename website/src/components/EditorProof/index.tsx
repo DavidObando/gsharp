@@ -1,11 +1,10 @@
 import type {ReactNode} from 'react';
 import useBaseUrl from '@docusaurus/useBaseUrl';
-import capture from '@site/static/img/trail-editor.json';
-import release from '@site/src/data/release.json';
+import capture from '@site/static/img/trail-editor-0.5.767.json';
 
 export default function EditorProof(): ReactNode {
-  const completion = useBaseUrl('/img/trail-completion.png');
-  const output = useBaseUrl('/img/trail-output.png');
+  const completion = useBaseUrl('/img/trail-completion-0.5.767.png');
+  const output = useBaseUrl('/img/trail-output-0.5.767.png');
   return (
     <div className="gs-editor-proof">
       <figure>
@@ -19,14 +18,12 @@ export default function EditorProof(): ReactNode {
           />
         </a>
         <figcaption>
-          Historical capture: {capture.editor}, extension {capture.extension}, application SDK{' '}
-          {capture.applicationSdk}, {capture.sdk}. These original pixels document the 0.4 project,
-          not a current editor verification. The current download is independently executed with
-          G# SDK {release.version}.
+          Captured in {capture.editor} with {capture.extension}, G# SDK {capture.applicationSdk},
+          and {capture.sdk}.
         </figcaption>
       </figure>
       <details>
-        <summary>See the historical 0.4 project running</summary>
+        <summary>See Trail running in the VS Code terminal</summary>
         <figure>
           <a href={output} target="_blank" rel="noopener noreferrer">
             <img
@@ -38,8 +35,8 @@ export default function EditorProof(): ReactNode {
             />
           </a>
           <figcaption>
-            Historical terminal output from <code>dotnet run --no-build -- demo .txt</code> with
-            application SDK {capture.applicationSdk}, not a simulated console or a new release capture.
+            Terminal output from <code>dotnet run --no-build -- demo .txt</code> with G# SDK{' '}
+            {capture.applicationSdk}.
           </figcaption>
         </figure>
       </details>

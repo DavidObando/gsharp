@@ -35,7 +35,7 @@ for var i = count; i > 0; i-- {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Count value: 5
@@ -44,6 +44,8 @@ Count value: 3
 Count value: 2
 Count value: 1
 ```
+
+</CodeOutput>
 
 A range-like integer loop can use `start ... end`, as shown in the slice and array samples.
 
@@ -98,7 +100,7 @@ for v in Numbers{} {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 1
@@ -114,6 +116,8 @@ two
 4
 6
 ```
+
+</CodeOutput>
 
 
 
@@ -151,7 +155,7 @@ for k, v in counts {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 the: 3
@@ -163,6 +167,8 @@ over: 1
 lazy: 1
 dog: 1
 ```
+
+</CodeOutput>
 
 ## 4. Use `if` as a value
 
@@ -254,7 +260,7 @@ origin(Point{X: 3, Y: 4})
 origin(Point{X: -1, Y: 1})
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 negative
@@ -270,6 +276,8 @@ origin
 Q1
 elsewhere
 ```
+
+</CodeOutput>
 
 Pattern switch statements support constants, relational patterns, type patterns, list patterns, discard patterns, and data-struct property patterns.
 
@@ -332,7 +340,7 @@ let pairLabel = switch p {
 Console.WriteLine(pairLabel)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 -3 -> neg
@@ -345,6 +353,8 @@ square
 bookended
 diag77
 ```
+
+</CodeOutput>
 
 A `default` arm is the easiest way to make the result total.
 
@@ -377,11 +387,13 @@ let listLabel = switch values {
 Console.WriteLine("$numericLabel / $listLabel")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 positive / bookended
 ```
+
+</CodeOutput>
 
 ## What you learned
 

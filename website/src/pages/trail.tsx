@@ -53,7 +53,7 @@ export default function Trail(): ReactNode {
               </p>
               <CodeBlock language="bash">{'dotnet run -- demo\ndotnet run -- demo .txt'}</CodeBlock>
               <p className="gs-small">
-                The output shown is the verified bundled example, not a live browser execution.
+                Bundled demo output verified against the published {release.version} SDK.
               </p>
             </div>
             <div className={styles.result}>

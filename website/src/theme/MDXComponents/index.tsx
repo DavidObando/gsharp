@@ -1,6 +1,8 @@
-import {useEffect, useRef, type ComponentProps} from 'react';
+import {useEffect, useRef, type ComponentProps, type ReactNode} from 'react';
 import Components from '@theme-original/MDXComponents';
 import type {MDXComponentsObject} from '@theme/MDXComponents';
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
 function Table({children, ...props}: ComponentProps<'table'>) {
   const ref = useRef<HTMLTableElement>(null);
@@ -22,9 +24,36 @@ function Table({children, ...props}: ComponentProps<'table'>) {
   return <table {...props} ref={ref}>{children}</table>;
 }
 
+function DocCards({children}: {children: ReactNode}) {
+  return <div className="gs-doc-cards">{children}</div>;
+}
+
+function DocCard({eyebrow, children}: {eyebrow?: string; children: ReactNode}) {
+  return (
+    <div className="gs-doc-card">
+      {eyebrow && <span className="gs-doc-card-eyebrow">{eyebrow}</span>}
+      {children}
+    </div>
+  );
+}
+
+function CodeOutput({label = 'Expected output', children}: {label?: string; children: ReactNode}) {
+  return (
+    <div className="gs-code-output">
+      <span className="gs-code-output-label">{label}</span>
+      {children}
+    </div>
+  );
+}
+
 // Preserve search-token boundaries in minified tables: GS0154 + Error must not become GS0154Error.
 const components: MDXComponentsObject = {
   ...Components,
+  Tabs,
+  TabItem,
+  DocCards,
+  DocCard,
+  CodeOutput,
   table: Table,
   td: ({children, ...props}: ComponentProps<'td'>) => (
     <td
