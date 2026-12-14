@@ -3246,6 +3246,8 @@ internal shared class StatementBinderHandleQueries {
             HaveSameGenericDefinitionForContractCheck(sourceBare, targetBare) &&
             TryGetGenericArgumentsForContractCheck(effectiveTarget, out var tgtArgs) &&
             srcCon.TypeArguments.Length == tgtArgs.Length {
+            let isDelegate = ConversionMetadataHelpers.IsDelegateType(sourceBare) &&
+                ConversionMetadataHelpers.IsDelegateType(targetBare)
             let genParams = srcCon.Definition.GenericParameters
             for var i = 0; i < srcCon.TypeArguments.Length; i++ {
                 let variance = if i < genParams.Length {
@@ -3255,10 +3257,10 @@ internal shared class StatementBinderHandleQueries {
                 }
                 let srcArg = srcCon.TypeArguments[i]
                 let tgtArg = tgtArgs[i]
-                // Apply the canonical ADR-0186 §3 platform-argument rule before variance shortcuts so
-                // `IEnumerable[string!] -> IEnumerable[string]` and `IEnumerable[string] -> IEnumerable[string!]`
-                // are never elided past `BindConversion`.
-                if !IsPlatformArgumentPairCompatible(srcArg, tgtArg) {
+                // Apply the canonical ADR-0186 §3 platform-argument rule before variance shortcuts for
+                // container types; delegate types are conformance boundaries (Conversion.gs:5544-5552)
+                // where platform-vs-non-null parameter/return positions conform in both directions.
+                if !isDelegate && !IsPlatformArgumentPairCompatible(srcArg, tgtArg) {
                     return false
                 }
                 if variance == GenericParameterAttributes.Covariant {
@@ -3267,7 +3269,8 @@ internal shared class StatementBinderHandleQueries {
                         tgtArg,
                         requireReferenceTypeForVariance: true,
                         requireStrictNullabilityEquality: requireStrictNullabilityEquality,
-                        fallbackImageSet: effectiveSet
+                        fallbackImageSet: effectiveSet,
+                        allowPlatformConformance: isDelegate
                     ) {
                         return false
                     }
@@ -3277,7 +3280,8 @@ internal shared class StatementBinderHandleQueries {
                         srcArg,
                         requireReferenceTypeForVariance: true,
                         requireStrictNullabilityEquality: requireStrictNullabilityEquality,
-                        fallbackImageSet: effectiveSet
+                        fallbackImageSet: effectiveSet,
+                        allowPlatformConformance: isDelegate
                     ) {
                         return false
                     }
@@ -3369,9 +3373,6 @@ internal shared class StatementBinderHandleQueries {
     /// and legacy symbols: forbids `T! -> T` (including covariant platform escape), `T -> T!`, and `T? -> T!`,
     /// permitting only `T! -> T!` and widening `T! -> T?`, recursively through nested type arguments / elements.
     private func IsPlatformArgumentPairCompatible(from TypeSymbol, to TypeSymbol) bool {
-        if Conversion.IsPlatformArgumentIllegal(from, to) {
-            return false
-        }
         let f = UnwrapModifiersAndAnnotation(from) ?? from
         let t = UnwrapModifiersAndAnnotation(to) ?? to
         let fRef = f.ReferenceNullability
@@ -3381,6 +3382,15 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
         } else if tRef == ReferenceNullabilityKind.Platform {
+            return false
+        }
+        // ADR-0186 open question 13 (`Conversion.gs:5544-5552`): delegate conversions are conformance
+        // boundaries, not container value conversions; inner parameter/return `T` <-> `T!` conformance
+        // is validated by delegate contract checks rather than container platform rejection.
+        if IsDelegateConformancePair(f, t) {
+            return true
+        }
+        if Conversion.IsPlatformArgumentIllegal(from, to) {
             return false
         }
         let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
@@ -3449,18 +3459,41 @@ internal shared class StatementBinderHandleQueries {
         return nil
     }
 
+    private func IsDelegateConformancePair(left TypeSymbol, right TypeSymbol) bool {
+        let lBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+        let rBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
+        return lBare != nil && rBare != nil && ConversionMetadataHelpers.IsDelegateType(lBare) &&
+            ConversionMetadataHelpers.IsDelegateType(rBare)
+    }
+
     private func IsCovariantNullabilityCompatible(
         from TypeSymbol,
         to TypeSymbol,
         requireReferenceTypeForVariance bool = true,
         requireStrictNullabilityEquality bool = false,
-        fallbackImageSet ReferenceImageSet? = nil
+        fallbackImageSet ReferenceImageSet? = nil,
+        allowPlatformConformance bool = false
     ) bool {
-        if !IsPlatformArgumentPairCompatible(from, to) {
-            return false
-        }
         let f = UnwrapModifiersAndAnnotation(from) ?? from
         let t = UnwrapModifiersAndAnnotation(to) ?? to
+        let isDelegatePair = IsDelegateConformancePair(f, t)
+        if !allowPlatformConformance {
+            if isDelegatePair {
+                // Delegate conversions are conformance boundaries (Conversion.gs:5544-5552): enforce
+                // top-level platform/nullability rules without rejecting inner `T` <-> `T!` parameter/return pairs.
+                let fRef = f.ReferenceNullability
+                let tRef = t.ReferenceNullability
+                if fRef == ReferenceNullabilityKind.Platform {
+                    if tRef != ReferenceNullabilityKind.Platform && tRef != ReferenceNullabilityKind.Nullable {
+                        return false
+                    }
+                } else if tRef == ReferenceNullabilityKind.Platform {
+                    return false
+                }
+            } else if !IsPlatformArgumentPairCompatible(from, to) {
+                return false
+            }
+        }
         if f.IsValueTypeNullable != t.IsValueTypeNullable {
             return false
         }
@@ -3774,7 +3807,13 @@ internal shared class StatementBinderHandleQueries {
         } catch (Exception) {
             return false
         }
-        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argSymbol) ?? argSymbol
+        let effectiveArg = if TryNormalizeLegacyImportedToMetadata(imageSet, argSymbol, out var normArg) &&
+            normArg != nil {
+            TypeSymbol.JoinReferenceNullability(normArg, argSymbol, argSymbol)
+        } else {
+            argSymbol
+        }
+        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(effectiveArg) ?? effectiveArg
         let context = CreateImportContext(imageSet, argBare)
         for var c = 0; c < typeConstraints.Length; c++ {
             let rawConstraint = typeConstraints[c]
@@ -3789,7 +3828,7 @@ internal shared class StatementBinderHandleQueries {
                 rawConstraint,
                 typeParams,
                 symbolicTypeArgs,
-                argSymbol,
+                effectiveArg,
                 argBare,
                 context
             ) {
@@ -3814,43 +3853,54 @@ internal shared class StatementBinderHandleQueries {
         } catch (Exception) {
             return false
         }
-        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argSymbol) ?? argSymbol
+        // Normalize legacy `ImportedTypeSymbol` arguments (preserving outer nullability and inner
+        // annotations/symbolic arguments) so metadata constraint checks (`class`, `struct`, `new()`,
+        // base/interface constraints) work uniformly across handle-backed and legacy candidates.
+        let effectiveArg = if TryNormalizeLegacyImportedToMetadata(imageSet, argSymbol, out var normArg) &&
+            normArg != nil {
+            TypeSymbol.JoinReferenceNullability(normArg, argSymbol, argSymbol)
+        } else {
+            argSymbol
+        }
+        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(effectiveArg) ?? effectiveArg
         if argBare is PointerTypeSymbol or
             ByRefTypeSymbol or
             FunctionPointerTypeSymbol or
             MetadataFunctionPointerTypeSymbol {
             return false
         }
-        if MetadataAssignability.IsByRefLike(imageSet, argSymbol) && !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
+        if MetadataAssignability.IsByRefLike(imageSet, effectiveArg) && !ClrTypeUtilities.AllowsByRefLikeArgument(
+            attrs
+        ) {
             return false
         }
         let context = CreateImportContext(imageSet, argBare)
         let special = attrs & GenericParameterAttributes.SpecialConstraintMask
         if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
-            if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, argSymbol, context) {
+            if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, effectiveArg, context) {
                 return false
             }
             if GetDeclaredGenericParameterNullability(param) == ReferenceNullabilityKind.NotNull &&
-                !Binder.SatisfiesNotNullConstraint(argSymbol) {
+                !Binder.SatisfiesNotNullConstraint(effectiveArg) {
                 return false
             }
         } else if HasDeclaredNotNullConstraint(param) {
-            if MetadataAssignability.TryGetValueNullableUnderlying(imageSet, argSymbol, out _) ||
-                !Binder.SatisfiesNotNullConstraint(argSymbol) {
+            if MetadataAssignability.TryGetValueNullableUnderlying(imageSet, effectiveArg, out _) ||
+                !Binder.SatisfiesNotNullConstraint(effectiveArg) {
                 return false
             }
         }
         if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
-            if !MetadataAssignability.IsNonNullableValueType(imageSet, argSymbol) {
+            if !MetadataAssignability.IsNonNullableValueType(imageSet, effectiveArg) {
                 return false
             }
-            if HasDeclaredUnmanagedConstraint(param) && !Binder.IsUnmanagedTypeForConstraint(argSymbol) {
+            if HasDeclaredUnmanagedConstraint(param) && !Binder.IsUnmanagedTypeForConstraint(effectiveArg) {
                 return false
             }
         }
         if (special & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
             (special & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 {
-            if !HandleBackedSatisfiesDefaultConstructorConstraint(imageSet, argSymbol, argBare) {
+            if !HandleBackedSatisfiesDefaultConstructorConstraint(imageSet, effectiveArg, argBare) {
                 return false
             }
         }
@@ -3873,7 +3923,7 @@ internal shared class StatementBinderHandleQueries {
                     if rawConstraint.IsGenericType &&
                         !TryGetMatchingGenericArgumentsForClrOpenDef(
                         argBare,
-                        argSymbol,
+                        effectiveArg,
                         rawConstraint.GetGenericTypeDefinition(),
                         imageSet,
                         out _
@@ -3891,7 +3941,7 @@ internal shared class StatementBinderHandleQueries {
                 rawConstraint,
                 typeParams,
                 symbolicTypeArgs,
-                argSymbol,
+                effectiveArg,
                 argBare,
                 context
             ) {
@@ -4847,6 +4897,12 @@ internal shared class StatementBinderHandleQueries {
             } else if proposedToBest && !bestToProposed {
                 // `currentBest` already absorbs `proposed`; keep it.
 
+            } else if bestToProposed && proposedToBest {
+                // Mutually conforming candidates (e.g. `Action[string]` <-> `Action[string!]` at a delegate
+                // conformance boundary): keep `currentBest`, or join outer nullability if needed.
+                if TryJoinSameRuntimeBound(currentBest, proposed, out var joinedMutual) && joinedMutual != nil {
+                    best = joinedMutual
+                }
             } else if AreSameImportedRuntimeType(currentBest, proposed) {
                 if TryJoinSameRuntimeBound(currentBest, proposed, out var joinedBest) && joinedBest != nil {
                     best = joinedBest
