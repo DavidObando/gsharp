@@ -1,0 +1,2370 @@
+// <copyright file="StatementBinderHandleQueries.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+
+/// Model-agnostic type and member queries for (cref:StatementBinder) across handle-backed metadata symbols
+/// and legacy reflection symbols (ADR-0209 PR 6e-iii).
+internal shared class StatementBinderHandleQueries {
+    private const ExceptionFullName string = "System.Exception"
+    private const IDisposableFullName string = "System.IDisposable"
+    private const IAsyncDisposableFullName string = "System.IAsyncDisposable"
+    private const TaskFullName string = "System.Threading.Tasks.Task"
+    private const ValueTaskFullName string = "System.Threading.Tasks.ValueTask"
+    private const IEnumerableFullName string = "System.Collections.IEnumerable"
+    private const GenericIEnumerableFullName string = "System.Collections.Generic.IEnumerable`1"
+    private const GenericIEnumeratorFullName string = "System.Collections.Generic.IEnumerator`1"
+    private const GenericIAsyncEnumerableFullName string = "System.Collections.Generic.IAsyncEnumerable`1"
+    private const GenericIAsyncEnumeratorFullName string = "System.Collections.Generic.IAsyncEnumerator`1"
+    private const GenericIDictionaryFullName string = "System.Collections.Generic.IDictionary`2"
+    private const GenericIReadOnlyDictionaryFullName string = "System.Collections.Generic.IReadOnlyDictionary`2"
+    private const GenericDictionaryFullName string = "System.Collections.Generic.Dictionary`2"
+    private const GenericReadOnlySpanFullName string = "System.ReadOnlySpan`1"
+    private const IndexFullName string = "System.Index"
+    private const RangeFullName string = "System.Range"
+    private const ArrayFullName string = "System.Array"
+    private const StringFullName string = "System.String"
+    private const DecimalFullName string = "System.Decimal"
+    private const IntPtrFullName string = "System.IntPtr"
+    private const UIntPtrFullName string = "System.UIntPtr"
+    private const IsReadOnlyAttributeNamespace string = "System.Runtime.CompilerServices"
+    private const IsReadOnlyAttributeName string = "IsReadOnlyAttribute"
+    private const MaxHierarchyDepth int32 = 64
+
+    // -------------------------------------------------------------------------
+    // Unwrapping & core identity helpers
+    // -------------------------------------------------------------------------
+
+    /// Unwraps custom modifiers, lazy annotations, and platform wrappers while keeping
+    /// stated nullable wrappers intact so `Nullable<V>` remains distinct from `V`.
+    internal func UnwrapModifiersAndPlatformKeepingStatedNullable(type TypeSymbol?) TypeSymbol? {
+        var current = type
+        while current != nil {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
+            break
+        }
+        return current
+    }
+
+    /// Extracts the handle-backed (cref:MetadataTypeSymbol) definition, type arguments, and owning
+    /// (cref:ReferenceImageSet) from [`type`](paramref).
+    internal func TryGetMetadataDefinitionAndArgs(
+        type TypeSymbol?,
+        @NotNullWhen(true) out definition MetadataTypeSymbol?,
+        out typeArguments ImmutableArray[TypeSymbol],
+        @NotNullWhen(true) out imageSet ReferenceImageSet?
+    ) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol md {
+            definition = md
+            typeArguments = ImmutableArray[TypeSymbol].Empty
+            imageSet = md.Module.Set
+            return true
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            definition = constructed.Definition
+            typeArguments = constructed.TypeArguments
+            imageSet = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+            return true
+        }
+        definition = nil
+        typeArguments = ImmutableArray[TypeSymbol].Empty
+        imageSet = nil
+        return false
+    }
+
+    private func TryGetMetadataDefinitionAndArgsIncludingValueNullable(
+        type TypeSymbol?,
+        @NotNullWhen(true) out definition MetadataTypeSymbol?,
+        out typeArguments ImmutableArray[TypeSymbol],
+        @NotNullWhen(true) out imageSet ReferenceImageSet?
+    ) bool {
+        if TryGetMetadataDefinitionAndArgs(type, out definition, out typeArguments, out imageSet) {
+            return true
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare != nil && bare.TryGetStatedNullableUnderlying(out var underlying) &&
+            MetadataTypeSymbolQueries.IsValueType(underlying) && MetadataTypeSymbolQueries.TryGetOwnerImageSet(
+            underlying,
+            out var set
+        ) &&
+            set.WellKnown.Get(SpecialType.Nullable) is {} known && set.GetTypeSymbol(known) is {} nullableDef {
+            definition = nullableDef
+            typeArguments = ImmutableArray.Create(underlying)
+            imageSet = set
+            return true
+        }
+        definition = nil
+        typeArguments = ImmutableArray[TypeSymbol].Empty
+        imageSet = nil
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is directly backed by a handle-backed metadata symbol.
+    internal func IsHandleBacked(type TypeSymbol?) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if bare.TryGetStatedNullableUnderlying(out var underlying) {
+            return IsHandleBacked(underlying)
+        }
+        return bare is MetadataTypeSymbol or
+            ConstructedMetadataTypeSymbol or
+            MetadataArrayTypeSymbol or
+            MetadataFunctionPointerTypeSymbol
+    }
+
+    /// Tells whether [`type`](paramref) or a source aggregate's nearest imported base is handle-backed.
+    internal func IsHandleBackedOrHasHandleBackedBase(type TypeSymbol?) bool {
+        if IsHandleBacked(type) {
+            return true
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is StructSymbol s {
+            for level in s.GetHierarchy() {
+                if level.ImportedBaseType is {} impBase {
+                    return IsHandleBacked(impBase)
+                }
+            }
+        }
+        return false
+    }
+
+    /// Tells whether [`definition`](paramref) is the core-library definition with exact [`fullName`](paramref).
+    internal func IsCoreLibraryDefinition(definition MetadataTypeSymbol, fullName string) bool -> definition
+        .Module
+        .IsCoreLibrary &&
+        string.Equals(definition.FullName, fullName, StringComparison.Ordinal)
+
+    /// Tells whether [`definition`](paramref) denotes `System.Threading.Tasks.ValueTask` from the core library,
+    /// signed downlevel `System.Threading.Tasks.Extensions`, or the target reference set.
+    internal func IsValueTaskDefinition(definition MetadataTypeSymbol, references ReferenceResolver? = nil) bool {
+        if !string.Equals(definition.FullName, ValueTaskFullName, StringComparison.Ordinal) ||
+            !definition.GenericParameters.IsEmpty {
+            return false
+        }
+        if definition.Module.IsCoreLibrary {
+            return true
+        }
+        let id = definition.Module.Identity
+        if string.Equals(id.Name, "System.Threading.Tasks.Extensions", StringComparison.OrdinalIgnoreCase) &&
+            HasTasksExtensionsPublicKeyToken(id.PublicKeyToken) {
+            return true
+        }
+        if references != nil && references.TryResolveType(
+            ValueTaskFullName,
+            requireExternalVisibility: false,
+            out var refValueTask
+        ) &&
+            refValueTask != nil {
+            return MetadataDefinitionMatchesReflection(definition, refValueTask)
+        }
+        return false
+    }
+
+    private func HasTasksExtensionsPublicKeyToken(token ImmutableArray[uint8]) bool -> token.Length == 8 &&
+        token[0] == 0xcc &&
+        token[1] == 0x7b &&
+        token[2] == 0x13 &&
+        token[3] == 0xff &&
+        token[4] == 0xcd &&
+        token[5] == 0x2d &&
+        token[6] == 0xdd &&
+        token[7] == 0x51
+
+    private func TryReadModuleMvid(module MetadataModule) Guid {
+        let reader = module.Reader
+        let mvidHandle = reader.GetModuleDefinition().Mvid
+        return if mvidHandle.IsNil {
+            Guid.Empty
+        } else {
+            reader.GetGuid(mvidHandle)
+        }
+    }
+
+    private func TryReadAssemblyMvid(assembly Assembly) Guid {
+        try {
+            return assembly.ManifestModule.ModuleVersionId
+        } catch (Exception) {
+            return Guid.Empty
+        }
+    }
+
+    private func MetadataDefinitionMatchesReflection(definition MetadataTypeSymbol, clrType Type) bool {
+        if !string.Equals(definition.FullName, clrType.FullName, StringComparison.Ordinal) {
+            return false
+        }
+        let mdMvid = TryReadModuleMvid(definition.Module)
+        let clrMvid = TryReadAssemblyMvid(clrType.Assembly)
+        if mdMvid != Guid.Empty && clrMvid != Guid.Empty && mdMvid == clrMvid {
+            return true
+        }
+        if definition.Module.IsCoreLibrary {
+            let asmName = clrType.Assembly.GetName().Name ?? ""
+            if string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                asmName,
+                "System.Runtime",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                string.Equals(asmName, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                asmName,
+                "netstandard",
+                StringComparison.OrdinalIgnoreCase
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func CreateImportContext(imageSet ReferenceImageSet, type TypeSymbol?) CompilationImportContext ->
+    MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, type)
+
+    /// Compares two types for runtime identity across handle-backed and legacy models.
+    /// Reference-nullability wrappers are stripped while value-type `Nullable<V>` is preserved.
+    internal func AreSameImportedRuntimeType(left TypeSymbol?, right TypeSymbol?) bool {
+        if left == nil || right == nil {
+            return false
+        }
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(left, out var leftClr) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(right, out var rightClr) {
+            return ClrTypeUtilities.AreSame(leftClr, rightClr)
+        }
+        let leftBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+        let rightBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
+        if leftBare == nil || rightBare == nil {
+            return false
+        }
+        if object.ReferenceEquals(leftBare, rightBare) {
+            return true
+        }
+        if leftBare.TryGetStatedNullableUnderlying(out var leftInner) && rightBare.TryGetStatedNullableUnderlying(
+            out var rightInner
+        ) {
+            return AreSameImportedRuntimeType(leftInner, rightInner)
+        }
+        let leftHasSet = MetadataTypeSymbolQueries.TryGetOwnerImageSet(leftBare, out var leftSet)
+        let rightHasSet = MetadataTypeSymbolQueries.TryGetOwnerImageSet(rightBare, out var rightSet)
+        if leftHasSet && rightHasSet {
+            if object.ReferenceEquals(leftSet, rightSet) {
+                let context = CreateImportContext(leftSet!!, leftBare)
+                return MetadataAssignability.AreStructurallyEqual(leftSet!!, leftBare, rightBare, context)
+            }
+            if leftBare is MetadataTypeSymbol lDef && rightBare is MetadataTypeSymbol rDef {
+                return MetadataTypeSymbolQueries.AreSameDefinition(lDef, rDef)
+            }
+            if leftBare is ConstructedMetadataTypeSymbol lCon &&
+                rightBare is ConstructedMetadataTypeSymbol rCon &&
+                lCon.TypeArguments.Length == rCon.TypeArguments.Length &&
+                MetadataTypeSymbolQueries.AreSameDefinition(lCon.Definition, rCon.Definition) {
+                for var i = 0; i < lCon.TypeArguments.Length; i++ {
+                    if !AreSameImportedRuntimeType(lCon.TypeArguments[i], rCon.TypeArguments[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            return false
+        }
+        let leftSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(leftBare)
+        let rightSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(rightBare)
+        if leftSpecial != SpecialType.None && leftSpecial == rightSpecial {
+            return true
+        }
+        if leftHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(rightBare, out var rhsLegacy) {
+            return MetadataTypeMatchesReflection(leftBare, rhsLegacy)
+        }
+        if rightHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(leftBare, out var lhsLegacy) {
+            return MetadataTypeMatchesReflection(rightBare, lhsLegacy)
+        }
+        return false
+    }
+
+    /// Tells whether [`symbol`](paramref) represents the same runtime type as reflection [`clrType`](paramref).
+    internal func MatchesReflectionType(symbol TypeSymbol?, clrType Type, references ReferenceResolver? = nil) bool {
+        if symbol == nil {
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(symbol, out var symClr) {
+            return ClrTypeInspector.IsSameAs(clrType, symClr)
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(symbol)
+        if bare == nil {
+            return false
+        }
+        if MetadataTypeMatchesReflection(bare, clrType) {
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetReflectionType(bare, references, out var bridged) {
+            return ClrTypeInspector.IsSameAs(clrType, bridged)
+        }
+        return false
+    }
+
+    private func MetadataTypeMatchesReflection(type TypeSymbol, clrType Type) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if bare is MetadataTypeSymbol md {
+            return !clrType.IsGenericType && MetadataDefinitionMatchesReflection(md, clrType)
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            if !clrType.IsGenericType || clrType.IsGenericTypeDefinition {
+                return false
+            }
+            let openClr = clrType.GetGenericTypeDefinition()
+            if !MetadataDefinitionMatchesReflection(constructed.Definition, openClr) {
+                return false
+            }
+            let clrArgs = clrType.GetGenericArguments()
+            if clrArgs.Length != constructed.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < clrArgs.Length; i++ {
+                if !MatchesReflectionType(constructed.TypeArguments[i], clrArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if bare is MetadataArrayTypeSymbol arr {
+            return clrType.IsArray && clrType.GetArrayRank() == 1 &&
+                arr.IsVector == clrType.IsSZArray &&
+                clrType.GetElementType() is {} elemClr && MatchesReflectionType(arr.ElementType, elemClr)
+        }
+        let special = MetadataTypeSubstitution.TryGetBuiltInSpecialType(bare)
+        if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
+            builtIn != nil {
+            return ClrTypeInspector.IsSameAs(clrType, builtIn)
+        }
+        return false
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.Blocks: throw, catch, select await, fixed, using, await for
+    // -------------------------------------------------------------------------
+
+    /// Tells whether [`sourceType`](paramref) is assignable to `System.Exception` for `throw`.
+    /// Walks source class hierarchies into their imported base and enforces core-library `System.Exception`
+    /// identity for handle-backed types so a fake external `System.Exception` is rejected.
+    internal func IsAssignableToExceptionType(
+        sourceType TypeSymbol?,
+        exceptionType TypeSymbol,
+        references ReferenceResolver?
+    ) bool {
+        if sourceType == nil {
+            return false
+        }
+        var effective TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType)
+        if effective == nil {
+            return false
+        }
+        if effective.IsValueTypeNullable || effective.IsValueType {
+            return false
+        }
+        if effective is StructSymbol throwStruct {
+            var importedBase TypeSymbol? = nil
+            for level in throwStruct.GetHierarchy() {
+                if level.ImportedBaseType is {} found {
+                    importedBase = found
+                    break
+                }
+            }
+            effective = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+            if effective == nil {
+                return false
+            }
+        }
+        if TryGetMetadataDefinitionAndArgs(effective, out var def, out _, out var imageSet) {
+            if def.IsInterface || def.Kinds.IsValueType {
+                return false
+            }
+            let context = CreateImportContext(imageSet, effective)
+            var current TypeSymbol? = effective
+            var depth = 0
+            while current != nil && depth < MaxHierarchyDepth {
+                depth++
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+                if curBare == nil {
+                    break
+                }
+                if TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                    if IsCoreLibraryDefinition(curDef, ExceptionFullName) {
+                        return true
+                    }
+                    if MetadataTypeSymbolQueries.TryGetOwnerImageSet(curBare, out var curSet) {
+                        current = MetadataTypeSubstitution.GetSubstitutedBaseType(curSet, curBare, context)
+                        continue
+                    }
+                }
+                current = curBare.BaseType
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(effective, out var argClr) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(exceptionType, out var exClr) {
+            return ClrTypeUtilities.IsAssignableByName(exClr, argClr)
+        }
+        return false
+    }
+
+    /// Tells whether an earlier unfiltered `catch (handler)` already catches `thrown` (ADR-0177 D).
+    internal func IsCaughtBy(thrown TypeSymbol, handler TypeSymbol, references ReferenceResolver? = nil) bool {
+        let handlerBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(handler) ?? handler
+        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(thrown) ?? thrown
+        var depth = 0
+        while current != nil && depth < MaxHierarchyDepth {
+            depth++
+            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) ?? current
+            if object.ReferenceEquals(curBare, handlerBare) {
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(curBare, out var curClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(handlerBare, out var handlerClr) && curClr == handlerClr {
+                return true
+            }
+            if AreSameImportedRuntimeType(curBare, handlerBare) {
+                return true
+            }
+            if TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out var curSet) {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(handlerBare, out var handlerLegacy) &&
+                    MetadataDefinitionMatchesReflection(curDef, handlerLegacy) &&
+                    curBare is MetadataTypeSymbol {
+                    return true
+                }
+                let context = CreateImportContext(curSet, curBare)
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(curSet, curBare, context)
+                continue
+            }
+            current = curBare.BaseType
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is non-generic `System.Threading.Tasks.Task`.
+    internal func IsNonGenericTaskType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol md {
+            return md.GenericParameters.IsEmpty && IsCoreLibraryDefinition(md, TaskFullName)
+        }
+        if bare is ConstructedMetadataTypeSymbol {
+            return false
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && string.Equals(
+            clr.FullName,
+            TaskFullName,
+            StringComparison.Ordinal
+        )
+    }
+
+    /// Checks whether a declared `fixed` pointer's pointee matches the pinned buffer element type.
+    /// Returns `false` when the declared pointee has no imported/built-in identity (source type),
+    /// matching the legacy skip semantics.
+    internal func TryMatchFixedPointerPointee(
+        declaredPtr PointerTypeSymbol,
+        elementType TypeSymbol,
+        pinKind FixedPinKind,
+        out matches bool
+    ) bool {
+        let declaredPointee = declaredPtr.PointeeType
+        if !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(declaredPointee) {
+            matches = false
+            return false
+        }
+        if !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(elementType) {
+            matches = false
+            return true
+        }
+        matches = AreSameImportedRuntimeType(declaredPointee, elementType) ||
+            (pinKind == FixedPinKind.String && IsUInt16Type(declaredPointee))
+        return true
+    }
+
+    private func IsUInt16Type(type TypeSymbol?) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if object.ReferenceEquals(bare, TypeSymbol.UInt16) {
+            return true
+        }
+        if bare is MetadataTypeSymbol md {
+            return md.Module.Set.IsWellKnown(md.Module, md.Handle, SpecialType.UInt16)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsSameAs(typeof(uint16))
+    }
+
+    /// Resolves the symbolic element type of a span-like `fixed` pin source exposing a public instance
+    /// parameterless `ref T GetPinnableReference()` (ADR-0125 / #1043 / #2838).
+    internal func TryResolvePinnableElementType(
+        sourceType TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if sourceType == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType)
+        if bare == nil {
+            return false
+        }
+        // Handle-backed path.
+        if TryGetMetadataDefinitionAndArgs(bare, out _, out _, out var imageSet) {
+            let context = CreateImportContext(imageSet, bare)
+            var matched MetadataMethodInType? = nil
+            var current TypeSymbol? = bare
+            var depth = 0
+            while current != nil && depth < MaxHierarchyDepth {
+                depth++
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+                if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                    break
+                }
+                for method in curDef.GetMethods("GetPinnableReference") {
+                    let flags = method.Flags
+                    if (flags & MethodAttributes.Static) != 0 ||
+                        (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                        continue
+                    }
+                    if method.Signature.Parameters.Length != 0 {
+                        continue
+                    }
+                    if matched != nil {
+                        return false
+                    }
+                    matched = MetadataMethodInType(curBare!!, method)
+                }
+                if matched != nil {
+                    break
+                }
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+            }
+            if matched == nil {
+                return false
+            }
+            let sig = matched.GetSubstitutedSignature(imageSet, context: context)
+            let returnType = MetadataModifiers.Strip(sig.ReturnType)
+            if returnType is ByRefTypeSymbol byRef {
+                elementType = MetadataModifiers.Strip(byRef.PointeeType)
+                return true
+            }
+            return false
+        }
+        // Legacy path.
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(sourceType, out var clrType) {
+            return false
+        }
+        var found MethodInfo? = nil
+        try {
+            found = clrType.GetMethod(
+                "GetPinnableReference",
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: nil,
+                types: Type.EmptyTypes,
+                modifiers: nil
+            )
+        } catch (AmbiguousMatchException) {
+            return false
+        }
+        if found == nil || !found.ReturnType.IsByRef {
+            return false
+        }
+        let pinnableElementClr = found.ReturnType.GetElementType()
+        if pinnableElementClr == nil {
+            return false
+        }
+        if sourceType is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
+            !imported.TypeArguments.IsDefaultOrEmpty {
+            var openMethod MethodInfo? = nil
+            try {
+                openMethod = imported.OpenDefinition!!.GetMethod(
+                    "GetPinnableReference",
+                    BindingFlags.Public | BindingFlags.Instance,
+                    binder: nil,
+                    types: Type.EmptyTypes,
+                    modifiers: nil
+                )
+            } catch (AmbiguousMatchException) {
+                openMethod = nil
+            }
+            if openMethod?.ReturnType.IsByRef == true && MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                openMethod,
+                imported.OpenDefinition,
+                imported.TypeArguments
+            ) is ByRefTypeSymbol pinned {
+                elementType = pinned.PointeeType
+                return true
+            }
+        }
+        if ClrNullability.GetReturnTypeSymbol(found) is ByRefTypeSymbol closedPinned {
+            elementType = closedPinned.PointeeType.StripToBareShape()
+            return true
+        }
+        return false
+    }
+
+    /// Resolves the element type of a handle-backed `await for` stream, enforcing core-library identity
+    /// for `System.Collections.Generic.IAsyncEnumerable<T>` and preserving element nullability (#4321).
+    internal func TryGetHandleBackedAsyncEnumerableElementType(
+        streamType TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if streamType == nil || !IsHandleBacked(streamType) {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(streamType)
+        if !TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, bare)
+        // 1. Direct or implemented core-library IAsyncEnumerable<T>.
+        if def.IsInterface && IsCoreLibraryDefinition(def, GenericIAsyncEnumerableFullName) && args.Length == 1 {
+            elementType = MetadataModifiers.Strip(args[0])
+            return true
+        }
+        for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare!!, context) {
+            if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
+                IsCoreLibraryDefinition(ifaceDef, GenericIAsyncEnumerableFullName) &&
+                ifaceArgs.Length == 1 {
+                elementType = MetadataModifiers.Strip(ifaceArgs[0])
+                return true
+            }
+        }
+        // 2. Pattern-based async enumerable via MetadataPatternShapes + MetadataNullability.
+        if MetadataPatternShapes.TryResolveAsyncEnumerableShape(imageSet, bare!!, out var shape, context) &&
+            shape != nil {
+            // If MetadataPatternShapes matched via a spoofed non-core IAsyncEnumerable<T>, reject unless
+            // the stream actually declares a direct pattern GetAsyncEnumerator method on itself/bases.
+            if shape.AsyncEnumerableInterface != nil {
+                if !TryGetMetadataDefinitionAndArgs(
+                    shape.AsyncEnumerableInterface,
+                    out var asyncIfaceDef,
+                    out _,
+                    out _
+                ) ||
+                    !IsCoreLibraryDefinition(asyncIfaceDef, GenericIAsyncEnumerableFullName) {
+                    return false
+                }
+            }
+            elementType = ResolveCurrentMemberNullabilityAppliedType(
+                shape.CurrentProperty,
+                shape.CurrentField,
+                shape.CurrentDeclaringType,
+                shape.ElementType,
+                context
+            )
+            return true
+        }
+        return false
+    }
+
+    /// Resolves a handle-backed synchronous or asynchronous disposable shape with core-library /
+    /// reference-set identity checks for `System.IDisposable`, `System.IAsyncDisposable`, and `ValueTask`.
+    internal func TryResolveHandleBackedDisposableShape(
+        type TypeSymbol?,
+        isAsync bool,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out shape MetadataDisposableShape?
+    ) bool {
+        shape = nil
+        if type == nil || !IsHandleBackedOrHasHandleBackedBase(type) {
+            return false
+        }
+        var resourceType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if resourceType == nil {
+            return false
+        }
+        if resourceType.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            MetadataTypeSymbolQueries.IsValueType(nullableUnderlying) {
+            resourceType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableUnderlying)
+        }
+        if resourceType is StructSymbol s {
+            var nearestBase TypeSymbol? = nil
+            for level in s.GetHierarchy() {
+                if level.ImportedBaseType is {} impBase {
+                    nearestBase = impBase
+                    break
+                }
+            }
+            resourceType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nearestBase)
+        }
+        if !TryGetMetadataDefinitionAndArgs(resourceType, out var def, out _, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, resourceType)
+        let ifaceName = if isAsync {
+            IAsyncDisposableFullName
+        } else {
+            IDisposableFullName
+        }
+        let methodName = if isAsync {
+            "DisposeAsync"
+        } else {
+            "Dispose"
+        }
+        // 1. Core-library IDisposable / IAsyncDisposable interface check (rejecting non-core spoofs).
+        var matchedCoreIface TypeSymbol? = nil
+        if def.IsInterface && IsCoreLibraryDefinition(def, ifaceName) {
+            matchedCoreIface = resourceType
+        } else {
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, resourceType!!, context) {
+                if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
+                    IsCoreLibraryDefinition(ifaceDef, ifaceName) {
+                    matchedCoreIface = iface
+                    break
+                }
+            }
+        }
+        if matchedCoreIface != nil &&
+            TryGetMetadataDefinitionAndArgs(matchedCoreIface, out var coreIfaceDef, out _, out _) {
+            for method in coreIfaceDef.GetMethods(methodName) {
+                if (method.Flags & MethodAttributes.Static) == 0 &&
+                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                    method.GenericParameters.Parameters.IsEmpty &&
+                    method.Signature.Parameters.Length == 0 {
+                    let candidate = MetadataMethodInType(matchedCoreIface, method)
+                    let retType = MetadataModifiers.Strip(
+                        candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
+                    )
+                    if isAsync {
+                        if TryGetMetadataDefinitionAndArgs(retType, out var retDef, out _, out _) &&
+                            IsValueTaskDefinition(retDef, references) {
+                            shape = MetadataDisposableShape(
+                                resourceType!!,
+                                candidate,
+                                isAsync: true,
+                                isPatternBased: false
+                            )
+                            return true
+                        }
+                    } else if MetadataTypeSymbolQueries.IsVoidType(retType) {
+                        shape = MetadataDisposableShape(
+                            resourceType!!,
+                            candidate,
+                            isAsync: false,
+                            isPatternBased: false
+                        )
+                        return true
+                    }
+                }
+            }
+        }
+        // 2. Pattern-based disposal (ref struct / duck-typed Dispose() / DisposeAsync() returning ValueTask).
+        // Interfaces are never eligible for pattern-based disposal: they must be or extend core-library
+        // System.IDisposable / System.IAsyncDisposable (handled above), rejecting spoofed external interfaces.
+        if def.IsInterface {
+            return false
+        }
+        var current TypeSymbol? = resourceType
+        var depth = 0
+        while current != nil && depth < MaxHierarchyDepth {
+            depth++
+            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                break
+            }
+            for method in curDef.GetMethods(methodName) {
+                if (method.Flags & MethodAttributes.Static) == 0 &&
+                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                    method.GenericParameters.Parameters.IsEmpty &&
+                    method.Signature.Parameters.Length == 0 {
+                    let candidate = MetadataMethodInType(curBare!!, method)
+                    let retType = MetadataModifiers.Strip(
+                        candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
+                    )
+                    if isAsync {
+                        if TryGetMetadataDefinitionAndArgs(retType, out var retDef, out _, out _) &&
+                            IsValueTaskDefinition(retDef, references) {
+                            shape = MetadataDisposableShape(
+                                resourceType!!,
+                                candidate,
+                                isAsync: true,
+                                isPatternBased: true
+                            )
+                            return true
+                        }
+                    } else if MetadataTypeSymbolQueries.IsVoidType(retType) {
+                        shape = MetadataDisposableShape(resourceType!!, candidate, isAsync: false, isPatternBased: true)
+                        return true
+                    }
+                }
+            }
+            if curDef.IsInterface {
+                break
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+        }
+        return false
+    }
+
+    /// Builds a bound synchronous `Dispose()` call for a handle-backed `using` variable.
+    /// Returns `true` when the variable's type was handle-backed (with `call == nil` if a diagnostic was reported).
+    internal func TryBuildHandleBackedDisposeCall(
+        variable VariableSymbol,
+        location TextLocation,
+        references ReferenceResolver?,
+        diagnostics DiagnosticBag,
+        out call BoundExpression?
+    ) bool {
+        call = nil
+        let variableType = variable.Type
+        if !IsHandleBackedOrHasHandleBackedBase(variableType) {
+            return false
+        }
+        if !TryResolveHandleBackedDisposableShape(variableType, isAsync: false, references, out var shape) ||
+            shape == nil {
+            diagnostics.ReportTypeNotDisposable(location, variableType)
+            return true
+        }
+        let receiver = BuildUnwrappedDisposableReceiver(variable, variableType)
+        if !shape.IsPatternBased {
+            let idisposableClr = TryResolveCoreReflectionType(IDisposableFullName, typeof(IDisposable), references)
+            let disposeMethod = idisposableClr.GetMethod("Dispose", Type.EmptyTypes)
+            if disposeMethod != nil {
+                call = BuildInterfaceDisposeCallExpression(
+                    receiver,
+                    shape.ResourceType,
+                    idisposableClr,
+                    disposeMethod,
+                    TypeSymbol.Void
+                )
+                return true
+            }
+        }
+        if TryResolvePatternDisposeReflectionMethod(shape, references, out var patternMethod) && patternMethod != nil {
+            call = BoundImportedInstanceCallExpression(
+                nil,
+                receiver,
+                patternMethod,
+                TypeSymbol.Void,
+                ImmutableArray[BoundExpression].Empty
+            )
+            return true
+        }
+        diagnostics.ReportTypeNotDisposable(location, variableType)
+        return true
+    }
+
+    /// Builds a bound `await receiver.DisposeAsync()` call for a handle-backed `await using` variable.
+    /// Returns `true` when the variable's type was handle-backed (with `call == nil` if a diagnostic was reported).
+    internal func TryBuildHandleBackedDisposeAsyncCall(
+        variable VariableSymbol,
+        location TextLocation,
+        syntax SyntaxNode?,
+        references ReferenceResolver?,
+        diagnostics DiagnosticBag,
+        out call BoundExpression?
+    ) bool {
+        call = nil
+        let variableType = variable.Type
+        if !IsHandleBackedOrHasHandleBackedBase(variableType) {
+            return false
+        }
+        if !TryResolveHandleBackedDisposableShape(variableType, isAsync: true, references, out var shape) ||
+            shape == nil {
+            diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+            return true
+        }
+        let awaitSyntax = syntax ?? variable.DeclaringSyntax
+        let receiver = BuildUnwrappedDisposableReceiver(variable, variableType)
+        if !shape.IsPatternBased {
+            let iasyncDisposableClr = TryResolveCoreReflectionType(
+                IAsyncDisposableFullName,
+                typeof(IAsyncDisposable),
+                references
+            )
+            let disposeAsyncMethod = iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes)
+            if disposeAsyncMethod != nil {
+                let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
+                let innerCall = BuildInterfaceDisposeCallExpression(
+                    receiver,
+                    shape.ResourceType,
+                    iasyncDisposableClr,
+                    disposeAsyncMethod,
+                    valueTaskType
+                )
+                call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
+                return true
+            }
+        }
+        if TryResolvePatternDisposeReflectionMethod(shape, references, out var patternMethod) && patternMethod != nil {
+            let valueTaskType = ClrNullability.GetReturnTypeSymbol(patternMethod).StripToBareShape()
+            let innerCall = BoundImportedInstanceCallExpression(
+                nil,
+                receiver,
+                patternMethod,
+                valueTaskType,
+                ImmutableArray[BoundExpression].Empty
+            )
+            call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
+            return true
+        }
+        diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
+        return true
+    }
+
+    private func BuildUnwrappedDisposableReceiver(variable VariableSymbol, variableType TypeSymbol) BoundExpression {
+        var resourceType = variableType.StripToBareShape()
+        var receiver BoundExpression = BoundVariableExpression(nil, variable)
+        if (
+            resourceType.ReferenceNullability != ReferenceNullabilityKind.NotApplicable ||
+                resourceType is TypeParameterSymbol
+        ) &&
+            !object.ReferenceEquals(resourceType, variableType) {
+            receiver = BoundConversionExpression(nil, resourceType, receiver)
+        }
+        if resourceType.TryGetValueNullableUnderlying(out var underlying) {
+            if !object.ReferenceEquals(receiver.Type, resourceType) {
+                receiver = BoundConversionExpression(nil, resourceType, receiver)
+            }
+            if MetadataTypeSymbolQueries.TryGetReflectionType(resourceType, nil, out var nullableClr) &&
+                nullableClr.GetProperty("Value") is {} valueProperty {
+                receiver = BoundClrPropertyAccessExpression(nil, receiver, valueProperty, underlying)
+            }
+        }
+        return receiver
+    }
+
+    private func BuildInterfaceDisposeCallExpression(
+        receiver BoundExpression,
+        resourceType TypeSymbol,
+        interfaceClrType Type,
+        interfaceMethod MethodInfo,
+        returnType TypeSymbol
+    ) BoundExpression {
+        let ifaceSymbol = TypeSymbol.FromClrTypeWithoutNullability(interfaceClrType, NullabilityFreeReason.EmitShape)
+        let callReceiver = if MetadataTypeSymbolQueries.IsValueType(resourceType) ||
+            resourceType is TypeParameterSymbol ||
+            AreSameImportedRuntimeType(resourceType, ifaceSymbol) {
+            receiver
+        } else {
+            cast[BoundExpression](BoundConversionExpression(nil, ifaceSymbol, receiver))
+        }
+        return BoundImportedInstanceCallExpression(
+            nil,
+            callReceiver,
+            interfaceMethod,
+            returnType,
+            ImmutableArray[BoundExpression].Empty
+        )
+    }
+
+    private func TryResolveCoreReflectionType(fullName string, fallback Type, references ReferenceResolver?) Type {
+        if references != nil && references.TryResolveType(
+            fullName,
+            requireExternalVisibility: false,
+            out var resolved
+        ) &&
+            resolved != nil {
+            return resolved
+        }
+        return fallback
+    }
+
+    private func TryResolvePatternDisposeReflectionMethod(
+        shape MetadataDisposableShape,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out method MethodInfo?
+    ) bool {
+        method = nil
+        if !MetadataTypeSymbolQueries.TryGetReflectionType(
+            shape.DisposeMethod.DeclaringType,
+            references,
+            out var declClr,
+            allowSymbolicErasure: true
+        ) {
+            return false
+        }
+        method = MemberLookup.SafeGetMethodIncludingSelfAndInterfaces(
+            declClr,
+            shape.DisposeMethod.Method.Name,
+            Type.EmptyTypes
+        )
+        return method != nil && !method.IsGenericMethod
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.Conditionals & shared delegate / IsNullOrEmpty queries
+    // -------------------------------------------------------------------------
+
+    /// Tells whether [`type`](paramref) is an imported delegate type (handle-backed or legacy).
+    internal func IsImportedDelegateType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
+            return def.Kinds.IsDelegate
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && ClrTypeUtilities.IsDelegateType(clr)
+    }
+
+    /// Tells whether [`receiverType`](paramref) is a valid `IsNullOrEmpty` receiver (non-generic-param `string`
+    /// or type implementing core-library `System.Collections.IEnumerable`).
+    internal func IsNullOrEmptyImportedReceiverType(receiverType TypeSymbol) bool {
+        if TryGetMetadataDefinitionAndArgs(receiverType, out var def, out _, out var imageSet) {
+            if IsCoreLibraryDefinition(def, StringFullName) || IsCoreLibraryDefinition(def, IEnumerableFullName) {
+                return true
+            }
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)!!
+            let context = CreateImportContext(imageSet, bare)
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
+                if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
+                    IsCoreLibraryDefinition(ifaceDef, IEnumerableFullName) {
+                    return true
+                }
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(receiverType, out var clr) {
+            return !clr.IsGenericParameter &&
+                (ClrTypeUtilities.AreSame(clr, typeof(string)) || ClrLoadContext.Satisfies(clr, typeof(IEnumerable)))
+        }
+        return false
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.Jumps: numeric primitives, ByRefLike ToString, value types
+    // -------------------------------------------------------------------------
+
+    /// Extracts the core-library numeric primitive CLR full name (excluding `System.Decimal`), when applicable.
+    internal func TryGetCoreNumericPrimitiveFullName(type TypeSymbol?, @NotNullWhen(true) out fullName string?) bool {
+        fullName = nil
+        if type == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
+            if !def.Module.IsCoreLibrary || string.Equals(def.FullName, DecimalFullName, StringComparison.Ordinal) {
+                return false
+            }
+            if NumericWideningLattice.IsNumericPrimitive(def.FullName) {
+                fullName = def.FullName
+                return true
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && clr.FullName is {} name {
+            if !string.Equals(name, DecimalFullName, StringComparison.Ordinal) &&
+                NumericWideningLattice.IsNumericPrimitive(name) {
+                fullName = name
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Resolves parameterless `ToString()` on a `ref struct` type for interpolated-string escape analysis.
+    /// When [`type`](paramref) is a pure handle-backed type without a reflection bridge, reports
+    /// [`isHandleBackedOnly`](paramref) and [`isHandleBackedReadOnly`](paramref) directly from metadata.
+    internal func TryFindByRefLikeParameterlessToString(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        out method MethodInfo?,
+        out isHandleBackedOnly bool,
+        out isHandleBackedReadOnly bool
+    ) bool {
+        method = nil
+        isHandleBackedOnly = false
+        isHandleBackedReadOnly = false
+        if type == nil {
+            return false
+        }
+        if MetadataTypeSymbolQueries.FindParameterlessToString(type, references) is {} found {
+            method = found
+            return true
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if TryGetMetadataDefinitionAndArgs(bare, out _, out _, out var imageSet) {
+            let context = CreateImportContext(imageSet, bare)
+            var current TypeSymbol? = bare
+            var depth = 0
+            while current != nil && depth < MaxHierarchyDepth {
+                depth++
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+                if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                    break
+                }
+                for candidate in curDef.GetMethods("ToString") {
+                    if (candidate.Flags & MethodAttributes.Static) == 0 &&
+                        (candidate.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                        candidate.GenericParameters.Parameters.IsEmpty &&
+                        candidate.Signature.Parameters.Length == 0 {
+                        isHandleBackedOnly = true
+                        isHandleBackedReadOnly = HasMetadataIsReadOnlyAttribute(curDef.Module, candidate.Handle) ||
+                            HasMetadataIsReadOnlyAttribute(curDef.Module, curDef.Handle)
+                        return true
+                    }
+                }
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+            }
+        }
+        return false
+    }
+
+    private func HasMetadataIsReadOnlyAttribute(
+        module MetadataModule,
+        target EntityHandle
+    ) bool -> MetadataAttributes.HasAttribute(
+        module.Reader,
+        target,
+        IsReadOnlyAttributeNamespace,
+        IsReadOnlyAttributeName
+    )
+
+    /// Tells whether [`type`](paramref) is an imported or built-in value type (handle-backed or legacy).
+    internal func IsImportedOrBuiltInValueType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if IsHandleBacked(type) {
+            return MetadataTypeSymbolQueries.IsValueType(type)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && clr.IsValueType
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.Loops: foreach, iterator yield element, lock
+    // -------------------------------------------------------------------------
+
+    /// Tells whether `GetEnumerator()` lookup on [`collectionType`](paramref) is ambiguous.
+    internal func IsGetEnumeratorAmbiguous(collectionType TypeSymbol?) bool {
+        if collectionType == nil {
+            return false
+        }
+        if IsHandleBacked(collectionType) {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(collectionType)
+            if bare != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var imageSet) {
+                let context = CreateImportContext(imageSet, bare)
+                let _ = MetadataPatternShapes.ResolveGetEnumerator(imageSet, bare, out var isAmbiguous, out _, context)
+                return isAmbiguous
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(collectionType, out var clr) {
+            MemberLookup.ResolveGetEnumerator(clr, out var ambiguous)
+            return ambiguous
+        }
+        return false
+    }
+
+    /// Resolves synchronous `for ... in` iteration kind, key type, and value type for a handle-backed
+    /// collection symbol (`MetadataArrayTypeSymbol`, `MetadataTypeSymbol`, `ConstructedMetadataTypeSymbol`),
+    /// enforcing core-library interface identity and preserving `#4321` element nullability.
+    internal func TryResolveHandleBackedForRangeShape(
+        collectionType TypeSymbol?,
+        out iterationKind ForRangeKind,
+        @NotNullWhen(true) out keyType TypeSymbol?,
+        @NotNullWhen(true) out valueType TypeSymbol?
+    ) bool {
+        iterationKind = ForRangeKind.Indexed
+        keyType = nil
+        valueType = nil
+        if collectionType == nil || !IsHandleBacked(collectionType) {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(collectionType)
+        if bare == nil {
+            return false
+        }
+        // 1. Handle-backed CLR 1-D array (`T[]` vector vs `T[*]` non-vector).
+        if bare is MetadataArrayTypeSymbol mdArray {
+            iterationKind = if mdArray.IsVector {
+                ForRangeKind.Indexed
+            } else {
+                ForRangeKind.PatternEnumerator
+            }
+            keyType = TypeSymbol.Int32
+            valueType = MetadataModifiers.Strip(mdArray.ElementType)
+            return true
+        }
+        if !TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, bare)
+
+        // 2. Core-library dictionary (`IDictionary<K, V>`, `IReadOnlyDictionary<K, V>`, `Dictionary<K, V>`).
+        if TryGetCoreDictionaryTypes(imageSet, bare, def, args, context, out var dictKey, out var dictVal) {
+            iterationKind = ForRangeKind.Dictionary
+            keyType = MetadataModifiers.Strip(dictKey)
+            valueType = MetadataModifiers.Strip(dictVal)
+            return true
+        }
+
+        // 3. Core-library `IEnumerable<T>` or non-generic `IEnumerable`.
+        if TryGetCoreEnumerableElementType(imageSet, bare, def, args, context, out var enumElem) {
+            iterationKind = ForRangeKind.Enumerable
+            keyType = TypeSymbol.Int32
+            valueType = MetadataModifiers.Strip(enumElem)
+            return true
+        }
+
+        // 4. Pattern-based enumerable (`GetEnumerator` -> `MoveNext`/`Current`) with MetadataNullability.
+        if MetadataPatternShapes.TryResolveEnumerableShape(imageSet, bare, out var shape, context) && shape != nil {
+            if shape.IsInterfaceFallback {
+                // Reject spoofed non-core IEnumerable / IEnumerable<T> interface fallbacks.
+                if !TryGetMetadataDefinitionAndArgs(
+                    shape.GetEnumerator.DeclaringType,
+                    out var fallbackDef,
+                    out _,
+                    out _
+                ) ||
+                    !(
+                    IsCoreLibraryDefinition(fallbackDef, GenericIEnumerableFullName) ||
+                        IsCoreLibraryDefinition(fallbackDef, IEnumerableFullName)
+                ) {
+                    return false
+                }
+            }
+            iterationKind = ForRangeKind.PatternEnumerator
+            keyType = TypeSymbol.Int32
+            valueType = ResolveCurrentMemberNullabilityAppliedType(
+                shape.CurrentProperty,
+                shape.CurrentField,
+                shape.CurrentDeclaringType,
+                shape.ElementType,
+                context
+            )
+            return true
+        }
+        return false
+    }
+
+    private func TryGetCoreDictionaryTypes(
+        imageSet ReferenceImageSet,
+        type TypeSymbol,
+        def MetadataTypeSymbol,
+        args ImmutableArray[TypeSymbol],
+        context CompilationImportContext,
+        @NotNullWhen(true) out keyType TypeSymbol?,
+        @NotNullWhen(true) out valueType TypeSymbol?
+    ) bool {
+        if args.Length == 2 &&
+            (
+            IsCoreLibraryDefinition(def, GenericDictionaryFullName) ||
+                IsCoreLibraryDefinition(def, GenericIDictionaryFullName) ||
+                IsCoreLibraryDefinition(def, GenericIReadOnlyDictionaryFullName)
+        ) {
+            keyType = args[0]
+            valueType = args[1]
+            return true
+        }
+        var readOnlyKey TypeSymbol? = nil
+        var readOnlyVal TypeSymbol? = nil
+        for iface in MetadataAssignability.GetAllInterfaces(imageSet, type, context) {
+            if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
+                ifaceArgs.Length == 2 {
+                if IsCoreLibraryDefinition(ifaceDef, GenericIDictionaryFullName) {
+                    keyType = ifaceArgs[0]
+                    valueType = ifaceArgs[1]
+                    return true
+                }
+                if readOnlyKey == nil && IsCoreLibraryDefinition(ifaceDef, GenericIReadOnlyDictionaryFullName) {
+                    readOnlyKey = ifaceArgs[0]
+                    readOnlyVal = ifaceArgs[1]
+                }
+            }
+        }
+        if readOnlyKey != nil && readOnlyVal != nil {
+            keyType = readOnlyKey
+            valueType = readOnlyVal
+            return true
+        }
+        keyType = nil
+        valueType = nil
+        return false
+    }
+
+    private func TryGetCoreEnumerableElementType(
+        imageSet ReferenceImageSet,
+        type TypeSymbol,
+        def MetadataTypeSymbol,
+        args ImmutableArray[TypeSymbol],
+        context CompilationImportContext,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        if def.IsInterface && IsCoreLibraryDefinition(def, GenericIEnumerableFullName) && args.Length == 1 {
+            elementType = args[0]
+            return true
+        }
+        var hasNonGeneric = def.IsInterface && IsCoreLibraryDefinition(def, IEnumerableFullName)
+        for iface in MetadataAssignability.GetAllInterfaces(imageSet, type, context) {
+            if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) {
+                if IsCoreLibraryDefinition(ifaceDef, GenericIEnumerableFullName) && ifaceArgs.Length == 1 {
+                    elementType = ifaceArgs[0]
+                    return true
+                }
+                if IsCoreLibraryDefinition(ifaceDef, IEnumerableFullName) {
+                    hasNonGeneric = true
+                }
+            }
+        }
+        if hasNonGeneric {
+            elementType = TypeSymbol.Object
+            return true
+        }
+        elementType = nil
+        return false
+    }
+
+    private func ResolveCurrentMemberNullabilityAppliedType(
+        currentProp MetadataPropertySymbol?,
+        currentField MetadataFieldSymbol?,
+        currentDeclaringType TypeSymbol,
+        fallbackElementType TypeSymbol,
+        context CompilationImportContext
+    ) TypeSymbol {
+        let declaringArgs = if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+            currentDeclaringType
+        ) is ConstructedMetadataTypeSymbol constructedDecl {
+            constructedDecl.TypeArguments
+        } else {
+            ImmutableArray[TypeSymbol].Empty
+        }
+        var result = fallbackElementType
+        if currentProp != nil {
+            result = MetadataNullability.ApplyPropertyType(currentProp, declaringArgs, context)
+        } else if currentField != nil {
+            result = MetadataNullability.ApplyFieldType(currentField, declaringArgs, context)
+        }
+        result = MetadataModifiers.Strip(result)
+        if result is ByRefTypeSymbol byRef {
+            result = MetadataModifiers.Strip(byRef.PointeeType)
+        }
+        return result
+    }
+
+    /// Resolves the element type yielded by an iterator returning [`type`](paramref)
+    /// (`sequence[T]`, `async sequence[T]`, `IEnumerable<T>`, `IEnumerator<T>`, `IAsyncEnumerable<T>`,
+    /// `IAsyncEnumerator<T>`).
+    internal func GetIteratorElementType(type TypeSymbol?) TypeSymbol {
+        if type is SequenceTypeSymbol seq {
+            return seq.ElementType
+        }
+        if type is AsyncSequenceTypeSymbol aseq {
+            return aseq.ElementType
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out _) && args.Length == 1 {
+            if IsCoreLibraryDefinition(def, GenericIEnumerableFullName) ||
+                IsCoreLibraryDefinition(def, GenericIEnumeratorFullName) ||
+                IsCoreLibraryDefinition(def, GenericIAsyncEnumerableFullName) ||
+                IsCoreLibraryDefinition(def, GenericIAsyncEnumeratorFullName) {
+                return MetadataModifiers.Strip(args[0])
+            }
+        }
+        if type is ImportedTypeSymbol importedSym &&
+            importedSym.OpenDefinition != nil &&
+            !importedSym.TypeArguments.IsDefaultOrEmpty {
+            let openName = importedSym.OpenDefinition.FullName
+            if openName == GenericIEnumerableFullName ||
+                openName == GenericIEnumeratorFullName ||
+                openName == GenericIAsyncEnumerableFullName ||
+                openName == GenericIAsyncEnumeratorFullName {
+                return importedSym.TypeArguments[0]
+            }
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            clr.IsGenericType &&
+            !clr.IsGenericTypeDefinition {
+            let defName = clr.GetGenericTypeDefinition().FullName
+            if defName == GenericIEnumerableFullName ||
+                defName == GenericIEnumeratorFullName ||
+                defName == GenericIAsyncEnumerableFullName ||
+                defName == GenericIAsyncEnumeratorFullName {
+                return TypeSymbol.FromClrTypeWithoutNullability(
+                    clr.GetGenericArguments()[0],
+                    NullabilityFreeReason.TypeStructure
+                )
+            }
+        }
+        return TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
+    }
+
+    /// Tells whether [`type`](paramref) is a reference type and therefore a legal `lock` target (#1885).
+    /// Handle-backed value types (`struct`, `enum`, `Nullable<V>`) return `false`; reference types
+    /// (including `System.Threading.Lock`, classes, interfaces, arrays, delegates) return `true`.
+    internal func IsLockableReferenceType(type TypeSymbol?) bool {
+        var current = type
+        if current == nil || current == TypeSymbol.Error {
+            return true
+        }
+        current = UnwrapModifiersAndPlatformKeepingStatedNullable(current)
+        if current == nil || current == TypeSymbol.Error {
+            return true
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            current = UnwrapModifiersAndPlatformKeepingStatedNullable(nullableUnderlying) ?? nullableUnderlying
+        }
+        switch current {
+            case structType is StructSymbol {
+                return structType.IsClass
+            }
+            case EnumSymbol {
+                return false
+            }
+            case InterfaceSymbol,
+            ArrayTypeSymbol,
+            SliceTypeSymbol,
+            RectangularArrayTypeSymbol,
+            MetadataArrayTypeSymbol,
+            DelegateTypeSymbol,
+            FunctionTypeSymbol {
+                return true
+            }
+            default { }
+        }
+        if IsHandleBacked(current) {
+            return !MetadataTypeSymbolQueries.IsValueType(current)
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) {
+            return !clr.IsValueType
+        }
+        return true
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.Narrowing: UTF-8 span, deconstruct, alias & pattern analysis
+    // -------------------------------------------------------------------------
+
+    /// Tells whether [`type`](paramref) is `System.ReadOnlySpan<byte>`.
+    internal func IsReadOnlyByteSpanType(type TypeSymbol?, references ReferenceResolver) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out _) {
+            if !IsCoreLibraryDefinition(def, GenericReadOnlySpanFullName) || args.Length != 1 {
+                return false
+            }
+            let elem = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(args[0])
+            if object.ReferenceEquals(elem, TypeSymbol.UInt8) {
+                return true
+            }
+            return elem is MetadataTypeSymbol elemMd &&
+                elemMd.Module.Set.IsWellKnown(elemMd.Module, elemMd.Handle, SpecialType.Byte)
+        }
+        return ClrSpanTypes.TryResolveUtf8Type(references, out var utf8Type) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var initClr) && ClrTypeUtilities.AreSame(
+            initClr,
+            utf8Type
+        )
+    }
+
+    /// Resolves the reflection (cref:Type) for an imported `Deconstruct` receiver, supporting
+    /// handle-backed symbols (via MVID-aware bridging), legacy `ClrType`, and erased symbolic projection.
+    internal func TryGetDeconstructReceiverReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        if type == nil {
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) {
+            clrType = legacyClr
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetReflectionType(
+            type,
+            references,
+            out var bridgedClr,
+            allowSymbolicErasure: true
+        ) {
+            clrType = bridgedClr
+            return true
+        }
+        return MemberLookup.TryProjectErasedClrType(type, out clrType) && clrType != nil
+    }
+
+    /// Resolves a reflection (cref:Type) for `BoundScope.TryCreateSemanticAggregate`.
+    internal func TryGetSemanticAggregateReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out clrType) {
+            return true
+        }
+        return MetadataTypeSymbolQueries.TryGetReflectionType(type, references, out clrType, allowSymbolicErasure: true)
+    }
+
+    /// Tells whether an imported or built-in type is a plain non-generic class or scalar
+    /// (for ADR-0208 by-reference alias non-overlap analysis).
+    internal func IsImportedPlainClassOrScalar(type TypeSymbol) bool {
+        if type is TypeParameterSymbol or InterfaceSymbol {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out _) {
+            let special = MetadataTypeSubstitution.TryGetSpecialType(def.Module.Set, bare)
+            if IsCorePrimitiveStringOrObjectSpecialType(special) {
+                return true
+            }
+            return bare is MetadataTypeSymbol && !def.Kinds.IsValueType && def.GenericParameters.IsEmpty && args.IsEmpty
+        }
+        if bare is MetadataArrayTypeSymbol or MetadataFunctionPointerTypeSymbol {
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            if clr.IsPrimitive || ClrTypeInspector.IsSameAs(clr, typeof(string)) || ClrTypeInspector.IsSameAs(
+                clr,
+                typeof(object)
+            ) {
+                return true
+            }
+            return type is ImportedTypeSymbol &&
+                !clr.IsValueType &&
+                !clr.IsGenericType &&
+                !clr.IsArray &&
+                !clr.IsByRef &&
+                !clr.IsPointer
+        }
+        return false
+    }
+
+    private func IsCorePrimitiveStringOrObjectSpecialType(special SpecialType) bool -> switch special {
+        case SpecialType.Boolean,
+        SpecialType.Char,
+        SpecialType.SByte,
+        SpecialType.Byte,
+        SpecialType.Int16,
+        SpecialType.UInt16,
+        SpecialType.Int32,
+        SpecialType.UInt32,
+        SpecialType.Int64,
+        SpecialType.UInt64,
+        SpecialType.Single,
+        SpecialType.Double,
+        SpecialType.IntPtr,
+        SpecialType.UIntPtr,
+        SpecialType.String,
+        SpecialType.Object: true
+        default: false
+    }
+
+    private func IsCorePrimitiveSpecialType(special SpecialType) bool -> switch special {
+        case SpecialType.Boolean,
+        SpecialType.Char,
+        SpecialType.SByte,
+        SpecialType.Byte,
+        SpecialType.Int16,
+        SpecialType.UInt16,
+        SpecialType.Int32,
+        SpecialType.UInt32,
+        SpecialType.Int64,
+        SpecialType.UInt64,
+        SpecialType.Single,
+        SpecialType.Double,
+        SpecialType.IntPtr,
+        SpecialType.UIntPtr: true
+        default: false
+    }
+
+    /// Tells whether [`type`](paramref) is an imported/built-in primitive, enum, or pointer type.
+    internal func IsPrimitiveEnumOrPointer(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if bare is PointerTypeSymbol {
+            return true
+        }
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out _) {
+            if def.Kinds.IsEnum {
+                return true
+            }
+            return IsCorePrimitiveSpecialType(MetadataTypeSubstitution.TryGetSpecialType(def.Module.Set, bare))
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            (clr.IsPrimitive || clr.IsEnum || clr.IsPointer)
+    }
+
+    /// Tells whether [`type`](paramref) is an imported/built-in primitive, enum, or `System.Decimal`.
+    internal func IsPrimitiveEnumOrDecimal(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if object.ReferenceEquals(bare, TypeSymbol.Decimal) {
+            return true
+        }
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out _) {
+            if def.Kinds.IsEnum || IsCoreLibraryDefinition(def, DecimalFullName) {
+                return true
+            }
+            return IsCorePrimitiveSpecialType(MetadataTypeSubstitution.TryGetSpecialType(def.Module.Set, bare))
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            (clr.IsPrimitive || clr.IsEnum || ClrTypeInspector.IsSameAs(clr, typeof(decimal)))
+    }
+
+    /// Tells whether [`type`](paramref) is core-library `System.Index` or `System.Range`.
+    internal func IsCoreIndexOrRangeType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol md {
+            return IsCoreLibraryDefinition(md, IndexFullName) || IsCoreLibraryDefinition(md, RangeFullName)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            (ClrTypeInspector.IsSameAs(clr, typeof(Index)) || ClrTypeInspector.IsSameAs(clr, typeof(Range)))
+    }
+
+    /// Tells whether [`type`](paramref) is core-library `System.Index`.
+    internal func IsCoreIndexType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol md {
+            return IsCoreLibraryDefinition(md, IndexFullName)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && ClrTypeUtilities.AreSame(
+            clr,
+            typeof(Index)
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // StatementBinder.NarrowingLoops: ADR-0213 region analysis queries
+    // -------------------------------------------------------------------------
+
+    /// Tells whether [`type`](paramref) contains open generic parameters across source, handle-backed,
+    /// and legacy reflection representations.
+    internal func ContainsOpenGenericParameters(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if TypeSymbol.ContainsTypeParameter(type) {
+            return true
+        }
+        let bare = UnwrapModifiersAndPlatformKeepingStatedNullable(type)
+        if bare == nil {
+            return false
+        }
+        if bare.TryGetStatedNullableUnderlying(out var inner) {
+            return ContainsOpenGenericParameters(inner)
+        }
+        if bare is MetadataTypeSymbol md {
+            return !md.GenericParameters.IsEmpty
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            for arg in constructed.TypeArguments {
+                if ContainsOpenGenericParameters(arg) {
+                    return true
+                }
+            }
+            return false
+        }
+        if bare is MetadataArrayTypeSymbol arr {
+            return ContainsOpenGenericParameters(arr.ElementType)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && clr.ContainsGenericParameters
+    }
+
+    /// Tells whether [`type`](paramref) represents value-type `System.Nullable<V>`.
+    internal func IsValueTypeNullable(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if type.IsValueTypeNullable {
+            return true
+        }
+        let stripped = UnwrapModifiersAndPlatformKeepingStatedNullable(type)
+        if stripped != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(stripped, out var imageSet) {
+            return MetadataAssignability.TryGetValueNullableUnderlying(imageSet, stripped, out _)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            NullableLifting.IsValueTypeNullableClr(clr)
+    }
+
+    /// Tells whether [`type`](paramref) is `System.Array`.
+    internal func IsSystemArrayType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol md {
+            return IsCoreLibraryDefinition(md, ArrayFullName)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && string.Equals(
+            clr.FullName,
+            ArrayFullName,
+            StringComparison.Ordinal
+        )
+    }
+
+    /// Extracts the open generic definition full name (when generic) or simple CLR full name.
+    internal func TryGetOpenOrSimpleFullName(type TypeSymbol?, @NotNullWhen(true) out fullName string?) bool {
+        if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(type, out fullName) {
+            return true
+        }
+        return MetadataTypeSymbolQueries.TryGetFullName(type, out fullName)
+    }
+
+    /// Extracts the element type of an imported CLR array symbol (handle-backed or legacy).
+    internal func TryGetImportedArrayElementType(
+        type TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataArrayTypeSymbol mdArr {
+            elementType = MetadataModifiers.Strip(mdArr.ElementType)
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) &&
+            clr.IsArray &&
+            clr.GetElementType() is {} elemClr {
+            elementType = TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.ResolvedTypeName)
+            return true
+        }
+        return false
+    }
+
+    /// Extracts the type arguments of a constructed imported generic type (handle-backed or legacy).
+    internal func TryGetImportedGenericArguments(type TypeSymbol?, out typeArguments ImmutableArray[TypeSymbol]) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is ConstructedMetadataTypeSymbol constructed && !constructed.TypeArguments.IsDefaultOrEmpty {
+            typeArguments = constructed.TypeArguments
+            return true
+        }
+        if bare is ImportedTypeSymbol imp {
+            if !imp.TypeArguments.IsDefaultOrEmpty {
+                typeArguments = imp.TypeArguments
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var closedClr) && closedClr.IsGenericType {
+                let clrArgs = closedClr.GetGenericArguments()
+                if clrArgs.Length > 0 {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+                    for argClr in clrArgs {
+                        builder.Add(
+                            TypeSymbol.FromClrTypeWithoutNullability(argClr, NullabilityFreeReason.ResolvedTypeName)
+                        )
+                    }
+                    typeArguments = builder.MoveToImmutable()
+                    return true
+                }
+            }
+        }
+        typeArguments = ImmutableArray[TypeSymbol].Empty
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is an imported interface or unsealed reference class
+    /// (handle-backed or legacy).
+    internal func IsImportedInterfaceOrUnsealedClass(type TypeSymbol?) bool {
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
+            return def.IsInterface || (!def.Kinds.IsSealed && !def.Kinds.IsValueType)
+        }
+        return type is ImportedTypeSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            (clr.IsInterface || (!clr.IsSealed && !clr.IsValueType))
+    }
+
+    /// Tells whether [`type`](paramref) is a sealed non-interface imported type (handle-backed or legacy).
+    internal func IsImportedSealedNonInterfaceType(type TypeSymbol?, reflectionType(Type) -> Type?) bool {
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
+            return def.Kinds.IsSealed && !def.IsInterface
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            reflectionType(clr) is {} reflected &&
+            reflected.IsSealed &&
+            !reflected.IsInterface
+    }
+
+    /// Extracts the ordinal of an imported method generic type parameter (handle-backed or legacy).
+    internal func TryGetImportedMethodGenericParameterPosition(type TypeSymbol?, out position int32) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is TypeParameterSymbol tp && tp.OwnerImageSet != nil && tp.IsMethodTypeParameter {
+            position = tp.Ordinal
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            clr.IsGenericParameter &&
+            clr.DeclaringMethod != nil {
+            position = clr.GenericParameterPosition
+            return true
+        }
+        position = -1
+        return false
+    }
+
+    /// Constructs a generic imported type from [`baseType`](paramref) and [`args`](paramref).
+    internal func TryConstructGenericImportedType(
+        baseType TypeSymbol,
+        args ImmutableArray[TypeSymbol],
+        @NotNullWhen(true) out constructed TypeSymbol?
+    ) bool {
+        constructed = nil
+        if TryGetMetadataDefinitionAndArgs(baseType, out var def, out _, out var imageSet) {
+            if def.GenericParameters.Length == args.Length {
+                var allIndependent = true
+                for arg in args {
+                    if !imageSet.IsConsumerIndependent(arg) {
+                        allIndependent = false
+                        break
+                    }
+                }
+                let context = if allIndependent {
+                    default(CompilationImportContext?)
+                } else {
+                    CompilationImportContext(imageSet)
+                }
+                return MetadataTypeSubstitution.TryConstruct(imageSet, def, args, out constructed, context)
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(baseType, out var clr) {
+            let openClr = if clr.IsGenericTypeDefinition {
+                clr
+            } else if clr.IsGenericType {
+                clr.GetGenericTypeDefinition()
+            } else {
+                default(Type?)
+            }
+            if openClr != nil && openClr.GetGenericArguments().Length == args.Length {
+                constructed = ImportedTypeSymbol.GetConstructed(openClr, openClr, args)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Tells whether a literal of CLR type [`literalTypeName`](paramref) is an instance of [`target`](paramref).
+    internal func LiteralKeepsItsValue(literalTypeName string?, target TypeSymbol) bool {
+        if literalTypeName == nil {
+            return false
+        }
+        var targetFullName string? = nil
+        if TryGetMetadataDefinitionAndArgs(target, out var def, out var args, out _) {
+            if !def.GenericParameters.IsEmpty || !args.IsEmpty || !def.Module.IsCoreLibrary {
+                return false
+            }
+            targetFullName = def.FullName
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var targetClr) {
+            if targetClr.IsGenericType {
+                return false
+            }
+            targetFullName = targetClr.FullName
+        } else {
+            return false
+        }
+        if targetFullName == nil {
+            return false
+        }
+        let literalType = Type.GetType(literalTypeName)
+        if literalType == nil {
+            return false
+        }
+        var current Type? = literalType
+        while current != nil {
+            if current.FullName == targetFullName {
+                return true
+            }
+            current = current.BaseType
+        }
+        for contract in literalType.GetInterfaces() {
+            if !contract.IsGenericType && contract.FullName == targetFullName {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) is a modeled trusted framework type with no unmodeled callbacks
+    /// or mutable public/family static fields (handle-backed or legacy).
+    internal func IsModeledFrameworkTypeSymbol(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        hasUnmodeledCallbacks(string) -> bool,
+        legacyCheck(Type?, string) -> bool
+    ) bool {
+        if type == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) {
+            var root = def
+            while root.EnclosingType is {} enclosing {
+                root = enclosing
+            }
+            if !IsTrustedMetadataModule(root.Module, references) {
+                return false
+            }
+            let fullName = root.FullName
+            if hasUnmodeledCallbacks(fullName) {
+                return false
+            }
+            let ns = root.Namespace
+            if ns != "System" && !ns.StartsWith("System.", StringComparison.Ordinal) {
+                return false
+            }
+            for field in def.Fields {
+                let attrs = field.Flags
+                if (attrs & FieldAttributes.Static) == 0 {
+                    continue
+                }
+                if (attrs & FieldAttributes.InitOnly) != 0 || (attrs & FieldAttributes.Literal) != 0 {
+                    continue
+                }
+                let access = attrs & FieldAttributes.FieldAccessMask
+                if access == FieldAttributes.Public ||
+                    access == FieldAttributes.Family ||
+                    access == FieldAttributes.FamORAssem {
+                    return false
+                }
+            }
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            return legacyCheck(clr, clr.FullName ?? "")
+        }
+        return false
+    }
+
+    private func IsTrustedMetadataModule(module MetadataModule, references ReferenceResolver?) bool {
+        if references != nil {
+            // Try bridging a type from this module to check the resolver's exact targeting-pack policy.
+            let reader = module.Reader
+            for handle in reader.TypeDefinitions {
+                let def = module.GetTypeSymbol(handle)
+                if def != nil && !string.IsNullOrEmpty(def.FullName) &&
+                    def.FullName != "<Module>" &&
+                    references.TryResolveMetadataType(def, out var resolved) && resolved != nil {
+                    return references.IsTrustedEffectAssemblyForResolver(resolved.Assembly)
+                }
+            }
+        }
+        return module.IsCoreLibrary
+    }
+
+    /// Computes stored comparer contract bitmask for [`receiverType`](paramref) (handle-backed or legacy).
+    internal func GetStoredComparerKindsForSymbol(
+        receiverType TypeSymbol?,
+        comparerContractKindByName(string) -> int32,
+        legacyStoredComparerKinds(Type) -> int32
+    ) int32 {
+        if receiverType == nil {
+            return 0
+        }
+        if TryGetMetadataDefinitionAndArgs(receiverType, out var rootDef, out _, out var imageSet) {
+            var stored = 0
+            let pending = Stack[MetadataTypeSymbol]()
+            let seen = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            pending.Push(rootDef)
+            while pending.Count > 0 {
+                let current = pending.Pop()
+                if !seen.Add(current) {
+                    continue
+                }
+                for field in current.Fields {
+                    if (field.Flags & FieldAttributes.Static) != 0 {
+                        continue
+                    }
+                    let fType = MetadataModifiers.Strip(field.FieldType)
+                    if TryGetOpenOrSimpleFullName(fType, out var fieldFullName) {
+                        stored |= comparerContractKindByName(fieldFullName)
+                    }
+                    if fType is not MetadataArrayTypeSymbol &&
+                        TryGetMetadataDefinitionAndArgs(fType, out var fieldDef, out _, out _) &&
+                        fieldDef.Namespace.StartsWith("System.Collections", StringComparison.Ordinal) {
+                        pending.Push(fieldDef)
+                    }
+                }
+            }
+            return stored
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(receiverType, out var clr) {
+            return legacyStoredComparerKinds(clr)
+        }
+        return 0
+    }
+
+    /// Extracts substituted instance field types of a handle-backed value struct (excluding primitives,
+    /// enums, `Decimal`, `IntPtr`, `UIntPtr`) for `WrittenLocationMayHoldRoot`.
+    internal func TryGetHandleBackedValueStructFields(
+        type TypeSymbol?,
+        out typeArgs ImmutableArray[TypeSymbol],
+        out fieldTypes List[TypeSymbol]?
+    ) bool {
+        typeArgs = ImmutableArray[TypeSymbol].Empty
+        fieldTypes = nil
+        if !TryGetMetadataDefinitionAndArgs(type, out var def, out var args, out var imageSet) ||
+            !def.Kinds.IsValueType {
+            return false
+        }
+        typeArgs = args
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)!!
+        if def.Kinds.IsEnum ||
+            IsCorePrimitiveSpecialType(MetadataTypeSubstitution.TryGetSpecialType(imageSet, bare)) ||
+            IsCoreLibraryDefinition(def, DecimalFullName) ||
+            IsCoreLibraryDefinition(def, IntPtrFullName) ||
+            IsCoreLibraryDefinition(def, UIntPtrFullName) {
+            return true
+        }
+        let context = CreateImportContext(imageSet, bare)
+        let list = List[TypeSymbol]()
+        for field in def.Fields {
+            if (field.Flags & FieldAttributes.Static) != 0 {
+                continue
+            }
+            let rawFieldType = MetadataModifiers.Strip(field.FieldType)
+            if TryGetMetadataDefinitionAndArgs(rawFieldType, out var rawDef, out _, out _) &&
+                MetadataTypeSymbolQueries.AreSameDefinition(rawDef, def) {
+                continue
+            }
+            list.Add(MetadataNullability.ApplyFieldType(field, args, context))
+        }
+        fieldTypes = list
+        return true
+    }
+
+    /// Tells whether [`type`](paramref) matches or implements [`targetOpenInterface`](paramref).
+    internal func TypeMatchesOrImplementsClrInterface(
+        type TypeSymbol?,
+        targetOpenInterface Type,
+        legacyCheck(Type?, Type) -> bool
+    ) bool {
+        if type == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out var imageSet) {
+            if MetadataDefinitionMatchesReflection(def, targetOpenInterface) {
+                return true
+            }
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)!!
+            let context = CreateImportContext(imageSet, bare)
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
+                if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
+                    MetadataDefinitionMatchesReflection(ifaceDef, targetOpenInterface) {
+                    return true
+                }
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            return legacyCheck(clr, targetOpenInterface)
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) derives from [`targetOpenClass`](paramref).
+    internal func TypeDerivesFromClrClass(
+        type TypeSymbol?,
+        targetOpenClass Type,
+        legacyCheck(Type?, Type) -> bool
+    ) bool {
+        if type == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out _, out _, out var imageSet) {
+            let context = CreateImportContext(imageSet, type)
+            var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            var depth = 0
+            while current != nil && depth < MaxHierarchyDepth {
+                depth++
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+                if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                    break
+                }
+                if MetadataDefinitionMatchesReflection(curDef, targetOpenClass) {
+                    return true
+                }
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            return legacyCheck(clr, targetOpenClass)
+        }
+        return false
+    }
+
+    /// Checks whether a handle-backed type declares or inherits any public member named [`member`](paramref).
+    internal func TryDeclaresMetadataMember(type TypeSymbol?, member string, out declares bool) bool {
+        declares = false
+        if !TryGetMetadataDefinitionAndArgsIncludingValueNullable(type, out var firstDef, out _, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, type)
+        if firstDef.HasMemberNamed(member) {
+            declares = true
+            return true
+        }
+        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if !TryGetMetadataDefinitionAndArgs(current, out _, out _, out _) {
+            current = firstDef.BaseType
+        } else {
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current!!, context)
+        }
+        var depth = 0
+        while current != nil && depth < MaxHierarchyDepth {
+            depth++
+            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                break
+            }
+            if curDef.HasMemberNamed(member) {
+                declares = true
+                return true
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+        }
+        return true
+    }
+
+    /// Computes member-shape bitmask (`1` = method, `2` = value) directly from handle-backed metadata.
+    internal func TryGetMetadataMemberShape(type TypeSymbol?, member string, out shape int32) bool {
+        shape = 0
+        if !TryGetMetadataDefinitionAndArgsIncludingValueNullable(type, out var firstDef, out _, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, type)
+        let queue = Queue[TypeSymbol]()
+        let seen = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)!!
+        if TryGetMetadataDefinitionAndArgs(bare, out _, out _, out _) {
+            queue.Enqueue(bare)
+        } else {
+            queue.Enqueue(firstDef)
+        }
+        while queue.Count > 0 {
+            let cur = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(queue.Dequeue())
+            if !TryGetMetadataDefinitionAndArgs(cur, out var curDef, out _, out _) || !seen.Add(curDef) {
+                continue
+            }
+            if !curDef.GetMethods(member).IsEmpty {
+                shape |= 1
+            }
+            if !curDef.GetFields(member).IsEmpty || !curDef.GetProperties(member).IsEmpty || !curDef.GetEvents(member)
+                .IsEmpty {
+                shape |= 2
+            }
+            if MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, cur!!, context) is {} nextBase {
+                queue.Enqueue(nextBase)
+            }
+            if curDef.IsInterface {
+                for iface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(imageSet, cur!!, context) {
+                    queue.Enqueue(iface)
+                }
+            }
+        }
+        return true
+    }
+
+    /// Resolves a reflection (cref:Type) for ADR-0213 region analysis, taking the zero-allocation legacy
+    /// fast path for legacy symbols and MVID-bridging handle-backed symbols through [`references`](paramref).
+    internal func TryGetClrTypeForRegionAnalysis(
+        symbol TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?,
+        preferOpenDefinition bool = false
+    ) bool {
+        clrType = nil
+        if symbol == nil {
+            return false
+        }
+        if preferOpenDefinition && symbol is ImportedTypeSymbol imported && imported.OpenDefinition is {} openDef {
+            clrType = openDef
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(symbol, out var legacyClr) {
+            clrType = legacyClr
+            return true
+        }
+        if preferOpenDefinition && TryGetMetadataDefinitionAndArgs(symbol, out var def, out _, out _) {
+            if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(def, references, out var openClr) {
+                clrType = openClr
+                return true
+            }
+        }
+        return MetadataTypeSymbolQueries.TryGetReflectionType(
+            symbol,
+            references,
+            out clrType,
+            allowSymbolicErasure: true
+        )
+    }
+
+    /// Resolves a reflection (cref:Type) from a `TypeSymbol`, returning `nil` when unavailable.
+    internal func GetClrTypeOrNull(
+        symbol TypeSymbol?,
+        references ReferenceResolver?,
+        preferOpenDefinition bool = false
+    ) Type? -> if TryGetClrTypeForRegionAnalysis(symbol, references, out var clrType, preferOpenDefinition) {
+        clrType
+    } else {
+        nil
+    }
+
+    /// Resolves a handle-backed field or parameterless property type by name, if [`receiverType`](paramref)
+    /// is handle-backed and declares/inherits it.
+    internal func TryGetMetadataMemberType(
+        receiverType TypeSymbol?,
+        memberName string,
+        @NotNullWhen(true) out memberType TypeSymbol?
+    ) bool {
+        memberType = nil
+        if !TryGetMetadataDefinitionAndArgsIncludingValueNullable(
+            receiverType,
+            out var firstDef,
+            out var firstArgs,
+            out var imageSet
+        ) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, receiverType)
+        var curDef = firstDef
+        var curArgs = firstArgs
+        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        var depth = 0
+        while depth < MaxHierarchyDepth {
+            depth++
+            let fields = curDef.GetFields(memberName)
+            if !fields.IsEmpty {
+                memberType = MetadataNullability.ApplyFieldType(fields[0], curArgs, context)
+                return true
+            }
+            for prop in curDef.GetProperties(memberName) {
+                if prop.Signature.Parameters.IsEmpty {
+                    let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
+                    memberType = if pType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        pType
+                    }
+                    return true
+                }
+            }
+            let nextBase TypeSymbol? = if current != nil &&
+                TryGetMetadataDefinitionAndArgs(current, out _, out _, out _) {
+                MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
+            } else {
+                curDef.BaseType
+            }
+            if nextBase == nil {
+                break
+            }
+            current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nextBase)
+            if !TryGetMetadataDefinitionAndArgs(current, out var nextDef, out var nextArgs, out _) {
+                break
+            }
+            curDef = nextDef
+            curArgs = nextArgs
+        }
+        return false
+    }
+
+    /// Resolves a handle-backed indexer element type when [`receiverType`](paramref) is handle-backed.
+    internal func TryGetMetadataIndexerElementType(
+        receiverType TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if !TryGetMetadataDefinitionAndArgs(receiverType, out _, out _, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, receiverType)
+        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        var depth = 0
+        while current != nil && depth < MaxHierarchyDepth {
+            depth++
+            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                break
+            }
+            for prop in curDef.Indexers {
+                if !prop.Signature.Parameters.IsEmpty {
+                    let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
+                    elementType = if pType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        pType
+                    }
+                    return true
+                }
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+        }
+        return false
+    }
+
+    /// Checks whether a handle-backed static field is a null literal constant.
+    internal func TryIsMetadataNullConstantStaticField(owner TypeSymbol?, name string, out isNullConstant bool) bool {
+        isNullConstant = false
+        if !TryGetMetadataDefinitionAndArgs(owner, out _, out _, out var imageSet) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, owner)
+        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(owner)
+        var depth = 0
+        while current != nil && depth < MaxHierarchyDepth {
+            depth++
+            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+                break
+            }
+            for field in curDef.GetFields(name) {
+                let flags = field.Flags
+                if (flags & FieldAttributes.Static) != 0 && (flags & FieldAttributes.Public) != 0 {
+                    if (flags & FieldAttributes.Literal) != 0 {
+                        let reader = curDef.Module.Reader
+                        let constHandle = reader.GetFieldDefinition(field.Handle).GetDefaultValue()
+                        if !constHandle.IsNil {
+                            let constant = reader.GetConstant(constHandle)
+                            isNullConstant = constant.TypeCode == ConstantTypeCode.NullReference
+                        }
+                    }
+                    return true
+                }
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+        }
+        return true
+    }
+}

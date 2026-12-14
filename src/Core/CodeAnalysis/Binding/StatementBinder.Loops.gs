@@ -173,18 +173,9 @@ internal partial class StatementBinder {
         ) {
             return BindForInChannelStatement(syntax, collection, labelName, originatingSyntax, bindLoopPrelude)
         }
-        if collection.Type?.ClrType is {} collectionClrType {
-            MemberLookup.ResolveGetEnumerator(collectionClrType, out var ambiguousGetEnumerator)
-            if ambiguousGetEnumerator {
-                Diagnostics.ReportAmbiguousImportedMember(syntax.Collection.Location, collection.Type, "GetEnumerator")
-                return BindForRangeBodyWithoutIteration(
-                    syntax,
-                    labelName,
-                    originatingSyntax,
-                    bindLoopPrelude,
-                    collection
-                )
-            }
+        if StatementBinderHandleQueries.IsGetEnumeratorAmbiguous(collection.Type) {
+            Diagnostics.ReportAmbiguousImportedMember(syntax.Collection.Location, collection.Type, "GetEnumerator")
+            return BindForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, bindLoopPrelude, collection)
         }
         // Decide iteration strategy and element/key types based on the
         // collection type.
@@ -207,18 +198,42 @@ internal partial class StatementBinder {
                 keyType = TypeSymbol.Int32
                 valueType = rectangular.ElementType
             }
-            case var annotated when annotated.HasNullabilityAnnotation && annotated.ClrType != nil {
-                if annotated.ClrType.IsArray && annotated.ClrType!!.GetArrayRank() == 1 {
-                    iterationKind = if annotated.ClrType!!.IsSZArray {
+            case var handleBacked when StatementBinderHandleQueries.IsHandleBacked(handleBacked) {
+                if StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                    handleBacked,
+                    out var hbKind,
+                    out var hbKey,
+                    out var hbVal
+                ) {
+                    iterationKind = hbKind
+                    keyType = hbKey
+                    valueType = hbVal
+                } else {
+                    Diagnostics.ReportTypeNotIndexable(syntax.Collection.Location, collection.Type ?? TypeSymbol.Error)
+                    return BindForRangeBodyWithoutIteration(
+                        syntax,
+                        labelName,
+                        originatingSyntax,
+                        bindLoopPrelude,
+                        collection
+                    )
+                }
+            }
+            case var annotated when annotated.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                annotated,
+                out var annotatedClr
+            ) {
+                if annotatedClr.IsArray && annotatedClr.GetArrayRank() == 1 {
+                    iterationKind = if annotatedClr.IsSZArray {
                         ForRangeKind.Indexed
                     } else {
                         ForRangeKind.PatternEnumerator
                     }
                     keyType = TypeSymbol.Int32
                     let arrayElemClr = Invariant.Required(
-                        annotated.ClrType!!.GetElementType(),
+                        annotatedClr.GetElementType(),
                         "a single-dimensional CLR array has an element type",
-                        expression: "annotated.ClrType.GetElementType()"
+                        expression: "annotatedClr.GetElementType()"
                     )
                     valueType = ExpressionBinder.GetIndexElementType(annotated) ??
                         (
@@ -231,9 +246,9 @@ internal partial class StatementBinder {
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol projected &&
                     MemberLookup.TryGetClrDictionaryTypes(
                     Invariant.Required(
-                        projected.OpenDefinition ?? projected.ClrType,
+                        projected.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(projected, nil),
                         "an imported projection receiver has a CLR type",
-                        expression: "projected.OpenDefinition ?? projected.ClrType"
+                        expression: "projected.OpenDefinition"
                     ),
                     out var aDKey,
                     out var aDVal
@@ -252,9 +267,9 @@ internal partial class StatementBinder {
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol enumerable &&
                     MemberLookup.TryGetClrEnumerableElementType(
                     Invariant.Required(
-                        enumerable.OpenDefinition ?? enumerable.ClrType,
+                        enumerable.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(enumerable, nil),
                         "an imported projection receiver has a CLR type",
-                        expression: "enumerable.OpenDefinition ?? enumerable.ClrType"
+                        expression: "enumerable.OpenDefinition"
                     ),
                     out var aElemType
                 ) {
@@ -268,9 +283,9 @@ internal partial class StatementBinder {
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol pattern &&
                     MemberLookup.TryGetClrPatternEnumerableCurrentMember(
                     Invariant.Required(
-                        pattern.OpenDefinition ?? pattern.ClrType,
+                        pattern.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(pattern, nil),
                         "an imported projection receiver has a CLR type",
-                        expression: "pattern.OpenDefinition ?? pattern.ClrType"
+                        expression: "pattern.OpenDefinition"
                     ),
                     out var aPatternCurrent
                 ) {
@@ -348,13 +363,13 @@ internal partial class StatementBinder {
                     )
                 }
             }
-            case imp is ImportedTypeSymbol when imp.ClrType != nil {
+            case imp is ImportedTypeSymbol when MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) {
                 // Issue #520: CLR SZ arrays (`T[]`) — see the matching note in the
                 // NullabilityAnnotatedTypeSymbol branch above. Detect first and
                 // route to the Indexed path so iteration emits `ldelem <T>`
                 // (type-aware) rather than walking a boxing IEnumerator.
-                if imp.ClrType.IsArray && imp.ClrType!!.GetArrayRank() == 1 {
-                    iterationKind = if imp.ClrType!!.IsSZArray {
+                if impClr.IsArray && impClr.GetArrayRank() == 1 {
+                    iterationKind = if impClr.IsSZArray {
                         ForRangeKind.Indexed
                     } else {
                         ForRangeKind.PatternEnumerator
@@ -362,21 +377,21 @@ internal partial class StatementBinder {
                     keyType = TypeSymbol.Int32
                     valueType = ExpressionBinder.GetIndexElementType(imp) ?? TypeSymbol.FromClrTypeWithoutNullability(
                         Invariant.Required(
-                            imp.ClrType!!.GetElementType(),
+                            impClr.GetElementType(),
                             "a single-dimensional CLR array has an element type",
-                            expression: "imp.ClrType.GetElementType()"
+                            expression: "impClr.GetElementType()"
                         ),
                         NullabilityFreeReason.TypeStructure
                     )
-                } else if MemberLookup.TryGetClrDictionaryTypes(imp.ClrType!!, out var dKey, out var dVal) {
+                } else if MemberLookup.TryGetClrDictionaryTypes(impClr, out var dKey, out var dVal) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = TypeSymbol.FromClrTypeWithoutNullability(dKey, NullabilityFreeReason.TypeStructure)
                     valueType = TypeSymbol.FromClrTypeWithoutNullability(dVal, NullabilityFreeReason.TypeStructure)
-                } else if MemberLookup.TryGetClrEnumerableElementType(imp.ClrType!!, out var elemType) {
+                } else if MemberLookup.TryGetClrEnumerableElementType(impClr, out var elemType) {
                     iterationKind = ForRangeKind.Enumerable
                     keyType = TypeSymbol.Int32
                     valueType = TypeSymbol.FromClrTypeWithoutNullability(elemType, NullabilityFreeReason.TypeStructure)
-                } else if MemberLookup.TryGetClrPatternEnumerableCurrentMember(imp.ClrType!!, out var patternCurrent) {
+                } else if MemberLookup.TryGetClrPatternEnumerableCurrentMember(impClr, out var patternCurrent) {
                     iterationKind = ForRangeKind.PatternEnumerator
                     keyType = TypeSymbol.Int32
                     valueType = MemberLookup.DereferenceByRefElement(
@@ -1333,48 +1348,7 @@ internal partial class StatementBinder {
             if type is AsyncSequenceTypeSymbol aseq {
                 return aseq.ElementType
             }
-            // #313 / issue #798: when the iterator return type is an
-            // `ImportedTypeSymbol` constructed over symbolic type arguments
-            // (e.g. `IEnumerable[T]` / `IAsyncEnumerable[T]` inside a generic
-            // function), prefer the symbolic TypeArguments[0] over the
-            // type-erased ClrType form (`IEnumerable<object>`). Otherwise the
-            // element type collapses to `object`, and `yield v` where `v: T`
-            // fails to bind because the binder doesn't accept the implicit
-            // `T → object` conversion ("Cannot convert type 'T' to 'object'").
-            if type is ImportedTypeSymbol importedSym &&
-                importedSym.OpenDefinition != nil &&
-                !importedSym.TypeArguments.IsDefaultOrEmpty {
-                let def = importedSym.OpenDefinition
-                if def.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IEnumerator`1" ||
-                    def.FullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IAsyncEnumerator`1" {
-                    return importedSym.TypeArguments[0]
-                }
-            }
-            let clr Type? = type?.ClrType
-            if clr == nil {
-                return TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
-            }
-            if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-                let def = clr.GetGenericTypeDefinition()
-                if def.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IEnumerator`1" {
-                    return TypeSymbol.FromClrTypeWithoutNullability(
-                        clr.GetGenericArguments()[0],
-                        NullabilityFreeReason.TypeStructure
-                    )
-                }
-                // Async iterators: IAsyncEnumerable<T> / IAsyncEnumerator<T>
-                if def.FullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IAsyncEnumerator`1" {
-                    return TypeSymbol.FromClrTypeWithoutNullability(
-                        clr.GetGenericArguments()[0],
-                        NullabilityFreeReason.TypeStructure
-                    )
-                }
-            }
-            return TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
+            return StatementBinderHandleQueries.GetIteratorElementType(type)
         }
 
         /// Issue #1328: builds the symbolic `KeyValuePair[K, V]` element type
@@ -1403,27 +1377,9 @@ internal partial class StatementBinder {
         /// `IsClass`), interfaces, arrays, delegates, and function-value
         /// types are always reference types; imported CLR types defer to
         /// `ClrType.IsValueType`.
-        private func IsLockableReferenceType(type TypeSymbol?) bool {
-            var type = type
-            if type == nil || type == TypeSymbol.Error {
-                return true
-            }
-            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-                type = nullableUnderlying
-            }
-            switch type {
-                case structType is StructSymbol {
-                    return structType.IsClass
-                }
-                case EnumSymbol {
-                    return false
-                }
-                case InterfaceSymbol, ArrayTypeSymbol, DelegateTypeSymbol, FunctionTypeSymbol {
-                    return true
-                }
-            }
-            return type.ClrType == nil || !type.ClrType.IsValueType
-        }
+        private func IsLockableReferenceType(
+            type TypeSymbol?
+        ) bool -> StatementBinderHandleQueries.IsLockableReferenceType(type)
 
         internal func IsLabelableLoop(stmt SyntaxNode) bool {
             return switch stmt.Kind {

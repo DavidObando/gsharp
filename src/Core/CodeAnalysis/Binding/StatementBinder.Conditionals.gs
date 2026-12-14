@@ -4053,7 +4053,7 @@ internal partial class StatementBinder {
         private func IsCallableEffectType(type TypeSymbol?) bool -> (
             type is FunctionTypeSymbol or DelegateTypeSymbol
         ) ||
-            (type?.ClrType is {} clrType && ClrTypeUtilities.IsDelegateType(clrType))
+            StatementBinderHandleQueries.IsImportedDelegateType(type)
 
         private func UnwrapCallableEffectArgument(expression BoundExpression) BoundExpression {
             var current = expression
@@ -4178,7 +4178,7 @@ internal partial class StatementBinder {
         // contract at any sequence-typed call site.
         private func IsNullOrEmptyReceiverType(receiverType TypeSymbol) bool -> receiverType == TypeSymbol.String ||
             receiverType is SequenceTypeSymbol ||
-            (receiverType.ClrType != nil && IsNullOrEmptyReceiverType(receiverType.ClrType))
+            StatementBinderHandleQueries.IsNullOrEmptyImportedReceiverType(receiverType)
 
         private func IsNullOrEmptyReceiverType(receiverType Type) bool -> !receiverType.IsGenericParameter &&
             (
@@ -4310,9 +4310,7 @@ internal partial class StatementBinder {
                 widened == conversion.Expression.Type {
                 return true
             }
-            return conversion.Type?.ClrType != nil &&
-                conversion.Expression.Type?.ClrType != nil &&
-                ClrTypeUtilities.AreSame(conversion.Type.ClrType, conversion.Expression.Type.ClrType)
+            return StatementBinderHandleQueries.AreSameImportedRuntimeType(conversion.Type, conversion.Expression.Type)
         }
 
         internal func IsNilLiteral(expr BoundExpression) bool {

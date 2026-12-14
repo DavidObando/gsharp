@@ -3644,13 +3644,8 @@ internal partial class StatementBinder {
                     target is not PointerTypeSymbol &&
                     target is not FunctionPointerTypeSymbol
             }
-            let srcClr = source.ClrType?.FullName
-            let dstClr = target.ClrType?.FullName
-            if srcClr != nil &&
-                dstClr != nil &&
-                srcClr != "System.Decimal" &&
-                dstClr != "System.Decimal" &&
-                NumericWideningLattice.IsNumericPrimitive(srcClr) && NumericWideningLattice.IsNumericPrimitive(dstClr) {
+            if StatementBinderHandleQueries.TryGetCoreNumericPrimitiveFullName(source, out _) &&
+                StatementBinderHandleQueries.TryGetCoreNumericPrimitiveFullName(target, out _) {
                 return conv.IsChecked
             }
             if target.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
@@ -6898,18 +6893,33 @@ internal partial class StatementBinder {
                 for part in interp.Parts {
                     if !part.IsLiteral && part.Value is {} partVal {
                         if TypeSymbol.IsByRefLike(partVal.Type) &&
-                            partVal.Type.ClrType?.GetMethodSafe("ToString", Type.EmptyTypes) is {} toStringMethod {
-                            let toStringCall = BoundImportedInstanceCallExpression(
-                                interp.Syntax,
-                                partVal,
-                                toStringMethod,
-                                TypeSymbol.String,
-                                ImmutableArray[BoundExpression].Empty
-                            )
+                            StatementBinderHandleQueries.TryFindByRefLikeParameterlessToString(
+                            partVal.Type,
+                            references: nil,
+                            out var toStringMethod,
+                            out var isHandleBackedOnly,
+                            out var isHandleBackedReadOnly
+                        ) {
+                            let toStringCall BoundExpression = if toStringMethod != nil {
+                                BoundImportedInstanceCallExpression(
+                                    interp.Syntax,
+                                    partVal,
+                                    toStringMethod,
+                                    TypeSymbol.String,
+                                    ImmutableArray[BoundExpression].Empty
+                                )
+                            } else {
+                                interp
+                            }
+                            let isReadOnly = if toStringMethod != nil {
+                                RefCapabilities.IsReadOnlyMethod(toStringMethod)
+                            } else {
+                                isHandleBackedOnly && isHandleBackedReadOnly
+                            }
                             let _ = EvaluateCallLike(
                                 toStringCall,
                                 partVal,
-                                RefCapabilities.IsReadOnlyMethod(toStringMethod),
+                                isReadOnly,
                                 ImmutableArray[ParameterSymbol].Empty,
                                 paramOffset: 0,
                                 ImmutableArray[BoundExpression].Empty,
@@ -8381,7 +8391,8 @@ internal partial class StatementBinder {
                 if !RefCapabilities.HasVerifiedNativeStructLiteralConstruction(lit) {
                     return true
                 }
-            } else if lit.StructType.ClrType != nil || (lit.StructType.Definition ?? lit.StructType).ClrType != nil {
+            } else if MetadataTypeSymbolQueries.IsImportedAggregate(lit.StructType) ||
+                MetadataTypeSymbolQueries.IsImportedAggregate(lit.StructType.Definition ?? lit.StructType) {
                 return true
             }
             var hasProvenSource = false
@@ -8559,7 +8570,8 @@ internal partial class StatementBinder {
             }
             if !RefCapabilities.IsDirectlyAddressableForImplicitIn(receiver) {
                 let unboxedInPlace = (
-                    bareReceiverType is StructSymbol{IsClass: false} || bareReceiverType.ClrType?.IsValueType == true
+                    bareReceiverType is StructSymbol{IsClass: false} ||
+                        StatementBinderHandleQueries.IsImportedOrBuiltInValueType(bareReceiverType)
                 ) &&
                     receiver is BoundVariableExpression{NarrowedType: not nil} bve &&
                     Binder.IsReferenceTypeForConstraint(bve.Variable.Type)

@@ -1,0 +1,1434 @@
+// <copyright file="Issue5144StatementBinderHandleBackedTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import System.Security.Cryptography
+import System.Text
+import System.Text.RegularExpressions
+import Xunit
+
+/// ADR-0209 PR 6e-iii (#5144): source-level `.ClrType` regression guard and handle-backed
+/// (`ClrType == nil`) behavioral + `mlc`/`compare` PE parity tests covering all
+/// `StatementBinder*.gs` partials and `StatementBinderHandleQueries.gs`.
+open class Issue5144StatementBinderHandleBackedTests {
+    // -------------------------------------------------------------------------
+    // 1. Source-level regression guard: 0 `.ClrType` / `ClrType:` code reads
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func No_ClrType_References_In_All_StatementBinder_Files_And_Helper() {
+        let offenders = List[string]()
+        var scannedFiles = 0
+
+        let bindingDir = Path.Combine(TestSource.Root, "src", "Core", "CodeAnalysis", "Binding")
+        let files = Directory
+            .GetFiles(bindingDir, "StatementBinder*.gs", SearchOption.TopDirectoryOnly)
+            .OrderBy((p string) -> p, StringComparer.Ordinal)
+            .ToArray()
+
+        for file in files {
+            Assert.True(File.Exists(file), "Expected source file not found: $file")
+            scannedFiles++
+            ScanFileForClrType(file, offenders)
+        }
+
+        Assert.Equal(10, scannedFiles)
+        if offenders.Count > 0 {
+            let sb = StringBuilder()
+            sb.AppendLine(
+                "ADR-0209 PR 6e-iii regression: found ${offenders.Count} `ClrType` code reference(s) in StatementBinder*:"
+            )
+            for offender in offenders {
+                sb.AppendLine("  $offender")
+            }
+            Assert.Fail(sb.ToString())
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. foreach over handle-backed List[SourceItem], IEnumerable[string?],
+    //    Dictionary[string, SourceItem], arrays, custom patterns, and spoofs
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func ForRange_HandleBacked_List_IEnumerableNullable_Dictionary_Arrays_CustomPattern_And_Spoofs() {
+        let patternImg = BuildPatternEnumerableImage("PatternEnum5144")
+        let spoofImg = BuildSpoofedGenericInterfaceImage(
+            "SpoofEnum5144",
+            "System.Collections.Generic",
+            "IEnumerable`1",
+            "SpoofEnumerableImpl"
+        )
+        let set = BuildImageSetWithCustomImages(patternImg, spoofImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let sourceItem = MakeSourceClass("SourceItem")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let dictDef = RequireType(coreLib, "System.Collections.Generic.Dictionary`2")
+
+        // List[SourceItem] with CompilationImportContext
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](sourceItem),
+                out var listOfSource,
+                ctx
+            )
+        )
+        Assert.Null(listOfSource.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                listOfSource,
+                out var listKind,
+                out var listKey,
+                out var listVal
+            )
+        )
+        Assert.Equal(ForRangeKind.Enumerable, listKind)
+        Assert.Equal(TypeSymbol.Int32, listKey)
+        Assert.Same(sourceItem, listVal)
+
+        // IEnumerable[string?] preserving #4321 element reference nullability
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](nullableString),
+                out var ienumNullableStr,
+                ctx
+            )
+        )
+        Assert.Null(ienumNullableStr.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                ienumNullableStr,
+                out var ienumKind,
+                out _,
+                out var ienumVal
+            )
+        )
+        Assert.Equal(ForRangeKind.Enumerable, ienumKind)
+        Assert.True(ienumVal.IsStatedNullable)
+        Assert.True(ienumVal.TryGetStatedNullableUnderlying(out var ienumUnderlying))
+        Assert.Equal(TypeSymbol.String, ienumUnderlying)
+
+        // Dictionary[string, SourceItem] KeyValuePair deconstruction
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, sourceItem),
+                out var dictOfSource,
+                ctx
+            )
+        )
+        Assert.Null(dictOfSource.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                dictOfSource,
+                out var dictKind,
+                out var dictKey,
+                out var dictVal
+            )
+        )
+        Assert.Equal(ForRangeKind.Dictionary, dictKind)
+        Assert.Equal(TypeSymbol.String, dictKey)
+        Assert.Same(sourceItem, dictVal)
+
+        // MetadataArrayTypeSymbol: vector T[] -> Indexed, non-vector T[*] -> PatternEnumerator
+        let vecArr = set.GetArray(TypeSymbol.Int32)
+        let nonVecArr = MetadataArrayTypeSymbol(TypeSymbol.Int32, isVector: false, ownerImageSet: set)
+        Assert.Null(vecArr.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                vecArr,
+                out var vecKind,
+                out _,
+                out var vecVal
+            )
+        )
+        Assert.Equal(ForRangeKind.Indexed, vecKind)
+        Assert.Equal(TypeSymbol.Int32, vecVal)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                nonVecArr,
+                out var nonVecKind,
+                out _,
+                out var nonVecVal
+            )
+        )
+        Assert.Equal(ForRangeKind.PatternEnumerator, nonVecKind)
+        Assert.Equal(TypeSymbol.Int32, nonVecVal)
+
+        // Custom pattern-based enumerable with [Nullable(2)] Current -> string?
+        let patternMod = set.FindModule("PatternEnum5144")!!
+        let customSeq = RequireType(patternMod, "N5144.CustomSeq")
+        Assert.Null(customSeq.ClrType)
+        Assert.False(StatementBinderHandleQueries.IsGetEnumeratorAmbiguous(customSeq))
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                customSeq,
+                out var patKind,
+                out _,
+                out var patVal
+            )
+        )
+        Assert.Equal(ForRangeKind.PatternEnumerator, patKind)
+        Assert.True(patVal.IsStatedNullable)
+        Assert.True(patVal.TryGetStatedNullableUnderlying(out var patUnderlying))
+        Assert.Equal(TypeSymbol.String, patUnderlying)
+
+        // Spoofed external System.Collections.Generic.IEnumerable<T> must be rejected
+        let spoofMod = set.FindModule("SpoofEnum5144")!!
+        let spoofImpl = RequireType(spoofMod, "N5144.SpoofEnumerableImpl")
+        Assert.Null(spoofImpl.ClrType)
+        Assert.False(StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(spoofImpl, out _, out _, out _))
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. await foreach over handle-backed IAsyncEnumerable[SourceItem],
+    //    IAsyncEnumerable[string?], pattern async enumerable, and spoof rejection
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func AwaitFor_HandleBacked_IAsyncEnumerable_SourceItem_Nullable_Pattern_And_Spoofs() {
+        let asyncPatternImg = BuildPatternAsyncEnumerableImage("PatternAsyncEnum5144")
+        let spoofAsyncImg = BuildSpoofedGenericInterfaceImage(
+            "SpoofAsyncEnum5144",
+            "System.Collections.Generic",
+            "IAsyncEnumerable`1",
+            "SpoofAsyncImpl"
+        )
+        let set = BuildImageSetWithCustomImages(asyncPatternImg, spoofAsyncImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let sourceItem = MakeSourceClass("AsyncSourceItem")
+        let asyncEnumDef = RequireType(coreLib, "System.Collections.Generic.IAsyncEnumerable`1")
+
+        // IAsyncEnumerable[SourceItem]
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                asyncEnumDef,
+                ImmutableArray.Create[TypeSymbol](sourceItem),
+                out var streamOfSource,
+                ctx
+            )
+        )
+        Assert.Null(streamOfSource.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(streamOfSource, out var asyncElem)
+        )
+        Assert.Same(sourceItem, asyncElem)
+
+        // IAsyncEnumerable[string?] preserving #4321 nullability
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                asyncEnumDef,
+                ImmutableArray.Create[TypeSymbol](nullableStr),
+                out var streamOfNullableStr,
+                ctx
+            )
+        )
+        Assert.Null(streamOfNullableStr.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(
+                streamOfNullableStr,
+                out var nullableAsyncElem
+            )
+        )
+        Assert.True(nullableAsyncElem.IsStatedNullable)
+        Assert.True(nullableAsyncElem.TryGetStatedNullableUnderlying(out var asyncUnderlying))
+        Assert.Equal(TypeSymbol.String, asyncUnderlying)
+
+        // Pattern-based async enumerable with [Nullable(2)] Current
+        let asyncPatMod = set.FindModule("PatternAsyncEnum5144")!!
+        let patStream = RequireType(asyncPatMod, "N5144.CustomAsyncSeq")
+        Assert.Null(patStream.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(patStream, out var patAsyncElem)
+        )
+        Assert.True(patAsyncElem.IsStatedNullable)
+        Assert.True(patAsyncElem.TryGetStatedNullableUnderlying(out var patAsyncUnderlying))
+        Assert.Equal(TypeSymbol.String, patAsyncUnderlying)
+
+        // Spoofed external System.Collections.Generic.IAsyncEnumerable<T> must be rejected
+        let spoofMod = set.FindModule("SpoofAsyncEnum5144")!!
+        let spoofAsync = RequireType(spoofMod, "N5144.SpoofAsyncImpl")
+        Assert.Null(spoofAsync.ClrType)
+        Assert.False(StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(spoofAsync, out _))
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. using / await using over handle-backed IDisposable, IAsyncDisposable,
+    //    ref struct pattern Dispose / DisposeAsync, Nullable<V>, and spoofs
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Using_And_AwaitUsing_HandleBacked_Disposal_RefStructPattern_And_SpoofRejection() {
+        let dispImg = BuildRefStructAndSpoofDisposableImage("DisposableTest5144")
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(dispImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let dispMod = set.FindModule("DisposableTest5144")!!
+
+        // Core-library MemoryStream implements both IDisposable and IAsyncDisposable
+        let memStream = RequireType(coreLib, "System.IO.MemoryStream")
+        Assert.Null(memStream.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                memStream,
+                isAsync: false,
+                resolver,
+                out var syncShape
+            )
+        )
+        Assert.False(syncShape.IsPatternBased)
+        Assert.False(syncShape.IsAsync)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                memStream,
+                isAsync: true,
+                resolver,
+                out var asyncShape
+            )
+        )
+        Assert.False(asyncShape.IsPatternBased)
+        Assert.True(asyncShape.IsAsync)
+
+        // TryBuildHandleBackedDisposeCall / TryBuildHandleBackedDisposeAsyncCall produce bound calls with 0 diagnostics
+        let diag = DiagnosticBag()
+        let localVar = LocalVariableSymbol("ms", isReadOnly: true, memStream)
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localVar,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var syncCall
+            )
+        )
+        Assert.NotNull(syncCall)
+        Assert.Empty(diag)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localVar,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var asyncCall
+            )
+        )
+        Assert.NotNull(asyncCall)
+        Assert.IsType[BoundAwaitExpression](asyncCall)
+        Assert.Empty(diag)
+
+        // Nullable<V> wrapping a disposable value type (List<int>.Enumerator?)
+        let listEnumDef = RequireType(coreLib, "System.Collections.Generic.List`1+Enumerator")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listEnumDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var listIntEnum
+            )
+        )
+        let nullableListEnum = NullableTypeSymbol.Get(listIntEnum)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                nullableListEnum,
+                isAsync: false,
+                resolver,
+                out var nullableShape
+            )
+        )
+        Assert.False(nullableShape.IsPatternBased)
+
+        // ref struct with pattern Dispose() and ValueTask-returning DisposeAsync()
+        let refDisposable = RequireType(dispMod, "N5144.RefPatternResource")
+        Assert.Null(refDisposable.ClrType)
+        Assert.True(refDisposable.IsByRefLike)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                refDisposable,
+                isAsync: false,
+                resolver,
+                out var refSyncShape
+            )
+        )
+        Assert.True(refSyncShape.IsPatternBased)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                refDisposable,
+                isAsync: true,
+                resolver,
+                out var refAsyncShape
+            )
+        )
+        Assert.True(refAsyncShape.IsPatternBased)
+        Assert.True(refAsyncShape.IsAsync)
+
+        // ref struct whose DisposeAsync() returns a spoofed non-core System.Threading.Tasks.ValueTask -> REJECTED
+        let spoofValueTaskResource = RequireType(dispMod, "N5144.SpoofValueTaskResource")
+        Assert.Null(spoofValueTaskResource.ClrType)
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                spoofValueTaskResource,
+                isAsync: true,
+                resolver,
+                out _
+            )
+        )
+
+        // Spoofed external System.IDisposable interface AND class explicitly implementing it -> REJECTED
+        let spoofIDisposable = RequireType(dispMod, "System.IDisposable")
+        let spoofImpl = RequireType(dispMod, "N5144.ExplicitSpoofDisposable")
+        Assert.Null(spoofIDisposable.ClrType)
+        Assert.Null(spoofImpl.ClrType)
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                spoofIDisposable,
+                isAsync: false,
+                resolver,
+                out _
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                spoofImpl,
+                isAsync: false,
+                resolver,
+                out _
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. try/catch/throw over handle-backed System.Exception hierarchy,
+    //    source subclass, cross-assembly MVID identity, and spoofed Exception
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Throw_And_Catch_HandleBacked_ExceptionHierarchy_CrossAssemblyMvid_And_SpoofRejection() {
+        let spoofExImg = BuildSimpleClassImage("SpoofException5144", "System", "Exception")
+        let exAsmA = BuildExceptionSubclassImage("ExAsmA5144", "N5144", "CustomEx")
+        let exAsmB = BuildExceptionSubclassImage("ExAsmB5144", "N5144", "CustomEx")
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(spoofExImg, exAsmA, exAsmB)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let coreException = RequireType(coreLib, "System.Exception")
+        let sysException = RequireType(coreLib, "System.SystemException")
+        let invalidOpEx = RequireType(coreLib, "System.InvalidOperationException")
+        let argEx = RequireType(coreLib, "System.ArgumentException")
+        let stringBuilder = RequireType(coreLib, "System.Text.StringBuilder")
+        let guidType = RequireType(coreLib, "System.Guid")
+
+        Assert.Null(coreException.ClrType)
+        Assert.Null(invalidOpEx.ClrType)
+
+        // Core Exception subclasses are assignable to System.Exception and caught by base handlers
+        Assert.True(StatementBinderHandleQueries.IsAssignableToExceptionType(invalidOpEx, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(invalidOpEx, coreException))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(invalidOpEx, sysException))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(invalidOpEx, argEx))
+
+        // Source class inheriting handle-backed InvalidOperationException
+        let sourceEx = MakeSourceClass("AppInvalidOpException", importedBase: invalidOpEx)
+        Assert.True(StatementBinderHandleQueries.IsAssignableToExceptionType(sourceEx, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(sourceEx, coreException))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(sourceEx, invalidOpEx))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(sourceEx, argEx))
+
+        // Non-exception class and value type are rejected
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(stringBuilder, coreException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(guidType, coreException, resolver))
+
+        // Fake external System.Exception is rejected for throw and NOT caught by corelib System.Exception
+        let spoofMod = set.FindModule("SpoofException5144")!!
+        let spoofEx = RequireType(spoofMod, "System.Exception")
+        Assert.Null(spoofEx.ClrType)
+        Assert.False(StatementBinderHandleQueries.IsAssignableToExceptionType(spoofEx, coreException, resolver))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(spoofEx, coreException))
+
+        // Same-named exceptions from different assemblies (different MVIDs) must NOT conflate
+        let customExA = RequireType(set.FindModule("ExAsmA5144")!!, "N5144.CustomEx")
+        let customExB = RequireType(set.FindModule("ExAsmB5144")!!, "N5144.CustomEx")
+        Assert.Null(customExA.ClrType)
+        Assert.Null(customExB.ClrType)
+        Assert.True(StatementBinderHandleQueries.IsAssignableToExceptionType(customExA, coreException, resolver))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(customExA, customExA))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(customExA, customExB))
+        Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(customExA, customExB))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. lock, fixed, select await, yield iterator element, delegate, IsNullOrEmpty
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Lock_Fixed_SelectAwait_Iterator_Delegate_And_IsNullOrEmpty_HandleBacked() {
+        let spoofTaskImg = BuildSimpleClassImage("SpoofTask5144", "System.Threading.Tasks", "Task")
+        let set = BuildImageSetWithCustomImages(spoofTaskImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let lockType = RequireType(coreLib, "System.Threading.Lock")
+        let objType = RequireType(coreLib, "System.Object")
+        let dispIface = RequireType(coreLib, "System.IDisposable")
+        let guidType = RequireType(coreLib, "System.Guid")
+        let dateTimeKind = RequireType(coreLib, "System.DateTimeKind")
+        let nullableGuid = NullableTypeSymbol.Get(guidType)
+        let vecArr = set.GetArray(TypeSymbol.Int32)
+
+        Assert.Null(lockType.ClrType)
+        Assert.Null(guidType.ClrType)
+
+        // lock: reference types & System.Threading.Lock accepted; handle-backed value types / enums / Nullable<V> rejected
+        Assert.True(StatementBinderHandleQueries.IsLockableReferenceType(lockType))
+        Assert.True(StatementBinderHandleQueries.IsLockableReferenceType(objType))
+        Assert.True(StatementBinderHandleQueries.IsLockableReferenceType(dispIface))
+        Assert.True(StatementBinderHandleQueries.IsLockableReferenceType(vecArr))
+        Assert.False(StatementBinderHandleQueries.IsLockableReferenceType(guidType))
+        Assert.False(StatementBinderHandleQueries.IsLockableReferenceType(dateTimeKind))
+        Assert.False(StatementBinderHandleQueries.IsLockableReferenceType(nullableGuid))
+
+        // select await: non-generic core Task vs Task<T> vs spoofed Task
+        let taskDef = RequireType(coreLib, "System.Threading.Tasks.Task")
+        let taskGenericDef = RequireType(coreLib, "System.Threading.Tasks.Task`1")
+        let spoofTask = RequireType(set.FindModule("SpoofTask5144")!!, "System.Threading.Tasks.Task")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                taskGenericDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var taskOfInt
+            )
+        )
+        Assert.True(StatementBinderHandleQueries.IsNonGenericTaskType(taskDef))
+        Assert.False(StatementBinderHandleQueries.IsNonGenericTaskType(taskOfInt))
+        Assert.False(StatementBinderHandleQueries.IsNonGenericTaskType(spoofTask))
+
+        // yield return iterator element type
+        let sourceItem = MakeSourceClass("YieldItem")
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let iasyncEnumDef = RequireType(coreLib, "System.Collections.Generic.IAsyncEnumerable`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](sourceItem),
+                out var ienumSource,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                iasyncEnumDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String)),
+                out var iasyncNullableStr,
+                ctx
+            )
+        )
+        Assert.Same(sourceItem, StatementBinderHandleQueries.GetIteratorElementType(ienumSource))
+        let asyncYieldElem = StatementBinderHandleQueries.GetIteratorElementType(iasyncNullableStr)
+        Assert.True(asyncYieldElem.IsStatedNullable)
+
+        // fixed: ReadOnlySpan<char> (ref readonly char with modreq(InAttribute)) & Span<SourceItem>
+        let roSpanDef = RequireType(coreLib, "System.ReadOnlySpan`1")
+        let spanDef = RequireType(coreLib, "System.Span`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                roSpanDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Char),
+                out var roSpanChar
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spanDef,
+                ImmutableArray.Create[TypeSymbol](sourceItem),
+                out var spanSource,
+                ctx
+            )
+        )
+        Assert.Null(roSpanChar.ClrType)
+        Assert.True(StatementBinderHandleQueries.TryResolvePinnableElementType(roSpanChar, out var roSpanElem))
+        Assert.Equal(TypeSymbol.Char, roSpanElem)
+        Assert.True(StatementBinderHandleQueries.TryResolvePinnableElementType(spanSource, out var spanElem))
+        Assert.Same(sourceItem, spanElem)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryMatchFixedPointerPointee(
+                PointerTypeSymbol.Get(TypeSymbol.UInt16),
+                TypeSymbol.Char,
+                FixedPinKind.String,
+                out var strUInt16Matches
+            )
+        )
+        Assert.True(strUInt16Matches)
+        Assert.True(
+            StatementBinderHandleQueries.TryMatchFixedPointerPointee(
+                PointerTypeSymbol.Get(TypeSymbol.Int32),
+                TypeSymbol.Char,
+                FixedPinKind.PinnableReference,
+                out var mismatchedPointee
+            )
+        )
+        Assert.False(mismatchedPointee)
+
+        // Delegate & IsNullOrEmpty
+        let actionDef = RequireType(coreLib, "System.Action")
+        let sbDef = RequireType(coreLib, "System.Text.StringBuilder")
+        let strDef = RequireType(coreLib, "System.String")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var listInt
+            )
+        )
+        Assert.True(StatementBinderHandleQueries.IsImportedDelegateType(actionDef))
+        Assert.False(StatementBinderHandleQueries.IsImportedDelegateType(sbDef))
+        Assert.True(StatementBinderHandleQueries.IsNullOrEmptyImportedReceiverType(strDef))
+        Assert.True(StatementBinderHandleQueries.IsNullOrEmptyImportedReceiverType(listInt))
+        Assert.False(StatementBinderHandleQueries.IsNullOrEmptyImportedReceiverType(guidType))
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Narrowing & ADR-0213 region-analysis queries over handle-backed symbols
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Narrowing_And_RegionAnalysis_Queries_Over_HandleBacked_Symbols() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let roSpanDef = RequireType(coreLib, "System.ReadOnlySpan`1")
+        let byteDef = RequireType(coreLib, "System.Byte")
+        let intDef = RequireType(coreLib, "System.Int32")
+        let decDef = RequireType(coreLib, "System.Decimal")
+        let guidDef = RequireType(coreLib, "System.Guid")
+        let enumDef = RequireType(coreLib, "System.DateTimeKind")
+        let indexDef = RequireType(coreLib, "System.Index")
+        let rangeDef = RequireType(coreLib, "System.Range")
+        let sbDef = RequireType(coreLib, "System.Text.StringBuilder")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let nullableDef = RequireType(coreLib, "System.Nullable`1")
+        let dictDef = RequireType(coreLib, "System.Collections.Generic.Dictionary`2")
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                roSpanDef,
+                ImmutableArray.Create[TypeSymbol](byteDef),
+                out var roByteSpan
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                roSpanDef,
+                ImmutableArray.Create[TypeSymbol](intDef),
+                out var roIntSpan
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                nullableDef,
+                ImmutableArray.Create[TypeSymbol](guidDef),
+                out var nullableGuidCtor
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
+                out var dictStrInt
+            )
+        )
+
+        Assert.True(StatementBinderHandleQueries.IsReadOnlyByteSpanType(roByteSpan, resolver))
+        Assert.False(StatementBinderHandleQueries.IsReadOnlyByteSpanType(roIntSpan, resolver))
+
+        Assert.True(StatementBinderHandleQueries.IsValueTypeNullable(nullableGuidCtor))
+        Assert.False(StatementBinderHandleQueries.IsValueTypeNullable(guidDef))
+        Assert.False(StatementBinderHandleQueries.IsValueTypeNullable(NullableTypeSymbol.Get(TypeSymbol.String)))
+
+        Assert.True(StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(intDef))
+        Assert.True(StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(enumDef))
+        Assert.False(StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(decDef))
+        Assert.True(StatementBinderHandleQueries.IsPrimitiveEnumOrDecimal(decDef))
+        Assert.False(StatementBinderHandleQueries.IsPrimitiveEnumOrDecimal(guidDef))
+
+        Assert.True(StatementBinderHandleQueries.IsImportedPlainClassOrScalar(intDef))
+        Assert.True(StatementBinderHandleQueries.IsImportedPlainClassOrScalar(sbDef))
+        Assert.False(StatementBinderHandleQueries.IsImportedPlainClassOrScalar(guidDef))
+        Assert.False(StatementBinderHandleQueries.IsImportedPlainClassOrScalar(dictStrInt))
+
+        Assert.True(StatementBinderHandleQueries.IsCoreIndexType(indexDef))
+        Assert.False(StatementBinderHandleQueries.IsCoreIndexType(rangeDef))
+        Assert.True(StatementBinderHandleQueries.IsCoreIndexOrRangeType(indexDef))
+        Assert.True(StatementBinderHandleQueries.IsCoreIndexOrRangeType(rangeDef))
+        Assert.False(StatementBinderHandleQueries.IsCoreIndexOrRangeType(sbDef))
+
+        Assert.True(StatementBinderHandleQueries.ContainsOpenGenericParameters(listDef))
+        Assert.False(StatementBinderHandleQueries.ContainsOpenGenericParameters(dictStrInt))
+
+        Assert.True(StatementBinderHandleQueries.IsImportedSealedNonInterfaceType(sbDef, (t Type) -> t))
+        Assert.False(StatementBinderHandleQueries.IsImportedInterfaceOrUnsealedClass(sbDef))
+        Assert.True(
+            StatementBinderHandleQueries.IsImportedInterfaceOrUnsealedClass(RequireType(coreLib, "System.IDisposable"))
+        )
+
+        Assert.True(StatementBinderHandleQueries.TryGetMetadataMemberType(nullableGuidCtor, "HasValue", out var hvType))
+        Assert.Equal(TypeSymbol.Bool, hvType)
+        Assert.True(StatementBinderHandleQueries.TryGetMetadataMemberType(nullableGuidCtor, "Value", out var valType))
+        Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(guidDef, valType))
+        Assert.True(StatementBinderHandleQueries.TryDeclaresMetadataMember(sbDef, "Length", out var hasLen))
+        Assert.True(hasLen)
+        Assert.True(StatementBinderHandleQueries.TryGetMetadataMemberShape(sbDef, "Append", out var appendShape))
+        Assert.NotEqual(0, appendShape & 1)
+        Assert.True(StatementBinderHandleQueries.LiteralKeepsItsValue("System.Int32", intDef))
+        Assert.False(StatementBinderHandleQueries.LiteralKeepsItsValue("System.Int32", sbDef))
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. End-to-end mlc vs compare SHA-256 byte-identical PE & 0 disagreements
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func StatementBinder_Mlc_Vs_Compare_Produces_ByteIdentical_PE_And_Zero_Disagreements() {
+        let source = `
+            package StatementParity5144
+
+            import System
+            import System.Collections.Generic
+            import System.IO
+            import System.Threading
+            import System.Threading.Tasks
+
+            class Item {
+                let label string
+                init(label string) {
+                    this.label = label
+                }
+            }
+
+            class CustomAppException : InvalidOperationException {
+                init(msg string) : base(msg) { }
+            }
+
+            func SumLoops(items List[Item], dict Dictionary[string, Item], labels IEnumerable[string?]) int32 {
+                var total = 0
+                for item in items {
+                    total += item.label.Length
+                }
+                for k, v in dict {
+                    total += k.Length + v.label.Length
+                }
+                for lbl in labels {
+                    if !string.IsNullOrEmpty(lbl) {
+                        total += lbl.Length
+                    }
+                }
+                return total
+            }
+
+            func UseDisposableAndCatch(gate object, nativeLock Lock, maybeVal int32?) int32 {
+                var result = 0
+                lock gate {
+                    result += 1
+                }
+                lock nativeLock {
+                    result += 2
+                }
+                using let ms = MemoryStream() {
+                    result += cast[int32](ms.Length)
+                }
+                try {
+                    if maybeVal != nil {
+                        result += maybeVal!!
+                    }
+                    if result < 0 {
+                        throw CustomAppException("negative")
+                    }
+                } catch (e CustomAppException) {
+                    result = -1
+                } catch (e InvalidOperationException) {
+                    result = -2
+                } catch (e Exception) {
+                    result = -3
+                }
+                return result
+            }
+
+            async func DrainAsync(stream IAsyncEnumerable[Item]) Task[int32] {
+                var count = 0
+                await using let ms = MemoryStream() {
+                    await for item in stream {
+                        count += item.label.Length
+                    }
+                    count += cast[int32](ms.Length)
+                }
+                return count
+            }
+
+            func YieldItems(items List[Item]) IEnumerable[Item] {
+                for item in items {
+                    yield item
+                }
+            }
+            `
+        let (mlcBytes, _) = EmitWithMetadataMode(source, MetadataModelMode.Mlc)
+        let (compareBytes, disagreements) = EmitWithMetadataMode(source, MetadataModelMode.Compare)
+
+        Assert.Equal(0, disagreements)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(compareBytes))
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers & synthetic PE builders
+    // -------------------------------------------------------------------------
+
+    shared {
+        private let DotClrTypePattern Regex = Regex(`\.ClrType\b`, RegexOptions.Compiled)
+        private let PatternClrTypePattern Regex = Regex(`\bClrType\s*:`, RegexOptions.Compiled)
+
+        private func HandleResolver() ReferenceResolver {
+            using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+            let resolver = ReferenceResolver.Default()
+            Assert.NotNull(resolver.ImageSet)
+            return resolver
+        }
+
+        private func RequireType(module MetadataModule, fullName string) MetadataTypeSymbol {
+            Assert.True(
+                module.TryGetDefinition(fullName, out var handle),
+                "Missing type $fullName in ${module.Identity.Name}"
+            )
+            return module.GetTypeSymbol(handle)
+        }
+
+        private func MakeSourceClass(name string, importedBase TypeSymbol? = nil) StructSymbol {
+            let tree = SyntaxTree.Parse(SourceText.From("package Test5144\nclass $name {}", "test.gs"))
+            let decl = tree.Root.Members.OfType[StructDeclarationSyntax]().First()
+            let sym = StructSymbol(
+                name,
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                decl,
+                "Test5144",
+                isData: false,
+                isInline: false,
+                isClass: true
+            )
+            if importedBase != nil {
+                sym.SetImportedBaseType(importedBase)
+            }
+            return sym
+        }
+
+        private func BuildImageSetWithCustomImages(customImages ...[]uint8) ReferenceImageSet {
+            using let resolver = HandleResolver()
+            let hostSet = resolver.ImageSet!!
+            let builder = ImmutableArray.CreateBuilder[ReferenceImage](customImages.Length + hostSet.Modules.Length)
+            for bytes in customImages {
+                builder.Add(ReferenceImage(bytes, nil, true))
+            }
+            for mod in hostSet.Modules {
+                builder.Add(ReferenceImage(mod.Image, mod.Path, mod.IsSearched))
+            }
+            return ReferenceImageSet(builder.MoveToImmutable())
+        }
+
+        private func EmitWithMetadataMode(source string, mode MetadataModelMode)([]uint8, int64) {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let measurements = CompilationMeasurements.Start("test")
+            using let resolver = SampleReferences.CreateResolver()
+            let tree = SyntaxTree.Parse(SourceText.From(source, "stmt_parity.gs"))
+            using let compilation = Compilation(resolver, ownsReferences: false, tree){
+                DebugInformation = DebugInformationOptions{Deterministic: true}
+            }
+            using let stream = MemoryStream()
+            let result = compilation.Emit(
+                peStream: stream,
+                pdbStream: nil,
+                refStream: nil,
+                assemblyName: "StmtParity5144",
+                assemblyVersion: "1.0.0.0"
+            )
+            Assert.True(
+                result.Success,
+                string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+            )
+            let disagreements = measurements.GetCounter(MetadataModelComparison.CounterName)
+            return (stream.ToArray(), disagreements)
+        }
+
+        private func SerializePe(mb MetadataBuilder)[]uint8 {
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(mb),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            return peBlob.ToArray()
+        }
+
+        private func InitBuilder(assemblyName string)(MetadataBuilder, AssemblyReferenceHandle, TypeReferenceHandle) {
+            let mb = MetadataBuilder()
+            let _ = mb.AddModule(
+                0,
+                mb.GetOrAddString(assemblyName + ".dll"),
+                mb.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let _ = mb.AddAssembly(
+                mb.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.None
+            )
+            let _ = mb.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                mb.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let runtimeRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Object"))
+            return (mb, runtimeRef, objRef)
+        }
+
+        private func BuildSimpleClassImage(assemblyName string, ns string, name string)[]uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString(ns),
+                mb.GetOrAddString(name),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            return SerializePe(mb)
+        }
+
+        private func BuildExceptionSubclassImage(assemblyName string, ns string, name string)[]uint8 {
+            let (mb, runtimeRef, _) = InitBuilder(assemblyName)
+            let exRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Exception"))
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString(ns),
+                mb.GetOrAddString(name),
+                exRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            return SerializePe(mb)
+        }
+
+        private func BuildSpoofedGenericInterfaceImage(
+            assemblyName string,
+            ifaceNamespace string,
+            ifaceName string,
+            implName string
+        )[]uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let ifaceDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString(ifaceNamespace),
+                mb.GetOrAddString(ifaceName),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddGenericParameter(ifaceDef, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+
+            let implDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString(implName),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let specBlob = BlobBuilder()
+            let specEnc = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
+                ifaceDef,
+                1,
+                isValueType: false
+            )
+            specEnc.AddArgument().String()
+            let ifaceSpec = mb.AddTypeSpecification(mb.GetOrAddBlob(specBlob))
+            let _ = mb.AddInterfaceImplementation(implDef, ifaceSpec)
+            return SerializePe(mb)
+        }
+
+        private func AddNullable2Attribute(
+            mb MetadataBuilder,
+            runtimeRef AssemblyReferenceHandle,
+            target EntityHandle
+        ) {
+            let nullableAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("NullableAttribute")
+            )
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+            )
+            let ctorRef = mb.AddMemberReference(nullableAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ctorSig))
+            let blob = BlobBuilder()
+            blob.WriteUInt16(0x0001)
+            blob.WriteByte(2)
+            blob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(target, ctorRef, mb.GetOrAddBlob(blob))
+        }
+
+        private func BuildPatternEnumerableImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
+
+            // Enumerator methods: MoveNext() -> bool, get_Current() -> string (with [Nullable(2)] on property)
+            let moveNextSig = BlobBuilder()
+            BlobEncoder(moveNextSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (p ParametersEncoder) -> { }
+            )
+            let moveNext = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("MoveNext"),
+                mb.GetOrAddBlob(moveNextSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let getCurrentSig = BlobBuilder()
+            BlobEncoder(getCurrentSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let getCurrent = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_Current"),
+                mb.GetOrAddBlob(getCurrentSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let currentProp = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("Current"),
+                mb.GetOrAddBlob(propSig)
+            )
+            mb.AddMethodSemantics(currentProp, MethodSemanticsAttributes.Getter, getCurrent)
+            AddNullable2Attribute(mb, runtimeRef, currentProp)
+
+            // CustomSeq method: GetEnumerator() -> CustomEnumerator
+            let getEnumSig = BlobBuilder()
+            BlobEncoder(getEnumSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(enumeratorHandle, isValueType: false),
+                (p ParametersEncoder) -> { }
+            )
+            let getEnum = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("GetEnumerator"),
+                mb.GetOrAddBlob(getEnumSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TypeDef row 2: N5144.CustomEnumerator
+            let actualEnumDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("CustomEnumerator"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                moveNext
+            )
+            mb.AddPropertyMap(actualEnumDef, currentProp)
+
+            // TypeDef row 3: N5144.CustomSeq
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("CustomSeq"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                getEnum
+            )
+            return SerializePe(mb)
+        }
+
+        private func BuildPatternAsyncEnumerableImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
+            let vtBoolRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Threading.Tasks"),
+                mb.GetOrAddString("ValueTask`1")
+            )
+
+            let moveNextAsyncSig = BlobBuilder()
+            BlobEncoder(moveNextAsyncSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> {
+                    let g = r.Type().GenericInstantiation(vtBoolRef, 1, isValueType: true)
+                    g.AddArgument().Boolean()
+                },
+                (p ParametersEncoder) -> { }
+            )
+            let moveNextAsync = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("MoveNextAsync"),
+                mb.GetOrAddBlob(moveNextAsyncSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let getCurrentSig = BlobBuilder()
+            BlobEncoder(getCurrentSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let getCurrent = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_Current"),
+                mb.GetOrAddBlob(getCurrentSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let currentProp = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("Current"),
+                mb.GetOrAddBlob(propSig)
+            )
+            mb.AddMethodSemantics(currentProp, MethodSemanticsAttributes.Getter, getCurrent)
+            AddNullable2Attribute(mb, runtimeRef, currentProp)
+
+            let getAsyncEnumSig = BlobBuilder()
+            BlobEncoder(getAsyncEnumSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(enumeratorHandle, isValueType: false),
+                (p ParametersEncoder) -> { }
+            )
+            let getAsyncEnum = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("GetAsyncEnumerator"),
+                mb.GetOrAddBlob(getAsyncEnumSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let actualEnumDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("CustomAsyncEnumerator"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                moveNextAsync
+            )
+            mb.AddPropertyMap(actualEnumDef, currentProp)
+
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("CustomAsyncSeq"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                getAsyncEnum
+            )
+            return SerializePe(mb)
+        }
+
+        private func BuildRefStructAndSpoofDisposableImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let valueTypeRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("ValueType")
+            )
+            let coreValueTaskRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Threading.Tasks"),
+                mb.GetOrAddString("ValueTask")
+            )
+            let byRefLikeAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("IsByRefLikeAttribute")
+            )
+            let voidSig = BlobBuilder()
+            BlobEncoder(voidSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let voidSigBlob = mb.GetOrAddBlob(voidSig)
+            let byRefCtorRef = mb.AddMemberReference(byRefLikeAttrRef, mb.GetOrAddString(".ctor"), voidSigBlob)
+
+            let coreVtSig = BlobBuilder()
+            BlobEncoder(coreVtSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(coreValueTaskRef, isValueType: true),
+                (p ParametersEncoder) -> { }
+            )
+            let spoofVtHandle = MetadataTokens.TypeDefinitionHandle(2)
+            let spoofVtSig = BlobBuilder()
+            BlobEncoder(spoofVtSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(spoofVtHandle, isValueType: true),
+                (p ParametersEncoder) -> { }
+            )
+
+            // Methods in exact TypeDef order:
+            // TypeDef 2: spoofed System.Threading.Tasks.ValueTask (no methods)
+            // TypeDef 3: spoofed System.IDisposable (1 method: Dispose)
+            let spoofIfaceDispose = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Dispose"),
+                voidSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 4: N5144.ExplicitSpoofDisposable (1 private method implementing spoofed IDisposable)
+            let explicitSpoofDispose = mb.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("System.IDisposable.Dispose"),
+                voidSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 5: N5144.RefPatternResource (Dispose + core ValueTask DisposeAsync)
+            let refDispose = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Dispose"),
+                voidSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DisposeAsync"),
+                mb.GetOrAddBlob(coreVtSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 6: N5144.SpoofValueTaskResource (DisposeAsync returning spoofed ValueTask)
+            let spoofVtDisposeAsync = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DisposeAsync"),
+                mb.GetOrAddBlob(spoofVtSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TypeDef 2: spoofed System.Threading.Tasks.ValueTask
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("System.Threading.Tasks"),
+                mb.GetOrAddString("ValueTask"),
+                valueTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofIfaceDispose
+            )
+            // TypeDef 3: spoofed System.IDisposable
+            let spoofIDispDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("IDisposable"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofIfaceDispose
+            )
+            // TypeDef 4: N5144.ExplicitSpoofDisposable
+            let explicitImplDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ExplicitSpoofDisposable"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                explicitSpoofDispose
+            )
+            let _ = mb.AddInterfaceImplementation(explicitImplDef, spoofIDispDef)
+            let _ = mb.AddMethodImplementation(explicitImplDef, explicitSpoofDispose, spoofIfaceDispose)
+
+            // TypeDef 5: N5144.RefPatternResource (ref struct)
+            let refResDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("RefPatternResource"),
+                valueTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                refDispose
+            )
+            let emptyAttrBlob = BlobBuilder()
+            emptyAttrBlob.WriteUInt16(0x0001)
+            emptyAttrBlob.WriteUInt16(0)
+            let emptyAttrHandle = mb.GetOrAddBlob(emptyAttrBlob)
+            let _ = mb.AddCustomAttribute(refResDef, byRefCtorRef, emptyAttrHandle)
+
+            // TypeDef 6: N5144.SpoofValueTaskResource (ref struct)
+            let spoofResDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("SpoofValueTaskResource"),
+                valueTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofVtDisposeAsync
+            )
+            let _ = mb.AddCustomAttribute(spoofResDef, byRefCtorRef, emptyAttrHandle)
+            return SerializePe(mb)
+        }
+
+        private func ScanFileForClrType(file string, offenders List[string]) {
+            let relative = TestSource.RelativeStem(file)
+            let lines = File.ReadAllLines(file)
+            var inBlockComment = false
+            for var i = 0; i < lines.Length; i++ {
+                let code = StripCommentsAndStrings(lines[i], ref inBlockComment)
+                if DotClrTypePattern.IsMatch(code) || PatternClrTypePattern.IsMatch(code) {
+                    offenders.Add("$relative:${i + 1}: ${lines[i].Trim()}")
+                }
+            }
+        }
+
+        private func StripCommentsAndStrings(line string, ref inBlockComment bool) string {
+            let sb = StringBuilder(line.Length)
+            var i = 0
+            while i < line.Length {
+                if inBlockComment {
+                    if i + 1 < line.Length && line[i] == '*' && line[i + 1] == '/' {
+                        inBlockComment = false
+                        i += 2
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+                if i + 1 < line.Length && line[i] == '/' && line[i + 1] == '/' {
+                    break
+                }
+                if i + 1 < line.Length && line[i] == '/' && line[i + 1] == '*' {
+                    inBlockComment = true
+                    i += 2
+                    continue
+                }
+                if line[i] == '"' {
+                    i++
+                    while i < line.Length {
+                        if line[i] == '\\' && i + 1 < line.Length {
+                            i += 2
+                            continue
+                        }
+                        if line[i] == '"' {
+                            i++
+                            break
+                        }
+                        i++
+                    }
+                    continue
+                }
+                if line[i] == '\'' {
+                    i++
+                    while i < line.Length {
+                        if line[i] == '\\' && i + 1 < line.Length {
+                            i += 2
+                            continue
+                        }
+                        if line[i] == '\'' {
+                            i++
+                            break
+                        }
+                        i++
+                    }
+                    continue
+                }
+                sb.Append(line[i])
+                i++
+            }
+            return sb.ToString()
+        }
+    }
+}
