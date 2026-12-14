@@ -739,6 +739,47 @@ internal shared class MetadataTypeSubstitution {
             }
             return TryProjectChannelToMetadata(set, norm, chanSym.Direction, context) ?? type
         }
+        if type is MetadataFunctionPointerTypeSymbol fp {
+            let normReturn = NormalizeSourceLinkedTypeCore(set, fp.ReturnType, context, &visits, &memo)
+            var changed = !object.ReferenceEquals(normReturn, fp.ReturnType)
+            let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](fp.ParameterTypes.Length)
+            for p in fp.ParameterTypes {
+                let normParam = NormalizeSourceLinkedTypeCore(set, p, context, &visits, &memo)
+                if !object.ReferenceEquals(normParam, p) {
+                    changed = true
+                }
+                paramsBuilder.Add(normParam)
+            }
+            return if changed {
+                InternFunctionPointer(
+                    set,
+                    context,
+                    fp.Header,
+                    fp.RequiredParameterCount,
+                    normReturn,
+                    paramsBuilder.MoveToImmutable()
+                )
+            } else {
+                type
+            }
+        }
+        if type is FunctionPointerTypeSymbol srcFp {
+            let normReturn = NormalizeSourceLinkedTypeCore(set, srcFp.ReturnType, context, &visits, &memo)
+            var changed = !object.ReferenceEquals(normReturn, srcFp.ReturnType)
+            let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](srcFp.ParameterTypes.Length)
+            for p in srcFp.ParameterTypes {
+                let normParam = NormalizeSourceLinkedTypeCore(set, p, context, &visits, &memo)
+                if !object.ReferenceEquals(normParam, p) {
+                    changed = true
+                }
+                paramsBuilder.Add(normParam)
+            }
+            return if changed {
+                srcFp.WithSignature(paramsBuilder.MoveToImmutable(), normReturn)
+            } else {
+                type
+            }
+        }
         if type is TupleTypeSymbol tuple {
             var changed = false
             let elems = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)

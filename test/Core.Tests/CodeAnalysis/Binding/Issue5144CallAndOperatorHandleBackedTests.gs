@@ -2071,6 +2071,74 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.False(sawFunc2TypeRef)
     }
 
+    @Fact
+    func Round11_Finding1_MetadataFunctionPointerStructuralEquality_NormalizesMixedImportedAndMetadataChildren() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace FnPtrNorm5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public class Other {}\n" +
+                "}\n",
+            assemblyName: "FnPtrNorm5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let imageSet = resolver.ImageSet!!
+        let mod_ = imageSet.FindModule("FnPtrNorm5144Lib")!!
+        let widgetMeta = RequireType(mod_, "FnPtrNorm5144.Widget")
+        let otherMeta = RequireType(mod_, "FnPtrNorm5144.Other")
+        let callConvCdeclMeta = RequireCoreLibType(imageSet, "System.Runtime.CompilerServices.CallConvCdecl")
+        let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, widgetMeta)
+
+        let widgetImported = TypeSymbol.FromClrTypeWithoutNullability(
+            ResolveReflFromAssembly(resolver, "FnPtrNorm5144Lib", "FnPtrNorm5144.Widget"),
+            NullabilityFreeReason.TypeStructure
+        )
+        let callConvCdeclImported = TypeSymbol.FromClrTypeWithoutNullability(
+            ResolveRefl(resolver, "System.Runtime.CompilerServices.CallConvCdecl"),
+            NullabilityFreeReason.TypeStructure
+        )
+
+        let header = System
+            .Reflection
+            .Metadata
+            .SignatureHeader(
+            System.Reflection.Metadata.SignatureKind.Method,
+            System.Reflection.Metadata.SignatureCallingConvention.Unmanaged,
+            System.Reflection.Metadata.SignatureAttributes.None
+        )
+        let metaModReturn = ctx.GetModified(
+            widgetMeta,
+            ImmutableArray.Create(MetadataCustomModifier(callConvCdeclMeta, isRequired: false))
+        )
+        let importedModReturn = MetadataModifiedTypeSymbol(
+            widgetImported,
+            ImmutableArray.Create(MetadataCustomModifier(callConvCdeclImported, isRequired: false)),
+            ownerImageSet: nil,
+            isCompilationOwned: true
+        )
+
+        let metaFp = ctx.GetFunctionPointer(header, 1, metaModReturn, ImmutableArray.Create[TypeSymbol](widgetMeta))
+        let importedChildFp = MetadataFunctionPointerTypeSymbol(
+            header,
+            1,
+            importedModReturn,
+            ImmutableArray.Create[TypeSymbol](widgetImported),
+            ownerImageSet: nil,
+            isCompilationOwned: true
+        )
+        let mismatchedFp = ctx.GetFunctionPointer(
+            header,
+            1,
+            metaModReturn,
+            ImmutableArray.Create[TypeSymbol](otherMeta)
+        )
+
+        Assert.True(MetadataAssignability.AreStructurallyEqual(imageSet, metaFp, importedChildFp, ctx))
+        Assert.True(MetadataAssignability.AreStructurallyEqual(imageSet, importedChildFp, metaFp, ctx))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(imageSet, importedChildFp, mismatchedFp, ctx))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return
