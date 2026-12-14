@@ -504,27 +504,46 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(symbol, out var symClr) {
-            return ClrTypeInspector.IsSameAs(clrType, symClr)
+            return ClrTypeUtilities.AreSame(clrType, symClr)
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(symbol)
         if bare == nil {
             return false
         }
-        if MetadataTypeMatchesReflection(bare, clrType) {
+        // Keep metadata identity mismatches authoritative for handle-backed metadata shapes so a failed
+        // MVID/assembly check (e.g. AsmA::N.Item vs AsmB::N.Item) never falls through to name-only matching.
+        if bare is MetadataTypeSymbol or
+            ConstructedMetadataTypeSymbol or
+            MetadataArrayTypeSymbol or
+            MetadataFunctionPointerTypeSymbol {
+            return MetadataTypeMatchesReflection(bare, clrType, references)
+        }
+        if MetadataTypeMatchesReflection(bare, clrType, references) {
             return true
         }
         if MetadataTypeSymbolQueries.TryGetReflectionType(bare, references, out var bridged) {
-            return ClrTypeInspector.IsSameAs(clrType, bridged)
+            return ClrTypeUtilities.AreSame(clrType, bridged)
         }
         return false
     }
 
-    private func MetadataTypeMatchesReflection(type TypeSymbol, clrType Type) bool {
+    private func MetadataTypeMatchesReflection(
+        type TypeSymbol,
+        clrType Type,
+        references ReferenceResolver? = nil
+    ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare == nil {
             return false
         }
         if bare is MetadataTypeSymbol md {
+            if !md.GenericParameters.IsEmpty {
+                return clrType.IsGenericTypeDefinition && clrType.GetGenericArguments()
+                    .Length == md
+                    .GenericParameters
+                    .Length &&
+                    MetadataDefinitionMatchesReflection(md, clrType)
+            }
             return !clrType.IsGenericType && MetadataDefinitionMatchesReflection(md, clrType)
         }
         if bare is ConstructedMetadataTypeSymbol constructed {
@@ -540,7 +559,7 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
             for var i = 0; i < clrArgs.Length; i++ {
-                if !MatchesReflectionType(constructed.TypeArguments[i], clrArgs[i]) {
+                if !MatchesReflectionType(constructed.TypeArguments[i], clrArgs[i], references) {
                     return false
                 }
             }
@@ -549,12 +568,12 @@ internal shared class StatementBinderHandleQueries {
         if bare is MetadataArrayTypeSymbol arr {
             return clrType.IsArray && clrType.GetArrayRank() == 1 &&
                 arr.IsVector == clrType.IsSZArray &&
-                clrType.GetElementType() is {} elemClr && MatchesReflectionType(arr.ElementType, elemClr)
+                clrType.GetElementType() is {} elemClr && MatchesReflectionType(arr.ElementType, elemClr, references)
         }
         let special = MetadataTypeSubstitution.TryGetBuiltInSpecialType(bare)
         if special != SpecialType.None && LayoutHostTypes.TryGetBuiltInHostType(special, out var builtIn) &&
             builtIn != nil {
-            return ClrTypeInspector.IsSameAs(clrType, builtIn)
+            return ClrTypeUtilities.AreSame(clrType, builtIn)
         }
         return false
     }
@@ -2883,7 +2902,11 @@ internal shared class StatementBinderHandleQueries {
         return result
     }
 
-    private func HaveCompatibleConstructedContracts(sourceType TypeSymbol, targetType TypeSymbol) bool {
+    private func HaveCompatibleConstructedContracts(
+        sourceType TypeSymbol,
+        targetType TypeSymbol,
+        requireStrictNullabilityEquality bool = false
+    ) bool {
         let sourceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType) ?? sourceType
         let targetBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetType) ?? targetType
         if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
@@ -2906,11 +2929,21 @@ internal shared class StatementBinderHandleQueries {
                     return false
                 }
                 if variance == GenericParameterAttributes.Covariant {
-                    if !IsCovariantNullabilityCompatible(srcArg, tgtArg) {
+                    if !IsCovariantNullabilityCompatible(
+                        srcArg,
+                        tgtArg,
+                        requireReferenceTypeForVariance: true,
+                        requireStrictNullabilityEquality: requireStrictNullabilityEquality
+                    ) {
                         return false
                     }
                 } else if variance == GenericParameterAttributes.Contravariant {
-                    if !IsCovariantNullabilityCompatible(tgtArg, srcArg) {
+                    if !IsCovariantNullabilityCompatible(
+                        tgtArg,
+                        srcArg,
+                        requireReferenceTypeForVariance: true,
+                        requireStrictNullabilityEquality: requireStrictNullabilityEquality
+                    ) {
                         return false
                     }
                 } else if !HaveFullNullabilityContractEquality(srcArg, tgtArg) {
@@ -2997,7 +3030,8 @@ internal shared class StatementBinderHandleQueries {
     private func IsCovariantNullabilityCompatible(
         from TypeSymbol,
         to TypeSymbol,
-        requireReferenceTypeForVariance bool = true
+        requireReferenceTypeForVariance bool = true,
+        requireStrictNullabilityEquality bool = false
     ) bool {
         if !IsPlatformArgumentPairCompatible(from, to) {
             return false
@@ -3007,7 +3041,11 @@ internal shared class StatementBinderHandleQueries {
         if f.IsValueTypeNullable != t.IsValueTypeNullable {
             return false
         }
-        if f.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+        if requireStrictNullabilityEquality {
+            if f.ReferenceNullability != t.ReferenceNullability {
+                return false
+            }
+        } else if f.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
             t.ReferenceNullability == ReferenceNullabilityKind.NotNull {
             return false
         }
@@ -3021,9 +3059,27 @@ internal shared class StatementBinderHandleQueries {
             if AreSameImportedRuntimeType(fElem, tElem) {
                 return HaveFullNullabilityContractEquality(fElem, tElem)
             }
-            return fVec &&
-                IsKnownReferenceTypeForVarianceCheck(fElem, tElem) &&
-                IsCovariantNullabilityCompatible(fElem, tElem)
+            // Mutable arrays support both reads (`A -> B`) and `stelem.ref` writes (`B -> cast[A]`):
+            // mirror Conversion.gs bidirectional element-nullability checks so `string[] -> object?[]`
+            // and `List<string>[] -> IEnumerable<string?>[]` are rejected while `string[] -> object[]` succeeds.
+            if !fVec || !IsKnownReferenceTypeForVarianceCheck(fElem, tElem) {
+                return false
+            }
+            let fElemRef = (UnwrapModifiersAndAnnotation(fElem) ?? fElem).ReferenceNullability
+            let tElemRef = (UnwrapModifiersAndAnnotation(tElem) ?? tElem).ReferenceNullability
+            if fElemRef == ReferenceNullabilityKind.Platform {
+                if tElemRef != ReferenceNullabilityKind.Nullable {
+                    return false
+                }
+            } else if tElemRef == ReferenceNullabilityKind.Platform || fElemRef != tElemRef {
+                return false
+            }
+            return IsCovariantNullabilityCompatible(
+                fElem,
+                tElem,
+                requireReferenceTypeForVariance: true,
+                requireStrictNullabilityEquality: fElemRef != ReferenceNullabilityKind.Platform
+            )
         }
         if fBare is TupleTypeSymbol fTuple && tBare is TupleTypeSymbol tTuple {
             if fTuple.ElementTypes.Length != tTuple.ElementTypes.Length {
@@ -3039,7 +3095,7 @@ internal shared class StatementBinderHandleQueries {
         if HaveSameGenericDefinitionForContractCheck(fBare, tBare) &&
             TryGetGenericArgumentsForContractCheck(from, out _) &&
             TryGetGenericArgumentsForContractCheck(to, out _) {
-            return HaveCompatibleConstructedContracts(from, to)
+            return HaveCompatibleConstructedContracts(from, to, requireStrictNullabilityEquality)
         }
         if tBare is ConstructedMetadataTypeSymbol targetCon {
             let imageSet = targetCon.Definition.Module.Set
@@ -3062,7 +3118,7 @@ internal shared class StatementBinderHandleQueries {
                     targetCon.Definition
                 ) &&
                     MetadataAssignability.IsAssignableTo(imageSet, cand, tBare, context, allowNullableLift: false) &&
-                    HaveCompatibleConstructedContracts(cand, to) {
+                    HaveCompatibleConstructedContracts(cand, to, requireStrictNullabilityEquality) {
                     return true
                 }
             }
