@@ -3117,6 +3117,67 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 23. Round-15 Copilot review regression (4907413302):
+    //     Direct explicit `explicit operator T?(S?)` takes precedence over lifted
+    //     `implicit operator T(S)` in explicit `S? -> T?` conversions (matching
+    //     `ClrOperatorResolution.TryResolveConversionForTypes`), while implicit `S? -> T?`
+    //     still selects the lifted `implicit operator T(S)`.
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round15Regression_DirectExplicitNullableOperator_BeatsLiftedImplicitOperator() {
+        using let fixture = CSharpFixture(
+            "namespace R15Lib {\n" +
+                "    public readonly struct TargetVal {\n" +
+                "        public readonly int Code;\n" +
+                "        public TargetVal(int code) { Code = code; }\n" +
+                "    }\n" +
+                "    public readonly struct SourceVal {\n" +
+                "        public readonly int Value;\n" +
+                "        public SourceVal(int v) { Value = v; }\n" +
+                "        public static implicit operator TargetVal(SourceVal s) => new TargetVal(s.Value);\n" +
+                "        public static explicit operator TargetVal?(SourceVal? s) => new TargetVal(s?.Value ?? -1);\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R15Asm"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R15Asm")!!
+        let sourceVal = RequireType(mod, "R15Lib.SourceVal")
+        let targetVal = RequireType(mod, "R15Lib.TargetVal")
+        let nullableSource = NullableTypeSymbol.Get(sourceVal)
+        let nullableTarget = NullableTypeSymbol.Get(targetVal)
+
+        // Explicit `S? -> T?` MUST select direct `op_Explicit(SourceVal?) -> TargetVal?` (NOT lifted `op_Implicit`).
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableSource,
+                nullableTarget,
+                allowExplicit: true,
+                out var explicitRes
+            )
+        )
+        Assert.True(explicitRes.IsExplicit)
+        Assert.False(explicitRes.IsLifted)
+        Assert.Equal("op_Explicit", explicitRes.Method.Name)
+
+        // Implicit `S? -> T?` MUST still select lifted `op_Implicit(SourceVal) -> TargetVal`.
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                nullableSource,
+                nullableTarget,
+                allowExplicit: false,
+                out var implicitRes
+            )
+        )
+        Assert.False(implicitRes.IsExplicit)
+        Assert.True(implicitRes.IsLifted)
+        Assert.Equal("op_Implicit", implicitRes.Method.Name)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

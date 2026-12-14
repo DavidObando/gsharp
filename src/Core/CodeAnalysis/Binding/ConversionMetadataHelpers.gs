@@ -2794,24 +2794,83 @@ internal shared class ConversionMetadataHelpers {
             return false
         }
 
-        // First try implicit operators; only try explicit operators when permitted and no implicit operator applies.
-        if TryFindBestMetadataOperator(set, context, source, target, "op_Implicit", isExplicit: false, out resolution) {
+        // Match ClrOperatorResolution.TryResolveConversionForTypes pass order:
+        // 1. Direct matches (implicit, then explicit when permitted)
+        // 2. Non-nullable operand wrapping `V -> V?` (implicit, then explicit)
+        // 3. Lifted `S? -> T?` / reference-nullable target (implicit, then explicit)
+        if TryFindBestMetadataOperatorInTier(
+            set,
+            context,
+            source,
+            target,
+            allowExplicit,
+            allowOperandWrap: false,
+            allowLift: false,
+            out resolution
+        ) {
             return true
         }
-        if allowExplicit {
-            if TryFindBestMetadataOperator(
-                set,
-                context,
-                source,
-                target,
-                "op_Explicit",
-                isExplicit: true,
-                out resolution
-            ) {
-                return true
-            }
+        if !IsValueTypeNullable(source) && !TypeSymbol.IsByRefLike(source) &&
+            TryFindBestMetadataOperatorInTier(
+            set,
+            context,
+            source,
+            target,
+            allowExplicit,
+            allowOperandWrap: true,
+            allowLift: false,
+            out resolution
+        ) {
+            return true
         }
-        return false
+        return IsValueTypeNullable(source) &&
+            TryFindBestMetadataOperatorInTier(
+            set,
+            context,
+            source,
+            target,
+            allowExplicit,
+            allowOperandWrap: false,
+            allowLift: true,
+            out resolution
+        )
+    }
+
+    private func TryFindBestMetadataOperatorInTier(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        source TypeSymbol,
+        target TypeSymbol,
+        allowExplicit bool,
+        allowOperandWrap bool,
+        allowLift bool,
+        @NotNullWhen(true) out resolution MetadataConversionOperatorResolution?
+    ) bool {
+        if TryFindBestMetadataOperator(
+            set,
+            context,
+            source,
+            target,
+            "op_Implicit",
+            isExplicit: false,
+            allowOperandWrap,
+            allowLift,
+            out resolution
+        ) {
+            return true
+        }
+        return allowExplicit &&
+            TryFindBestMetadataOperator(
+            set,
+            context,
+            source,
+            target,
+            "op_Explicit",
+            isExplicit: true,
+            allowOperandWrap,
+            allowLift,
+            out resolution
+        )
     }
 
     /// Attempts to bridge a resolved (cref:MetadataMethodSymbol) to its (cref:MethodInfo) for legacy emit nodes.
@@ -2906,6 +2965,8 @@ internal shared class ConversionMetadataHelpers {
         target TypeSymbol,
         operatorName string,
         isExplicit bool,
+        allowOperandWrap bool,
+        allowLift bool,
         @NotNullWhen(true) out best MetadataConversionOperatorResolution?
     ) bool {
         best = nil
@@ -2970,31 +3031,34 @@ internal shared class ConversionMetadataHelpers {
                     declaredParam = NullabilityImportRule.ApplyAllowNullInput(declaredParam)
                 }
 
-                // Direct (non-lifted) applicability check: exact runtime shape match (plus Nullable<V> wrap on operand/return)
-                // matching ClrOperatorResolution.TryResolveConversionForTypes and EmitClrConversionCall.
-                if TryMatchOperatorSignature(
-                    set,
-                    context,
-                    candidate,
-                    source,
-                    target,
-                    declaredParam,
-                    declaredReturn,
-                    isExplicit,
-                    isLifted: false,
-                    out var directFailsNullability
-                ) {
-                    matches.Add(
-                        MetadataConversionOperatorResolution(
-                            candidate,
-                            ownerEntry.Owner,
-                            declaredParam,
-                            declaredReturn,
-                            isExplicit,
-                            isLifted: false,
-                            directFailsNullability
+                if !allowLift {
+                    // Direct (or operand-wrapping) non-lifted applicability check matching
+                    // ClrOperatorResolution.TryResolveConversionForTypes and EmitClrConversionCall.
+                    if TryMatchOperatorSignature(
+                        set,
+                        context,
+                        candidate,
+                        source,
+                        target,
+                        declaredParam,
+                        declaredReturn,
+                        isExplicit,
+                        allowOperandWrap,
+                        isLifted: false,
+                        out var directFailsNullability
+                    ) {
+                        matches.Add(
+                            MetadataConversionOperatorResolution(
+                                candidate,
+                                ownerEntry.Owner,
+                                declaredParam,
+                                declaredReturn,
+                                isExplicit,
+                                isLifted: false,
+                                directFailsNullability
+                            )
                         )
-                    )
+                    }
                     continue
                 }
 
@@ -3024,6 +3088,7 @@ internal shared class ConversionMetadataHelpers {
                         declaredParam,
                         declaredReturn,
                         isExplicit,
+                        allowOperandWrap: false,
                         isLifted: true,
                         out var liftedFailsNullability
                     ) ||
@@ -3038,6 +3103,7 @@ internal shared class ConversionMetadataHelpers {
                             declaredParam,
                             declaredReturn,
                             isExplicit,
+                            allowOperandWrap: false,
                             isLifted: true,
                             out liftedFailsNullability
                         )
@@ -3093,6 +3159,7 @@ internal shared class ConversionMetadataHelpers {
         declaredParam TypeSymbol,
         declaredReturn TypeSymbol,
         isExplicit bool,
+        allowOperandWrap bool,
         isLifted bool,
         out failsNullabilityContract bool
     ) bool {
@@ -3102,10 +3169,13 @@ internal shared class ConversionMetadataHelpers {
         let bareReturn = declaredReturn.StripReferenceNullability(deep: false)
         let bareTarget = target.StripReferenceNullability(deep: false)
 
-        // Operand must match parameter runtime shape exactly, or wrap non-nullable value V into Nullable<V>
-        // (handled by BoundClrConversionCallExpression.WrapNonNullableValueOperand).
+        // Operand must match parameter runtime shape exactly (direct/lifted tiers), or wrap non-nullable
+        // value V into Nullable<V> in the operand-wrapping tier (handled by WrapNonNullableValueOperand).
         let sourceExact = AreOperatorSlotRuntimeEquivalent(set, context, bareSource, bareParam)
-        let sourceWrapsToNullable = !isLifted && !IsValueTypeNullable(source) && !TypeSymbol.IsByRefLike(source) &&
+        let sourceWrapsToNullable = allowOperandWrap &&
+            !isLifted &&
+            !IsValueTypeNullable(source) &&
+            !TypeSymbol.IsByRefLike(source) &&
             TryGetValueNullableUnderlying(bareParam, out var paramValueUnderlying) &&
             AreOperatorSlotRuntimeEquivalent(set, context, bareSource, paramValueUnderlying)
         if !sourceExact && !sourceWrapsToNullable {
