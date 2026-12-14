@@ -629,43 +629,48 @@ internal shared class MemberLookupHandleQueries {
         out elementType TypeSymbol?
     ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        // Prefer the original symbol's element position across all array shapes so symbolic
+        // element nullability (for example `[]string?` or an annotated `NullabilityAnnotatedTypeSymbol`
+        // carrying a `string?` element) is never discarded by unwrapping.
+        let positions = if type != nil {
+            ConversionMetadataHelpers.GetElementPositions(type)
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        let annotatedElement TypeSymbol? = if !positions.IsDefault && positions.Length == 1 {
+            positions[0]
+        } else {
+            nil
+        }
         if bare is SliceTypeSymbol slice {
             rank = 1
             isSzArray = true
-            elementType = slice.ElementType
+            elementType = annotatedElement ?? slice.ElementType
             return true
         }
         if bare is ArrayTypeSymbol fixedArr {
             rank = 1
             isSzArray = true
-            elementType = fixedArr.ElementType
+            elementType = annotatedElement ?? fixedArr.ElementType
             return true
         }
         if bare is MetadataArrayTypeSymbol metaArr {
             rank = 1
             isSzArray = metaArr.IsVector
-            elementType = metaArr.ElementType
+            elementType = annotatedElement ?? metaArr.ElementType
             return true
         }
         if bare is RectangularArrayTypeSymbol rect {
             rank = rect.Rank
             isSzArray = false
-            elementType = rect.ElementType
+            elementType = annotatedElement ?? rect.ElementType
             return true
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsArray {
             rank = clr.GetArrayRank()
             isSzArray = clr.IsSZArray
-            // Prefer the original symbol's element position so symbolic element nullability
-            // (for example `[]string?` or annotated `string?[]`) is preserved instead of
-            // being erased by reflection.
-            let positions = if type != nil {
-                ConversionMetadataHelpers.GetElementPositions(type)
-            } else {
-                default(ImmutableArray[TypeSymbol])
-            }
-            if !positions.IsDefault && positions.Length == 1 {
-                elementType = positions[0]
+            if annotatedElement != nil {
+                elementType = annotatedElement
             } else {
                 elementType = if clr.GetElementType() is {} elemClr {
                     TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
@@ -1360,7 +1365,7 @@ internal shared class MemberLookupHandleQueries {
 
     private func TryGetLegacyOpenGenericDefinition(bare TypeSymbol?, @NotNullWhen(true) out openDefinition Type?) bool {
         openDefinition = nil
-        if bare == nil {
+        if bare == nil || bare is TupleTypeSymbol {
             return false
         }
         if MapTypeSymbol.TryGetMapShape(bare, out _, out _) {
@@ -3264,7 +3269,84 @@ internal shared class MemberLookupHandleQueries {
         }
     }
 
-    /// Resolves `Current` element type of a handle-backed enumerator type.
+    /// Resolves `Current` element type of a handle-backed synchronous enumerator type,
+    /// requiring both a public parameterless instance `MoveNext()` method and a public `Current` member.
+    internal func TryGetMetadataSyncEnumeratorElementType(
+        enumeratorType TypeSymbol,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            enumeratorType,
+            out var def,
+            out var args,
+            out var imageSet
+        ) {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, enumeratorType)
+        let moveNextVisited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        if !HasMetadataInstanceMoveNext(def, moveNextVisited, depth: 0) {
+            return false
+        }
+        let activePath = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        let visitedByDef = Dictionary[
+            MetadataTypeSymbol,
+            List[(Args ImmutableArray[TypeSymbol], Flags ImmutableArray[string])]
+        ](ReferenceEqualityComparer.Instance)
+        return TryFindMetadataCurrentPropertyType(
+            imageSet,
+            context,
+            def,
+            args,
+            activePath,
+            visitedByDef,
+            depth: 0,
+            out elementType
+        )
+    }
+
+    private func HasMetadataInstanceMoveNext(
+        definition MetadataTypeSymbol,
+        visited HashSet[MetadataTypeSymbol],
+        depth int32
+    ) bool {
+        if depth >= MaxHierarchyDepth || !visited.Add(definition) {
+            return false
+        }
+        for method in definition.MemberIndex.GetMethods("MoveNext") {
+            if (method.Flags & MethodAttributes.Static) == 0 &&
+                (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                method.GenericParameters.Parameters.IsEmpty &&
+                method.Signature.Parameters.IsEmpty {
+                return true
+            }
+        }
+        if definition.BaseType != nil {
+            let baseDef MetadataTypeSymbol? = switch definition.BaseType {
+                case b is MetadataTypeSymbol: b
+                case bc is ConstructedMetadataTypeSymbol: bc.Definition
+                default: nil
+            }
+            if baseDef != nil && HasMetadataInstanceMoveNext(baseDef, visited, depth + 1) {
+                return true
+            }
+        }
+        for iface in definition.Interfaces {
+            let ifaceDef MetadataTypeSymbol? = switch iface {
+                case i is MetadataTypeSymbol: i
+                case ic is ConstructedMetadataTypeSymbol: ic.Definition
+                default: nil
+            }
+            if ifaceDef != nil && HasMetadataInstanceMoveNext(ifaceDef, visited, depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Resolves `Current` element type of a handle-backed enumerator type (used after the caller
+    /// has already validated `MoveNext()` or `MoveNextAsync()`).
     internal func TryGetMetadataEnumeratorElementType(
         enumeratorType TypeSymbol,
         @NotNullWhen(true) out elementType TypeSymbol?

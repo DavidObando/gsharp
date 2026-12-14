@@ -1379,7 +1379,11 @@ internal partial class ExpressionBinder {
                 } else if receiver != nil &&
                     TryBindNullableInstanceMember(receiver, ne, out var nullableMember, receiverSyntax, receiverStart) {
                     return nullableMember
-                } else if TryGetClrInstanceMemberReceiverType(receiver, out var clrInstanceReceiverType) {
+                } else if TryGetClrInstanceMemberReceiverType(
+                    receiver,
+                    out var clrInstanceReceiverType,
+                    $scope.References
+                ) {
                     // Phase 4 exit: read a public instance property or field on
                     // a CLR receiver (e.g. `lst.Count`, `sb.Length`,
                     // `kvp.Key`). Static members are reached through
@@ -2252,7 +2256,7 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        if TryGetClrInstanceMemberReceiverType(narrowedReceiver, out var clrInstanceReceiverType) &&
+        if TryGetClrInstanceMemberReceiverType(narrowedReceiver, out var clrInstanceReceiverType, $scope.References) &&
             MemberLookupHandleQueries.GetReflectionTypeOrNull(
             clrInstanceReceiverType,
             $scope.References,
@@ -14510,7 +14514,8 @@ internal partial class ExpressionBinder {
         /// @returns `true` when CLR instance lookup may proceed.
         private func TryGetClrInstanceMemberReceiverType(
             receiver BoundExpression?,
-            @NotNullWhen(true) out effectiveType TypeSymbol?
+            @NotNullWhen(true) out effectiveType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             if CanBindClrInstanceMember(receiver) {
                 // CanBindClrInstanceMember proves that the receiver expression is present.
@@ -14521,6 +14526,7 @@ internal partial class ExpressionBinder {
             // elements): surface the symbolic constructed BCL view.
             if receiver?.Type is TypeSymbol receiverType && MemberLookup.TryGetSymbolicOpenReceiverView(
                 receiverType,
+                references,
                 out var symbolicView
             ) {
                 effectiveType = symbolicView

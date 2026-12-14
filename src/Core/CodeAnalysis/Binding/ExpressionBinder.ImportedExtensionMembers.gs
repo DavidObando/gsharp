@@ -4967,7 +4967,8 @@ internal partial class ExpressionBinder {
                 if !MemberLookup.TryProjectConstructedHierarchyClrType(
                     symbolicReceiver,
                     openP0,
-                    out var projectedReceiver
+                    out var projectedReceiver,
+                    $scope.References
                 ) ||
                     projectedReceiver == nil {
                     continue

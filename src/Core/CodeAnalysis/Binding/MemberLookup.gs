@@ -4687,6 +4687,23 @@ internal class MemberLookup {
                                     erased = inContext
                                     return true
                                 }
+                                if references != nil && references.TryResolveType(
+                                    "System.Collections.Generic.Dictionary`2",
+                                    requireExternalVisibility: false,
+                                    out var openDictInRefs
+                                ) &&
+                                    openDictInRefs != nil {
+                                    let mappedKey = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                                        mapKeyErased,
+                                        references
+                                    )
+                                    let mappedVal = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                                        mapValueErased,
+                                        references
+                                    )
+                                    erased = openDictInRefs.MakeGenericType(mappedKey, mappedVal)
+                                    return true
+                                }
                             }
                             erased = typeof(System.Collections.Generic.Dictionary[_, _]).MakeGenericType(
                                 mapKeyErased,
@@ -4943,15 +4960,26 @@ internal class MemberLookup {
         func TryGetSymbolicOpenMapReceiverView(
             receiverType TypeSymbol?,
             @NotNullWhen(true) out view ImportedTypeSymbol?
+        ) bool -> TryGetSymbolicOpenMapReceiverView(receiverType, references: nil, out view)
+
+        internal func TryGetSymbolicOpenMapReceiverView(
+            receiverType TypeSymbol?,
+            references ReferenceResolver?,
+            @NotNullWhen(true) out view ImportedTypeSymbol?
         ) bool {
             view = nil
             if receiverType is not MapTypeSymbol map_ || MemberLookupHandleQueries.HasLegacyClrType(map_) ||
-                !TryProjectErasedClrType(map_, out var erasedMap) {
+                !TryProjectErasedClrType(map_, references, out var erasedMap) {
                 return false
+            }
+            let openDict = if erasedMap.IsGenericType {
+                erasedMap.GetGenericTypeDefinition()
+            } else {
+                typeof(System.Collections.Generic.Dictionary[_, _])
             }
             view = ImportedTypeSymbol.GetConstructed(
                 erasedMap,
-                typeof(System.Collections.Generic.Dictionary[_, _]),
+                openDict,
                 ImmutableArray.Create(map_.KeyType, map_.ValueType)
             )
             return true
@@ -4970,13 +4998,19 @@ internal class MemberLookup {
         func TryGetSymbolicOpenChannelReceiverView(
             receiverType TypeSymbol?,
             @NotNullWhen(true) out view ImportedTypeSymbol?
+        ) bool -> TryGetSymbolicOpenChannelReceiverView(receiverType, references: nil, out view)
+
+        internal func TryGetSymbolicOpenChannelReceiverView(
+            receiverType TypeSymbol?,
+            references ReferenceResolver?,
+            @NotNullWhen(true) out view ImportedTypeSymbol?
         ) bool {
             view = nil
             if receiverType is not ChannelTypeSymbol channel || MemberLookupHandleQueries.HasLegacyClrType(channel) {
                 return false
             }
             let open_ = ChannelTypeSymbol.OpenClrDefinition(channel.Direction)
-            let closedClr = if TryProjectErasedClrType(channel, out var erasedChannel) &&
+            let closedClr = if TryProjectErasedClrType(channel, references, out var erasedChannel) &&
                 erasedChannel is {IsGenericType: true} closedChannel {
                 closedChannel
             } else {
@@ -4999,8 +5033,14 @@ internal class MemberLookup {
         func TryGetSymbolicOpenReceiverView(
             receiverType TypeSymbol?,
             @NotNullWhen(true) out view ImportedTypeSymbol?
-        ) bool -> TryGetSymbolicOpenMapReceiverView(receiverType, out view) ||
-            TryGetSymbolicOpenChannelReceiverView(receiverType, out view)
+        ) bool -> TryGetSymbolicOpenReceiverView(receiverType, references: nil, out view)
+
+        internal func TryGetSymbolicOpenReceiverView(
+            receiverType TypeSymbol?,
+            references ReferenceResolver?,
+            @NotNullWhen(true) out view ImportedTypeSymbol?
+        ) bool -> TryGetSymbolicOpenMapReceiverView(receiverType, references, out view) ||
+            TryGetSymbolicOpenChannelReceiverView(receiverType, references, out view)
 
         /// Probes a user-defined (cref:StructSymbol) for the
         /// duck-typed enumerable shape (`GetEnumerator() → MoveNext() / Current`).
@@ -8563,7 +8603,8 @@ internal class MemberLookup {
         internal func TryProjectConstructedHierarchyClrType(
             source ImportedTypeSymbol?,
             targetOpenDefinition Type?,
-            out projectedType Type?
+            out projectedType Type?,
+            references ReferenceResolver? = nil
         ) bool {
             projectedType = nil
             if source == nil ||
@@ -8575,7 +8616,8 @@ internal class MemberLookup {
             let projectedArguments = [mappedArguments.Length]Type
             let contextObject = ResolveErasedObjectInContext(targetOpenDefinition)
             for var i = 0; i < mappedArguments.Length; i++ {
-                if !TryProjectErasedClrType(mappedArguments[i], out var projectedArgument) || projectedArgument == nil {
+                if !TryProjectErasedClrType(mappedArguments[i], references, out var projectedArgument) ||
+                    projectedArgument == nil {
                     return false
                 }
                 projectedArguments[i] = projectedArgument
@@ -8660,7 +8702,7 @@ internal class MemberLookup {
         /// @returns `true` when the enumerator shape matches.
         private func TryGetClrEnumeratorElementType(enumeratorType TypeSymbol, out elementType TypeSymbol?) bool {
             elementType = nil
-            if MemberLookupHandleQueries.TryGetMetadataEnumeratorElementType(enumeratorType, out elementType) {
+            if MemberLookupHandleQueries.TryGetMetadataSyncEnumeratorElementType(enumeratorType, out elementType) {
                 return true
             }
             let enumeratorClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(enumeratorType)

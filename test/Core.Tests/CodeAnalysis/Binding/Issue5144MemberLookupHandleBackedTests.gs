@@ -1785,6 +1785,221 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(colMeta, "switch__"))
     }
 
+    @Fact
+    func Round6_Finding1_StandaloneValueTuple1_AndNonCanonicalRest_MatchCrossRepresentationConstraints() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let vt1Def = RequireWellKnown(set, "System.ValueTuple`1")
+        let vt8Def = RequireWellKnown(set, "System.ValueTuple`8")
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let metaDateTime = RequireWellKnown(set, "System.DateTime")
+        let metaGuid = RequireWellKnown(set, "System.Guid")
+        let legacyDateTime = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(DateTime),
+            NullabilityFreeReason.TypeStructure
+        )
+        let legacyGuid = TypeSymbol.FromClrTypeWithoutNullability(typeof(Guid), NullabilityFreeReason.TypeStructure)
+
+        // 1. Standalone ValueTuple<DateTime> (1-element: cannot be flattened into TupleTypeSymbol).
+        let metaVt1Dt = set.GetConstructed(vt1Def, ImmutableArray.Create[TypeSymbol](metaDateTime))
+        let metaVt1Guid = set.GetConstructed(vt1Def, ImmutableArray.Create[TypeSymbol](metaGuid))
+        let legacyVt1Dt = ImportedTypeSymbol.GetConstructed(
+            typeof(ValueTuple[DateTime]),
+            typeof(ValueTuple[_]),
+            ImmutableArray.Create[TypeSymbol](legacyDateTime)
+        )
+        Assert.True(GSharpBinder.SameConstraintType(metaVt1Dt, legacyVt1Dt))
+        Assert.True(GSharpBinder.SameConstraintType(legacyVt1Dt, metaVt1Dt))
+        Assert.False(GSharpBinder.SameConstraintType(metaVt1Guid, legacyVt1Dt))
+
+        let metaListVt1Dt = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](metaVt1Dt))
+        let metaListVt1Guid = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](metaVt1Guid))
+        let legacyIListVt1Dt = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[ValueTuple[DateTime]]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](legacyVt1Dt)
+        )
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListVt1Dt, legacyIListVt1Dt, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListVt1Guid, legacyIListVt1Dt, tp: nil))
+
+        // 2. Non-canonical ValueTuple<int,...,DateTime> matches the equivalent legacy non-canonical construction,
+        //    and does NOT match a canonical 8-element TupleTypeSymbol.
+        let metaNonCanon = set.GetConstructed(
+            vt8Def,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                metaDateTime
+            )
+        )
+        let legacyNonCanon = ImportedTypeSymbol.GetConstructed(
+            typeof(ValueTuple[int32, int32, int32, int32, int32, int32, int32, DateTime]),
+            typeof(ValueTuple[_, _, _, _, _, _, _, _]),
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                legacyDateTime
+            )
+        )
+        let canonicalEightTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                metaDateTime
+            ),
+            ImmutableArray.Create[string?](nil, nil, nil, nil, nil, nil, nil, nil)
+        )
+        Assert.True(GSharpBinder.SameConstraintType(metaNonCanon, legacyNonCanon))
+        Assert.False(GSharpBinder.SameConstraintType(metaNonCanon, canonicalEightTuple))
+    }
+
+    @Fact
+    func Round6_Finding2_OpenMapWithReferenceOnlyHandleBackedValue_ResolvesView_AndBindsValuesAndCount() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace MapRefOnly5144 {\n" +
+                "    public sealed class MapEntry {\n" +
+                "        public int Id;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "MapRefOnly5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("MapRefOnly5144Lib")!!
+        let entryMeta = RequireType(mod_, "MapRefOnly5144.MapEntry")
+        Assert.Null(entryMeta.ClrType)
+
+        let mapSym = MapTypeSymbol.Get(TypeSymbol.String, entryMeta)
+        Assert.Null(mapSym.ClrType)
+
+        // Without resolver, reference-only value type cannot project; with resolver, open-map view succeeds.
+        Assert.False(MemberLookup.TryGetSymbolicOpenMapReceiverView(mapSym, out _))
+        Assert.True(MemberLookup.TryGetSymbolicOpenMapReceiverView(mapSym, resolver, out var mapView))
+        Assert.Equal(2, mapView.TypeArguments.Length)
+        Assert.Equal(TypeSymbol.String, mapView.TypeArguments[0])
+        Assert.Same(entryMeta, mapView.TypeArguments[1])
+
+        // End-to-end member access (.Count and .Values) binds cleanly in handles mode.
+        let program = BindProgram(
+            "package MapAccess5144\n" +
+                "import MapRefOnly5144\n" +
+                "public func ReadMap(entries map[string, MapEntry]) int32 {\n" +
+                "    let vals = entries.Values\n" +
+                "    return entries.Count + vals.Count\n" +
+                "}\n",
+            resolver
+        )
+        let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+        Assert.True(
+            errors.Length == 0,
+            "Unexpected diagnostics: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+        )
+    }
+
+    @Fact
+    func Round6_Finding3_SourceCollectionReturningImportedEnumeratorWithoutMoveNext_IsRejected() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace SyncEnum5144 {\n" +
+                "    public struct MissingMoveNextEnumerator {\n" +
+                "        public string Current => \"x\";\n" +
+                "    }\n" +
+                "    public struct ValidSyncEnumerator {\n" +
+                "        public bool MoveNext() => false;\n" +
+                "        public string Current => \"x\";\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "SyncEnum5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("SyncEnum5144Lib")!!
+        let badEnumMeta = RequireType(mod_, "SyncEnum5144.MissingMoveNextEnumerator")
+        let goodEnumMeta = RequireType(mod_, "SyncEnum5144.ValidSyncEnumerator")
+        Assert.Null(badEnumMeta.ClrType)
+        Assert.Null(goodEnumMeta.ClrType)
+
+        // Direct sync enumerator probe rejects missing MoveNext() while Current-only helper stays usable by async.
+        Assert.False(MemberLookupHandleQueries.TryGetMetadataSyncEnumeratorElementType(badEnumMeta, out _))
+        Assert.True(MemberLookupHandleQueries.TryGetMetadataEnumeratorElementType(badEnumMeta, out var rawCurrent))
+        Assert.Equal(TypeSymbol.String, rawCurrent)
+        Assert.True(MemberLookupHandleQueries.TryGetMetadataSyncEnumeratorElementType(goodEnumMeta, out var validElem))
+        Assert.Equal(TypeSymbol.String, validElem)
+
+        // Source collection probe through MemberLookup.TryGetUserPatternEnumerableElementType rejects bad enumerator.
+        let program = BindProgram(
+            "package SyncEnumProbe5144\n" +
+                "import SyncEnum5144\n" +
+                "public struct BadCollection {\n" +
+                "    public func GetEnumerator() MissingMoveNextEnumerator -> MissingMoveNextEnumerator()\n" +
+                "}\n" +
+                "public struct GoodCollection {\n" +
+                "    public func GetEnumerator() ValidSyncEnumerator -> ValidSyncEnumerator()\n" +
+                "}\n",
+            resolver
+        )
+        let badColl = program.Structs.Single((s StructSymbol) -> s.Name == "BadCollection")
+        let goodColl = program.Structs.Single((s StructSymbol) -> s.Name == "GoodCollection")
+        Assert.False(MemberLookup.TryGetUserPatternEnumerableElementType(badColl, out _))
+        Assert.True(MemberLookup.TryGetUserPatternEnumerableElementType(goodColl, out var probedElem))
+        Assert.Equal(TypeSymbol.String, probedElem)
+    }
+
+    @Fact
+    func Round6_Finding4_AnnotatedSliceWithNullableStringElement_PreservesElementNullabilityInArrayShape() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let metaIEnumStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let metaIEnumNullStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+
+        // Wrap a plain SliceTypeSymbol(string) in NullabilityAnnotatedTypeSymbol with flags [1 (non-null array), 2 (nullable element)].
+        let annotatedSlice = NullabilityAnnotatedTypeSymbol(
+            SliceTypeSymbol.Get(TypeSymbol.String),
+            ImmutableArray.Create[uint8](1, 2)
+        )
+        Assert.True(
+            MemberLookupHandleQueries.TryGetImportedArrayShape(
+                annotatedSlice,
+                out var rank,
+                out var isSz,
+                out var elemSym
+            )
+        )
+        Assert.Equal(1, rank)
+        Assert.True(isSz)
+        Assert.NotNull(elemSym)
+        Assert.True(elemSym.IsStatedNullable)
+        Assert.Equal(TypeSymbol.String, elemSym.UnwrapAnyNullability())
+
+        // Covariant constraint check rejects annotated string?[] for IEnumerable[string], accepts for IEnumerable[string?].
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(annotatedSlice, metaIEnumStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(annotatedSlice, metaIEnumNullStr, tp: nil))
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

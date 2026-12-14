@@ -17414,10 +17414,11 @@ partial class Binder {
                 return SameConstraintTypeArguments(leftTuple.ElementTypes, rightTuple.ElementTypes)
             }
             if IsValueTupleSymbol(left) && IsValueTupleSymbol(right) {
-                return SameConstraintTypeArguments(
-                    MemberLookupHandleQueries.GetValueTupleElementTypes(left),
-                    MemberLookupHandleQueries.GetValueTupleElementTypes(right)
-                )
+                let leftElems = MemberLookupHandleQueries.GetValueTupleElementTypes(left)
+                let rightElems = MemberLookupHandleQueries.GetValueTupleElementTypes(right)
+                if !leftElems.IsDefaultOrEmpty && !rightElems.IsDefaultOrEmpty {
+                    return SameConstraintTypeArguments(leftElems, rightElems)
+                }
             }
             if MemberLookupHandleQueries.TryGetImportedArrayShape(
                 left,
@@ -17569,6 +17570,8 @@ partial class Binder {
                         openDefinition = generic.GetGenericTypeDefinition()
                     }
                 }
+            } else if bare is TupleTypeSymbol {
+                return false
             } else if bare is ImportedTypeSymbol imported && imported.OpenDefinition != nil {
                 openDefinition = imported.OpenDefinition
             } else if MemberLookupHandleQueries.GetReflectionTypeOrNull(bare, allowSymbolicErasure: true) is {
