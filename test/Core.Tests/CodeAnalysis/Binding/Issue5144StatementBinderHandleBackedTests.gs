@@ -6988,6 +6988,471 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
     }
 
     // -------------------------------------------------------------------------
+    // 30. PR #6510 Review Round 22 regressions (ADR-0154 witnesses)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round22_Finding1_LoopAnalysis_ConstructedMetadataReceiverPreservesSymbolicElementTypeForIndexerSteps() {
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let holder = MakeSourceClass("Holder5144")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](holder),
+                out var listOfHolder,
+                ctx
+            )
+        )
+        Assert.Null(listOfHolder.ClrType)
+
+        // Direct witness on StatementBinder.AddStepTypes: stepping `[0]` (Element) on handle-backed
+        // `List[Holder]` MUST yield symbolic `Holder` rather than erased `System.Object`.
+        let scopeObj = BoundScope(nil, resolver)
+        let binder = GSharpBinder(scopeObj, function: nil)
+        let stmtField = typeof(GSharpBinder).GetField("statements", BindingFlags.Instance | BindingFlags.NonPublic)!!
+        let stmtBinder = cast[StatementBinder](stmtField.GetValue(binder)!!)
+        let recvTypeClass = typeof(StatementBinder).GetNestedType("ReceiverType", BindingFlags.NonPublic)!!
+        let recvCtor = recvTypeClass.GetConstructors(
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+        )[0]
+        let recvVal = recvCtor.Invoke([]object? {listOfHolder, nil})
+        let elemStep = RegionReceiverStep(RegionReceiverStepKind.Element, nil)
+        let listType = typeof(List[_]).MakeGenericType(recvTypeClass)
+        let nextList = Activator.CreateInstance(listType)!!
+        let addStepMethod = typeof(StatementBinder).GetMethod(
+            "AddStepTypes",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!!
+        let _ = addStepMethod.Invoke(stmtBinder, []object? {recvVal, elemStep, nextList})
+        let countProp = listType.GetProperty("Count")!!
+        let indexerProp = listType.GetProperty("Item")!!
+        let count = cast[int32](countProp.GetValue(nextList)!!)
+        Assert.True(count > 0)
+        let symProp = recvTypeClass.GetProperty("Symbol")!!
+        var sawHolder = false
+        for var i = 0; i < count; i++ {
+            let entry = indexerProp.GetValue(nextList, []object? {i})!!
+            let sym = cast[TypeSymbol?](symProp.GetValue(entry))
+            if object.ReferenceEquals(sym, holder) {
+                sawHolder = true
+            }
+        }
+        Assert.True(sawHolder, "Expected AddStepTypes on List[Holder] Element step to preserve symbolic Holder.")
+
+        // End-to-end Handles-mode compilation witness: `h.Items[0].Do()` inside a loop preserves narrowing on `ref flag string?`.
+        let source = `
+package Test5144
+import System.Collections.Generic
+
+class Item {
+    public func Do() { }
+}
+
+class Holder {
+    public var Items List[Item] = List[Item]()
+}
+
+func Run(h Holder, xs []int32, ref flag string?) int32 {
+    if flag != nil {
+        for x in xs {
+            h.Items[0].Do()
+            let _ = flag.Length
+        }
+    }
+    return 0
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r22f1.gs"))
+        using let comp = Compilation(resolver, ownsReferences: false, tree)
+        let diags = comp.GetDiagnostics()
+        Assert.Empty(diags)
+    }
+
+    @Fact
+    func Round22_Finding2_ExtensionDeconstruct_InvariantGenericPlatformToNullableWidening() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconListPlatWiden5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildIGroupingRepeatedExtensionDeconstructImage("ExtDeconListPlatWiden5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+            let stringDef = RequireType(coreLib, "System.String")
+
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](PlatformTypeSymbol.Get(stringDef)),
+                    out var listPlatStr,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringDef)),
+                    out var listNullStr,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](stringDef),
+                    out var listNonNullStr,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](listPlatStr, listNullStr),
+                    out var okGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](listNonNullStr, listNullStr),
+                    out var badInvGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](listPlatStr, listNonNullStr),
+                    out var badPlatNonNullGroup,
+                    ctx
+                )
+            )
+            Assert.Null(okGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (k, v) = g }", "r22f2.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            // Positive: IGrouping[List[string!], List[string?]] MUST infer T = List[string?] via platform-to-nullable widening.
+            let okScope = BoundScope(nil, resolver)
+            let _ = okScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let okBinder = GSharpBinder(okScope, function: nil)
+            let okStmt = cast[StatementBinder](stmtField.GetValue(okBinder)!!)
+            Assert.True(
+                okStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var okStmts
+                )
+            )
+            Assert.Empty(okBinder.Diagnostics)
+            let decls = okStmts.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.Equal(2, decls.Length)
+            let elemArgs = ConversionMetadataHelpers.GetElementPositions(decls[0].Variable.Type)
+            Assert.Equal(1, elemArgs.Length)
+            Assert.Equal(ReferenceNullabilityKind.Nullable, elemArgs[0].ReferenceNullability)
+
+            // Negatives: ordinary invariant `List[string]` vs `List[string?]` and illegal `List[string!] -> List[string]` MUST stay rejected.
+            for badGrp in[]TypeSymbol{badInvGroup, badPlatNonNullGroup} {
+                let badScope = BoundScope(nil, resolver)
+                let _ = badScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+                let badBinder = GSharpBinder(badScope, function: nil)
+                let badStmt = cast[StatementBinder](stmtField.GetValue(badBinder)!!)
+                Assert.False(
+                    badStmt.TryBindImportedDeconstruct(
+                        BoundVariableExpression(nil, ParameterSymbol("g", badGrp)),
+                        deconStmt.Identifiers,
+                        deconStmt.Location,
+                        isReadOnly: true,
+                        out _
+                    )
+                )
+            }
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    @Fact
+    func Round22_Finding3_ExtensionDeconstruct_DefersOpenContravariantGenericAndArrayPositionsUntilFixed() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconOpenContra5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildOpenContravariantDeferredPatternImage("ExtDeconOpenContra5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let actionDef = RequireType(coreLib, "System.Action`1")
+            let objectDef = RequireType(coreLib, "System.Object")
+            let stringDef = RequireType(coreLib, "System.String")
+
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    actionDef,
+                    ImmutableArray.Create[TypeSymbol](objectDef),
+                    out var actionObj,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    actionDef,
+                    ImmutableArray.Create[TypeSymbol](stringDef),
+                    out var actionStr,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](stringDef, actionObj),
+                    out var okGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](stringDef, actionStr),
+                    out var badGroup,
+                    ctx
+                )
+            )
+            Assert.Null(okGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (k, c) = g }", "r22f3.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            // Positive 1: `IGrouping<string, Action<object>>` matches `IGrouping<T, Action<IEnumerable<T>>>` with T = string.
+            let s1 = BoundScope(nil, resolver)
+            let _ = s1.TryImport(ImportSymbol("N5144OpenGen", "N5144OpenGen", declaration: nil))
+            let b1 = GSharpBinder(s1, function: nil)
+            let sb1 = cast[StatementBinder](stmtField.GetValue(b1)!!)
+            Assert.True(
+                sb1.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts1
+                )
+            )
+            Assert.Empty(b1.Diagnostics)
+            let d1 = stmts1.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(stringDef, d1[0].Variable.Type))
+
+            // Positive 2: `IGrouping<string, Action<object>>` matches `IGrouping<T, Action<T[]>>` with T = string.
+            let s2 = BoundScope(nil, resolver)
+            let _ = s2.TryImport(ImportSymbol("N5144OpenArr", "N5144OpenArr", declaration: nil))
+            let b2 = GSharpBinder(s2, function: nil)
+            let sb2 = cast[StatementBinder](stmtField.GetValue(b2)!!)
+            Assert.True(
+                sb2.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts2
+                )
+            )
+            Assert.Empty(b2.Diagnostics)
+            let d2 = stmts2.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(stringDef, d2[0].Variable.Type))
+
+            // Negatives: `Action<string>` does NOT contravariantly accept `IEnumerable<string>` or `string[]`.
+            let s3 = BoundScope(nil, resolver)
+            let _ = s3.TryImport(ImportSymbol("N5144OpenGen", "N5144OpenGen", declaration: nil))
+            let b3 = GSharpBinder(s3, function: nil)
+            let sb3 = cast[StatementBinder](stmtField.GetValue(b3)!!)
+            Assert.False(
+                sb3.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+
+            let s4 = BoundScope(nil, resolver)
+            let _ = s4.TryImport(ImportSymbol("N5144OpenArr", "N5144OpenArr", declaration: nil))
+            let b4 = GSharpBinder(s4, function: nil)
+            let sb4 = cast[StatementBinder](stmtField.GetValue(b4)!!)
+            Assert.False(
+                sb4.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    @Fact
+    func Round22_Finding4_ExtensionDeconstruct_RankingProbeEnforcesNotNullAndNonNullClassConstraints() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconNotNullRank5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(
+                extLibPath,
+                BuildNotNullConstrainedMixedBoundsDeconstructImage("ExtDeconNotNullRank5144")
+            )
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let actionDef = RequireType(coreLib, "System.Action`1")
+            let objectDef = RequireType(coreLib, "System.Object")
+            let stringDef = RequireType(coreLib, "System.String")
+
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    actionDef,
+                    ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(objectDef)),
+                    out var actionNullObj,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](actionNullObj, stringDef),
+                    out var okGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](actionNullObj, NullableTypeSymbol.Get(stringDef)),
+                    out var badNullGroup,
+                    ctx
+                )
+            )
+            Assert.Null(okGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (first, count) = g }", "r22f4.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            // Positive 1 (`where T : notnull`): `IGrouping<Action<object?>, string>` MUST fix `T = string` (not widen to `object?`).
+            let s1 = BoundScope(nil, resolver)
+            let _ = s1.TryImport(ImportSymbol("N5144NotNull", "N5144NotNull", declaration: nil))
+            let b1 = GSharpBinder(s1, function: nil)
+            let sb1 = cast[StatementBinder](stmtField.GetValue(b1)!!)
+            Assert.True(
+                sb1.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts1
+                )
+            )
+            Assert.Empty(b1.Diagnostics)
+            let d1 = stmts1.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(stringDef, d1[0].Variable.Type))
+            Assert.Equal(ReferenceNullabilityKind.NotNull, d1[0].Variable.Type.ReferenceNullability)
+
+            // Positive 2 (`where T : class` non-null): `IGrouping<Action<object?>, string>` MUST likewise fix `T = string`.
+            let s2 = BoundScope(nil, resolver)
+            let _ = s2.TryImport(ImportSymbol("N5144ClassNN", "N5144ClassNN", declaration: nil))
+            let b2 = GSharpBinder(s2, function: nil)
+            let sb2 = cast[StatementBinder](stmtField.GetValue(b2)!!)
+            Assert.True(
+                sb2.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts2
+                )
+            )
+            Assert.Empty(b2.Diagnostics)
+            let d2 = stmts2.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(stringDef, d2[0].Variable.Type))
+            Assert.Equal(ReferenceNullabilityKind.NotNull, d2[0].Variable.Type.ReferenceNullability)
+
+            // Negative: `IGrouping<Action<object?>, string?>` has no non-null candidate -> MUST be rejected.
+            let s3 = BoundScope(nil, resolver)
+            let _ = s3.TryImport(ImportSymbol("N5144NotNull", "N5144NotNull", declaration: nil))
+            let b3 = GSharpBinder(s3, function: nil)
+            let sb3 = cast[StatementBinder](stmtField.GetValue(b3)!!)
+            Assert.False(
+                sb3.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badNullGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -12166,6 +12631,269 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
 
             let gp = mb.AddGenericParameter(deconMethod, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
             let _ = mb.AddGenericParameterConstraint(gp, idispRef)
+            return SerializePe(mb)
+        }
+
+        private func BuildOpenContravariantDeferredPatternImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let linqRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Linq"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let igroupingRef = mb.AddTypeReference(
+                linqRef,
+                mb.GetOrAddString("System.Linq"),
+                mb.GetOrAddString("IGrouping`2")
+            )
+            let actionRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Action`1"))
+            let ienumRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Collections.Generic"),
+                mb.GetOrAddString("IEnumerable`1")
+            )
+            let extAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("ExtensionAttribute")
+            )
+            let extAttrSig = BlobBuilder()
+            BlobEncoder(extAttrSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let extAttrCtor = mb.AddMemberReference(extAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(extAttrSig))
+            let emptyBlob = BlobBuilder()
+            emptyBlob.WriteUInt16(0x0001)
+            emptyBlob.WriteUInt16(0)
+            let emptyBlobHandle = mb.GetOrAddBlob(emptyBlob)
+            let _ = mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, extAttrCtor, emptyBlobHandle)
+
+            let ncAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("NullableContextAttribute")
+            )
+            let ncCtorSig = BlobBuilder()
+            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+            )
+            let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
+            let ncBlob = BlobBuilder()
+            ncBlob.WriteUInt16(0x0001)
+            ncBlob.WriteByte(1)
+            ncBlob.WriteUInt16(0)
+            let ncBlobHandle = mb.GetOrAddBlob(ncBlob)
+
+            // 1. N5144OpenGen.OpenGenExt.Deconstruct<T>(this IGrouping<T, Action<IEnumerable<T>>> g, out T key, out int count)
+            let gp1 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("g"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("key"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+            let genSig = BlobBuilder()
+            BlobEncoder(genSig).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let g = p.AddParameter().Type().GenericInstantiation(igroupingRef, 2, isValueType: false)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    let act = g.AddArgument().GenericInstantiation(actionRef, 1, isValueType: false)
+                    let en = act.AddArgument().GenericInstantiation(ienumRef, 1, isValueType: false)
+                    en.AddArgument().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).Int32()
+                }
+            )
+            let genMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(genSig),
+                -1,
+                gp1
+            )
+            let _ = mb.AddCustomAttribute(genMethod, extAttrCtor, emptyBlobHandle)
+            let genClass = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144OpenGen"),
+                mb.GetOrAddString("OpenGenExt"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                genMethod
+            )
+            let _ = mb.AddCustomAttribute(genClass, extAttrCtor, emptyBlobHandle)
+            let _ = mb.AddCustomAttribute(genClass, ncCtor, ncBlobHandle)
+
+            // 2. N5144OpenArr.OpenArrExt.Deconstruct<T>(this IGrouping<T, Action<T[]>> g, out T key, out int count)
+            let ap1 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("g"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("key"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+            let arrSig = BlobBuilder()
+            BlobEncoder(arrSig).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let g = p.AddParameter().Type().GenericInstantiation(igroupingRef, 2, isValueType: false)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    let act = g.AddArgument().GenericInstantiation(actionRef, 1, isValueType: false)
+                    act.AddArgument().SZArray().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).Int32()
+                }
+            )
+            let arrMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(arrSig),
+                -1,
+                ap1
+            )
+            let _ = mb.AddCustomAttribute(arrMethod, extAttrCtor, emptyBlobHandle)
+            let arrClass = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144OpenArr"),
+                mb.GetOrAddString("OpenArrExt"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                arrMethod
+            )
+            let _ = mb.AddCustomAttribute(arrClass, extAttrCtor, emptyBlobHandle)
+            let _ = mb.AddCustomAttribute(arrClass, ncCtor, ncBlobHandle)
+
+            let ggp = mb.AddGenericParameter(genMethod, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let agp = mb.AddGenericParameter(arrMethod, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            AddNullable2Attribute(mb, runtimeRef, ggp)
+            AddNullable2Attribute(mb, runtimeRef, agp)
+            return SerializePe(mb)
+        }
+
+        private func BuildNotNullConstrainedMixedBoundsDeconstructImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let linqRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Linq"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let igroupingRef = mb.AddTypeReference(
+                linqRef,
+                mb.GetOrAddString("System.Linq"),
+                mb.GetOrAddString("IGrouping`2")
+            )
+            let actionRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("Action`1"))
+            let extAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("ExtensionAttribute")
+            )
+            let extAttrSig = BlobBuilder()
+            BlobEncoder(extAttrSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let extAttrCtor = mb.AddMemberReference(extAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(extAttrSig))
+            let emptyBlob = BlobBuilder()
+            emptyBlob.WriteUInt16(0x0001)
+            emptyBlob.WriteUInt16(0)
+            let emptyBlobHandle = mb.GetOrAddBlob(emptyBlob)
+            let _ = mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, extAttrCtor, emptyBlobHandle)
+
+            let ncAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("NullableContextAttribute")
+            )
+            let ncCtorSig = BlobBuilder()
+            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+            )
+            let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
+            let ncBlob = BlobBuilder()
+            ncBlob.WriteUInt16(0x0001)
+            ncBlob.WriteByte(1)
+            ncBlob.WriteUInt16(0)
+            let ncBlobHandle = mb.GetOrAddBlob(ncBlob)
+
+            // 1. N5144NotNull: Deconstruct<T>(this IGrouping<Action<T>, T> value, out T first, out int count) where T : notnull
+            //    (Under [NullableContext(1)], an unannotated GenericParameter without [Nullable(2)] encodes `where T : notnull`.)
+            let p1 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("value"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("first"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+            let sig1 = BlobBuilder()
+            BlobEncoder(sig1).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let g = p.AddParameter().Type().GenericInstantiation(igroupingRef, 2, isValueType: false)
+                    let act = g.AddArgument().GenericInstantiation(actionRef, 1, isValueType: false)
+                    act.AddArgument().GenericMethodTypeParameter(0)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).Int32()
+                }
+            )
+            let m1 = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(sig1),
+                -1,
+                p1
+            )
+            let _ = mb.AddCustomAttribute(m1, extAttrCtor, emptyBlobHandle)
+            let c1 = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144NotNull"),
+                mb.GetOrAddString("NotNullRankExt"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                m1
+            )
+            let _ = mb.AddCustomAttribute(c1, extAttrCtor, emptyBlobHandle)
+            let _ = mb.AddCustomAttribute(c1, ncCtor, ncBlobHandle)
+
+            // 2. N5144ClassNN: Deconstruct<T>(this IGrouping<Action<T>, T> value, out T first, out int count) where T : class (non-null)
+            let p2 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("value"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("first"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+            let m2 = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(sig1),
+                -1,
+                p2
+            )
+            let _ = mb.AddCustomAttribute(m2, extAttrCtor, emptyBlobHandle)
+            let c2 = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144ClassNN"),
+                mb.GetOrAddString("ClassNonNullRankExt"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                m2
+            )
+            let _ = mb.AddCustomAttribute(c2, extAttrCtor, emptyBlobHandle)
+            let _ = mb.AddCustomAttribute(c2, ncCtor, ncBlobHandle)
+
+            let _ = mb.AddGenericParameter(m1, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let _ = mb.AddGenericParameter(
+                m2,
+                GenericParameterAttributes.ReferenceTypeConstraint,
+                mb.GetOrAddString("T"),
+                0
+            )
             return SerializePe(mb)
         }
 

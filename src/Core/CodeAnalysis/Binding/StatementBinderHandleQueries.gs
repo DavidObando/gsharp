@@ -2620,6 +2620,7 @@ internal shared class StatementBinderHandleQueries {
         } else {
             GenericParameterAttributes.Covariant
         }
+        let deferredChecks = List[(Type, TypeSymbol, GenericParameterAttributes)]()
         if !TryUnifyClrTypeWithHandleBackedSymbol(
             receiverParam.ParameterType,
             bare,
@@ -2627,7 +2628,8 @@ internal shared class StatementBinderHandleQueries {
             lowerBounds,
             upperBounds,
             topVariance,
-            receiverImageSet
+            receiverImageSet,
+            deferredChecks
         ) {
             return false
         }
@@ -2643,6 +2645,22 @@ internal shared class StatementBinderHandleQueries {
             ) ||
                 bound[i] == nil {
                 return false
+            }
+        }
+        if deferredChecks.Count > 0 {
+            if receiverImageSet == nil {
+                return false
+            }
+            for (deferredPattern, deferredActual, deferredVariance) in deferredChecks {
+                if !ValidateDeferredOpenPatternCheck(
+                    receiverImageSet,
+                    deferredPattern,
+                    deferredActual,
+                    deferredVariance,
+                    bound
+                ) {
+                    return false
+                }
             }
         }
         openMethod = openDecl
@@ -3183,7 +3201,8 @@ internal shared class StatementBinderHandleQueries {
                     ) {
                         return false
                     }
-                } else if !HaveFullNullabilityContractEquality(srcArg, tgtArg) {
+                } else if !HaveFullNullabilityContractEquality(srcArg, tgtArg) &&
+                    (requireStrictNullabilityEquality || !Conversion.IsPlatformArgumentWidening(srcArg, tgtArg)) {
                     return false
                 }
             }
@@ -4320,7 +4339,8 @@ internal shared class StatementBinderHandleQueries {
         lowerBounds[]List[TypeSymbol],
         upperBounds[]List[TypeSymbol],
         variance GenericParameterAttributes,
-        receiverImageSet ReferenceImageSet?
+        receiverImageSet ReferenceImageSet?,
+        deferredChecks List[(Type, TypeSymbol, GenericParameterAttributes)]
     ) bool {
         var pattern = openClrType
         if pattern.IsByRef {
@@ -4362,7 +4382,8 @@ internal shared class StatementBinderHandleQueries {
                     lowerBounds,
                     upperBounds,
                     GenericParameterAttributes.None,
-                    receiverImageSet
+                    receiverImageSet,
+                    deferredChecks
                 )
             }
             return false
@@ -4390,10 +4411,15 @@ internal shared class StatementBinderHandleQueries {
                     lowerBounds,
                     upperBounds,
                     elemVariance,
-                    receiverImageSet
+                    receiverImageSet,
+                    deferredChecks
                 )
             }
             if pattern.ContainsGenericParameters {
+                if variance != GenericParameterAttributes.None {
+                    deferredChecks.Add((pattern, preservedActual, variance))
+                    return true
+                }
                 return false
             }
         }
@@ -4417,7 +4443,8 @@ internal shared class StatementBinderHandleQueries {
                         lowerBounds,
                         upperBounds,
                         childVariance,
-                        receiverImageSet
+                        receiverImageSet,
+                        deferredChecks
                     ) {
                         return false
                     }
@@ -4425,6 +4452,10 @@ internal shared class StatementBinderHandleQueries {
                 return true
             }
             if pattern.ContainsGenericParameters {
+                if variance != GenericParameterAttributes.None {
+                    deferredChecks.Add((pattern, preservedActual, variance))
+                    return true
+                }
                 return false
             }
         }
@@ -4697,6 +4728,100 @@ internal shared class StatementBinderHandleQueries {
         return true
     }
 
+    private func ValidateDeferredOpenPatternCheck(
+        set ReferenceImageSet,
+        openPattern Type,
+        actual TypeSymbol,
+        variance GenericParameterAttributes,
+        bound[]TypeSymbol?
+    ) bool {
+        if !TrySubstituteOpenPatternWithSymbolicArgs(set, openPattern, bound, out var substituted) ||
+            substituted == nil {
+            return false
+        }
+        let actualBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actual)
+        let subBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(substituted)
+        if actualBare == nil || subBare == nil {
+            return false
+        }
+        let ctx = CreateImportContext(set, actualBare)
+        if variance == GenericParameterAttributes.Contravariant {
+            return MetadataAssignability.IsReferenceTypeForVariance(set, subBare, ctx) &&
+                MetadataAssignability.IsAssignableTo(set, subBare, actualBare, ctx, allowNullableLift: false) &&
+                IsCovariantNullabilityCompatible(
+                substituted,
+                actual,
+                requireReferenceTypeForVariance: true,
+                fallbackImageSet: set
+            )
+        }
+        if variance == GenericParameterAttributes.Covariant {
+            return MetadataAssignability.IsReferenceTypeForVariance(set, actualBare, ctx) &&
+                MetadataAssignability.IsAssignableTo(set, actualBare, subBare, ctx, allowNullableLift: false) &&
+                IsCovariantNullabilityCompatible(
+                actual,
+                substituted,
+                requireReferenceTypeForVariance: true,
+                fallbackImageSet: set
+            )
+        }
+        return false
+    }
+
+    private func TrySubstituteOpenPatternWithSymbolicArgs(
+        set ReferenceImageSet,
+        clrType Type,
+        bound[]TypeSymbol?,
+        @NotNullWhen(true) out symbol TypeSymbol?
+    ) bool {
+        symbol = nil
+        if clrType.IsByRef || clrType.IsPointer {
+            return false
+        }
+        if clrType.IsGenericParameter && clrType.DeclaringMethod != nil {
+            let pos = clrType.GenericParameterPosition
+            if pos >= 0 && pos < bound.Length && bound[pos] is {} argSym {
+                symbol = argSym
+                return true
+            }
+            return false
+        }
+        if clrType.IsArray && clrType.GetElementType() is {} elemClr {
+            if !TrySubstituteOpenPatternWithSymbolicArgs(set, elemClr, bound, out var elemSym) || elemSym == nil {
+                return false
+            }
+            if clrType.IsSZArray {
+                symbol = MetadataArrayTypeSymbol(elemSym, isVector: true, ownerImageSet: set)
+                return true
+            }
+            let rank = clrType.GetArrayRank()
+            if rank == 1 {
+                symbol = MetadataArrayTypeSymbol(elemSym, isVector: false, ownerImageSet: set)
+                return true
+            }
+            symbol = RectangularArrayTypeSymbol.Get(elemSym, rank)
+            return true
+        }
+        if clrType.IsGenericType {
+            let openDef = clrType.GetGenericTypeDefinition()
+            if !TryResolveOpenMetadataDefInImageSet(set, openDef, out var mdDef) || mdDef == nil {
+                return false
+            }
+            let clrArgs = clrType.GetGenericArguments()
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for clrArg in clrArgs {
+                if !TrySubstituteOpenPatternWithSymbolicArgs(set, clrArg, bound, out var argSym) || argSym == nil {
+                    return false
+                }
+                argBuilder.Add(argSym)
+            }
+            let ctx = CompilationImportContext(set)
+            return MetadataTypeSubstitution.TryConstruct(set, mdDef, argBuilder.MoveToImmutable(), out symbol, ctx) &&
+                symbol != nil
+        }
+        return TryResolveConcreteReflectionTypeInImageSet(set, clrType, out symbol)
+    }
+
     private func SymbolicCandidateMaySatisfyParameterConstraints(
         parameterType Type,
         candidate TypeSymbol,
@@ -4714,6 +4839,10 @@ internal shared class StatementBinderHandleQueries {
             effectiveSet = ownSet
         }
         let attrs = parameterType.GenericParameterAttributes
+        if effectiveSet != nil && MetadataAssignability.IsByRefLike(effectiveSet, candidate) &&
+            !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
+            return false
+        }
         if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
             let isVal = if effectiveSet != nil {
                 MetadataAssignability.IsValueType(effectiveSet, bare)
@@ -4721,6 +4850,9 @@ internal shared class StatementBinderHandleQueries {
                 MetadataTypeSymbolQueries.IsValueType(bare)
             }
             if !isVal || candidate.IsValueTypeNullable {
+                return false
+            }
+            if HasDeclaredUnmanagedConstraint(parameterType) && !Binder.IsUnmanagedTypeForConstraint(candidate) {
                 return false
             }
         }
@@ -4734,6 +4866,22 @@ internal shared class StatementBinderHandleQueries {
                     return false
                 }
             } else if MetadataTypeSymbolQueries.IsValueType(bare) {
+                return false
+            }
+            if GetDeclaredGenericParameterNullability(parameterType) == ReferenceNullabilityKind.NotNull &&
+                !Binder.SatisfiesNotNullConstraint(candidate) {
+                return false
+            }
+        } else if HasDeclaredNotNullConstraint(parameterType) {
+            if (
+                effectiveSet != nil && MetadataAssignability.TryGetValueNullableUnderlying(
+                    effectiveSet,
+                    candidate,
+                    out _
+                )
+            ) ||
+                candidate.IsValueTypeNullable ||
+                !Binder.SatisfiesNotNullConstraint(candidate) {
                 return false
             }
         }

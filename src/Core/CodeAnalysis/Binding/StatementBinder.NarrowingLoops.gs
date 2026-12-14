@@ -1342,6 +1342,27 @@ internal partial class StatementBinder {
                     next
                 )
             }
+            case constructed is ConstructedMetadataTypeSymbol {
+                if !constructed.TypeArguments.IsDefaultOrEmpty &&
+                    StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                    constructed,
+                    binderCtx.References,
+                    out var openDef,
+                    preferOpenDefinition: true
+                ) {
+                    let mdOutcome = AddClrStepTypes(openDef, step, constructed.TypeArguments, openDef, next)
+                    if mdOutcome != StepAbsent || !MetadataTypeSymbolQueries.IsValueType(constructed) {
+                        return mdOutcome
+                    }
+                    return AddClrStepTypes(
+                        typeof(Nullable[_]),
+                        step,
+                        ImmutableArray.Create[TypeSymbol](constructed),
+                        typeof(Nullable[_]),
+                        next
+                    )
+                }
+            }
             case imported is ImportedTypeSymbol {
                 if imported.OpenDefinition is {} definition && !imported.TypeArguments.IsDefaultOrEmpty {
                     let importedOutcome = AddClrStepTypes(definition, step, imported.TypeArguments, definition, next)
