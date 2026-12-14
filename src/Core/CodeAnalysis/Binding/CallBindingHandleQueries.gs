@@ -332,7 +332,7 @@ internal shared class CallBindingHandleQueries {
             return false
         }
         if bare is SequenceTypeSymbol seq &&
-            TryGetReflectionTypeExtended(seq.ElementType, references, out var seqElem, allowSymbolicErasure) {
+            TryGetEffectiveReflectionType(seq.ElementType, references, out var seqElem, allowSymbolicErasure) {
             return TryMakeGenericFromName(
                 "System.Collections.Generic.IEnumerable`1",
                 typeof(IEnumerable[_]),
@@ -342,7 +342,7 @@ internal shared class CallBindingHandleQueries {
             )
         }
         if bare is AsyncSequenceTypeSymbol aseq &&
-            TryGetReflectionTypeExtended(aseq.ElementType, references, out var aseqElem, allowSymbolicErasure) {
+            TryGetEffectiveReflectionType(aseq.ElementType, references, out var aseqElem, allowSymbolicErasure) {
             return TryMakeGenericFromName(
                 "System.Collections.Generic.IAsyncEnumerable`1",
                 typeof(System.Collections.Generic.IAsyncEnumerable[_]),
@@ -352,8 +352,8 @@ internal shared class CallBindingHandleQueries {
             )
         }
         if bare is MapTypeSymbol map_ &&
-            TryGetReflectionTypeExtended(map_.KeyType, references, out var keyClr, allowSymbolicErasure) &&
-            TryGetReflectionTypeExtended(map_.ValueType, references, out var valClr, allowSymbolicErasure) {
+            TryGetEffectiveReflectionType(map_.KeyType, references, out var keyClr, allowSymbolicErasure) &&
+            TryGetEffectiveReflectionType(map_.ValueType, references, out var valClr, allowSymbolicErasure) {
             return TryMakeGenericFromName(
                 "System.Collections.Generic.Dictionary`2",
                 typeof(Dictionary[_, _]),
@@ -363,7 +363,7 @@ internal shared class CallBindingHandleQueries {
             )
         }
         if bare is ChannelTypeSymbol ch &&
-            TryGetReflectionTypeExtended(ch.ElementType, references, out var chElem, allowSymbolicErasure) {
+            TryGetEffectiveReflectionType(ch.ElementType, references, out var chElem, allowSymbolicErasure) {
             let openHost = ChannelTypeSymbol.OpenClrDefinition(ch.Direction)
             return TryMakeGenericFromName(
                 openHost.FullName ?? string.Empty,
@@ -494,7 +494,7 @@ internal shared class CallBindingHandleQueries {
             clrType = projected
             return true
         }
-        if TryGetEffectiveReflectionType(type, references, out var resolved) {
+        if HasConcreteClrBacking(type) && TryGetEffectiveReflectionType(type, references, out var resolved) {
             clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }
@@ -1004,12 +1004,29 @@ internal shared class CallBindingHandleQueries {
         ["System.Int64"] = HashSet[string](StringComparer.Ordinal){"System.UInt64"}
     }
 
+    internal func TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
+        type TypeSymbol?,
+        @NotNullWhen(true) out fullName string?
+    ) bool {
+        fullName = nil
+        let target = UnwrapByRefForNumericTarget(type)
+        if target == nil {
+            return false
+        }
+        let effective = if ConversionMetadataHelpers.TryGetValueNullableUnderlying(target, out var underlying) {
+            underlying
+        } else {
+            target
+        }
+        return ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(effective, out fullName)
+    }
+
     internal func CompareNumericConversionTargetsForSymbols(
         paramA TypeSymbol?,
         paramB TypeSymbol?,
         source TypeSymbol?
     ) int32 {
-        if source == nil || !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out var sourceName) {
+        if source == nil || !TryGetNumericPrimitiveFullNameUnwrappingValueNullable(source, out var sourceName) {
             return 0
         }
         let targetA = UnwrapByRefForNumericTarget(paramA)
@@ -1060,16 +1077,31 @@ internal shared class CallBindingHandleQueries {
     }
 
     internal func CompareNumericTargetsForSymbols(paramA TypeSymbol?, paramB TypeSymbol?, source TypeSymbol?) int32 {
-        if source == nil || !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out _) {
+        if source == nil || !TryGetNumericPrimitiveFullNameUnwrappingValueNullable(source, out _) {
             return 0
         }
-        let targetA = UnwrapByRefForNumericTarget(paramA)
-        let targetB = UnwrapByRefForNumericTarget(paramB)
-        if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetA, out var nameA) ||
-            !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(targetB, out var nameB) {
+        if !TryGetNumericPrimitiveFullNameUnwrappingValueNullable(paramA, out var nameA) ||
+            !TryGetNumericPrimitiveFullNameUnwrappingValueNullable(paramB, out var nameB) {
             return 0
         }
         return CompareNumericTargetFullNames(nameA, nameB)
+    }
+
+    /// Tells whether `System.MulticastDelegate` is assignable to handle-backed [`target`](paramref)
+    /// (covering `object`, `Delegate`, `MulticastDelegate`, and interfaces such as `ICloneable` / `ISerializable`).
+    internal func IsMulticastDelegateAssignableTo(target TypeSymbol) bool {
+        if ConversionMetadataHelpers.IsObjectType(target) || ConversionMetadataHelpers.IsSystemDelegateBaseType(
+            target
+        ) {
+            return true
+        }
+        if !ConversionMetadataHelpers.TryGetOwnerImageSet(target, out var set) {
+            return false
+        }
+        if set.WellKnown.TryGet("System.MulticastDelegate") is not{} mdKey || set.GetTypeSymbol(mdKey) is not{} mdSym {
+            return false
+        }
+        return ConversionMetadataHelpers.IsMetadataAssignableTo(mdSym, target)
     }
 
     private func UnwrapByRefForNumericTarget(type TypeSymbol?) TypeSymbol? -> if type is ByRefTypeSymbol byRef {
@@ -1719,10 +1751,17 @@ internal shared class CallBindingHandleQueries {
             }
         }
         // Fallback: unique 1-parameter Add method across self, base, and implemented interfaces.
+        // Key visited entries by definition + substituted type arguments so distinct constructions
+        // (e.g. `ICombined : IAdd<string>, IAdd<int>`) are both inspected for uniqueness.
         var uniqueElement TypeSymbol? = nil
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        let visited = HashSet[string](StringComparer.Ordinal)
         let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
-        if visited.Add(startDef) {
+        let startNode TypeSymbol = if startArgs.IsDefaultOrEmpty {
+            startDef
+        } else {
+            ctx.GetConstructed(startDef, startArgs)
+        }
+        if visited.Add(MetadataTypeKeys.Of(startNode)) {
             queue.Enqueue((startDef, startArgs))
         }
         var steps = 0
@@ -1752,23 +1791,27 @@ internal shared class CallBindingHandleQueries {
                 }
                 uniqueElement = paramType
             }
-            if MemberLookupHandleQueries.TryGetMetadataRelationshipTypeSymbols(
-                if currentArgs.IsDefaultOrEmpty {
-                    currentDef
-                } else {
-                    ctx.GetConstructed(currentDef, currentArgs)
-                },
-                out var rels
-            ) {
+            let currentNode TypeSymbol = if currentArgs.IsDefaultOrEmpty {
+                currentDef
+            } else {
+                ctx.GetConstructed(currentDef, currentArgs)
+            }
+            if MemberLookupHandleQueries.TryGetMetadataRelationshipTypeSymbols(currentNode, out var rels) {
                 for rel in rels {
                     if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
                         rel,
                         out var relDef,
                         out var relArgs,
                         out _
-                    ) &&
-                        visited.Add(relDef) {
-                        queue.Enqueue((relDef, relArgs))
+                    ) {
+                        let relNode TypeSymbol = if relArgs.IsDefaultOrEmpty {
+                            relDef
+                        } else {
+                            ctx.GetConstructed(relDef, relArgs)
+                        }
+                        if visited.Add(MetadataTypeKeys.Of(relNode)) {
+                            queue.Enqueue((relDef, relArgs))
+                        }
                     }
                 }
             }

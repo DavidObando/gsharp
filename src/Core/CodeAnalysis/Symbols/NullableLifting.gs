@@ -127,7 +127,8 @@ shared class NullableLifting {
         if clr != nil {
             return references.ProjectClrType(clr, consumerAssemblyName)
         }
-        if typeSymbol != nil && MetadataTypeSymbolQueries.TryGetReflectionType(
+        if typeSymbol != nil && !TypeSymbol.ContainsTypeParameter(typeSymbol) &&
+            !TypeSymbol.ContainsSameCompilationUserType(typeSymbol) && MetadataTypeSymbolQueries.TryGetReflectionType(
             typeSymbol,
             references,
             out var bridgedClr

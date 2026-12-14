@@ -4650,9 +4650,7 @@ internal shared class ClrOverloadResolution {
                                 return false
                             }
                             if ConversionMetadataHelpers.IsHandleBackedType(stripped) {
-                                if !ConversionMetadataHelpers.IsObjectType(stripped) &&
-                                    !ConversionMetadataHelpers.IsSystemDelegateBaseType(stripped) &&
-                                    !MemberLookupHandleQueries.IsImportedDelegateType(stripped) {
+                                if !CallBindingHandleQueries.IsMulticastDelegateAssignableTo(stripped) {
                                     return false
                                 }
                                 continue

@@ -3667,8 +3667,14 @@ internal partial class OverloadResolver {
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
-            if ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(argType, out var argFullName) &&
-                ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(paramType, out var paramFullName) &&
+            if CallBindingHandleQueries.TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
+                argType,
+                out var argFullName
+            ) &&
+                CallBindingHandleQueries.TryGetNumericPrimitiveFullNameUnwrappingValueNullable(
+                paramType,
+                out var paramFullName
+            ) &&
                 NumericWideningLattice.IsWidening(argFullName, paramFullName) {
                 return ClrOverloadResolution.ImplicitConversionKind.NumericWidening
             }

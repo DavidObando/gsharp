@@ -971,6 +971,216 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
     }
 
+    // -------------------------------------------------------------------------
+    // 6. Round-2 Copilot review regression tests (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_MapWithHandleBackedKeyAndNullableValue_ProjectsDictionaryWithNullableInt32() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace MapNullVal5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public static class MapApi {\n" +
+                "        public static int Take(Dictionary<Widget, int?> d) => d.Count;\n" +
+                "        public static int Take(object o) => -1;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "MapNullVal5144Lib"
+        )
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let mod_ = resolver.ImageSet!!.FindModule("MapNullVal5144Lib")!!
+            let widgetSym = RequireType(mod_, "MapNullVal5144.Widget")
+            Assert.Null(widgetSym.ClrType)
+
+            let mapSym = MapTypeSymbol.Get(widgetSym, NullableTypeSymbol.Get(TypeSymbol.Int32))
+            Assert.True(CallBindingHandleQueries.TryGetEffectiveReflectionType(mapSym, resolver, out var dictClr))
+            let genArgs = dictClr.GetGenericArguments()
+            Assert.Equal(2, genArgs.Length)
+            Assert.Equal("MapNullVal5144.Widget", genArgs[0].FullName)
+            Assert.True(NullableLifting.IsValueTypeNullableClr(genArgs[1]))
+            Assert.Equal("System.Int32", NullableLifting.GetValueTypeNullableUnderlyingClr(genArgs[1])!!.FullName)
+        }
+
+        let source = "package MapNullValConsumer5144\n" +
+            "import MapNullVal5144\n" +
+            "public func Run() int32 {\n" +
+            "    let m = map[Widget, int32?]{}\n" +
+            "    return MapApi.Take(m)\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "MapNullValConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "MapNullValConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
+    @Fact
+    func Round2_Finding2_DualGenericAddInterfaces_ReportNonUniqueCollectionElementType() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace DualAdd5144 {\n" +
+                "    public interface IAdd<T> {\n" +
+                "        void Add(T item);\n" +
+                "    }\n" +
+                "    public interface ICombined : IAdd<string>, IAdd<int> {}\n" +
+                "    public interface ISingleAdd : IAdd<string> {}\n" +
+                "}\n",
+            assemblyName: "DualAdd5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("DualAdd5144Lib")!!
+        let iCombined = RequireType(mod_, "DualAdd5144.ICombined")
+        let iSingleAdd = RequireType(mod_, "DualAdd5144.ISingleAdd")
+        Assert.Null(iCombined.ClrType)
+        Assert.Null(iSingleAdd.ClrType)
+
+        // Two distinct constructions (IAdd<string> and IAdd<int>) must NOT report a unique element type.
+        Assert.False(CallBindingHandleQueries.TryGetMetadataCollectionElementType(iCombined, out _))
+
+        // Single construction (IAdd<string>) reports string uniquely.
+        Assert.True(CallBindingHandleQueries.TryGetMetadataCollectionElementType(iSingleAdd, out var elem))
+        Assert.Equal(TypeSymbol.String, elem)
+    }
+
+    @Fact
+    func Round2_Finding3_DependentDelegateConstraint_AcceptsHandleBackedICloneableAndISerializable() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let iCloneable = RequireWellKnown(set, "System.ICloneable")
+        let iSerializable = RequireWellKnown(set, "System.Runtime.Serialization.ISerializable")
+        let iDisposable = RequireWellKnown(set, "System.IDisposable")
+        Assert.Null(iCloneable.ClrType)
+        Assert.Null(iSerializable.ClrType)
+        Assert.Null(iDisposable.ClrType)
+
+        Assert.True(CallBindingHandleQueries.IsMulticastDelegateAssignableTo(iCloneable))
+        Assert.True(CallBindingHandleQueries.IsMulticastDelegateAssignableTo(iSerializable))
+        Assert.False(CallBindingHandleQueries.IsMulticastDelegateAssignableTo(iDisposable))
+    }
+
+    @Fact
+    func Round2_Finding4_NullableNumericWideningAndSignedTargetTieBreak_PreservedInBothModes() {
+        let nullableInt32 = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let nullableUInt32 = NullableTypeSymbol.Get(TypeSymbol.UInt32)
+        let nullableInt64 = NullableTypeSymbol.Get(TypeSymbol.Int64)
+        let nullableUInt16 = NullableTypeSymbol.Get(TypeSymbol.UInt16)
+
+        // int32 -> int64? beats int32 -> float64
+        Assert.Equal(
+            -1,
+            CallBindingHandleQueries.CompareNumericTargetsForSymbols(
+                nullableInt64,
+                TypeSymbol.Float64,
+                TypeSymbol.Int32
+            )
+        )
+        // uint16? -> int32? beats uint16? -> uint32? (signed target preference)
+        Assert.Equal(
+            -1,
+            CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                nullableInt32,
+                nullableUInt32,
+                nullableUInt16
+            )
+        )
+
+        let source = "package NullableNumericTieBreak5144\n" +
+            "public func PickWiden(x int64?) int32 -> 1\n" +
+            "public func PickWiden(x float64) int32 -> 2\n" +
+            "public func PickSigned(x int32?) int32 -> 10\n" +
+            "public func PickSigned(x uint32?) int32 -> 20\n" +
+            "public func UseBoth(u uint16?) int32 -> PickWiden(42) + PickSigned(u)\n"
+
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = SampleReferences.CreateResolver()
+            let bound = BindProgram(source, resolver, assemblyName: "NullableNumericTieBreak5144")
+            let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.Empty(errors)
+
+            let useBothEntry = bound.OrderedFunctions.Single(
+                (kv KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> kv.Key.Name == "UseBoth"
+            )
+            let calls = List[BoundCallExpression]()
+            CollectBoundCalls(useBothEntry.Value, calls)
+            let widenCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickWiden")
+            let signedCall = calls.Single((c BoundCallExpression) -> c.Function.Name == "PickSigned")
+            Assert.True(
+                widenCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var widenUnderlying) &&
+                    widenUnderlying == TypeSymbol.Int64
+            )
+            Assert.True(
+                signedCall.Function.Parameters[0].Type.TryGetValueNullableUnderlying(out var signedUnderlying) &&
+                    signedUnderlying == TypeSymbol.Int32
+            )
+        }
+    }
+
+    @Fact
+    func Round2_Finding5_SourceSliceWithImportedBase_PreservesBaseArrayErasureForGenericArg() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace BaseErasure5144 {\n" +
+                "    public class BaseItem {}\n" +
+                "    public static class DictApi {\n" +
+                "        public static int Accept<T>(Dictionary<string, T> d) => d.Count;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "BaseErasure5144Lib"
+        )
+
+        let source = "package BaseErasureConsumer5144\n" +
+            "import BaseErasure5144\n" +
+            "public class DerivedItem : BaseItem {}\n" +
+            "public func Run() int32 -> DictApi.Accept[[]DerivedItem](map[string, []DerivedItem]{})\n"
+
+        // Direct API check: NullableLifting.ResolveClrTypeForGenericArg must NOT erase []DerivedItem to object[].
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let bound = BindProgram(source, handlesResolver, assemblyName: "BaseErasureConsumer5144")
+            let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.Empty(errors)
+            let derivedSym = bound.Structs.Single((s StructSymbol) -> s.Name == "DerivedItem")
+            let sliceOfDerived = SliceTypeSymbol.Get(derivedSym)
+            Assert.Null(NullableLifting.ResolveClrTypeForGenericArg(handlesResolver, sliceOfDerived))
+        }
+
+        // End-to-end mlc vs handles byte-identical PE parity.
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "BaseErasureConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "BaseErasureConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return
