@@ -206,6 +206,79 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertIn("website/static/downloads/trail-0.5.812.zip", listed)
             self.assertIn("website/static/downloads/concurrency-patterns-0.5.812.zip", listed)
 
+    def test_back_to_back_tag_with_older_baseline_updates_stale_snapshot_pins(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            # Commit tag v0.5.812 while website/docs still has pre-A pins (0.5.212).
+            (root / "website/sidebars.ts").write_text("export default { learnSidebar: ['intro'] };\n")
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.5.212",
+                "docsVersion": "0.5",
+                "tag": "v0.5.212",
+                "sourceCommit": "0000000000000000000000000000000000000000",
+                "publishedAt": "2026-10-01T00:00:00Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            (root / "website/docs/getting-started/install.md").write_text(
+                "published **0.5.212**\nGsharp.Templates::0.5.212\nGsharp.NET.Sdk/0.5.212\n"
+            )
+            (root / "website/docs/tutorials/trail.md").write_text(
+                "G# SDK 0.5.212\nTrail for SDK 0.5.212\n/downloads/trail-0.5.212.zip\n"
+            )
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "tag B while website at 0.5.212"],
+                ["git", "tag", "v0.5.812"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+
+            # Now advance main's website to release A (0.5.767) before B's sync runs.
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.5.767",
+                "docsVersion": "0.5",
+                "tag": "v0.5.767",
+                "sourceCommit": "30dcc01a948ce5f876e73f715461a6896bc950d3",
+                "publishedAt": "2026-11-21T20:36:46Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            (root / "website/docs/getting-started/install.md").write_text(
+                "published **0.5.767**\nGsharp.Templates::0.5.767\nGsharp.NET.Sdk/0.5.767\n"
+            )
+            (root / "website/docs/tutorials/trail.md").write_text(
+                "G# SDK 0.5.767\nTrail for SDK 0.5.767\n/downloads/trail-0.5.767.zip\n"
+            )
+
+            orig_export = bumper.export_sidebars_json
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": ["intro"]}\n')
+            try:
+                bumper.bump_website_release(
+                    root,
+                    tag="v0.5.812",
+                    commit="4444444444444444444444444444444444444444",
+                    published_at="2026-11-27T00:11:17Z",
+                    highlights_md="### Highlights\n\n- Back-to-back release.",
+                    skip_exec=True,
+                )
+            finally:
+                bumper.export_sidebars_json = orig_export
+
+            snap_install = (root / "website/versioned_docs/version-0.5/getting-started/install.md").read_text()
+            self.assertIn("published **0.5.812**", snap_install)
+            self.assertIn("Gsharp.NET.Sdk/0.5.812", snap_install)
+            self.assertNotIn("0.5.212", snap_install)
+            snap_trail = (root / "website/versioned_docs/version-0.5/tutorials/trail.md").read_text()
+            self.assertIn("/downloads/trail-0.5.812.zip", snap_trail)
+            self.assertNotIn("0.5.212", snap_trail)
+            # Preserved snapshot release-notes keeps main's 0.5.767 entry and updates its banner to 0.5.812.
+            snap_notes = (root / "website/versioned_docs/version-0.5/release-notes.md").read_text()
+            self.assertIn("installation/download examples target **0.5.812**", snap_notes)
+            self.assertIn("## 0.5.812 (November 27, 2026)", snap_notes)
+            self.assertIn("## 0.5.767 (November 21, 2026)", snap_notes)
+
     def test_replace_package_pins_does_not_match_prefix_of_longer_version(self) -> None:
         src = "Gsharp.NET.Sdk/0.5.767 and Gsharp.NET.Sdk/0.5.7671"
         out = bumper.replace_package_pins(src, "0.5.767", "0.6.85")

@@ -1,35 +1,43 @@
 changelog:
   exclude:
     labels:
-      - internal
-      - ci
-      - skip-changelog
+      - dependencies
+      - duplicate
+      - invalid
+      - wontfix
     authors:
       - dependabot
       - dependabot[bot]
   categories:
-    - title: Breaking Changes
+    - title: Features & Enhancements
       labels:
-        - breaking-change
-        - breaking
-    - title: Language & Compiler
+        - enhancement
+    - title: Bug Fixes
       labels:
-        - compiler
-        - language
-    - title: Tooling & IDE
+        - bug
+    - title: Performance
       labels:
-        - tooling
-        - lsp
-        - vscode
-        - vs
-    - title: C# & Go Migration
+        - performance
+    - title: Compiler & Runtime
       labels:
-        - cs2gs
-        - go2gs
-    - title: Website & Documentation
+        - cil-emit
+        - interpreter
+    - title: C# Migration (cs2gs)
       labels:
-        - docs
-        - website
+        - "gap:translate"
+        - "gap:compile"
+        - "gap:ilverify"
+        - "gap:parity"
+        - "gap:readability"
+        - cs2gs-nightly
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Maintenance & Testing
+      labels:
+        - testing
+        - technical-debt
+        - javascript
     - title: Other Changes
       labels:
         - "*"

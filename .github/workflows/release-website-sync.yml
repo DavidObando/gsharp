@@ -36,9 +36,12 @@ env:
 
 jobs:
   sync:
+    # Do not require overall workflow_run success: build.yml allows an advisory
+    # r2r-compiler-smoke failure while publish-finalize still publishes the release.
+    # The target step below verifies the GitHub Release is published (draft == false).
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion != 'cancelled' &&
        github.event.workflow_run.event == 'push' &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest

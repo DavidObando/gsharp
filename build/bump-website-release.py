@@ -247,6 +247,25 @@ fs.writeFileSync(process.argv[2], JSON.stringify(mod.exports.default, null, 2) +
     )
 
 
+def read_tag_release_metadata(root: Path, canonical_tag: str) -> tuple[str | None, str | None]:
+    """Read (version, docsVersion) from <canonical_tag>:website/src/data/release.json if present."""
+    proc = subprocess.run(
+        ["git", "show", f"{canonical_tag}:website/src/data/release.json"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None, None
+    try:
+        data = json.loads(proc.stdout)
+        version = str(data["version"]) if "version" in data else None
+        docs_version = str(data["docsVersion"]) if "docsVersion" in data else None
+        return version, docs_version
+    except (ValueError, KeyError, TypeError):
+        return None, None
+
+
 def extract_tag_docs(root: Path, canonical_tag: str, dest: Path) -> bool:
     """Extract website/docs and website/sidebars.ts from canonical_tag via git archive."""
     proc = subprocess.run(
@@ -267,8 +286,11 @@ def cut_or_refresh_snapshot(
     canonical_tag: str,
     *,
     from_working_tree: bool = False,
-) -> bool:
-    """Refresh website/versioned_docs/version-<D> and its sidebar from canonical_tag."""
+) -> tuple[bool, bool, str | None, str | None]:
+    """Refresh website/versioned_docs/version-<D> and its sidebar from canonical_tag.
+
+    Returns (refreshed, preserved_prior_notes, tag_base_version, tag_base_docs_version).
+    """
     snapshot_dir = root / f"website/versioned_docs/version-{new_docs_version}"
     sidebar_file = root / f"website/versioned_sidebars/version-{new_docs_version}-sidebars.json"
     prior_notes = (
@@ -277,11 +299,14 @@ def cut_or_refresh_snapshot(
         else None
     )
 
+    tag_base_version: str | None = None
+    tag_base_docs_version: str | None = None
     with tempfile.TemporaryDirectory(prefix="gsharp-tag-docs-") as tmp:
         tmp_path = Path(tmp)
         if not from_working_tree and extract_tag_docs(root, canonical_tag, tmp_path):
             docs_src = tmp_path / "website/docs"
             sidebars_src = tmp_path / "website/sidebars.ts"
+            tag_base_version, tag_base_docs_version = read_tag_release_metadata(root, canonical_tag)
         elif from_working_tree:
             docs_src = root / "website/docs"
             sidebars_src = root / "website/sidebars.ts"
@@ -294,12 +319,14 @@ def cut_or_refresh_snapshot(
         if snapshot_dir.exists():
             shutil.rmtree(snapshot_dir)
         shutil.copytree(docs_src, snapshot_dir)
+        preserved = False
         # Preserve prior snapshot release-notes history when refreshing within the same docsVersion.
         if prior_notes is not None and (snapshot_dir / "release-notes.md").is_file():
             (snapshot_dir / "release-notes.md").write_text(prior_notes, encoding="utf-8", newline="\n")
+            preserved = True
         sidebar_file.parent.mkdir(parents=True, exist_ok=True)
         export_sidebars_json(root, sidebars_src, sidebar_file)
-    return True
+    return True, preserved, tag_base_version, tag_base_docs_version
 
 
 def stage_new_release_artifacts(root: Path, new_version: str, new_docs_version: str) -> None:
@@ -370,17 +397,23 @@ def bump_website_release(
         versions = [new_docs_version, *[v for v in versions if v != new_docs_version]]
         versions_path.write_text(json.dumps(versions, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-    refreshed_snapshot = cut_or_refresh_snapshot(
-        root,
-        new_docs_version,
-        canonical_tag,
-        from_working_tree=from_working_tree,
+    refreshed_snapshot, preserved_prior_notes, tag_base_version, tag_base_docs_version = (
+        cut_or_refresh_snapshot(
+            root,
+            new_docs_version,
+            canonical_tag,
+            from_working_tree=from_working_tree,
+        )
     )
 
     # 3. Update tracked docs and default snapshot references.
+    # Tag-extracted docs can carry an older release.json pin if another release's website PR
+    # merged after this tag was cut, so replace both tag_base_version and old_version.
     update_doc_tree_refs(root / "website/docs", old_version, new_version)
     snapshot_dir = root / f"website/versioned_docs/version-{new_docs_version}"
     if snapshot_dir.is_dir():
+        if tag_base_version and tag_base_version != old_version and tag_base_version != new_version:
+            update_doc_tree_refs(snapshot_dir, tag_base_version, new_version)
         update_doc_tree_refs(snapshot_dir, old_version, new_version)
 
     # 4. Update non-docs tracked files.
@@ -431,11 +464,13 @@ def bump_website_release(
     )
     snapshot_notes = snapshot_dir / "release-notes.md"
     if snapshot_notes.is_file():
+        snap_old_ver = old_version if preserved_prior_notes else (tag_base_version or old_version)
+        snap_old_docs = old_docs_version if preserved_prior_notes else (tag_base_docs_version or old_docs_version)
         upsert_release_notes(
             snapshot_notes,
-            old_version=old_version,
+            old_version=snap_old_ver,
             new_version=new_version,
-            old_docs_version=old_docs_version,
+            old_docs_version=snap_old_docs,
             new_docs_version=new_docs_version,
             section_md=section_md,
             is_snapshot=True,
