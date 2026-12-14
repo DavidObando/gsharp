@@ -1893,6 +1893,251 @@ open class Issue5144StatementBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 13. Round-5 Copilot review regression tests (Findings 1–3)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round5_Finding1_WrittenLocationMayHoldRoot_Handles_MetadataArrayTypeSymbol_And_Vector_Distinction() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let binder = CreateStatementBinderForTests(resolver)
+
+        let tpT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let tpU = TypeParameterSymbol("U", 1, TypeParameterConstraint.Any, TypeParameterVariance.None)
+
+        let vecT = MetadataArrayTypeSymbol(tpT, isVector: true, ownerImageSet: set, isCompilationOwned: true)
+        let vecU = MetadataArrayTypeSymbol(tpU, isVector: true, ownerImageSet: set, isCompilationOwned: true)
+        let nonVecT = MetadataArrayTypeSymbol(tpT, isVector: false, ownerImageSet: set, isCompilationOwned: true)
+        let nonVecU = MetadataArrayTypeSymbol(tpU, isVector: false, ownerImageSet: set, isCompilationOwned: true)
+        let arrT = ArrayTypeSymbol.Get(tpT, 4)
+        let sliceT = SliceTypeSymbol.Get(tpT)
+        let rect2T = RectangularArrayTypeSymbol.Get(tpT, 2)
+        let rect2U = RectangularArrayTypeSymbol.Get(tpU, 2)
+        let rect3U = RectangularArrayTypeSymbol.Get(tpU, 3)
+
+        Assert.Null(vecT.ClrType)
+        Assert.Null(nonVecT.ClrType)
+
+        // Same vector / non-vector metadata array shapes with open type parameters can alias.
+        Assert.True(binder.WrittenLocationMayHoldRoot(vecT, vecU, isElement: false))
+        Assert.True(binder.WrittenLocationMayHoldRoot(nonVecT, nonVecU, isElement: false))
+        // Cross-representation vector arrays (ArrayTypeSymbol / SliceTypeSymbol vs MetadataArrayTypeSymbol{IsVector: true}) alias.
+        Assert.True(binder.WrittenLocationMayHoldRoot(arrT, vecU, isElement: false))
+        Assert.True(binder.WrittenLocationMayHoldRoot(sliceT, vecU, isElement: false))
+        Assert.True(binder.WrittenLocationMayHoldRoot(vecT, sliceT, isElement: false))
+        // Vector vs non-vector distinction must be preserved.
+        Assert.False(binder.WrittenLocationMayHoldRoot(vecT, nonVecU, isElement: false))
+        Assert.False(binder.WrittenLocationMayHoldRoot(arrT, nonVecU, isElement: false))
+        // Rectangular arrays overlap only at matching rank.
+        Assert.True(binder.WrittenLocationMayHoldRoot(rect2T, rect2U, isElement: false))
+        Assert.False(binder.WrittenLocationMayHoldRoot(rect2T, rect3U, isElement: false))
+    }
+
+    @Fact
+    func Round5_Finding2_SourceClass_AsyncFunc_DisposeAsync_ValueTask_Uses_ObservableReturnType() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let coreException = RequireType(coreLib, "System.Exception")
+        Assert.Null(coreException.ClrType)
+
+        // `async func DisposeAsync() ValueTask` stores awaited result `Void` in FunctionSymbol.Type with
+        // IsAsync == true and AsyncReturnsValueTask == true.
+        let asyncResClass = MakeSourceClass("AsyncPatternResource", importedBase: coreException)
+        let asyncDisposeMethod = FunctionSymbol(
+            "DisposeAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public
+        )
+        asyncDisposeMethod.IsAsync = true
+        asyncDisposeMethod.AsyncReturnsValueTask = true
+        asyncResClass.SetMethods(ImmutableArray.Create(asyncDisposeMethod))
+
+        let localVar = LocalVariableSymbol("ar", isReadOnly: true, asyncResClass)
+        let diag = DiagnosticBag()
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localVar,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var asyncCall
+            )
+        )
+        Assert.Empty(diag)
+        let awaitExpr = Assert.IsType[BoundAwaitExpression](asyncCall)
+        let userCall = Assert.IsType[BoundUserInstanceCallExpression](awaitExpr.Expression)
+        Assert.Same(asyncDisposeMethod, userCall.Method)
+        Assert.True(MetadataTypeSymbolQueries.HasFullName(userCall.Type, "System.Threading.Tasks.ValueTask"))
+
+        // `async func DisposeAsync() Task` (AsyncReturnsValueTask == false) must still be rejected.
+        let badAsyncClass = MakeSourceClass("AsyncTaskDisposeResource", importedBase: coreException)
+        let badDisposeMethod = FunctionSymbol(
+            "DisposeAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public
+        )
+        badDisposeMethod.IsAsync = true
+        badDisposeMethod.AsyncReturnsValueTask = false
+        badAsyncClass.SetMethods(ImmutableArray.Create(badDisposeMethod))
+        let badVar = LocalVariableSymbol("bad", isReadOnly: true, badAsyncClass)
+        let badDiag = DiagnosticBag()
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                badVar,
+                default(TextLocation),
+                nil,
+                resolver,
+                badDiag,
+                out var badCall
+            )
+        )
+        Assert.Null(badCall)
+        Assert.NotEmpty(badDiag)
+    }
+
+    @Fact
+    func Round5_Finding3_Extension_Deconstruct_Preserves_Argument_Nullability_And_Reconciles_Repeated_Bindings() {
+        let extImg = BuildEnumerableAndRepeatedExtensionDeconstructImage("ExtDeconNullPreserve5144")
+        let set = BuildImageSetWithCustomImages(extImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let dictDef = RequireType(coreLib, "System.Collections.Generic.Dictionary`2")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let platformStr = PlatformTypeSymbol.Get(TypeSymbol.String)
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+
+        let loadedAsm = Assembly.Load(extImg)
+        let extType = loadedAsm.GetType("N5144.NullPreserveExtensions", throwOnError: true)!!
+        let seqDecon = extType.GetMethod("Deconstruct", BindingFlags.Public | BindingFlags.Static)!!.MakeGenericMethod(
+            typeof(object)
+        )
+        let repDecon = extType.GetMethod(
+            "DeconstructRepeated",
+            BindingFlags.Public | BindingFlags.Static
+        )!!.MakeGenericMethod(typeof(object))
+
+        // 1. IEnumerable[string?] -> T inferred as `string?`, out T first is `string?` (NOT non-null `string`).
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](nullableStr),
+                out var ienumNullableStr,
+                ctx
+            )
+        )
+        Assert.Null(ienumNullableStr.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                ienumNullableStr,
+                seqDecon,
+                receiverOffset: 1,
+                outIndex: 0,
+                outArity: 2,
+                out var outFirstNullable
+            )
+        )
+        Assert.True(outFirstNullable.IsStatedNullable)
+        Assert.True(outFirstNullable.TryGetStatedNullableUnderlying(out var firstUnderlying))
+        Assert.Equal(TypeSymbol.String, firstUnderlying)
+
+        // 2. IEnumerable[string!] -> T inferred as `string!` (platform wrapper preserved).
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](platformStr),
+                out var ienumPlatformStr,
+                ctx
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                ienumPlatformStr,
+                seqDecon,
+                receiverOffset: 1,
+                outIndex: 0,
+                outArity: 2,
+                out var outFirstPlatform
+            )
+        )
+        Assert.True(outFirstPlatform.TryGetPlatformUnderlying(out var platUnderlying))
+        Assert.Equal(TypeSymbol.String, platUnderlying)
+
+        // 3. Repeated binding `Dictionary<T, T>` on `Dictionary[string, string?]` reconciles T -> `string?`.
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, nullableStr),
+                out var dictStrNullableStr,
+                ctx
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                dictStrNullableStr,
+                repDecon,
+                receiverOffset: 1,
+                outIndex: 0,
+                outArity: 2,
+                out var outRepKey
+            )
+        )
+        Assert.True(outRepKey.IsStatedNullable)
+        Assert.True(outRepKey.TryGetStatedNullableUnderlying(out var repUnderlying))
+        Assert.Equal(TypeSymbol.String, repUnderlying)
+
+        // 4. Repeated binding with incompatible types (`Dictionary[string, int32]` or `Dictionary[int32, int32?]`) fails.
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
+                out var dictMismatch,
+                ctx
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TryInferHandleBackedExtensionDeconstructTypeArguments(
+                dictMismatch,
+                repDecon,
+                outArity: 2,
+                out _,
+                out _
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, nullableInt),
+                out var dictValueNullableMismatch,
+                ctx
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TryInferHandleBackedExtensionDeconstructTypeArguments(
+                dictValueNullableMismatch,
+                repDecon,
+                outArity: 2,
+                out _,
+                out _
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -3294,6 +3539,90 @@ open class Issue5144StatementBinderHandleBackedTests {
             let _ = mb.AddGenericParameter(pairDef, GenericParameterAttributes.None, mb.GetOrAddString("T2"), 1)
             let _ = mb.AddGenericParameter(incDecon, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
             let _ = mb.AddGenericParameter(incDecon, GenericParameterAttributes.None, mb.GetOrAddString("U"), 1)
+            return SerializePe(mb)
+        }
+
+        private func BuildEnumerableAndRepeatedExtensionDeconstructImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let collectionsRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Collections"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let ienumRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Collections.Generic"),
+                mb.GetOrAddString("IEnumerable`1")
+            )
+            let dictRef = mb.AddTypeReference(
+                collectionsRef,
+                mb.GetOrAddString("System.Collections.Generic"),
+                mb.GetOrAddString("Dictionary`2")
+            )
+
+            let p1 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("items"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("first"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+            let p4 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("dict"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("key"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("val"), 3)
+
+            // Deconstruct<T>(this IEnumerable<T> items, out T first, out int count)
+            let seqSig = BlobBuilder()
+            BlobEncoder(seqSig).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let g = p.AddParameter().Type().GenericInstantiation(ienumRef, 1, isValueType: false)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).Int32()
+                }
+            )
+            let seqDecon = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(seqSig),
+                -1,
+                p1
+            )
+
+            // DeconstructRepeated<T>(this Dictionary<T, T> dict, out T key, out T val)
+            let repSig = BlobBuilder()
+            BlobEncoder(repSig).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let g = p.AddParameter().Type().GenericInstantiation(dictRef, 2, isValueType: false)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    g.AddArgument().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                }
+            )
+            let repDecon = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DeconstructRepeated"),
+                mb.GetOrAddBlob(repSig),
+                -1,
+                p4
+            )
+
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("NullPreserveExtensions"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                seqDecon
+            )
+            let _ = mb.AddGenericParameter(seqDecon, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            let _ = mb.AddGenericParameter(repDecon, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
             return SerializePe(mb)
         }
 

@@ -1225,6 +1225,12 @@ internal partial class StatementBinder {
                 }
                 return AddClrStepTypes(typeof(Array), step, ImmutableArray[TypeSymbol].Empty, nil, next)
             }
+            case mdArray is MetadataArrayTypeSymbol {
+                if elementStep {
+                    return Outcome(AddSymbolType(MetadataModifiers.Strip(mdArray.ElementType), next))
+                }
+                return AddClrStepTypes(typeof(Array), step, ImmutableArray[TypeSymbol].Empty, nil, next)
+            }
             case tuple is TupleTypeSymbol {
                 if step.Kind == RegionReceiverStepKind.Member && step.Name is {} elementName {
                     if tuple.TryGetElementIndexByName(elementName, out var element) {
@@ -3032,6 +3038,7 @@ internal partial class StatementBinder {
                 let elementType TypeSymbol? = switch StripReferenceNullability(arrayType) {
                     case slice is SliceTypeSymbol: slice.ElementType
                     case arr is ArrayTypeSymbol: arr.ElementType
+                    case mdArr is MetadataArrayTypeSymbol: MetadataModifiers.Strip(mdArr.ElementType)
                     default: default(TypeSymbol?)
                 }
                 if elementType == nil || !ArgumentPassesWithoutCode(elementType, types, kind) {
@@ -3630,7 +3637,7 @@ internal partial class StatementBinder {
         let count = call.Arguments.Count
         var rank = 0
         switch receiver.Symbol {
-            case ArrayTypeSymbol, SliceTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, MetadataArrayTypeSymbol {
                 rank = 1
             }
             case rectangular is RectangularArrayTypeSymbol {
@@ -4312,7 +4319,7 @@ internal partial class StatementBinder {
             return ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), member)
         }
         switch symbol {
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MetadataArrayTypeSymbol {
                 // An element and the length of an array or a slice are intrinsic reads.
                 return false
             }
@@ -7823,7 +7830,8 @@ internal partial class StatementBinder {
             } else if strippedRecv?.IsValueType == true ||
                 strippedRecv is ArrayTypeSymbol or
                 SliceTypeSymbol or
-                RectangularArrayTypeSymbol ||
+                RectangularArrayTypeSymbol or
+                MetadataArrayTypeSymbol ||
                 object.Equals(strippedRecv, TypeSymbol.String) {
                 canDispatchToCompilationOverride = false
             } else if StatementBinderHandleQueries.IsImportedSealedNonInterfaceType(strippedRecv, ReflectionType) {
@@ -9503,20 +9511,13 @@ internal partial class StatementBinder {
             }
         }
         if TypeSymbol.ContainsTypeParameter(loc) || TypeSymbol.ContainsTypeParameter(root) {
-            if loc is ArrayTypeSymbol arrA && root is ArrayTypeSymbol arrB {
+            if StatementBinderHandleQueries.TryGetArrayShape(loc, out var arrElemA, out var isVecA, out var rankA) &&
+                StatementBinderHandleQueries.TryGetArrayShape(root, out var arrElemB, out var isVecB, out var rankB) &&
+                isVecA == isVecB &&
+                rankA == rankB {
                 return WrittenLocationMayHoldRoot(
-                    arrA.ElementType,
-                    arrB.ElementType,
-                    true,
-                    visitedStructs,
-                    visitedClrStructs,
-                    visitedMetadataStructs
-                )
-            }
-            if loc is SliceTypeSymbol sliceA && root is SliceTypeSymbol sliceB {
-                return WrittenLocationMayHoldRoot(
-                    sliceA.ElementType,
-                    sliceB.ElementType,
+                    arrElemA,
+                    arrElemB,
                     true,
                     visitedStructs,
                     visitedClrStructs,
@@ -16947,7 +16948,7 @@ internal partial class StatementBinder {
             case nil {
                 return nil
             }
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MetadataArrayTypeSymbol {
                 if memberName is "Length" or "Count" or "Capacity" {
                     return TypeSymbol.Int32
                 }

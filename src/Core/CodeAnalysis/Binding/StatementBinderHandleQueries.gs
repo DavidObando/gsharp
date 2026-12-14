@@ -964,6 +964,7 @@ internal shared class StatementBinderHandleQueries {
         isAsync bool,
         references ReferenceResolver?,
         @NotNullWhen(true) out method FunctionSymbol?,
+        out observableReturnType TypeSymbol?,
         out needsDeferredReturnType bool
     ) bool {
         let methodName = if isAsync {
@@ -971,6 +972,7 @@ internal shared class StatementBinderHandleQueries {
         } else {
             "Dispose"
         }
+        observableReturnType = nil
         needsDeferredReturnType = false
         for current in userType.GetHierarchy() {
             if current.Methods.IsDefaultOrEmpty {
@@ -990,11 +992,16 @@ internal shared class StatementBinderHandleQueries {
                         method = nil
                         return false
                     }
-                    if !IsDisposeAsyncValueTaskReturnType(candidate.Type, references) {
+                    let obsRet = GetSourceDisposeAsyncObservableReturnType(candidate, references)
+                    if !IsDisposeAsyncValueTaskReturnType(obsRet, references) {
                         continue
                     }
-                } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
-                    continue
+                    observableReturnType = obsRet
+                } else {
+                    if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
+                        continue
+                    }
+                    observableReturnType = TypeSymbol.Void
                 }
                 method = candidate
                 return true
@@ -1002,6 +1009,36 @@ internal shared class StatementBinderHandleQueries {
         }
         method = nil
         return false
+    }
+
+    /// Computes the observable return type of a source `DisposeAsync()` method, mirroring
+    /// `ConversionClassifier`'s `getMethodGroupObservableReturnType` so `async func DisposeAsync() ValueTask`
+    /// (whose `FunctionSymbol.Type` stores the awaited `Void` result while `AsyncReturnsValueTask == true`)
+    /// normalizes to `System.Threading.Tasks.ValueTask`.
+    private func GetSourceDisposeAsyncObservableReturnType(
+        candidate FunctionSymbol,
+        references ReferenceResolver?
+    ) TypeSymbol? {
+        if candidate.Type == nil {
+            return nil
+        }
+        if candidate.IsAsyncOrSuspending && !candidate.IsAsyncVoid {
+            if candidate.AsyncReturnsValueTask && candidate.Type == TypeSymbol.Void {
+                if references?.ImageSet is {} imageSet && imageSet.TryResolveName(ValueTaskFullName) is {} resolved &&
+                    imageSet.GetTypeSymbol(resolved) is {} mdValueTask &&
+                    IsValueTaskDefinition(mdValueTask, references) {
+                    return mdValueTask
+                }
+                let vtClr = TryResolveCoreReflectionType(
+                    ValueTaskFullName,
+                    typeof(System.Threading.Tasks.ValueTask),
+                    references
+                )
+                return TypeSymbol.FromClrTypeWithoutNullability(vtClr, NullabilityFreeReason.TypeLiteral)
+            }
+            return nil
+        }
+        return candidate.Type
     }
 
     private func IsDisposeAsyncValueTaskReturnType(returnType TypeSymbol?, references ReferenceResolver?) bool {
@@ -1240,6 +1277,7 @@ internal shared class StatementBinderHandleQueries {
                 isAsync: false,
                 references,
                 out var sourceDispose,
+                out _,
                 out _
             ) &&
                 sourceDispose != nil {
@@ -1330,6 +1368,7 @@ internal shared class StatementBinderHandleQueries {
                     isAsync: true,
                     references,
                     out var sourceDisposeAsync,
+                    out var observableReturnType,
                     out var needsDeferredReturnType
                 ) &&
                     sourceDisposeAsync != nil {
@@ -1338,7 +1377,7 @@ internal shared class StatementBinderHandleQueries {
                         receiver,
                         sourceDisposeAsync,
                         ImmutableArray[BoundExpression].Empty,
-                        sourceDisposeAsync.Type
+                        observableReturnType ?? sourceDisposeAsync.Type
                     )
                     call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
                     return true
@@ -2032,6 +2071,68 @@ internal shared class StatementBinderHandleQueries {
         return true
     }
 
+    /// Extracts the element type and runtime array shape `(isVector, rank)` for any array or slice symbol
+    /// (`ArrayTypeSymbol`, `SliceTypeSymbol`, `RectangularArrayTypeSymbol`, `MetadataArrayTypeSymbol`).
+    /// Vector 1-D shapes (`[]T`, `[N]T`, `MetadataArrayTypeSymbol{IsVector: true}`) share `(true, 1)`;
+    /// non-vector rank-1 `MetadataArrayTypeSymbol{IsVector: false}` has `(false, 1)`;
+    /// `RectangularArrayTypeSymbol` has `(false, rank)`.
+    internal func TryGetArrayShape(
+        type TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?,
+        out isVector bool,
+        out rank int32
+    ) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        switch bare {
+            case arr is ArrayTypeSymbol {
+                elementType = arr.ElementType
+                isVector = true
+                rank = 1
+                return true
+            }
+            case slice is SliceTypeSymbol {
+                elementType = slice.ElementType
+                isVector = true
+                rank = 1
+                return true
+            }
+            case mdArr is MetadataArrayTypeSymbol {
+                elementType = MetadataModifiers.Strip(mdArr.ElementType)
+                isVector = mdArr.IsVector
+                rank = 1
+                return true
+            }
+            case rect is RectangularArrayTypeSymbol {
+                elementType = rect.ElementType
+                isVector = false
+                rank = rect.Rank
+                return true
+            }
+            default {
+                elementType = nil
+                isVector = false
+                rank = 0
+                return false
+            }
+        }
+    }
+
+    private func UnwrapModifiersAndAnnotation(type TypeSymbol?) TypeSymbol? {
+        var current = type
+        while current != nil {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            break
+        }
+        return current
+    }
+
     private func TryUnifyClrTypeWithHandleBackedSymbol(
         openClrType Type,
         actualType TypeSymbol,
@@ -2041,8 +2142,10 @@ internal shared class StatementBinderHandleQueries {
         if pattern.IsByRef {
             pattern = pattern.GetElementType() ?? pattern
         }
-        let actual = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actualType)
-        if actual == nil {
+        // Preserve nullable (`T?`) and platform (`T!`) wrappers for bare generic method parameters;
+        // unwrap only custom modifiers and lazy annotation carriers here.
+        let preservedActual = UnwrapModifiersAndAnnotation(actualType)
+        if preservedActual == nil {
             return false
         }
         if pattern.IsGenericParameter && pattern.DeclaringMethod != nil {
@@ -2051,10 +2154,37 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
             if bound[pos] is {} existing {
-                return object.Equals(existing, actual) || AreSameImportedRuntimeType(existing, actual)
+                if existing.IsValueTypeNullable != preservedActual.IsValueTypeNullable {
+                    return false
+                }
+                if !object.Equals(existing, preservedActual) && !AreSameImportedRuntimeType(existing, preservedActual) {
+                    return false
+                }
+                if !object.Equals(existing, preservedActual) {
+                    let common = existing.StripReferenceNullability(deep: false)
+                    bound[pos] = TypeSymbol.JoinReferenceNullability(common, existing, preservedActual)
+                }
+                return true
             }
-            bound[pos] = actual
+            bound[pos] = preservedActual
             return true
+        }
+        // Handle `Nullable<T>` pattern explicitly before structural unwrapping so `int?` matches `Nullable<!!0>`
+        // with `!!0 = int` while bare `int` fails to match `Nullable<!!0>`.
+        if pattern.IsGenericType && string.Equals(
+            pattern.GetGenericTypeDefinition().FullName,
+            "System.Nullable`1",
+            StringComparison.Ordinal
+        ) {
+            if TryGetSymbolicValueNullableUnderlying(preservedActual, out var valueUnderlying) &&
+                valueUnderlying != nil {
+                return TryUnifyClrTypeWithHandleBackedSymbol(pattern.GetGenericArguments()[0], valueUnderlying, bound)
+            }
+            return false
+        }
+        let actual = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(preservedActual)
+        if actual == nil {
+            return false
         }
         if pattern.IsArray && pattern.GetElementType() is {} patternElem {
             if TryGetAnyArrayElementType(actual, out var actualElem) && actualElem != nil {
