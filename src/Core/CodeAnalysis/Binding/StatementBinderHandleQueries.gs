@@ -974,8 +974,10 @@ internal shared class StatementBinderHandleQueries {
         type TypeSymbol?,
         isAsync bool,
         references ReferenceResolver?,
+        out authenticatedDef MetadataTypeSymbol?,
         visited HashSet[TypeParameterSymbol]? = nil
     ) bool {
+        authenticatedDef = nil
         if type == nil {
             return false
         }
@@ -991,24 +993,42 @@ internal shared class StatementBinderHandleQueries {
         if bare is StructSymbol sourceStruct {
             for level in sourceStruct.GetHierarchy() {
                 for clrIface in level.ImplementedClrInterfaces {
-                    if TypeImplementsCoreDisposableInterface(clrIface, isAsync, references, visited) {
+                    if TypeImplementsCoreDisposableInterface(
+                        clrIface,
+                        isAsync,
+                        references,
+                        out authenticatedDef,
+                        visited
+                    ) {
                         return true
                     }
                 }
                 for userIface in level.Interfaces {
-                    if UserInterfaceImplementsCoreDisposableInterface(userIface, isAsync, references, visited) {
+                    if UserInterfaceImplementsCoreDisposableInterface(
+                        userIface,
+                        isAsync,
+                        references,
+                        out authenticatedDef,
+                        visited
+                    ) {
                         return true
                     }
                 }
                 if level.ImportedBaseType is {} impBase &&
-                    TypeImplementsCoreDisposableInterface(impBase, isAsync, references, visited) {
+                    TypeImplementsCoreDisposableInterface(impBase, isAsync, references, out authenticatedDef, visited) {
                     return true
                 }
             }
             return false
         }
         if bare is InterfaceSymbol userIface {
-            return UserInterfaceImplementsCoreDisposableInterface(userIface, isAsync, references, visited)
+            return UserInterfaceImplementsCoreDisposableInterface(
+                userIface,
+                isAsync,
+                references,
+                out authenticatedDef,
+                visited
+            )
         }
         if bare is TypeParameterSymbol tp {
             let seen = visited ?? HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
@@ -1016,24 +1036,36 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
             if tp.ClrInterfaceConstraint is {} clrIface &&
-                TypeImplementsCoreDisposableInterface(clrIface, isAsync, references, seen) {
+                TypeImplementsCoreDisposableInterface(clrIface, isAsync, references, out authenticatedDef, seen) {
                 return true
             }
             if tp.InterfaceConstraint is {} userIfaceConstraint &&
-                UserInterfaceImplementsCoreDisposableInterface(userIfaceConstraint, isAsync, references, seen) {
+                UserInterfaceImplementsCoreDisposableInterface(
+                userIfaceConstraint,
+                isAsync,
+                references,
+                out authenticatedDef,
+                seen
+            ) {
                 return true
             }
             if tp.ClassConstraint is {} classConstraint &&
-                TypeImplementsCoreDisposableInterface(classConstraint, isAsync, references, seen) {
+                TypeImplementsCoreDisposableInterface(
+                classConstraint,
+                isAsync,
+                references,
+                out authenticatedDef,
+                seen
+            ) {
                 return true
             }
             if tp.TypeParameterBound is {} tpBound &&
-                TypeImplementsCoreDisposableInterface(tpBound, isAsync, references, seen) {
+                TypeImplementsCoreDisposableInterface(tpBound, isAsync, references, out authenticatedDef, seen) {
                 return true
             }
             if !tp.MetadataConstraintTypes.IsDefaultOrEmpty {
                 for mc in tp.MetadataConstraintTypes {
-                    if TypeImplementsCoreDisposableInterface(mc, isAsync, references, seen) {
+                    if TypeImplementsCoreDisposableInterface(mc, isAsync, references, out authenticatedDef, seen) {
                         return true
                     }
                 }
@@ -1042,26 +1074,34 @@ internal shared class StatementBinderHandleQueries {
         }
         if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out var imageSet) {
             if def.IsInterface && IsAuthenticatedDisposableInterfaceDefinition(def, isAsync, references) {
+                authenticatedDef = def
                 return true
             }
             let context = CreateImportContext(imageSet, bare)
             for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
                 if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
                     IsAuthenticatedDisposableInterfaceDefinition(ifaceDef, isAsync, references) {
+                    authenticatedDef = ifaceDef
                     return true
                 }
             }
             return false
         }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
-            let expectedClr = TryResolveCoreReflectionType(
+            let expectedClr = ResolveAuthenticatedInterfaceReflectionType(
+                authenticatedDef: nil,
                 ifaceName,
-                if isAsync {
+                allowedBackportAssemblyName: if isAsync {
+                    AsyncInterfacesAssemblyName
+                } else {
+                    nil
+                },
+                fallback: if isAsync {
                     typeof(IAsyncDisposable)
                 } else {
                     typeof(IDisposable)
                 },
-                references
+                references: references
             )
             return ClrLoadContext.Satisfies(clr, expectedClr)
         }
@@ -1072,12 +1112,14 @@ internal shared class StatementBinderHandleQueries {
         userIface InterfaceSymbol,
         isAsync bool,
         references ReferenceResolver?,
+        out authenticatedDef MetadataTypeSymbol?,
         visited HashSet[TypeParameterSymbol]?
     ) bool {
+        authenticatedDef = nil
         for baseIface in userIface.SelfAndAllBaseInterfaces() {
             baseIface.EnsureMembersResolved()
             for clrBase in baseIface.BaseClrInterfaces {
-                if TypeImplementsCoreDisposableInterface(clrBase, isAsync, references, visited) {
+                if TypeImplementsCoreDisposableInterface(clrBase, isAsync, references, out authenticatedDef, visited) {
                     return true
                 }
             }
@@ -1155,10 +1197,12 @@ internal shared class StatementBinderHandleQueries {
                     IsValueTaskDefinition(mdValueTask, references) {
                     return mdValueTask
                 }
-                let vtClr = TryResolveCoreReflectionType(
+                let vtClr = ResolveAuthenticatedInterfaceReflectionType(
+                    authenticatedDef: nil,
                     ValueTaskFullName,
-                    typeof(System.Threading.Tasks.ValueTask),
-                    references
+                    allowedBackportAssemblyName: TasksExtensionsAssemblyName,
+                    fallback: typeof(System.Threading.Tasks.ValueTask),
+                    references: references
                 )
                 return TypeSymbol.FromClrTypeWithoutNullability(vtClr, NullabilityFreeReason.TypeLiteral)
             }
@@ -1427,8 +1471,19 @@ internal shared class StatementBinderHandleQueries {
         // Preserve interface/constrained dispatch for source classes, source interfaces, and type parameters,
         // and preserve source pattern Dispose() before falling back to imported base.
         if unwrappedType is StructSymbol or InterfaceSymbol or TypeParameterSymbol {
-            if TypeImplementsCoreDisposableInterface(unwrappedType, isAsync: false, references) {
-                let idisposableClr = TryResolveCoreReflectionType(IDisposableFullName, typeof(IDisposable), references)
+            if TypeImplementsCoreDisposableInterface(
+                unwrappedType,
+                isAsync: false,
+                references,
+                out var authenticatedDispDef
+            ) {
+                let idisposableClr = ResolveAuthenticatedInterfaceReflectionType(
+                    authenticatedDispDef,
+                    IDisposableFullName,
+                    allowedBackportAssemblyName: nil,
+                    fallback: typeof(IDisposable),
+                    references: references
+                )
                 if idisposableClr.GetMethod("Dispose", Type.EmptyTypes) is {} disposeMethod {
                     call = BuildInterfaceDisposeCallExpression(
                         receiver,
@@ -1465,7 +1520,13 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         if !shape.IsPatternBased {
-            let idisposableClr = TryResolveCoreReflectionType(IDisposableFullName, typeof(IDisposable), references)
+            let idisposableClr = ResolveAuthenticatedInterfaceReflectionType(
+                shape.DisposeMethod.Method.Owner,
+                IDisposableFullName,
+                allowedBackportAssemblyName: nil,
+                fallback: typeof(IDisposable),
+                references: references
+            )
             let disposeMethod = idisposableClr.GetMethod("Dispose", Type.EmptyTypes)
             if disposeMethod != nil {
                 call = BuildInterfaceDisposeCallExpression(
@@ -1525,11 +1586,18 @@ internal shared class StatementBinderHandleQueries {
         // Preserve interface/constrained dispatch for source classes, source interfaces, and type parameters,
         // and preserve source pattern DisposeAsync() before falling back to imported base.
         if unwrappedType is StructSymbol or InterfaceSymbol or TypeParameterSymbol {
-            if TypeImplementsCoreDisposableInterface(unwrappedType, isAsync: true, references) {
-                let iasyncDisposableClr = TryResolveCoreReflectionType(
+            if TypeImplementsCoreDisposableInterface(
+                unwrappedType,
+                isAsync: true,
+                references,
+                out var authenticatedAsyncDispDef
+            ) {
+                let iasyncDisposableClr = ResolveAuthenticatedInterfaceReflectionType(
+                    authenticatedAsyncDispDef,
                     IAsyncDisposableFullName,
-                    typeof(IAsyncDisposable),
-                    references
+                    allowedBackportAssemblyName: AsyncInterfacesAssemblyName,
+                    fallback: typeof(IAsyncDisposable),
+                    references: references
                 )
                 if iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes) is {} disposeAsyncMethod {
                     let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
@@ -1575,22 +1643,15 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         if !shape.IsPatternBased {
-            var disposeAsyncMethod MethodInfo? = nil
-            var iasyncDisposableClr Type? = nil
-            if TryResolvePatternDisposeReflectionMethod(shape, references, out var exactIfaceMethod) &&
-                exactIfaceMethod != nil &&
-                exactIfaceMethod.DeclaringType is {IsInterface: true} exactIfaceClr {
-                disposeAsyncMethod = exactIfaceMethod
-                iasyncDisposableClr = exactIfaceClr
-            } else {
-                iasyncDisposableClr = TryResolveCoreReflectionType(
-                    IAsyncDisposableFullName,
-                    typeof(IAsyncDisposable),
-                    references
-                )
-                disposeAsyncMethod = iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes)
-            }
-            if disposeAsyncMethod != nil && iasyncDisposableClr != nil {
+            let iasyncDisposableClr = ResolveAuthenticatedInterfaceReflectionType(
+                shape.DisposeMethod.Method.Owner,
+                IAsyncDisposableFullName,
+                allowedBackportAssemblyName: AsyncInterfacesAssemblyName,
+                fallback: typeof(IAsyncDisposable),
+                references: references
+            )
+            let disposeAsyncMethod = iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes)
+            if disposeAsyncMethod != nil {
                 let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
                 let innerCall = BuildInterfaceDisposeCallExpression(
                     receiver,
@@ -1705,10 +1766,8 @@ internal shared class StatementBinderHandleQueries {
                 constrainedInterfaceType: ifaceSymbol
             )
         }
-        let needsSymbolicInterfaceParent = ifaceSymbol is ConstructedMetadataTypeSymbol &&
-            (TypeSymbol.ContainsSameCompilationUserType(ifaceSymbol) || TypeSymbol.ContainsTypeParameter(ifaceSymbol))
-        let callReceiver = if AreSameImportedRuntimeType(resourceType, ifaceSymbol) ||
-            (MetadataTypeSymbolQueries.IsValueType(resourceType) && !needsSymbolicInterfaceParent) {
+        let isValueType = MetadataTypeSymbolQueries.IsValueType(resourceType)
+        let callReceiver = if isValueType || AreSameImportedRuntimeType(resourceType, ifaceSymbol) {
             receiver
         } else {
             cast[BoundExpression](BoundConversionExpression(nil, ifaceSymbol, receiver))
@@ -1718,18 +1777,75 @@ internal shared class StatementBinderHandleQueries {
             callReceiver,
             interfaceMethod,
             returnType,
-            ImmutableArray[BoundExpression].Empty
+            ImmutableArray[BoundExpression].Empty,
+            constrainedInterfaceType: if isValueType {
+                ifaceSymbol
+            } else {
+                nil
+            }
         )
     }
 
-    private func TryResolveCoreReflectionType(fullName string, fallback Type, references ReferenceResolver?) Type {
+    /// Bridges an authenticated metadata framework/backport type definition to its exact reflection `Type` via
+    /// `ReferenceResolver.TryResolveMetadataType`, never falling back to an unauthenticated name-only lookup that
+    /// could select a third-party namesake DLL.
+    private func ResolveAuthenticatedInterfaceReflectionType(
+        authenticatedDef MetadataTypeSymbol?,
+        fullName string,
+        allowedBackportAssemblyName string?,
+        fallback Type,
+        references ReferenceResolver?
+    ) Type {
+        if authenticatedDef != nil && references != nil && references.TryResolveMetadataType(
+            authenticatedDef,
+            out var exactClr
+        ) &&
+            exactClr != nil {
+            return exactClr
+        }
+        if references != nil && references.ImageSet is {} imageSet {
+            for module in imageSet.Modules {
+                if module.TryGetDefinition(fullName, out var handle) {
+                    let candidate = module.GetTypeSymbol(handle)
+                    let isAuthenticated = if allowedBackportAssemblyName != nil {
+                        IsAuthenticatedAsyncBackportDefinition(
+                            candidate,
+                            fullName,
+                            allowedBackportAssemblyName,
+                            references
+                        )
+                    } else {
+                        IsCoreLibraryDefinition(candidate, fullName)
+                    }
+                    if isAuthenticated && references.TryResolveMetadataType(candidate, out var bridged) &&
+                        bridged != nil {
+                        return bridged
+                    }
+                }
+            }
+        }
         if references != nil && references.TryResolveType(
             fullName,
             requireExternalVisibility: false,
             out var resolved
         ) &&
             resolved != nil {
-            return resolved
+            let asmName = resolved.Assembly.GetName()
+            let token = asmName.GetPublicKeyToken()
+            if token != nil &&
+                (
+                IsAuthenticatedFrameworkAssembly(asmName.Name, token.AsSpan()) ||
+                    (
+                    allowedBackportAssemblyName != nil && string.Equals(
+                        asmName.Name,
+                        allowedBackportAssemblyName,
+                        StringComparison.OrdinalIgnoreCase
+                    ) &&
+                        MatchesPublicKeyToken(token.AsSpan(), 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
+                )
+            ) {
+                return resolved
+            }
         }
         return fallback
     }
@@ -2846,10 +2962,9 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         if TryGetGenericArgumentsForContractCheck(from, out var fArgs) &&
-            TryGetGenericArgumentsForContractCheck(to, out var tArgs) {
-            if fArgs.Length != tArgs.Length {
-                return false
-            }
+            TryGetGenericArgumentsForContractCheck(to, out var tArgs) &&
+            fArgs.Length == tArgs.Length &&
+            HaveSameGenericDefinitionForContractCheck(fBare, tBare) {
             for var i = 0; i < fArgs.Length; i++ {
                 if !IsPlatformArgumentPairCompatible(fArgs[i], tArgs[i]) {
                     return false
@@ -2857,6 +2972,29 @@ internal shared class StatementBinderHandleQueries {
             }
         }
         return true
+    }
+
+    private func HaveSameGenericDefinitionForContractCheck(left TypeSymbol, right TypeSymbol) bool {
+        if left is ConstructedMetadataTypeSymbol lCon && right is ConstructedMetadataTypeSymbol rCon {
+            return MetadataTypeSymbolQueries.AreSameDefinition(lCon.Definition, rCon.Definition)
+        }
+        if left is ConstructedMetadataTypeSymbol lMd && right is ImportedTypeSymbol{OpenDefinition: {} rOpen} {
+            return MetadataDefinitionMatchesReflection(lMd.Definition, rOpen)
+        }
+        if right is ConstructedMetadataTypeSymbol rMd && left is ImportedTypeSymbol{OpenDefinition: {} lOpen} {
+            return MetadataDefinitionMatchesReflection(rMd.Definition, lOpen)
+        }
+        if left is ImportedTypeSymbol{OpenDefinition: not nil} lO &&
+            right is ImportedTypeSymbol{OpenDefinition: not nil} rO {
+            return ClrTypeUtilities.AreSame(lO.OpenDefinition, rO.OpenDefinition)
+        }
+        if left is StructSymbol lS && right is StructSymbol rS {
+            return object.ReferenceEquals(lS.Definition ?? lS, rS.Definition ?? rS)
+        }
+        if left is InterfaceSymbol lI && right is InterfaceSymbol rI {
+            return object.ReferenceEquals(lI.Definition ?? lI, rI.Definition ?? rI)
+        }
+        return AreSameImportedRuntimeType(left, right)
     }
 
     private func IsCovariantNullabilityCompatible(from TypeSymbol, to TypeSymbol) bool {
@@ -2872,7 +3010,73 @@ internal shared class StatementBinderHandleQueries {
             t.ReferenceNullability == ReferenceNullabilityKind.NotNull {
             return false
         }
+        let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
+        let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
+        if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
+            TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
+            if fVec != tVec || fRank != tRank {
+                return false
+            }
+            if AreSameImportedRuntimeType(fElem, tElem) {
+                return HaveFullNullabilityContractEquality(fElem, tElem)
+            }
+            return fVec &&
+                IsKnownReferenceTypeForVarianceCheck(fElem, tElem) &&
+                IsCovariantNullabilityCompatible(fElem, tElem)
+        }
+        if fBare is TupleTypeSymbol fTuple && tBare is TupleTypeSymbol tTuple {
+            if fTuple.ElementTypes.Length != tTuple.ElementTypes.Length {
+                return false
+            }
+            for var i = 0; i < fTuple.ElementTypes.Length; i++ {
+                if !HaveFullNullabilityContractEquality(fTuple.ElementTypes[i], tTuple.ElementTypes[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if HaveSameGenericDefinitionForContractCheck(fBare, tBare) &&
+            TryGetGenericArgumentsForContractCheck(from, out _) &&
+            TryGetGenericArgumentsForContractCheck(to, out _) {
+            return HaveCompatibleConstructedContracts(from, to)
+        }
+        if tBare is ConstructedMetadataTypeSymbol targetCon {
+            let imageSet = targetCon.Definition.Module.Set
+            let context = CreateImportContext(imageSet, fBare)
+            if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, fBare, context) {
+                return false
+            }
+            let candidates = if targetCon.Definition.IsInterface {
+                GetAnnotatedAllInterfaces(imageSet, fBare, context)
+            } else {
+                GetAnnotatedBaseTypes(imageSet, fBare, context)
+            }
+            for cand in candidates {
+                if cand is ConstructedMetadataTypeSymbol candCon && MetadataTypeSymbolQueries.AreSameDefinition(
+                    candCon.Definition,
+                    targetCon.Definition
+                ) &&
+                    MetadataAssignability.IsAssignableTo(imageSet, cand, tBare, context, allowNullableLift: false) &&
+                    HaveCompatibleConstructedContracts(cand, to) {
+                    return true
+                }
+            }
+            return false
+        }
+        if !TryGetGenericArgumentsForContractCheck(to, out _) {
+            return AreSameImportedRuntimeType(fBare, tBare) || IsKnownReferenceTypeForVarianceCheck(fBare, tBare)
+        }
         return HaveSameInnerNullabilityContracts(from, to)
+    }
+
+    private func IsKnownReferenceTypeForVarianceCheck(from TypeSymbol, to TypeSymbol) bool {
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(from, out var fromSet) {
+            return MetadataAssignability.IsReferenceTypeForVariance(fromSet, from, CreateImportContext(fromSet, from))
+        }
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(to, out var toSet) {
+            return MetadataAssignability.IsReferenceTypeForVariance(toSet, from, CreateImportContext(toSet, from))
+        }
+        return !MetadataTypeSymbolQueries.IsValueType(from) && !(from is TypeParameterSymbol)
     }
 
     /// Validates generic constraints for an imported extension `Deconstruct` candidate whose inferred symbolic
@@ -3083,9 +3287,10 @@ internal shared class StatementBinderHandleQueries {
         if MetadataAssignability.IsByRefLike(imageSet, argSymbol) && !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
             return false
         }
+        let context = CreateImportContext(imageSet, argBare)
         let special = attrs & GenericParameterAttributes.SpecialConstraintMask
         if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
-            if MetadataAssignability.IsValueType(imageSet, argSymbol) {
+            if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, argSymbol, context) {
                 return false
             }
             if GetDeclaredGenericParameterNullability(param) == ReferenceNullabilityKind.NotNull &&
@@ -3118,7 +3323,6 @@ internal shared class StatementBinderHandleQueries {
         } catch (Exception) {
             return false
         }
-        let context = CreateImportContext(imageSet, argBare)
         for var c = 0; c < typeConstraints.Length; c++ {
             let rawConstraint = typeConstraints[c]
             if rawConstraint == nil {
