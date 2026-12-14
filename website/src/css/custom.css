@@ -1,4 +1,12 @@
 @font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('../../static/fonts/PlusJakartaSansVariable.woff2') format('woff2');
+}
+
+@font-face {
   font-family: Inter;
   font-style: normal;
   font-weight: 100 900;
@@ -60,7 +68,8 @@
   --ifm-background-color: var(--gs-canvas);
   --ifm-background-surface-color: var(--gs-surface);
   --ifm-font-color-base: var(--gs-text);
-  --ifm-font-family-base: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ifm-font-family-base:
+    'Plus Jakarta Sans', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ifm-font-size-base: 17px;
   --ifm-line-height-base: 1.7;
   --ifm-heading-font-weight: 650;
