@@ -1395,12 +1395,415 @@ open class Issue5144BindingAuxHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 8. Round-3 Copilot review regression tests (Findings 1–6)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round3_Finding1_ThirtyLevel_SharedDag_VisitedSets_Run_In_LinearTime() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let tuple2Def = RequireType(coreLib, "System.Tuple`2")
+        var dag TypeSymbol = TypeSymbol.String
+        for var level = 0; level < 30; level++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    tuple2Def,
+                    ImmutableArray.Create[TypeSymbol](dag, dag),
+                    out var nextDag,
+                    ctx
+                )
+            )
+            dag = nextDag
+        }
+        Assert.Null(dag.ClrType)
+
+        // Both BFS walks must use canonical O(arity) MetadataTypeVisitKey instead of tree-expanding MetadataTypeKeys.Of.
+        Assert.False(BindingAuxHandleQueries.TryGetSelectableElement(dag, out _))
+        Assert.True(BindingAuxHandleQueries.IsImportedBaseAssignableToReflectionType(dag, typeof(object)))
+        Assert.False(BindingAuxHandleQueries.IsImportedBaseAssignableToReflectionType(dag, typeof(string)))
+    }
+
+    @Fact
+    func Round3_Finding2_ConstrainedGeneric_StructuralProjection_Retains_Executable_Reflection_Identities() {
+        using let fixture = CSharpFixture(`
+            namespace ConstrainedProj5144 {
+                public interface IContract { }
+
+                public sealed class ConstrainedBox<T> where T : IContract {
+                    public T Value { get; set; }
+                    public int Tag { get; set; }
+                    public ConstrainedBox(T Value) {
+                        this.Value = Value;
+                    }
+                }
+
+                public sealed class StructBox<T> where T : struct {
+                    public T Value { get; set; }
+                    public int Tag { get; set; }
+                    public StructBox(T Value) {
+                        this.Value = Value;
+                    }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        let contractDef = RequireType(mod, "ConstrainedProj5144.IContract")
+        let boxDef = RequireType(mod, "ConstrainedProj5144.ConstrainedBox`1")
+        let structBoxDef = RequireType(mod, "ConstrainedProj5144.StructBox`1")
+        let localItem = MakeSourceClass("LocalContractImpl5144")
+        localItem.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](contractDef))
+        let localVal = MakeSourceStructWithFields("LocalVal5144", ImmutableArray[FieldSymbol].Empty)
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                boxDef,
+                ImmutableArray.Create[TypeSymbol](localItem),
+                out var boxOfLocal,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                structBoxDef,
+                ImmutableArray.Create[TypeSymbol](localVal),
+                out var structBoxOfLocal,
+                ctx
+            )
+        )
+        Assert.Null(boxOfLocal.ClrType)
+        Assert.Null(structBoxOfLocal.ClrType)
+
+        let srcStruct = MakeSourceStructWithFields(
+            "LocalBoxSource5144",
+            ImmutableArray.Create(
+                FieldSymbol("Value", localItem, Accessibility.Public),
+                FieldSymbol("Tag", TypeSymbol.Int32, Accessibility.Public)
+            )
+        )
+        Assert.True(
+            StructuralProjectionPlanner.TryCreate(
+                srcStruct,
+                boxOfLocal,
+                strict: true,
+                explicitMemberNames: nil,
+                out var plan,
+                out var failure,
+                resolver
+            )
+        )
+        Assert.Null(failure)
+        Assert.NotNull(plan)
+        Assert.NotNull(plan.Construction.ClrConstructor)
+        Assert.Single(plan.ConstructorSlots)
+        Assert.Single(plan.InitializerSlots)
+        Assert.NotNull(plan.InitializerSlots[0].TargetClrMember)
+
+        let srcValStruct = MakeSourceStructWithFields(
+            "LocalValBoxSource5144",
+            ImmutableArray.Create(
+                FieldSymbol("Value", localVal, Accessibility.Public),
+                FieldSymbol("Tag", TypeSymbol.Int32, Accessibility.Public)
+            )
+        )
+        Assert.True(
+            StructuralProjectionPlanner.TryCreate(
+                srcValStruct,
+                structBoxOfLocal,
+                strict: true,
+                explicitMemberNames: nil,
+                out var valPlan,
+                out var valFailure,
+                resolver
+            )
+        )
+        Assert.Null(valFailure)
+        Assert.NotNull(valPlan)
+        Assert.NotNull(valPlan.Construction.ClrConstructor)
+        Assert.Single(valPlan.ConstructorSlots)
+        Assert.Single(valPlan.InitializerSlots)
+        Assert.NotNull(valPlan.InitializerSlots[0].TargetClrMember)
+
+        // End-to-end compile and PE emit of both `ConstrainedBox[LocalImpl]` and `StructBox[LocalVal]` in handles mode.
+        let source = `
+            package ConstrainedProjEmit5144
+            import ConstrainedProj5144
+
+            class LocalImpl : IContract { }
+
+            struct LocalVal {
+                var N int32
+            }
+
+            struct LocalInput {
+                var Value LocalImpl
+                var Tag int32
+            }
+
+            struct LocalValInput {
+                var Value LocalVal
+                var Tag int32
+            }
+
+            func Project(input LocalInput) ConstrainedBox[LocalImpl] {
+                return input
+            }
+
+            func ProjectVal(input LocalValInput) StructBox[LocalVal] {
+                return input
+            }
+        `
+        let tree = SyntaxTree.Parse(SourceText.From(source, "constrained_proj_5144.gs"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        using let stream = MemoryStream()
+        let result = compilation.Emit(
+            peStream: stream,
+            pdbStream: nil,
+            refStream: nil,
+            assemblyName: "ConstrainedProjEmit5144",
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.True(
+            result.Success,
+            string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+        Assert.NotEmpty(stream.ToArray())
+    }
+
+    @Fact
+    func Round3_Finding3_MetadataAttribute_ParameterName_Selects_Applicable_Constructor_Overload() {
+        using let fixture = CSharpFixture(`
+            using System;
+
+            namespace AttrOverload5144 {
+                [AttributeUsage(AttributeTargets.All)]
+                public sealed class KeywordParamAttribute : Attribute {
+                    public KeywordParamAttribute(int @class) { }
+                    public KeywordParamAttribute(string class_) { }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let attrType = RequireType(mod, "AttrOverload5144.KeywordParamAttribute")
+        Assert.Null(attrType.ClrType)
+
+        let annTree = SyntaxTree.Parse(
+            SourceText.From("package Attr5144\n@KeywordParam(class_: \"text\")\nclass C {}", "attr5144.gs")
+        )
+        let annSyntax = annTree.Root.DescendantNodes().OfType[AnnotationSyntax]().First()
+
+        // @KeywordParam(class_: "text") MUST select .ctor(string class_) -> metadata name "class_", NOT "class"!
+        let strArg = BoundAttributeArgument("class_", "text", TypeSymbol.String)
+        let strAttr = BoundAttribute(
+            annSyntax,
+            attrType,
+            AttributeTargetKind.Type,
+            ImmutableArray.Create(strArg),
+            ImmutableArray[BoundAttributeArgument].Empty
+        )
+        Assert.Equal("class_", strAttr.GetConstructorParameterMetadataName(strArg))
+
+        // @KeywordParam(class_: 42) MUST select .ctor(int @class) -> metadata name "class"!
+        let intArg = BoundAttributeArgument("class_", 42, TypeSymbol.Int32)
+        let intAttr = BoundAttribute(
+            annSyntax,
+            attrType,
+            AttributeTargetKind.Type,
+            ImmutableArray.Create(intArg),
+            ImmutableArray[BoundAttributeArgument].Empty
+        )
+        Assert.Equal("class", intAttr.GetConstructorParameterMetadataName(intArg))
+    }
+
+    @Fact
+    func Round3_Finding4_DerivesFromReflectionType_Matches_Complete_Closed_Conversion_Owner() {
+        using let fixture = CSharpFixture(`
+            namespace ConvOwner5144 {
+                public sealed class WrapBox<T> {
+                    public T Value;
+                    public static implicit operator WrapBox<T>(T value) => new WrapBox<T> { Value = value };
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        let wrapBoxDef = RequireType(mod, "ConvOwner5144.WrapBox`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                wrapBoxDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var metaWrapInt,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                wrapBoxDef,
+                ImmutableArray.Create[TypeSymbol](metaWrapInt),
+                out var metaWrapOfWrapInt,
+                ctx
+            )
+        )
+        Assert.Null(metaWrapInt.ClrType)
+        Assert.Null(metaWrapOfWrapInt.ClrType)
+
+        Assert.True(resolver.TryResolveType("ConvOwner5144.WrapBox`1", out var clrWrapOpen))
+        let clrWrapInt = clrWrapOpen.MakeGenericType(resolver.GetCoreType("System.Int32"))
+        let clrWrapOfWrapInt = clrWrapOpen.MakeGenericType(clrWrapInt)
+
+        // WrapBox<int> MUST NOT match closed declaring owner WrapBox<WrapBox<int>>!
+        Assert.False(BindingAuxHandleQueries.DerivesFromReflectionType(metaWrapInt, clrWrapOfWrapInt))
+        Assert.True(BindingAuxHandleQueries.DerivesFromReflectionType(metaWrapOfWrapInt, clrWrapOfWrapInt))
+        Assert.True(BindingAuxHandleQueries.DerivesFromReflectionType(metaWrapInt, clrWrapInt))
+    }
+
+    @Fact
+    func Round3_Finding5_And_Finding6_CovariantReturn_SourceRefArg_And_ContravariantInterface() {
+        using let fixture = CSharpFixture(`
+            using System.Collections.Generic;
+
+            namespace VarianceReturn5144 {
+                public abstract class EnumerableBase {
+                    public abstract IEnumerable<object> Items { get; }
+                }
+
+                public abstract class ComparerBase {
+                    public abstract IComparer<string> Comp { get; }
+                }
+
+                public class ObjectComparer : IComparer<object> {
+                    public int Compare(object x, object y) => 0;
+                }
+
+                public class IntComparer : IComparer<int> {
+                    public int Compare(int x, int y) => 0;
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        // Finding 5: `DerivedList : List[Local]` as covariant property return for `IEnumerable[object]`.
+        let enumBase = RequireType(mod, "VarianceReturn5144.EnumerableBase")
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let localRef = MakeSourceClass("LocalRefItem5144")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](localRef),
+                out var listOfLocal,
+                ctx
+            )
+        )
+        let enumHolder = MakeSourceClass("EnumHolder5144", importedBase: enumBase)
+        let derivedList = MakeSourceClass("DerivedLocalList5144", importedBase: listOfLocal)
+        let enumMatch = ExternalClrOverrideResolver.FindProperty(
+            enumHolder,
+            "Items",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedList,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(enumMatch.Member)
+        Assert.Equal("Items", enumMatch.Member!!.Name)
+
+        // Finding 6: `DerivedObjComp : ObjectComparer` (implements `IComparer<object>`) overrides `IComparer<string>` via `in` variance.
+        let compBase = RequireType(mod, "VarianceReturn5144.ComparerBase")
+        let objComp = RequireType(mod, "VarianceReturn5144.ObjectComparer")
+        let intComp = RequireType(mod, "VarianceReturn5144.IntComparer")
+        let compHolder = MakeSourceClass("CompHolder5144", importedBase: compBase)
+        let derivedObjComp = MakeSourceClass("DerivedObjComp5144", importedBase: objComp)
+        let derivedIntComp = MakeSourceClass("DerivedIntComp5144", importedBase: intComp)
+
+        let goodCompMatch = ExternalClrOverrideResolver.FindProperty(
+            compHolder,
+            "Comp",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedObjComp,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(goodCompMatch.Member)
+        Assert.Equal("Comp", goodCompMatch.Member!!.Name)
+
+        let badCompMatch = ExternalClrOverrideResolver.FindProperty(
+            compHolder,
+            "Comp",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedIntComp,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.Null(badCompMatch.Member)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
     shared {
         private let DotClrTypePattern Regex = Regex("\\.ClrType\\b", RegexOptions.Compiled)
         private let PatternClrTypePattern Regex = Regex("\\bClrType\\s*:", RegexOptions.Compiled)
+
+        private func MakeSourceStructWithFields(name string, fields ImmutableArray[FieldSymbol]) StructSymbol {
+            let tree = SyntaxTree.Parse(SourceText.From("package Test5144\nstruct $name {}", "test_s.gs"))
+            let decl = tree.Root.Members.OfType[StructDeclarationSyntax]().First()
+            return StructSymbol(
+                name,
+                fields,
+                Accessibility.Public,
+                decl,
+                "Test5144",
+                isData: false,
+                isInline: false,
+                isClass: false
+            )
+        }
 
         private func MakeSourceClass(name string, importedBase TypeSymbol? = nil) StructSymbol {
             let tree = SyntaxTree.Parse(SourceText.From("package Test5144\nclass $name {}", "test.gs"))

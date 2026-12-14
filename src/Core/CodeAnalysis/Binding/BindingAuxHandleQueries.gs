@@ -15,6 +15,7 @@ import System.Globalization
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
+import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 import System.Text
 
@@ -22,6 +23,26 @@ import System.Text
 /// components migrated in ADR-0209 PR 6e-vi (#5144). Keeps `.ClrType` reads at zero and routes
 /// legacy reflection access exclusively through `MetadataTypeSymbolQueries` and `MemberLookupHandleQueries`.
 internal shared class BindingAuxHandleQueries {
+    /// Canonical O(arity) visited-set key preserving DAG sharing without expanding nested generic
+    /// arguments into exponential strings.
+    private class MetadataTypeVisitKey(definition MetadataTypeSymbol, args TypeArgsKey) : IEquatable[
+        MetadataTypeVisitKey
+    ] {
+        internal prop Definition MetadataTypeSymbol -> definition
+        internal prop Args TypeArgsKey -> args
+
+        func Equals(other MetadataTypeVisitKey?) bool -> other != nil && MetadataTypeSymbolQueries.AreSameDefinition(
+            definition,
+            other.Definition
+        ) &&
+            args.Equals(other.Args)
+
+        override func Equals(obj object?) bool -> obj is MetadataTypeVisitKey other && Equals(other)
+
+        override func GetHashCode() int32 -> unchecked(
+            (RuntimeHelpers.GetHashCode(definition) * 31) + args.GetHashCode()
+        )
+    }
     private const MaxHierarchyDepth int32 = 64
     private const SystemExceptionFullName string = "System.Exception"
     private const SystemValueTypeFullName string = "System.ValueType"
@@ -716,26 +737,11 @@ internal shared class BindingAuxHandleQueries {
         ) {
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bare)
             let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
-            let visited = HashSet[string](StringComparer.Ordinal)
+            let visited = HashSet[MetadataTypeVisitKey]()
             queue.Enqueue((def, args))
             while queue.Count > 0 && visited.Count < 256 {
                 let (curDef, curArgs) = queue.Dequeue()
-                let key = MetadataTypeKeys.Of(
-                    if curArgs.IsDefaultOrEmpty {
-                        cast[TypeSymbol](curDef)
-                    } else if MetadataTypeSubstitution.TryConstruct(
-                        imageSet,
-                        curDef,
-                        curArgs,
-                        out var curSym,
-                        context
-                    ) {
-                        curSym
-                    } else {
-                        cast[TypeSymbol](curDef)
-                    }
-                )
-                if !visited.Add(key) {
+                if !visited.Add(MetadataTypeVisitKey(curDef, TypeArgsKey(curArgs))) {
                     continue
                 }
                 if curDef.IsInterface && string.Equals(
@@ -1000,7 +1006,7 @@ internal shared class BindingAuxHandleQueries {
     }
 
     /// Resolves the CLR metadata parameter name for a named constructor argument on a handle-backed
-    /// attribute type when reflection `ConstructorInfo` is not available.
+    /// attribute type by selecting the best applicable constructor overload first.
     internal func TryGetMetadataAttributeConstructorParameterName(
         attributeType TypeSymbol,
         attribute BoundAttribute,
@@ -1008,36 +1014,30 @@ internal shared class BindingAuxHandleQueries {
         @NotNullWhen(true) out metadataName string?
     ) bool {
         metadataName = nil
-        if !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(attributeType, out var def, out _, out _) {
+        if !DeclarationBinderHandleQueries.TryResolveMetadataAttributeConstructor(
+            attributeType,
+            attribute,
+            out var selectedCtor
+        ) {
             return false
         }
-        let argCount = attribute.PositionalArguments.Length
-        for method in def.Constructors {
-            if (method.Flags & MethodAttributes.Static) != 0 ||
-                (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
-                continue
+        let parameters = selectedCtor.Signature.Parameters
+        // Match direct metadata name first, then G#-emitted parameter name.
+        for parameter in parameters {
+            if string.Equals(argumentName, parameter.Name, StringComparison.Ordinal) {
+                metadataName = parameter.Name
+                return true
             }
-            let parameters = method.Signature.Parameters
-            if parameters.Length < argCount {
-                continue
-            }
-            // Match direct metadata name first, then G#-emitted parameter name.
-            for parameter in parameters {
-                if string.Equals(argumentName, parameter.Name, StringComparison.Ordinal) {
-                    metadataName = parameter.Name
-                    return true
-                }
-            }
-            let parameterNames = parameters.Select((p MetadataParameter) -> p.Name).ToArray()
-            for parameter in parameters {
-                if string.Equals(
-                    argumentName,
-                    SyntaxFacts.GetEmittedIdentifier(parameter.Name, IdentifierNameContext.Parameter, parameterNames),
-                    StringComparison.Ordinal
-                ) {
-                    metadataName = parameter.Name
-                    return true
-                }
+        }
+        let parameterNames = parameters.Select((p MetadataParameter) -> p.Name).ToArray()
+        for parameter in parameters {
+            if string.Equals(
+                argumentName,
+                SyntaxFacts.GetEmittedIdentifier(parameter.Name, IdentifierNameContext.Parameter, parameterNames),
+                StringComparison.Ordinal
+            ) {
+                metadataName = parameter.Name
+                return true
             }
         }
         return false
@@ -1109,20 +1109,65 @@ internal shared class BindingAuxHandleQueries {
         return bareTarget.Name
     }
 
-    /// Tells whether [`candidate`](paramref) derives from or matches reflection [`declaringType`](paramref)
-    /// (for `BoundClrConversionCallExpression.TryFindMatchingClosedOwner`).
+    /// Tells whether [`candidate`](paramref) derives from or matches the complete closed reflection
+    /// type [`declaringType`](paramref) (for `BoundClrConversionCallExpression.TryFindMatchingClosedOwner`).
     internal func DerivesFromReflectionType(candidate TypeSymbol, declaringType Type) bool {
         if ConversionMetadataHelpers.IsHandleBackedType(candidate) {
-            let declaringDefinition = if declaringType.IsGenericType {
-                declaringType.GetGenericTypeDefinition()
-            } else {
-                declaringType
-            }
-            return MemberLookupHandleQueries.IsImportedBaseDerivedFromReflectionType(
+            if !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
                 candidate,
-                declaringType,
-                declaringDefinition
-            )
+                out var curDef,
+                out var curArgs,
+                out var imageSet
+            ) {
+                return ConversionMetadataHelpers.SymbolMatchesReflectionType(candidate, declaringType)
+            }
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, candidate)
+            let visited = HashSet[MetadataTypeVisitKey]()
+            var activeDef MetadataTypeSymbol? = curDef
+            var activeArgs = curArgs
+            for var depth = 0; activeDef != nil && depth < MaxHierarchyDepth; depth++ {
+                if !visited.Add(MetadataTypeVisitKey(activeDef, TypeArgsKey(activeArgs))) {
+                    break
+                }
+                let activeSymbol TypeSymbol = if activeArgs.IsDefaultOrEmpty {
+                    activeDef
+                } else if MetadataTypeSubstitution.TryConstruct(
+                    imageSet,
+                    activeDef,
+                    activeArgs,
+                    out var constructed,
+                    context
+                ) &&
+                    constructed != nil {
+                    constructed
+                } else {
+                    activeDef
+                }
+                if ConversionMetadataHelpers.SymbolMatchesReflectionType(activeSymbol, declaringType) {
+                    return true
+                }
+                if activeDef.BaseType is not{} baseSym {
+                    break
+                }
+                let substitutedBase = MetadataTypeSubstitution.Substitute(
+                    imageSet,
+                    baseSym,
+                    MetadataTypeMap.ForType(activeDef, activeArgs),
+                    context
+                )
+                if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    substitutedBase,
+                    out var nextDef,
+                    out var nextArgs,
+                    out _
+                ) {
+                    activeDef = nextDef
+                    activeArgs = nextArgs
+                } else {
+                    break
+                }
+            }
+            return false
         }
         let candidateClr Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var directClr) {
             directClr
@@ -1788,9 +1833,10 @@ internal shared class BindingAuxHandleQueries {
         return height
     }
 
-    /// Tells whether imported base class [`importedBase`](paramref) is nominally assignable to the
-    /// complete constructed reflection type [`targetReflectionType`](paramref) (including exact generic
-    /// type arguments and covariant interface positions), for covariant return override validation.
+    /// Tells whether reference type [`importedBase`](paramref) (imported handle-backed, legacy, or
+    /// source-defined) is nominally assignable to the complete constructed reflection type
+    /// [`targetReflectionType`](paramref), including exact generic arguments and covariant/contravariant
+    /// interface positions.
     internal func IsImportedBaseAssignableToReflectionType(
         importedBase TypeSymbol,
         targetReflectionType Type,
@@ -1799,13 +1845,138 @@ internal shared class BindingAuxHandleQueries {
         if depth > 16 || targetReflectionType.IsValueType {
             return false
         }
-        if !ConversionMetadataHelpers.IsHandleBackedType(importedBase) {
-            return MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var importedClr) &&
+        let bareSource = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+        if bareSource == nil {
+            return false
+        }
+        // Source-defined reference types (e.g. `Local` inside `List[Local]` -> `IEnumerable[object]`).
+        if bareSource is StructSymbol sourceStruct {
+            if !sourceStruct.IsClass {
+                return false
+            }
+            if ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) {
+                return true
+            }
+            for current in sourceStruct.GetHierarchy() {
+                if current.ImportedBaseType is {} ancBase &&
+                    IsImportedBaseAssignableToReflectionType(ancBase, targetReflectionType, depth + 1) {
+                    return true
+                }
+                if targetReflectionType.IsInterface {
+                    if !current.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                        for clrIface in current.ImplementedClrInterfaces {
+                            if IsImportedBaseAssignableToReflectionType(clrIface, targetReflectionType, depth + 1) {
+                                return true
+                            }
+                        }
+                    }
+                    if !current.Interfaces.IsDefaultOrEmpty {
+                        for srcIface in current.Interfaces {
+                            if IsImportedBaseAssignableToReflectionType(srcIface, targetReflectionType, depth + 1) {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            return false
+        }
+        if bareSource is InterfaceSymbol sourceInterface {
+            if ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) {
+                return true
+            }
+            if targetReflectionType.IsInterface {
+                for iface in sourceInterface.SelfAndAllBaseInterfaces() {
+                    if !iface.BaseClrInterfaces.IsDefaultOrEmpty {
+                        for baseClrIface in iface.BaseClrInterfaces {
+                            if IsImportedBaseAssignableToReflectionType(baseClrIface, targetReflectionType, depth + 1) {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            return false
+        }
+        if bareSource is DelegateTypeSymbol || bareSource is FunctionTypeSymbol {
+            return ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) || ClrTypeUtilities.AreSame(
+                targetReflectionType,
+                typeof(Delegate)
+            ) ||
+                ClrTypeUtilities.AreSame(targetReflectionType, typeof(MulticastDelegate)) ||
+                targetReflectionType.FullName is "System.ICloneable" or
+                "System.Runtime.Serialization.ISerializable"
+        }
+        if bareSource is TypeParameterSymbol tp {
+            if tp.HasValueTypeConstraint {
+                return false
+            }
+            if tp.ClassConstraint is {} cc &&
+                IsImportedBaseAssignableToReflectionType(cc, targetReflectionType, depth + 1) {
+                return true
+            }
+            if tp.ClrInterfaceConstraint is {} ic &&
+                IsImportedBaseAssignableToReflectionType(ic, targetReflectionType, depth + 1) {
+                return true
+            }
+            return (tp.HasReferenceTypeConstraint || tp.ClassConstraint != nil) && ClrTypeUtilities.AreSame(
+                targetReflectionType,
+                typeof(object)
+            )
+        }
+        if ConversionMetadataHelpers.TryGetArrayShape(bareSource, out var arrRank, out var arrIsSz, out var arrElem) &&
+            arrElem != nil {
+            if ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) || ClrTypeUtilities.AreSame(
+                targetReflectionType,
+                typeof(Array)
+            ) {
+                return true
+            }
+            if targetReflectionType.IsArray {
+                return targetReflectionType.GetArrayRank() == arrRank &&
+                    targetReflectionType.IsSZArray == arrIsSz &&
+                    targetReflectionType.GetElementType() is {} tgtElemClr &&
+                    (
+                    ConversionMetadataHelpers.SymbolMatchesReflectionType(arrElem, tgtElemClr) ||
+                        (
+                        !tgtElemClr.IsValueType && !MetadataTypeSymbolQueries.IsValueType(arrElem) &&
+                            IsImportedBaseAssignableToReflectionType(arrElem, tgtElemClr, depth + 1)
+                    )
+                )
+            }
+            if targetReflectionType.IsInterface {
+                if targetReflectionType.FullName is "System.ICloneable" or
+                    "System.Collections.IList" or
+                    "System.Collections.ICollection" or
+                    "System.Collections.IEnumerable" or
+                    "System.Collections.IStructuralComparable" or
+                    "System.Collections.IStructuralEquatable" {
+                    return true
+                }
+                if arrIsSz &&
+                    arrRank == 1 &&
+                    targetReflectionType.IsGenericType &&
+                    !targetReflectionType.IsGenericTypeDefinition &&
+                    SafeGetGenericDefinition(targetReflectionType) is {} arrIfaceOpen &&
+                    Conversion.IsArrayElementInterface(arrIfaceOpen) && targetReflectionType.GetGenericArguments() is [
+                    var tgtArrElem
+                ] {
+                    return ConversionMetadataHelpers.SymbolMatchesReflectionType(arrElem, tgtArrElem) ||
+                        (
+                        !tgtArrElem.IsValueType && !MetadataTypeSymbolQueries.IsValueType(arrElem) &&
+                            IsImportedBaseAssignableToReflectionType(arrElem, tgtArrElem, depth + 1)
+                    )
+                }
+            }
+            return false
+        }
+        if !ConversionMetadataHelpers.IsHandleBackedType(bareSource) {
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(bareSource, out var importedClr) &&
                 !importedClr.IsValueType &&
                 ClrTypeUtilities.IsAssignableByName(targetReflectionType, importedClr)
         }
         if !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            importedBase,
+            bareSource,
             out var startDef,
             out var startArgs,
             out var imageSet
@@ -1813,7 +1984,7 @@ internal shared class BindingAuxHandleQueries {
             startDef.Kinds.IsValueType {
             return false
         }
-        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bareSource)
         let targetIsInterface = targetReflectionType.IsInterface
         let targetOpenDef Type? = if targetReflectionType.IsGenericType {
             SafeGetGenericDefinition(targetReflectionType)
@@ -1826,10 +1997,13 @@ internal shared class BindingAuxHandleQueries {
             Array.Empty[Type]()
         }
         let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
-        let visited = HashSet[string](StringComparer.Ordinal)
+        let visited = HashSet[MetadataTypeVisitKey]()
         queue.Enqueue((startDef, startArgs))
         while queue.Count > 0 && visited.Count < 256 {
             let (curDef, curArgs) = queue.Dequeue()
+            if !visited.Add(MetadataTypeVisitKey(curDef, TypeArgsKey(curArgs))) {
+                continue
+            }
             let curSymbol TypeSymbol = if curArgs.IsDefaultOrEmpty {
                 curDef
             } else if MetadataTypeSubstitution.TryConstruct(imageSet, curDef, curArgs, out var conSym, context) &&
@@ -1837,9 +2011,6 @@ internal shared class BindingAuxHandleQueries {
                 conSym
             } else {
                 curDef
-            }
-            if !visited.Add(MetadataTypeKeys.Of(curSymbol)) {
-                continue
             }
             if ConversionMetadataHelpers.SymbolMatchesReflectionType(curSymbol, targetReflectionType) {
                 return true
@@ -1894,11 +2065,104 @@ internal shared class BindingAuxHandleQueries {
             if ConversionMetadataHelpers.SymbolMatchesReflectionType(srcArg, tgtArg) {
                 continue
             }
+            if tgtArg.IsValueType || MetadataTypeSymbolQueries.IsValueType(srcArg) {
+                return false
+            }
             let variance = ConversionMetadataHelpers.GetMetadataTypeParameterVariance(ifaceDef, i)
-            if variance == TypeParameterVariance.Out && !tgtArg.IsValueType && !MetadataTypeSymbolQueries.IsValueType(
-                srcArg
-            ) &&
+            if variance == TypeParameterVariance.Out &&
                 IsImportedBaseAssignableToReflectionType(srcArg, tgtArg, depth + 1) {
+                continue
+            }
+            if variance == TypeParameterVariance.In &&
+                IsReflectionTypeAssignableToTypeSymbol(tgtArg, srcArg, depth + 1) {
+                continue
+            }
+            return false
+        }
+        return true
+    }
+
+    /// Reversed reference assignability check (`sourceClr` assignable to `targetSymbol`) for
+    /// contravariant (`in`) generic interface parameters, matching `ClrTypeUtilities.GenericArgumentsAreAssignable`.
+    private func IsReflectionTypeAssignableToTypeSymbol(sourceClr Type, targetSymbol TypeSymbol, depth int32) bool {
+        if depth > 16 || sourceClr.IsValueType {
+            return false
+        }
+        let bareTarget = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetSymbol)
+        if bareTarget == nil || MetadataTypeSymbolQueries.IsValueType(bareTarget) {
+            return false
+        }
+        if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareTarget, sourceClr) {
+            return true
+        }
+        if ConversionMetadataHelpers.IsObjectType(bareTarget) {
+            return true
+        }
+        if !ConversionMetadataHelpers.IsHandleBackedType(bareTarget) {
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(bareTarget, out var targetClr) &&
+                !targetClr.IsValueType &&
+                ClrTypeUtilities.IsAssignableByName(targetClr, sourceClr)
+        }
+        let targetIsInterface = ConversionMetadataHelpers.IsInterfaceType(bareTarget)
+        for var cur Type? = ClrTypeUtilities.SafeGetBaseType(sourceClr);
+            cur != nil;
+            cur = ClrTypeUtilities
+            .SafeGetBaseType(cur) {
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareTarget, cur) {
+                return true
+            }
+        }
+        if targetIsInterface {
+            let hasMetaTarget = StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                bareTarget,
+                out var tgtDef,
+                out var tgtArgs,
+                out _
+            )
+            for iface in ClrTypeUtilities.SafeGetInterfaces(sourceClr) {
+                if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareTarget, iface) {
+                    return true
+                }
+                if hasMetaTarget &&
+                    tgtDef != nil &&
+                    tgtDef.IsInterface &&
+                    iface.IsGenericType &&
+                    !iface.IsGenericTypeDefinition &&
+                    SafeGetGenericDefinition(iface) is {} ifaceOpen &&
+                    iface.GetGenericArguments() is var ifaceArgs &&
+                    ifaceArgs.Length == tgtArgs.Length &&
+                    ifaceArgs.Length > 0 &&
+                    ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(tgtDef, ifaceOpen) &&
+                    AreReflectionInterfaceArgsCompatibleWithMetadata(tgtDef, ifaceArgs, tgtArgs, depth) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func AreReflectionInterfaceArgsCompatibleWithMetadata(
+        ifaceDef MetadataTypeSymbol,
+        sourceClrArgs[]Type,
+        targetArgs ImmutableArray[TypeSymbol],
+        depth int32
+    ) bool {
+        for var i = 0; i < targetArgs.Length; i++ {
+            let srcClr = sourceClrArgs[i]
+            let tgtSym = targetArgs[i]
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(tgtSym, srcClr) {
+                continue
+            }
+            if srcClr.IsValueType || MetadataTypeSymbolQueries.IsValueType(tgtSym) {
+                return false
+            }
+            let variance = ConversionMetadataHelpers.GetMetadataTypeParameterVariance(ifaceDef, i)
+            if variance == TypeParameterVariance.Out &&
+                IsReflectionTypeAssignableToTypeSymbol(srcClr, tgtSym, depth + 1) {
+                continue
+            }
+            if variance == TypeParameterVariance.In &&
+                IsImportedBaseAssignableToReflectionType(tgtSym, srcClr, depth + 1) {
                 continue
             }
             return false

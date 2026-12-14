@@ -10,6 +10,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata.Ecma335
 
 internal enum StructuralProjectionConstructionKind {
     UserDefault,
@@ -511,7 +512,8 @@ internal shared class StructuralProjectionPlanner {
                     strict,
                     explicitNames,
                     out plan,
-                    out failure
+                    out failure,
+                    references
                 )
             }
             return false
@@ -557,7 +559,7 @@ internal shared class StructuralProjectionPlanner {
             if constructor == nil {
                 for candidate in constructors {
                     let candidateParameters = candidate.GetParameters()
-                    if !ParametersCanBeSupplied(candidateParameters, sourceMembers, explicitNames) {
+                    if !ParametersCanBeSupplied(target, candidate, candidateParameters, sourceMembers, explicitNames) {
                         continue
                     }
                     if constructor != nil {
@@ -573,7 +575,7 @@ internal shared class StructuralProjectionPlanner {
             if constructor == nil {
                 for candidate in constructors {
                     let candidateParameters = candidate.GetParameters()
-                    if !ParametersCanBeSupplied(candidateParameters, sourceMembers, explicitNames) {
+                    if !ParametersCanBeSupplied(target, candidate, candidateParameters, sourceMembers, explicitNames) {
                         continue
                     }
                     if constructor != nil {
@@ -734,18 +736,21 @@ internal shared class StructuralProjectionPlanner {
     }
 
     private func ParametersCanBeSupplied(
+        target TypeSymbol,
+        constructor ConstructorInfo,
         parameters[]ParameterInfo,
         sourceMembers Dictionary[string, StructuralProjectionSourceMember],
         explicitNames ISet[string]?
     ) bool {
-        for parameter in parameters {
+        for var i = 0; i < parameters.Length; i++ {
+            let parameter = parameters[i]
             if string.IsNullOrEmpty(parameter.Name) {
                 return false
             }
             if explicitNames?.Contains(parameter.Name!!) == true {
                 continue
             }
-            let targetType = ClrNullability.GetParameterTypeSymbol(parameter)
+            let targetType = MemberLookup.GetClrMethodParameterTypeSymbol(target, constructor, i)
             if !sourceMembers.TryGetValue(parameter.Name!!, out var source) ||
                 !HasImplicitMemberConversion(source.Type, targetType) {
                 if !parameter.IsOptional {
@@ -882,7 +887,8 @@ internal shared class StructuralProjectionPlanner {
         strict bool,
         explicitNames ISet[string]?,
         out plan StructuralProjectionPlan?,
-        out failure string?
+        out failure string?,
+        references ReferenceResolver? = nil
     ) bool {
         plan = nil
         failure = nil
@@ -893,6 +899,15 @@ internal shared class StructuralProjectionPlanner {
             return false
         }
         let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, target)
+        let openTargetClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+            tgtDef,
+            references,
+            out var resolvedOpenTargetClr
+        ) {
+            resolvedOpenTargetClr
+        } else {
+            nil
+        }
         var parameterlessCtor MetadataMethodSymbol? = nil
         let publicCtors = List[MetadataMethodSymbol]()
         for ctor in tgtDef.Constructors {
@@ -925,6 +940,12 @@ internal shared class StructuralProjectionPlanner {
             failure = "Type '$target' has no applicable public constructor."
             return false
         }
+        let resolvedClrCtor ConstructorInfo? = if selectedCtor != nil && openTargetClr != nil {
+            FindReflectionConstructorByToken(openTargetClr, MetadataTokens.GetToken(selectedCtor.Handle))
+        } else {
+            nil
+        }
+        let resolvedClrCtorParams = resolvedClrCtor?.GetParameters() ?? Array.Empty[ParameterInfo]()
         let constructorSlots = ImmutableArray.CreateBuilder[StructuralProjectionSlot]()
         let targetNames = HashSet[string](StringComparer.Ordinal)
         if selectedCtor != nil {
@@ -943,7 +964,19 @@ internal shared class StructuralProjectionPlanner {
                 targetNames.Add(param.Name)
                 if explicitNames?.Contains(param.Name) != true && !sourceMembers.ContainsKey(param.Name) &&
                     param.IsOptional {
-                    constructorSlots.Add(StructuralProjectionSlot(param.Name, paramType, source: nil))
+                    let clrDefaultParam ParameterInfo? = if paramIndex < resolvedClrCtorParams.Length {
+                        resolvedClrCtorParams[paramIndex]
+                    } else {
+                        nil
+                    }
+                    constructorSlots.Add(
+                        StructuralProjectionSlot(
+                            param.Name,
+                            paramType,
+                            source: nil,
+                            clrDefaultParameter: clrDefaultParam
+                        )
+                    )
                     continue
                 }
                 if !TryCreateSlot(
@@ -968,6 +1001,15 @@ internal shared class StructuralProjectionPlanner {
         for var depth = 0; curDef != nil && depth < 64; depth++ {
             if !visited.Add(curDef) {
                 break
+            }
+            let curOpenClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                curDef,
+                references,
+                out var resolvedCurOpen
+            ) {
+                resolvedCurOpen
+            } else {
+                nil
             }
             for propSym in curDef.Properties {
                 if !propSym.Signature.Parameters.IsEmpty || propSym.Setter.IsNil {
@@ -994,7 +1036,14 @@ internal shared class StructuralProjectionPlanner {
                     return false
                 }
                 if slot != nil {
-                    initializerSlots.Add(slot)
+                    let clrProp MemberInfo? = if curOpenClr != nil {
+                        FindReflectionPropertyByToken(curOpenClr, MetadataTokens.GetToken(propSym.Handle))
+                    } else {
+                        nil
+                    }
+                    initializerSlots.Add(
+                        StructuralProjectionSlot(slot.Name, slot.TargetType, slot.Source, targetClrMember: clrProp)
+                    )
                 }
             }
             for fieldSym in curDef.Fields {
@@ -1020,7 +1069,14 @@ internal shared class StructuralProjectionPlanner {
                     return false
                 }
                 if slot != nil {
-                    initializerSlots.Add(slot)
+                    let clrField MemberInfo? = if curOpenClr != nil {
+                        FindReflectionFieldByToken(curOpenClr, MetadataTokens.GetToken(fieldSym.Handle))
+                    } else {
+                        nil
+                    }
+                    initializerSlots.Add(
+                        StructuralProjectionSlot(slot.Name, slot.TargetType, slot.Source, targetClrMember: clrField)
+                    )
                 }
             }
             if curDef.BaseType is not{} baseSym {
@@ -1052,11 +1108,44 @@ internal shared class StructuralProjectionPlanner {
         plan = StructuralProjectionPlan(
             source,
             target,
-            StructuralProjectionConstruction(constructionKind),
+            StructuralProjectionConstruction(constructionKind, clrConstructor: resolvedClrCtor),
             constructorSlots.ToImmutable(),
             initializerSlots.ToImmutable()
         )
         return HasMappedSlot(plan!!, explicitNames)
+    }
+
+    private func FindReflectionConstructorByToken(openClr Type, metadataToken int32) ConstructorInfo? {
+        for ctor in ClrTypeUtilities.SafeGetConstructors(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if ctor.MetadataToken == metadataToken {
+                    return ctor
+                }
+            } catch (Exception) { }
+        }
+        return nil
+    }
+
+    private func FindReflectionPropertyByToken(openClr Type, metadataToken int32) PropertyInfo? {
+        for propInfo in ClrTypeUtilities.SafeGetProperties(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if propInfo.MetadataToken == metadataToken {
+                    return propInfo
+                }
+            } catch (Exception) { }
+        }
+        return nil
+    }
+
+    private func FindReflectionFieldByToken(openClr Type, metadataToken int32) FieldInfo? {
+        for fieldInfo in ClrTypeUtilities.SafeGetFields(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if fieldInfo.MetadataToken == metadataToken {
+                    return fieldInfo
+                }
+            } catch (Exception) { }
+        }
+        return nil
     }
 
     private func MetadataParametersCanBeSupplied(
@@ -1180,6 +1269,15 @@ internal shared class StructuralProjectionPlanner {
                     if !visited.Add(curDef) {
                         break
                     }
+                    let curOpenClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                        curDef,
+                        references,
+                        out var resolvedCurOpen
+                    ) {
+                        resolvedCurOpen
+                    } else {
+                        nil
+                    }
                     for propSym in curDef.Properties {
                         if !propSym.Signature.Parameters.IsEmpty || propSym.Getter.IsNil {
                             continue
@@ -1190,11 +1288,17 @@ internal shared class StructuralProjectionPlanner {
                             continue
                         }
                         if !result.ContainsKey(propSym.Name) {
+                            let clrProp MemberInfo? = if curOpenClr != nil {
+                                FindReflectionPropertyByToken(curOpenClr, MetadataTokens.GetToken(propSym.Handle))
+                            } else {
+                                nil
+                            }
                             result.Add(
                                 propSym.Name,
                                 StructuralProjectionSourceMember(
                                     propSym.Name,
-                                    MetadataNullability.ApplyPropertyType(propSym, curArgs, context)
+                                    MetadataNullability.ApplyPropertyType(propSym, curArgs, context),
+                                    clrMember: clrProp
                                 )
                             )
                         }
@@ -1206,11 +1310,17 @@ internal shared class StructuralProjectionPlanner {
                             continue
                         }
                         if !result.ContainsKey(fieldSym.Name) {
+                            let clrField MemberInfo? = if curOpenClr != nil {
+                                FindReflectionFieldByToken(curOpenClr, MetadataTokens.GetToken(fieldSym.Handle))
+                            } else {
+                                nil
+                            }
                             result.Add(
                                 fieldSym.Name,
                                 StructuralProjectionSourceMember(
                                     fieldSym.Name,
-                                    MetadataNullability.ApplyFieldType(fieldSym, curArgs, context)
+                                    MetadataNullability.ApplyFieldType(fieldSym, curArgs, context),
+                                    clrMember: clrField
                                 )
                             )
                         }

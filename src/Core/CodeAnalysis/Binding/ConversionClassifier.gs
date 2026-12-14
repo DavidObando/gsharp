@@ -6504,11 +6504,20 @@ internal class ConversionClassifier {
             case StructuralProjectionConstructionKind.ClrConstructor: cast[BoundExpression](
                 BoundClrConstructorCallExpression(
                     expression.Syntax,
-                    MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    if MetadataTypeSymbolQueries.TryGetReflectionType(
                         targetType,
                         binderCtx.References,
-                        "a CLR projection has a CLR target type"
-                    ),
+                        out var resolvedTargetClr,
+                        allowSymbolicErasure: true
+                    ) {
+                        resolvedTargetClr
+                    } else {
+                        Invariant.Required(
+                            plan!!.Construction.ClrConstructor?.DeclaringType,
+                            "a CLR projection has a CLR target type",
+                            expression: "plan.Construction.ClrConstructor?.DeclaringType"
+                        )
+                    },
                     Invariant.Required(
                         plan!!.Construction.ClrConstructor,
                         "a CLR constructor projection has a constructor",

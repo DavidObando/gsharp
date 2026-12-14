@@ -1238,6 +1238,51 @@ internal shared class DeclarationBinderHandleQueries {
         return true
     }
 
+    /// Resolves the best applicable public constructor on a handle-backed attribute type for
+    /// [`bound`](paramref), using the same overload-ranking rules as `CustomAttributeEncoder`.
+    internal func TryResolveMetadataAttributeConstructor(
+        attributeType TypeSymbol?,
+        bound BoundAttribute,
+        @NotNullWhen(true) out constructor MetadataMethodSymbol?
+    ) bool {
+        constructor = nil
+        if !TryGetMetadataDefinitionAndArgs(attributeType, out var attrDef, out var attrArgs, out var imageSet) {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, attributeType)
+        let resolved = ResolveBestMetadataAttributeConstructor(
+            imageSet,
+            context,
+            attrDef,
+            attrArgs,
+            bound,
+            IsValidMetadataAttributeParamType,
+            out _,
+            out _
+        )
+        if resolved == nil {
+            return false
+        }
+        constructor = resolved
+        return true
+    }
+
+    private func IsValidMetadataAttributeParamType(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        if IsValidScalarNonEnumAttributeParameterType(type) || IsEnumLikeType(type) || IsSystemType(type) {
+            return true
+        }
+        if ConversionMetadataHelpers.TryGetArrayShape(type, out var rank, out var isSz, out var elem) &&
+            rank == 1 &&
+            isSz &&
+            elem != nil {
+            return IsValidScalarNonEnumAttributeParameterType(elem) || IsEnumLikeType(elem) || IsSystemType(elem)
+        }
+        return false
+    }
+
     private func ResolveBestMetadataAttributeConstructor(
         imageSet ReferenceImageSet,
         context CompilationImportContext,
