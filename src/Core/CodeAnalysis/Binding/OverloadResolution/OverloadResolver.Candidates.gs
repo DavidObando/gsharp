@@ -3476,24 +3476,8 @@ internal partial class OverloadResolver {
         /// `ValueTask` equivalents). Detected via the erased CLR type so it
         /// also matches an open construction like `Task[T]` (whose closed CLR
         /// form is `Task<object>`).
-        private func IsTaskReturnTypeSymbol(type TypeSymbol) bool {
-            let clr Type? = type?.ClrType
-            if clr == nil {
-                return false
-            }
-            if clr.IsSameAs(typeof(Task)) || clr.IsSameAs(typeof(ValueTask)) {
-                return true
-            }
-            if clr.IsGenericType {
-                let definition = clr.GetGenericTypeDefinition()
-                if definition.IsSameAs(typeof(System.Threading.Tasks.Task[_])) || definition.IsSameAs(
-                    typeof(System.Threading.Tasks.ValueTask[_])
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
+        private func IsTaskReturnTypeSymbol(type TypeSymbol) bool ->
+        MemberLookupHandleQueries.IsTaskShapedReturnImported(type)
 
         /// Issue #1631: C# §7.5.3.2 "better function member" pairwise comparison —
         /// mirrors `ClrOverloadResolution.IsAtLeastAsGoodAs` for user-symbolic
@@ -3683,14 +3667,9 @@ internal partial class OverloadResolver {
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
             }
-            let argClr = argType.ClrType
-            let paramClr = paramType.ClrType
-            if argClr?.FullName is string argFullName &&
-                paramClr?.FullName is string paramFullName &&
-                NumericWideningLattice.IsNumericPrimitive(argFullName) && NumericWideningLattice.IsNumericPrimitive(
-                paramFullName
-            ) &&
-                NumericWideningLattice.IsWidening(argClr, paramClr) {
+            if ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(argType, out var argFullName) &&
+                ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(paramType, out var paramFullName) &&
+                NumericWideningLattice.IsWidening(argFullName, paramFullName) {
                 return ClrOverloadResolution.ImplicitConversionKind.NumericWidening
             }
             return ClrOverloadResolution.ImplicitConversionKind.Reference
@@ -3737,10 +3716,10 @@ internal partial class OverloadResolver {
             // variadic tail slot legitimately beats a widening conversion on a
             // normal-form slot). Phase 2c (prefer non-variadic) applies the
             // actual tie-break once all per-arg comparisons agree.
-            let numericTarget = ClrOverloadResolution.CompareNumericConversionTargets(
-                NullableLifting.GetEffectiveClrType(paramA),
-                NullableLifting.GetEffectiveClrType(paramB),
-                source?.ClrType
+            let numericTarget = CallBindingHandleQueries.CompareNumericConversionTargetsForSymbols(
+                paramA,
+                paramB,
+                source
             )
             if numericTarget != 0 {
                 return numericTarget
@@ -3765,21 +3744,7 @@ internal partial class OverloadResolver {
                 return (int32(ka)).CompareTo(int32(kb))
             }
             if ka == ClrOverloadResolution.ImplicitConversionKind.NumericWidening {
-                // The three Invariant.Required calls below asserted something this
-                // function cannot actually guarantee: it is handed whatever the
-                // ranking loop recorded, and expanded tail slots recorded no
-                // parameter type at all. Two variadic numeric tails that classified
-                // identically therefore crashed the compiler with GS9998 on source
-                // that C# compiles. The ranking loop now records the element type,
-                // which is the real fix; this stays a tie rather than a throw so a
-                // ranking heuristic can never again take the whole compile down. A
-                // tie is the honest answer when there is nothing to compare.
-                if paramA?.ClrType is not{} numericTargetA ||
-                    paramB?.ClrType is not{} numericTargetB ||
-                    source?.ClrType is not{} numericSource {
-                    return 0
-                }
-                return ClrOverloadResolution.CompareNumericTargets(numericTargetA, numericTargetB, numericSource)
+                return CallBindingHandleQueries.CompareNumericTargetsForSymbols(paramA, paramB, source)
             }
             // Issue #2146: reference "better conversion target" tie-break
             // (C# §7.5.3.2 / §7.5.3.4). When both conversions for the same argument
@@ -3884,12 +3849,12 @@ internal partial class OverloadResolver {
             return 0
         }
 
-        private func IsNumericPrimitive(type TypeSymbol) bool -> type?.ClrType?.FullName is string fullName &&
-            NumericWideningLattice.IsNumericPrimitive(fullName)
+        private func IsNumericPrimitive(type TypeSymbol) bool ->
+        ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(type, out _)
 
         private func IsNullTolerantObjectTarget(type TypeSymbol) bool {
             let current = type.UnwrapAnyNullability()
-            return object.Equals(current, TypeSymbol.Object) || current.ClrType?.IsSameAs(typeof(object)) == true
+            return object.Equals(current, TypeSymbol.Object) || ConversionMetadataHelpers.IsObjectType(current)
         }
 
         /// Issue #1154: returns `true` when [`argumentNames`](paramref)
@@ -4075,10 +4040,8 @@ internal partial class OverloadResolver {
                 SyntaxKind.AwaitForRangeStatement
         )
 
-        private func IsNonGenericTaskReturnType(type TypeSymbol) bool {
-            let clr Type? = type?.ClrType
-            return clr != nil && (clr.IsSameAs(typeof(Task)) || clr.IsSameAs(typeof(ValueTask)))
-        }
+        private func IsNonGenericTaskReturnType(type TypeSymbol) bool ->
+        CallBindingHandleQueries.IsNonGenericTaskReturnType(type)
 
         /// Issue #1552: the Kotlin-model null-safety gate used by overload
         /// applicability. Returns `true` when a nullable REFERENCE

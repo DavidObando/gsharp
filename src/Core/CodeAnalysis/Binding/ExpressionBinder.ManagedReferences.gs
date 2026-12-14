@@ -9,7 +9,9 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 internal partial class ExpressionBinder {
     private func BorrowManagedReference(handle BoundExpression, syntax SyntaxNode) BoundExpression {
-        if !ManagedReferenceTypes.IsCompatible(handle.Type.ClrType) {
+        if !ManagedReferenceTypes.IsCompatible(
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(handle.Type, $scope.References)
+        ) {
             Diagnostics.ReportManagedReference(
                 syntax.Location,
                 "reference the matching Gsharp.Runtime.Values runtime; the managed-reference ABI is incompatible"

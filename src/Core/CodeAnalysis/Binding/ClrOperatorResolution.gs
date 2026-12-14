@@ -125,7 +125,8 @@ internal shared class ClrOperatorResolution {
         leftType TypeSymbol?,
         rightType TypeSymbol?,
         @NotNullWhen(true) out method MethodInfo?,
-        out isAmbiguous bool
+        out isAmbiguous bool,
+        references ReferenceResolver? = nil
     ) bool {
         method = nil
         isAmbiguous = false
@@ -133,9 +134,11 @@ internal shared class ClrOperatorResolution {
         if name == nil {
             return false
         }
+        let leftClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(leftType, references)
+        let rightClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(rightType, references)
         let candidates = List[MethodInfo]()
-        CollectOperators(leftType?.ClrType, name, candidates)
-        CollectOperators(rightType?.ClrType, name, candidates)
+        CollectOperators(leftClr, name, candidates)
+        CollectOperators(rightClr, name, candidates)
         if candidates.Count == 0 {
             return false
         }
@@ -149,7 +152,7 @@ internal shared class ClrOperatorResolution {
         // Constant-narrowing likewise is not applied here: this helper receives
         // only operand types, not the bound operand expressions needed to prove
         // an integer value is a compile-time constant and in range.
-        let argTypes = []Type? {leftType?.ClrType, rightType?.ClrType}
+        let argTypes = []Type? {leftClr, rightClr}
         let outcome = ClrOverloadResolution.Resolve(candidates, argTypes)
         if outcome.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved && outcome.Best is {} best {
             method = best
@@ -171,16 +174,18 @@ internal shared class ClrOperatorResolution {
         kind SyntaxKind,
         operandType TypeSymbol?,
         @NotNullWhen(true) out method MethodInfo?,
-        out isAmbiguous bool
+        out isAmbiguous bool,
+        references ReferenceResolver? = nil
     ) bool {
         method = nil
         isAmbiguous = false
         let name string? = TryGetUnaryName(kind)
-        if name == nil || operandType?.ClrType == nil {
+        let operandClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(operandType, references)
+        if name == nil || operandClr == nil {
             return false
         }
         let candidates = List[MethodInfo]()
-        CollectOperators(operandType.ClrType, name, candidates)
+        CollectOperators(operandClr, name, candidates)
         if candidates.Count == 0 {
             return false
         }
@@ -189,7 +194,7 @@ internal shared class ClrOperatorResolution {
         // to classify as an interpolated string.
         // Constant-narrowing is also unavailable for the same reason: the
         // literal value is not present in this type-only helper.
-        let argTypes = []Type{operandType.ClrType!!}
+        let argTypes = []Type{operandClr}
         let outcome = ClrOverloadResolution.Resolve(candidates, argTypes)
         if outcome.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved && outcome.Best is {} best {
             method = best
@@ -215,10 +220,13 @@ internal shared class ClrOperatorResolution {
         targetType TypeSymbol?,
         allowExplicit bool,
         @NotNullWhen(true) out method MethodInfo?,
-        out isExplicit bool
+        out isExplicit bool,
+        references ReferenceResolver? = nil
     ) bool {
-        let effectiveSource = NullableLifting.GetEffectiveClrType(sourceType)
-        let effectiveTarget = NullableLifting.GetEffectiveClrType(targetType)
+        let effectiveSource = CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(sourceType, references)
+        let effectiveTarget = CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(targetType, references)
+        let rawSource = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(sourceType, references)
+        let rawTarget = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(targetType, references)
         let resolved = if TryResolveConversion(
             effectiveSource,
             effectiveTarget,
@@ -226,33 +234,26 @@ internal shared class ClrOperatorResolution {
             out method,
             out isExplicit
         ) ||
-            TryResolveConversion(effectiveSource, targetType?.ClrType, allowExplicit, out method, out isExplicit) {
+            TryResolveConversion(effectiveSource, rawTarget, allowExplicit, out method, out isExplicit) {
             true
         } else if sourceType?.IsStatedNullable != true && !TypeSymbol.IsByRefLike(sourceType) &&
-            NullableLifting.TryMakeNullableClrType(sourceType?.ClrType) is {} nullableSource {
+            NullableLifting.TryMakeNullableClrType(rawSource) is {} nullableSource {
             TryResolveConversion(nullableSource, effectiveTarget, allowExplicit, out method, out isExplicit) ||
-                TryResolveConversion(nullableSource, targetType?.ClrType, allowExplicit, out method, out isExplicit)
+                TryResolveConversion(nullableSource, rawTarget, allowExplicit, out method, out isExplicit)
         } else {
             sourceType != nil && sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) &&
                 targetType != nil &&
                 BoundClrConversionCallExpression.CanLiftTo(targetType) &&
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(targetType)) &&
                 !TypeSymbol.IsByRefLike(sourceType) && !TypeSymbol.IsByRefLike(targetType) &&
+                CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                sourceUnderlying,
+                references,
+                out var sourceUnderlyingClr
+            ) &&
                 (
-                TryResolveConversion(
-                    sourceUnderlying.ClrType,
-                    effectiveTarget,
-                    allowExplicit,
-                    out method,
-                    out isExplicit
-                ) ||
-                    TryResolveConversion(
-                    sourceUnderlying.ClrType,
-                    targetType.ClrType,
-                    allowExplicit,
-                    out method,
-                    out isExplicit
-                )
+                TryResolveConversion(sourceUnderlyingClr, effectiveTarget, allowExplicit, out method, out isExplicit) ||
+                    TryResolveConversion(sourceUnderlyingClr, rawTarget, allowExplicit, out method, out isExplicit)
             )
         }
         if !resolved ||

@@ -264,10 +264,17 @@ internal partial class OverloadResolver {
                 expression: "group.Receiver"
             )
                 .Type
-            if receiverType.ClrType is not{} receiverClr {
+            if !CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                receiverType,
+                binderCtx.References,
+                out var receiverClr
+            ) {
                 return nil
             }
-            resolutionArguments[0] = binderCtx.References.MapClrTypeToReferences(receiverClr)!!
+            resolutionArguments[0] = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                receiverClr,
+                binderCtx.References
+            )
         }
         var hasByRefSlot = false
         for var i = 0; i < closedInputs.Length; i++ {
@@ -276,12 +283,19 @@ internal partial class OverloadResolver {
             } else {
                 closedInputs[i]
             }
-            if inputType.ClrType is not{} inputClr {
+            if !CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                inputType,
+                binderCtx.References,
+                out var inputClr
+            ) {
                 // A same-compilation input has no CLR backing to resolve an
                 // imported overload against.
                 return nil
             }
-            let mappedClr = binderCtx.References.MapClrTypeToReferences(inputClr)!!
+            let mappedClr = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                inputClr,
+                binderCtx.References
+            )
             let isByRefSlot = closedInputs[i] is ByRefTypeSymbol ||
                 (
                 !targetParameterRefKinds.IsDefault &&
@@ -1034,7 +1048,10 @@ internal partial class OverloadResolver {
         aggregate.IsClass ||
             aggregate.IsInline ||
             aggregate.HasPrimaryConstructor ||
-            (argumentCount == 0 && aggregate.ClrType == nil && aggregate.HasSynthesizedDataConstructor) ||
+            (
+            argumentCount == 0 && !MetadataTypeSymbolQueries.IsImportedAggregate(aggregate) &&
+                aggregate.HasSynthesizedDataConstructor
+        ) ||
             !aggregate.EffectiveExplicitConstructors.IsDefaultOrEmpty
     )
 
@@ -2328,7 +2345,10 @@ internal partial class OverloadResolver {
         // to the explicit `f.Invoke(x)` form.
         let delegateVar VariableSymbol? = symbol as VariableSymbol
         let delegateTargetType TypeSymbol? = narrowedCallTargetType ?? delegateVar?.Type
-        let delegateClrType Type? = delegateTargetType?.ClrType
+        let delegateClrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            delegateTargetType,
+            binderCtx.References
+        )
         if delegateVar != nil && delegateTargetType != nil && delegateClrType != nil && ClrTypeUtilities.IsDelegateType(
             delegateClrType
         ) {
@@ -4274,7 +4294,7 @@ internal partial class OverloadResolver {
             return callable is FunctionTypeSymbol or
                 FunctionPointerTypeSymbol or
                 DelegateTypeSymbol ||
-                ClrTypeUtilities.IsDelegateType(callable.ClrType)
+                MemberLookupHandleQueries.IsImportedDelegateType(callable)
         }
     }
 }

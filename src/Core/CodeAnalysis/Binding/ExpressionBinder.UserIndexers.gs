@@ -762,8 +762,12 @@ internal partial class ExpressionBinder {
         if indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
             PrefixRetarget.NoteIndexTarget(indexNode, target.Type)
         }
-        if (target.Type is ImportedTypeSymbol || target.Type.HasNullabilityAnnotation) &&
-            target.Type.ClrType is {} clrTarget {
+        if (
+            target.Type is ImportedTypeSymbol ||
+                target.Type.HasNullabilityAnnotation ||
+                ConversionMetadataHelpers.IsHandleBackedType(target.Type)
+        ) &&
+            MemberLookupHandleQueries.TryGetReflectionType(target.Type, $scope.References, out var clrTarget) {
             return TryBindMultiIndexClrAssignment(
                 target,
                 clrTarget,

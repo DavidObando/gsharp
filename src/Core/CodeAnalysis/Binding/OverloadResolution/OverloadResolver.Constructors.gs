@@ -57,8 +57,9 @@ internal partial class OverloadResolver {
         // CLR-ctor call instead would surface a bare ImportedTypeSymbol here
         // while the type clause / return / member paths surface the aggregate,
         // reintroducing the dual identity that breaks `with` non-deterministically.
-        if bound is BoundConstructorCallExpression ctorCall &&
-            ctorCall.StructType.ClrType != nil &&
+        if bound is BoundConstructorCallExpression ctorCall && MetadataTypeSymbolQueries.IsImportedAggregate(
+            ctorCall.StructType
+        ) &&
             ctorCall.StructType.IsData &&
             (ctorCall.StructType.IsClass || ctorCall.StructType.UsesConstructorOwnedDataConstruction) {
             return LowerImportedDataClassConstruction(ctorCall)
@@ -447,7 +448,10 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(syntax)
             }
             if classType.IsInline ||
-                (classType.IsData && classType.ClrType == nil && classType.HasDeclaredPrimaryConstructor) {
+                (
+                classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                    classType.HasDeclaredPrimaryConstructor
+            ) {
                 return BoundConstructorCallExpression(syntax, classType, packedArgs)
             }
             if !classType.IsClass {
@@ -785,7 +789,10 @@ internal partial class OverloadResolver {
             parameterNameAt
         )
         if classType.IsInline ||
-            (classType.IsData && classType.ClrType == nil && classType.HasDeclaredPrimaryConstructor) {
+            (
+            classType.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(classType) &&
+                classType.HasDeclaredPrimaryConstructor
+        ) {
             return BoundConstructorCallExpression(syntax, classType, finalArguments)
         }
         if !classType.IsClass {
@@ -2726,8 +2733,7 @@ internal partial class OverloadResolver {
         private func LowerImportedDataClassConstruction(ctorCall BoundConstructorCallExpression) BoundExpression {
             let classType = ctorCall.StructType
             let parameters = classType.PrimaryConstructorParameters
-            if classType.IsClass &&
-                classType.ClrType is {} clrType &&
+            if classType.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clrType) &&
                 ctorCall.Arguments.Length == parameters.Length &&
                 ImportedTypeSymbol.FindPrimaryConstructor(clrType, parameters) is {} primaryConstructor {
                 return BoundClrConstructorCallExpression(
@@ -2763,9 +2769,10 @@ internal partial class OverloadResolver {
         /// select the closed CLR type in the first place.
         /// @param classType The candidate aggregate.
         /// @returns `true` when [`classType`](paramref) is a closed-generic imported aggregate.
-        private func IsClosedGenericImportedAggregate(classType StructSymbol) bool -> classType.ClrType != nil &&
-            classType.ClrType.IsGenericType &&
-            !classType.ClrType.IsGenericTypeDefinition
+        private func IsClosedGenericImportedAggregate(classType StructSymbol) bool ->
+        MemberLookupHandleQueries.TryGetLegacyClrType(classType, out var clr) &&
+            clr.IsGenericType &&
+            !clr.IsGenericTypeDefinition
 
         private func GetInlineOutArgumentIndices(
             arguments GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]

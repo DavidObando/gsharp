@@ -124,11 +124,17 @@ shared class NullableLifting {
             }
         }
         let clr Type? = typeSymbol?.ClrType
-        return if clr != nil {
-            references.ProjectClrType(clr, consumerAssemblyName)
-        } else {
-            default(Type?)
+        if clr != nil {
+            return references.ProjectClrType(clr, consumerAssemblyName)
         }
+        if typeSymbol != nil && MetadataTypeSymbolQueries.TryGetReflectionType(
+            typeSymbol,
+            references,
+            out var bridgedClr
+        ) {
+            return MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(bridgedClr, references)
+        }
+        return nil
     }
 
     /// Issue #504: a (cref:NullableTypeSymbol) whose underlying CLR
