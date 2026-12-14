@@ -1,18 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
   <title>G# - A fresh way to build on .NET</title>
-  <defs><linearGradient id="ember" x2="1" y2="1"><stop stop-color="#FFB347"/><stop offset="1" stop-color="#C0392B"/></linearGradient></defs>
-  <path fill="#19171A" d="M0 0h1200v630H0z"/>
-  <g fill="none" stroke="url(#ember)" stroke-width="2" opacity=".65">
+  <defs>
+    <clipPath id="sp-hex-clip">
+      <path d="M 65 76.2 L 65 113.3 C 65 117.9 67.4 122.1 71.4 124.4 L 103.5 142.9 C 107.5 145.2 112.4 145.2 116.4 142.9 L 148.5 124.4 C 152.5 122.1 155 117.9 155 113.3 L 155 76.2 C 155 71.6 152.5 67.4 148.5 65.1 L 116.4 46.5 C 112.4 44.2 107.5 44.2 103.5 46.5 L 71.4 65.1 C 67.4 67.4 65 71.6 65 76.2 Z"/>
+    </clipPath>
+    <linearGradient id="sp-spark-base" x1="65" y1="45" x2="155" y2="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB020"/>
+      <stop offset="46%" stop-color="#FF5A36"/>
+      <stop offset="82%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <radialGradient id="sp-spark-cyan" cx="144" cy="132" r="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="1"/>
+      <stop offset="38%" stop-color="#22D3EE" stop-opacity="0.92"/>
+      <stop offset="65%" stop-color="#3B82F6" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sp-bg-coral" cx="980" cy="140" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5A36" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#FFB020" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sp-bg-cyan" cx="1060" cy="520" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sp-line" x1="760" y1="30" x2="1220" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB020"/>
+      <stop offset="55%" stop-color="#FF5A36"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="sp-accent" x1="400" y1="360" x2="640" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB020"/>
+      <stop offset="65%" stop-color="#FF5A36"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#0F172A"/>
+  <rect width="1200" height="630" fill="url(#sp-bg-coral)"/>
+  <rect width="1200" height="630" fill="url(#sp-bg-cyan)"/>
+  <g stroke="url(#sp-line)" stroke-width="2" opacity="0.55">
     <path d="m1040 20 290 167v334l-290 167-290-167V187Z"/>
     <path d="m1040 110 212 123v244l-212 123-212-123V233Z"/>
-    <path d="m1040 110 212 123-212 122-212-122Zm0 245v245"/>
   </g>
-  <path fill="url(#ember)" d="m105 54 43 25v50l-43 25-43-25V79Z"/>
-  <text x="77" y="119" fill="white" font-family="Arial, sans-serif" font-size="36" font-weight="600">G#</text>
-  <g font-family="Arial, sans-serif">
-    <text x="70" y="231" fill="#E5AC88" font-size="19" letter-spacing="3">DIFFERENT SYNTAX. FAMILIAR GROUND.</text>
-    <text x="64" y="340" fill="#FAF7F2" font-size="82" font-weight="600" letter-spacing="-3">A fresh way to</text>
-    <text x="64" y="435" fill="#FAF7F2" font-size="82" font-weight="600" letter-spacing="-3">build on <tspan fill="#FFB347">.NET.</tspan></text>
-    <text x="70" y="542" fill="#D7CEC9" font-size="24">Expressive code. Explicit nullability. Structured concurrency.</text>
+  <g clip-path="url(#sp-hex-clip)">
+    <rect x="60" y="40" width="100" height="110" fill="url(#sp-spark-base)"/>
+    <rect x="60" y="40" width="100" height="110" fill="url(#sp-spark-cyan)"/>
+  </g>
+  <g fill="#FFFFFF" transform="translate(60, 44.5) scale(0.351)">
+    <path d="M 145 134 L 97 134 L 97 154 L 120.4 154 A 29 29 0 1 1 118.0 125.8 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
+    <path d="M 181 96 L 198 96 L 184 188 L 167 188 Z M 218 96 L 235 96 L 221 188 L 204 188 Z M 161 119 L 243 119 L 240.5 135 L 158.5 135 Z M 155 151 L 237 151 L 234.5 167 L 152.5 167 Z"/>
+  </g>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="70" y="231" fill="#38BDF8" font-size="18" font-weight="600" letter-spacing="3">DIFFERENT SYNTAX. FAMILIAR GROUND.</text>
+    <text x="64" y="340" fill="#F8FAFC" font-size="82" font-weight="700" letter-spacing="-3">A fresh way to</text>
+    <text x="64" y="435" fill="#F8FAFC" font-size="82" font-weight="700" letter-spacing="-3">build on <tspan fill="url(#sp-accent)">.NET.</tspan></text>
+    <text x="70" y="542" fill="#94A3B8" font-size="24">Expressive code. Explicit nullability. Structured concurrency.</text>
   </g>
 </svg>

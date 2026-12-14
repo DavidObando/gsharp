@@ -41,12 +41,14 @@ text = "set"
 Console.WriteLine("x=${x} flag=${flag} text=[${text}]")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 x=0 flag=False text=[]
 x=42 flag=True text=[set]
 ```
+
+</CodeOutput>
 
 Use `let` when a binding should not be reassigned, and `var` when later assignment is intentional.
 
@@ -100,13 +102,15 @@ var forced = book.Find("Alice")!!
 Console.WriteLine(forced.Display())
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Bob <bob@example.com>
 no match
 Alice <alice@example.com>
 ```
+
+</CodeOutput>
 
 `Contact?` means the function can return `nil`. Use `?.` to call only when non-nil, `?[i]` to index only when non-nil, `??` to provide a fallback, and `!!` when you want a runtime assertion that the value is present.
 
@@ -143,7 +147,7 @@ Console.WriteLine(px + py)
 Console.WriteLine(namedX + namedY)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 True
@@ -153,6 +157,8 @@ True
 7
 30
 ```
+
+</CodeOutput>
 
 The `.copy(...)` call and `with` expression produce modified values without mutating the original. Tuple and named deconstruction read fields from a data struct.
 
@@ -192,7 +198,7 @@ s.X = 99
 Console.WriteLine(p == s)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 True
@@ -200,6 +206,8 @@ True
 False
 False
 ```
+
+</CodeOutput>
 
 ## 5. Wrap values with inline structs
 
@@ -235,7 +243,7 @@ Console.WriteLine(rawUser)
 Console.WriteLine(rawOrder)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 UserId(value=u-1)
@@ -244,6 +252,8 @@ False
 u-1
 o-1
 ```
+
+</CodeOutput>
 
 `UserId` and `OrderId` both wrap strings, but they are different G# types.
 
@@ -282,7 +292,7 @@ Console.WriteLine(words[2])
 Console.WriteLine("hello".Length)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 3
@@ -295,6 +305,8 @@ alpha
 gamma
 5
 ```
+
+</CodeOutput>
 
 Fixed arrays are useful when the length is part of the type:
 
@@ -326,7 +338,7 @@ for i in 0 ... 3 {
 Console.WriteLine(sum)
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 10
@@ -337,6 +349,8 @@ alpha
 beta
 139
 ```
+
+</CodeOutput>
 
 Rectangular arrays preserve CLR rank, bounds, row-major order, and interop:
 
@@ -354,7 +368,7 @@ Console.WriteLine(matrix.GetLength(1))
 Console.WriteLine(matrix[1, 2])
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 2
@@ -362,6 +376,8 @@ Expected output:
 3
 42
 ```
+
+</CodeOutput>
 
 For maps, use `map[K,V]` for the G# map type or import `System.Collections.Generic` and use CLR `Dictionary[K, V]`, as shown in [Projects and packages](./project-and-packages).
 

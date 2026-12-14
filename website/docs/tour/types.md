@@ -40,6 +40,8 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 7
 10
@@ -48,24 +50,20 @@ func Main() {
 0
 ```
 
+</CodeOutput>
+
 A `class` is reference-like. Assigning a class value copies the reference, so both variables observe later field changes.
 
-```gsharp title="Class.gs"
-package Tour.Types.Class
-
-import System
-
+```gsharp
 class Point {
     var X int32
     var Y int32
 }
 
-func Main() {
-    var p = Point{X: 3, Y: 4}
-    var q = p
-    q.X = 99
-    Console.WriteLine(p.X)
-}
+var p = Point{X: 3, Y: 4}
+var q = p
+q.X = 99
+Console.WriteLine(p.X)
 ```
 
 ## Data classes and data structs
@@ -95,11 +93,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 True
 True
 False
 ```
+
+</CodeOutput>
 
 The longer data-struct sample also shows `copy`, `with`, and deconstruction:
 
@@ -174,12 +176,14 @@ Console.WriteLine(values[0])
 Console.WriteLine(copied[0])
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 9
 1
 ```
+
+</CodeOutput>
 
 See the [native slice contract](../ref/spec.md#native-shared-storage-slices) for nil/empty values, growth and readonly permissions.
 
@@ -288,16 +292,10 @@ func Main() {
 
 Maps use `map[K,V]` for G# map literals, and CLR collections such as `Dictionary[string, int32]` are available through imports.
 
-```gsharp title="Maps.gs"
-package Tour.Types.Maps
-
-import System
-
-func Main() {
-    var counts = map[string,int32]{"gsharp": 1}
-    counts["gsharp"] = counts["gsharp"] + 1
-    Console.WriteLine(counts["gsharp"])
-}
+```gsharp
+var counts = map[string, int32]{"gsharp": 1}
+counts["gsharp"] = counts["gsharp"] + 1
+Console.WriteLine(counts["gsharp"])
 ```
 
 ## Anonymous objects

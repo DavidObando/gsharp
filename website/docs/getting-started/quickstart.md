@@ -36,11 +36,13 @@ From the project directory:
 dotnet run
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello, world!
 ```
+
+</CodeOutput>
 
 Change the message and run it again. `dotnet run` builds the project when needed; a separate `dotnet build` is useful when you want to compile without executing.
 

@@ -7,13 +7,13 @@ const sidebars: SidebarsConfig = {
     'intro',
     {
       type: 'category',
-      label: 'Getting started',
+      label: 'Get started',
       collapsed: false,
       items: ['getting-started/install', 'getting-started/quickstart'],
     },
     {
       type: 'category',
-      label: 'A Tour of G#',
+      label: '15-minute Tour',
       link: {type: 'doc', id: 'tour/index'},
       items: [
         'tour/basics',
@@ -25,21 +25,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Tutorials',
-      items: [
-        'tutorials/getting-started',
-        'tutorials/trail',
-        'tutorials/project-and-packages',
-        'tutorials/data-and-types',
-        'tutorials/control-flow',
-        'tutorials/concurrency',
-        'tutorials/async-and-sequences',
-        'tutorials/dotnet-interop',
-      ],
-    },
-    {
-      type: 'category',
-      label: 'Language guide',
+      label: 'Core language guide',
       items: [
         'guide/effective-gsharp',
         'guide/lexical-structure',
@@ -48,19 +34,39 @@ const sidebars: SidebarsConfig = {
         'guide/expressions-and-statements',
         'guide/concurrency',
         'guide/errors-and-cleanup',
+        {
+          type: 'category',
+          label: 'Go-style extensions',
+          items: ['extensions/go-concurrency', 'extensions/go-builtins'],
+        },
       ],
     },
     {
       type: 'category',
-      label: 'Extensions',
-      items: ['extensions/go-concurrency', 'extensions/go-builtins'],
+      label: 'Hands-on projects',
+      items: [
+        'tutorials/trail',
+        'tutorials/getting-started',
+        'tutorials/project-and-packages',
+        {
+          type: 'category',
+          label: 'Topic walkthroughs',
+          items: [
+            'tutorials/data-and-types',
+            'tutorials/control-flow',
+            'tutorials/concurrency',
+            'tutorials/async-and-sequences',
+            'tutorials/dotnet-interop',
+          ],
+        },
+      ],
     },
     {
       type: 'category',
       label: 'Coming from another language',
       items: [
-        'bridges/gsharp-for-go-developers',
         'bridges/gsharp-for-csharp-developers',
+        'bridges/gsharp-for-go-developers',
         'bridges/gsharp-for-kotlin-developers',
         'bridges/gsharp-for-swift-developers',
       ],

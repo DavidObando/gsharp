@@ -3704,6 +3704,61 @@
       "rows=6 sha256=522E0FACDDBDF313"
     ]
   },
+  "samples/WebsiteGo.gs": {
+    "AssemblyRef": [
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+    ],
+    "CustomAttribute": [
+      "rows=6 sha256=26E764BB001DBD34"
+    ],
+    "FieldDef": [
+      "rows=4 sha256=1622FB83DFE5A1FD"
+    ],
+    "MemberRef": [
+      "rows=9 sha256=0BA0FDC95E4B9D11"
+    ],
+    "MethodBodies": [
+      "rows=7 sha256=524475925145546A"
+    ],
+    "MethodDef": [
+      "rows=7 sha256=BFC50BE33F29F1EE"
+    ],
+    "TypeDef": [
+      "rows=3 sha256=BA217B4A0C32B4F4"
+    ],
+    "TypeRef": [
+      "rows=9 sha256=17AC4FCBE20BB515"
+    ]
+  },
+  "samples/WebsiteHero.gs": {
+    "AssemblyRef": [
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+    ],
+    "CustomAttribute": [
+      "rows=30 sha256=605A6CE23F8B7168"
+    ],
+    "FieldDef": [
+      "rows=4 sha256=734A8A433314CCCA"
+    ],
+    "MemberRef": [
+      "rows=19 sha256=FD24EBB35549B267"
+    ],
+    "MethodBodies": [
+      "rows=19 sha256=8587CB09AEF7258A"
+    ],
+    "MethodDef": [
+      "rows=19 sha256=1B005478F7A6C2AC"
+    ],
+    "TypeDef": [
+      "rows=3 sha256=FB490937D2088E5D"
+    ],
+    "TypeRef": [
+      "rows=16 sha256=7105A7B2F33724FE"
+    ]
+  },
   "samples/WebsiteInterop.gs": {
     "AssemblyRef": [
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",

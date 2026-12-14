@@ -2,15 +2,19 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  border: 1px solid var(--gs-border);
-  border-radius: 6px;
-  background: var(--gs-surface);
+  border: 1px solid var(--gs-border-strong);
+  border-radius: 999px;
+  background: var(--gs-surface-alt);
   color: var(--gs-muted);
-  padding: 0.45rem 0.7rem;
+  padding: 0.45rem 0.9rem;
   font: inherit;
   font-size: 0.78rem;
   min-height: 40px;
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
 }
 .trigger kbd {
   font-size: 0.6rem;

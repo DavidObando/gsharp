@@ -46,13 +46,15 @@ runAll().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 a = 6
 b = 8
 done
 ```
+
+</CodeOutput>
 
 Here `.Wait()` waits for `runAll()`. Wrapping the same call in `scope` does not
 register the task as an owned child. A `scope` joins children launched with `go`;
@@ -98,7 +100,7 @@ driver().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 i = 42
@@ -106,6 +108,8 @@ b = True
 f = 4.5
 done
 ```
+
+</CodeOutput>
 
 ## 3. Await inside loops
 
@@ -132,7 +136,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 tick 1
@@ -140,6 +144,8 @@ tick 2
 tick 3
 done
 ```
+
+</CodeOutput>
 
 Multiple awaits in one iteration also resume correctly:
 
@@ -164,7 +170,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 a 0
@@ -173,6 +179,8 @@ a 1
 b 1
 done
 ```
+
+</CodeOutput>
 
 Nested loops work the same way:
 
@@ -200,7 +208,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 i=0 j=0
@@ -209,6 +217,8 @@ i=1 j=0
 i=1 j=1
 done
 ```
+
+</CodeOutput>
 
 ## 4. Use `sequence[T]` for synchronous iterators
 
@@ -261,13 +271,15 @@ async func consume() {
 consume().Wait()
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 1
 2
 3
 ```
+
+</CodeOutput>
 
 When you need to call into .NET async APIs, use `async func` and
 `await`. When you want a lazy stream of values, use `sequence[T]`

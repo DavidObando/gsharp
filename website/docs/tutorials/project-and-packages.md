@@ -74,11 +74,13 @@ import sys = System
 sys.Console.WriteLine("Hello from alias!")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello from alias!
 ```
+
+</CodeOutput>
 
 ## 4. Use packages with real .NET types
 
@@ -114,7 +116,7 @@ for k, v in counts {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 the: 3
@@ -126,6 +128,8 @@ over: 1
 lazy: 1
 dog: 1
 ```
+
+</CodeOutput>
 
 ## 5. Know when to add explicit `Compile` items
 

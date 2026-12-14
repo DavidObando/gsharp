@@ -1,15 +1,33 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="285" height="285" viewBox="0 0 285 285">
-<desc>G# Programming Language Logo</desc>
-<defs>
-</defs>
-<g transform="matrix(1 0 0 1 142.5 142.64542)">
-<linearGradient id="SVGID_5" gradientUnits="objectBoundingBox" gradientTransform="matrix(1 0 0 1 0 0)" x1="0.17420000000000002" y1="0.2186" x2="0.56516" y2="0.97437">
-<stop offset="0%" style="stop-color:rgba(255,179,71,1);"/>
-<stop offset="100%" style="stop-color:rgba(192,57,43,1);"/>
-</linearGradient>
-<path transform=" translate(-128, -142.14687)" style="stroke: rgb(255,255,255); stroke-opacity: 0; fill: url(#SVGID_5)" stroke-linecap="round" d="M 0 89.355 L 0 194.931 C 0 207.991 6.967 220.071 18.286 226.597 L 109.715 279.391 C 121.0295 285.92605 134.9715 285.92605 146.286 279.391 L 237.715 226.597 C 249.03021 220.06654 256.0008 207.99449 256 194.93 L 256 89.356 C 256.00258 76.28973 249.03176 64.21535 237.715 57.684 L 146.285 4.904 C 134.97131 -1.63273 121.02869 -1.63273 109.715 4.904 L 18.285 57.684 C 6.96975 64.21686 -0.00052 76.29028 0 89.356"/>
-</g>
-<text transform="matrix(4.1452 0 0 4.1452 139.8422 149.0448)" style="fill: rgb(255,255,255); fill-opacity: 0.5; text-decoration-thickness: 27.63509%; white-space: pre" x="-23.34473" y="10.9949" font-family="Arial, Helvetica, sans-serif" font-size="35" font-style="normal" font-weight="normal"><tspan x="-23.34473" y="10.9949">G#</tspan></text>
+<svg xmlns="http://www.w3.org/2000/svg" width="285" height="285" viewBox="0 0 285 285" fill="none">
+  <title>G# Programming Language Logo</title>
+  <defs>
+    <clipPath id="gs-hex-clip">
+      <path d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
+    </clipPath>
+    <linearGradient id="gs-spark-base" x1="24" y1="20" x2="260" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB020"/>
+      <stop offset="46%" stop-color="#FF5A36"/>
+      <stop offset="82%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <radialGradient id="gs-spark-cyan" cx="238" cy="244" r="165" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="1"/>
+      <stop offset="36%" stop-color="#22D3EE" stop-opacity="0.92"/>
+      <stop offset="62%" stop-color="#3B82F6" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gs-spark-amber" cx="56" cy="54" r="145" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" stop-opacity="0.45"/>
+      <stop offset="60%" stop-color="#FFB020" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#gs-hex-clip)">
+    <rect width="285" height="285" fill="url(#gs-spark-base)"/>
+    <rect width="285" height="285" fill="url(#gs-spark-amber)"/>
+    <rect width="285" height="285" fill="url(#gs-spark-cyan)"/>
+  </g>
+  <g fill="#FFFFFF">
+    <path d="M 145 134 L 97 134 L 97 154 L 120.4 154 A 29 29 0 1 1 118.0 125.8 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
+    <path d="M 181 96 L 198 96 L 184 188 L 167 188 Z M 218 96 L 235 96 L 221 188 L 204 188 Z M 161 119 L 243 119 L 240.5 135 L 158.5 135 Z M 155 151 L 237 151 L 234.5 167 L 152.5 167 Z"/>
+  </g>
 </svg>
