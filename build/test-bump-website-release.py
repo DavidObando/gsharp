@@ -182,7 +182,11 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             "```gsharp\nlet x = List<int>{ 1 }\n```\n"
         )
         out = bumper.sanitize_mdx_markdown(raw)
-        self.assertIn(r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` (<https://example.com>)", out)
+        self.assertIn(
+            r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` ([https://example.com](https://example.com))",
+            out,
+        )
+        self.assertNotIn("<https://example.com>", out)
         self.assertIn("let x = List<int>{ 1 }", out)
 
     def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:

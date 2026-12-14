@@ -172,7 +172,7 @@ jobs:
           npm run test:content
           npm run build
 
-      - name: Open PR and enable squash auto-merge
+      - name: Open or update rolling PR and enable squash auto-merge
         if: steps.target.outputs.should_sync == 'true'
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
@@ -181,7 +181,9 @@ jobs:
           PREV_TAG: ${{ steps.target.outputs.prev_tag }}
         run: |
           set -euo pipefail
-          BRANCH="chore/website-release-${TAG}"
+          # Use one rolling branch so back-to-back releases update the open sync PR
+          # cleanly instead of creating conflicting parallel version-bump PRs.
+          BRANCH="chore/website-release"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
@@ -191,7 +193,7 @@ jobs:
             exit 0
           fi
           git commit -m "Update website for G# ${TAG}"
-          git push --force-with-lease origin "$BRANCH"
+          git push --force origin "$BRANCH"
 
           BODY_FILE="$RUNNER_TEMP/pr-body.md"
           cat > "$BODY_FILE" <<EOF
@@ -219,7 +221,9 @@ jobs:
 
           EXISTING=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
-            gh api "repos/$GITHUB_REPOSITORY/pulls/$EXISTING" -X PATCH -F "body=@$BODY_FILE" > /dev/null
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$EXISTING" -X PATCH \
+              -f "title=Update website for G# ${TAG}" \
+              -F "body=@$BODY_FILE" > /dev/null
             PR_NUMBER="$EXISTING"
           else
             PR_URL=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \

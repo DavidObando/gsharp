@@ -71,8 +71,9 @@ def sanitize_mdx_markdown(markdown: str) -> str:
         for idx in range(0, len(parts), 2):
             seg = parts[idx]
             seg = seg.replace("{", r"\{").replace("}", r"\}")
-            # Escape `<` unless it opens an http(s) Markdown autolink like <https://...>.
-            seg = re.sub(r"<(?!https?://)", "&lt;", seg)
+            # Convert Markdown angle-bracket autolinks to standard links (MDX rejects <https://...>).
+            seg = re.sub(r"<(https?://[^>\s]+)>", r"[\1](\1)", seg)
+            seg = seg.replace("<", "&lt;")
             parts[idx] = seg
         out_lines.append("".join(parts))
     return "\n".join(out_lines)

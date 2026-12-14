@@ -123,7 +123,7 @@ runs automatically via `workflow_run`:
    `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
    entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
    verification evidence (`verify-concurrency-patterns.py --race`).
-3. The workflow opens a PR (`chore/website-release-<tag>`) and enables
+3. The workflow opens or updates a rolling PR (`chore/website-release`) and enables
    squash auto-merge (`gh pr merge --auto --squash`).
 
 Set a repository secret `WEBSITE_SYNC_TOKEN` (fine-grained PAT or GitHub App
