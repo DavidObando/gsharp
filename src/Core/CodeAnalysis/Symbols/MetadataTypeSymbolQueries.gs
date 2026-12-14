@@ -603,32 +603,92 @@ internal shared class MetadataTypeSymbolQueries {
         type TypeSymbol?,
         references ReferenceResolver?,
         @NotNullWhen(true) out clrType Type?
-    ) bool -> TryGetExactReflectionTypeCore(type, references, depth: 0, out clrType)
+    ) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, Type?]? = nil
+        var hitDepthLimit = false
+        return TryGetExactReflectionTypeCore(type, references, depth: 0, &visits, &memo, &hitDepthLimit, out clrType)
+    }
 
     private func TryGetExactReflectionTypeCore(
         type TypeSymbol?,
         references ReferenceResolver?,
         depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out clrType Type?
     ) bool {
         clrType = nil
-        if type == nil || depth >= MaxExactProjectionDepth {
+        if type == nil {
+            return false
+        }
+        if depth >= MaxExactProjectionDepth {
+            hitDepthLimit = true
             return false
         }
         let current = UnwrapModifiersAndPlatform(type)
         if current == nil {
             return false
         }
+        if memo != nil && memo.TryGetValue(current, out var cached) {
+            clrType = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, Type?](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = TryGetExactReflectionTypeUncached(
+            current,
+            references,
+            depth,
+            &visits,
+            &memo,
+            &subHitDepthLimit,
+            out clrType
+        )
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[current] = clrType
+            } else if !subHitDepthLimit {
+                activeMemo[current] = nil
+            }
+        }
+        return ok
+    }
+
+    private func TryGetExactReflectionTypeUncached(
+        current TypeSymbol,
+        references ReferenceResolver?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
-            if !TryGetExactReflectionTypeCore(nullableUnderlying, references, depth + 1, out var innerClr) {
+            if !TryGetExactReflectionTypeCore(
+                nullableUnderlying,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var innerClr
+            ) {
                 return false
             }
             if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(innerClr, references)
             try {
-                clrType = nullableOpen.MakeGenericType(mapped)
+                clrType = nullableOpen.MakeGenericType(innerClr)
                 return true
             } catch (ArgumentException) {
                 clrType = nil
@@ -638,16 +698,21 @@ internal shared class MetadataTypeSymbolQueries {
         if current is ImportedTypeSymbol imp &&
             imp.OpenDefinition is {} impOpenDef &&
             !imp.TypeArguments.IsDefaultOrEmpty {
-            if TypeSymbol.ContainsTypeParameter(imp) || TypeSymbol.ContainsSameCompilationUserType(imp) {
-                return false
-            }
             let openMapped = MapToReferencesPreservingArrayShape(impOpenDef, references)
             let args = [imp.TypeArguments.Length]Type
             for var i = 0; i < args.Length; i++ {
-                if !TryGetExactReflectionTypeCore(imp.TypeArguments[i], references, depth + 1, out var argClr) {
+                if !TryGetExactReflectionTypeCore(
+                    imp.TypeArguments[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var argClr
+                ) {
                     return false
                 }
-                args[i] = MapToReferencesPreservingArrayShape(argClr, references)
+                args[i] = argClr
             }
             try {
                 clrType = openMapped.MakeGenericType(args)
@@ -661,18 +726,22 @@ internal shared class MetadataTypeSymbolQueries {
             impArr.ClrType is {IsArray: true} impArrClr &&
             !impArr.TypeArguments.IsDefaultOrEmpty &&
             impArr.TypeArguments.Length == 1 {
-            if TypeSymbol.ContainsTypeParameter(impArr) || TypeSymbol.ContainsSameCompilationUserType(impArr) {
+            if !TryGetExactReflectionTypeCore(
+                impArr.TypeArguments[0],
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
                 return false
             }
-            if !TryGetExactReflectionTypeCore(impArr.TypeArguments[0], references, depth + 1, out var elemClr) {
-                return false
-            }
-            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
             try {
                 clrType = if impArrClr.IsSZArray {
-                    mapped.MakeArrayType()
+                    elemClr.MakeArrayType()
                 } else {
-                    mapped.MakeArrayType(impArrClr.GetArrayRank())
+                    elemClr.MakeArrayType(impArrClr.GetArrayRank())
                 }
                 return true
             } catch (Exception) {
@@ -690,10 +759,18 @@ internal shared class MetadataTypeSymbolQueries {
             }
             let args = [constructed.TypeArguments.Length]Type
             for var i = 0; i < args.Length; i++ {
-                if !TryGetExactReflectionTypeCore(constructed.TypeArguments[i], references, depth + 1, out var argClr) {
+                if !TryGetExactReflectionTypeCore(
+                    constructed.TypeArguments[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var argClr
+                ) {
                     return false
                 }
-                args[i] = MapToReferencesPreservingArrayShape(argClr, references)
+                args[i] = argClr
             }
             try {
                 clrType = openClr.MakeGenericType(args)
@@ -710,16 +787,40 @@ internal shared class MetadataTypeSymbolQueries {
             }
             let elemClrs = [elemTypes.Length]Type
             for var i = 0; i < elemTypes.Length; i++ {
-                if !TryGetExactReflectionTypeCore(elemTypes[i], references, depth + 1, out var elemClr) {
+                if !TryGetExactReflectionTypeCore(
+                    elemTypes[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var elemClr
+                ) {
                     return false
                 }
-                elemClrs[i] = MapToReferencesPreservingArrayShape(elemClr, references)
+                elemClrs[i] = elemClr
             }
             return TryBuildExactValueTupleChain(elemClrs, startIndex: 0, references, out clrType)
         }
         if current is MapTypeSymbol map_ {
-            if !TryGetExactReflectionTypeCore(map_.KeyType, references, depth + 1, out var keyClr) ||
-                !TryGetExactReflectionTypeCore(map_.ValueType, references, depth + 1, out var valClr) {
+            if !TryGetExactReflectionTypeCore(
+                map_.KeyType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var keyClr
+            ) ||
+                !TryGetExactReflectionTypeCore(
+                map_.ValueType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var valClr
+            ) {
                 return false
             }
             return TryMakeExactGeneric(
@@ -731,7 +832,15 @@ internal shared class MetadataTypeSymbolQueries {
             )
         }
         if current is SequenceTypeSymbol seq {
-            if !TryGetExactReflectionTypeCore(seq.ElementType, references, depth + 1, out var seqElem) {
+            if !TryGetExactReflectionTypeCore(
+                seq.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var seqElem
+            ) {
                 return false
             }
             return TryMakeExactGeneric(
@@ -743,7 +852,15 @@ internal shared class MetadataTypeSymbolQueries {
             )
         }
         if current is AsyncSequenceTypeSymbol aseq {
-            if !TryGetExactReflectionTypeCore(aseq.ElementType, references, depth + 1, out var aseqElem) {
+            if !TryGetExactReflectionTypeCore(
+                aseq.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var aseqElem
+            ) {
                 return false
             }
             return TryMakeExactGeneric(
@@ -755,7 +872,15 @@ internal shared class MetadataTypeSymbolQueries {
             )
         }
         if current is ChannelTypeSymbol ch {
-            if !TryGetExactReflectionTypeCore(ch.ElementType, references, depth + 1, out var chElem) {
+            if !TryGetExactReflectionTypeCore(
+                ch.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var chElem
+            ) {
                 return false
             }
             let openHost = ChannelTypeSymbol.OpenClrDefinition(ch.Direction)
@@ -768,18 +893,33 @@ internal shared class MetadataTypeSymbolQueries {
             )
         }
         if current is FunctionTypeSymbol fn {
-            return TryBuildExactFunctionReflectionType(fn, references, depth + 1, out clrType)
+            return TryBuildExactFunctionReflectionType(
+                fn,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out clrType
+            )
         }
         if current is MetadataArrayTypeSymbol metadataArray {
-            if !TryGetExactReflectionTypeCore(metadataArray.ElementType, references, depth + 1, out var elemClr) {
+            if !TryGetExactReflectionTypeCore(
+                metadataArray.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
             try {
                 clrType = if metadataArray.IsVector {
-                    mapped.MakeArrayType()
+                    elemClr.MakeArrayType()
                 } else {
-                    mapped.MakeArrayType(1)
+                    elemClr.MakeArrayType(1)
                 }
                 return true
             } catch (Exception) {
@@ -788,12 +928,19 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if current is RectangularArrayTypeSymbol rectArray {
-            if !TryGetExactReflectionTypeCore(rectArray.ElementType, references, depth + 1, out var elemClr) {
+            if !TryGetExactReflectionTypeCore(
+                rectArray.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
             try {
-                clrType = mapped.MakeArrayType(rectArray.Rank)
+                clrType = elemClr.MakeArrayType(rectArray.Rank)
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -801,12 +948,19 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if current is SliceTypeSymbol sliceType {
-            if !TryGetExactReflectionTypeCore(sliceType.ElementType, references, depth + 1, out var elemClr) {
+            if !TryGetExactReflectionTypeCore(
+                sliceType.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
             try {
-                clrType = mapped.MakeArrayType()
+                clrType = elemClr.MakeArrayType()
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -814,12 +968,19 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if current is ArrayTypeSymbol arrayType {
-            if !TryGetExactReflectionTypeCore(arrayType.ElementType, references, depth + 1, out var elemClr) {
+            if !TryGetExactReflectionTypeCore(
+                arrayType.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
             try {
-                clrType = mapped.MakeArrayType()
+                clrType = elemClr.MakeArrayType()
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -827,12 +988,19 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if current is PointerTypeSymbol pointerType {
-            if !TryGetExactReflectionTypeCore(pointerType.PointeeType, references, depth + 1, out var pointeeClr) {
+            if !TryGetExactReflectionTypeCore(
+                pointerType.PointeeType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pointeeClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(pointeeClr, references)
             try {
-                clrType = mapped.MakePointerType()
+                clrType = pointeeClr.MakePointerType()
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -840,12 +1008,19 @@ internal shared class MetadataTypeSymbolQueries {
             }
         }
         if current is ByRefTypeSymbol byRefType {
-            if !TryGetExactReflectionTypeCore(byRefType.PointeeType, references, depth + 1, out var pointeeClr) {
+            if !TryGetExactReflectionTypeCore(
+                byRefType.PointeeType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pointeeClr
+            ) {
                 return false
             }
-            let mapped = MapToReferencesPreservingArrayShape(pointeeClr, references)
             try {
-                clrType = mapped.MakeByRefType()
+                clrType = pointeeClr.MakeByRefType()
                 return true
             } catch (Exception) {
                 clrType = nil
@@ -880,12 +1055,8 @@ internal shared class MetadataTypeSymbolQueries {
             openType = resolvedOpen
         }
         openType ??= hostFallback
-        let mappedArgs = [args.Length]Type
-        for var i = 0; i < args.Length; i++ {
-            mappedArgs[i] = MapToReferencesPreservingArrayShape(args[i], references)
-        }
         try {
-            result = openType.MakeGenericType(mappedArgs)
+            result = openType.MakeGenericType(args)
             return true
         } catch (Exception) {
             result = nil
@@ -963,6 +1134,9 @@ internal shared class MetadataTypeSymbolQueries {
         fn FunctionTypeSymbol,
         references ReferenceResolver?,
         depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out clrType Type?
     ) bool {
         clrType = nil
@@ -1008,16 +1182,32 @@ internal shared class MetadataTypeSymbolQueries {
         }
         let args = [totalArgs]Type
         for var i = 0; i < paramCount; i++ {
-            if !TryGetExactReflectionTypeCore(fn.ParameterTypes[i], references, depth, out var pClr) {
+            if !TryGetExactReflectionTypeCore(
+                fn.ParameterTypes[i],
+                references,
+                depth,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pClr
+            ) {
                 return false
             }
-            args[i] = MapToReferencesPreservingArrayShape(pClr, references)
+            args[i] = pClr
         }
         if !isVoid {
-            if !TryGetExactReflectionTypeCore(fn.ReturnType, references, depth, out var rClr) {
+            if !TryGetExactReflectionTypeCore(
+                fn.ReturnType,
+                references,
+                depth,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var rClr
+            ) {
                 return false
             }
-            args[paramCount] = MapToReferencesPreservingArrayShape(rClr, references)
+            args[paramCount] = rClr
         }
         try {
             clrType = openDef.MakeGenericType(args)
@@ -1280,7 +1470,7 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     internal func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
-        if references == nil || references.IsHostBacked {
+        if references == nil || references.IsHostBacked || IsOwnedByResolverMetadataContext(type, references) {
             return type
         }
         if type.IsArray {
@@ -1347,8 +1537,15 @@ internal shared class MetadataTypeSymbolQueries {
                 return true
             }
         }
-        if type.FullName is {} fullName && references.TryResolveType(fullName, out var inResolver) {
-            return object.ReferenceEquals(inResolver.Assembly, asm)
+        if !type.IsArray && !type.IsByRef && !type.IsPointer {
+            let probe = if type.IsGenericType && !type.IsGenericTypeDefinition {
+                type.GetGenericTypeDefinition()
+            } else {
+                type
+            }
+            if probe.FullName is {} fullName && references.TryResolveType(fullName, out var inResolver) {
+                return object.ReferenceEquals(inResolver.Assembly, asm)
+            }
         }
         return false
     }

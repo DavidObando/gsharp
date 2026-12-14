@@ -431,7 +431,7 @@ internal shared class CallBindingHandleQueries {
         // that might return cached erased backing (e.g. `[]List[Widget?]` caching `List<object>[]`).
         if ContainsHandleBackedSymbolExtended(type) {
             if MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out var exactResolved) {
-                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(exactResolved, references)
+                clrType = exactResolved
                 return true
             }
             clrType = nil

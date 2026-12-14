@@ -1800,6 +1800,67 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
     }
 
+    @Fact
+    func Round7_Finding1_SharedGenericDag_ProjectsInLinearTimeViaMemoization() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace SharedDag5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public class Pair<A, B> {}\n" +
+                "}\n",
+            assemblyName: "SharedDag5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let imageSet = resolver.ImageSet!!
+        let mod_ = imageSet.FindModule("SharedDag5144Lib")!!
+        let widgetSym = RequireType(mod_, "SharedDag5144.Widget")
+        let pairDef = RequireType(mod_, "SharedDag5144.Pair`2")
+        let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, widgetSym)
+
+        // Build a 30-level shared diamond DAG: P0 = Widget; Pn = Pair[P(n-1), P(n-1)].
+        // Without per-request memoization and avoiding redundant reflection remapping,
+        // this requires 2^31 - 1 (~2.1B) calls and would hang; with memoization it takes ~31 calls.
+        var dagNode TypeSymbol = widgetSym
+        for var i = 0; i < 30; i++ {
+            dagNode = ctx.GetConstructed(pairDef, ImmutableArray.Create[TypeSymbol](dagNode, dagNode))
+        }
+
+        let sw = System.Diagnostics.Stopwatch.StartNew()
+        Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagNode))
+        Assert.True(MetadataTypeSymbolQueries.TryGetExactReflectionType(dagNode, resolver, out var exactDagClr))
+        Assert.True(
+            CallBindingHandleQueries.TryGetEffectiveReflectionType(
+                dagNode,
+                resolver,
+                out var effectiveDagClr,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.True(
+            CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                dagNode,
+                resolver,
+                out var unwrappedDagClr,
+                allowSymbolicErasure: false
+            )
+        )
+        sw.Stop()
+        Assert.True(sw.ElapsedMilliseconds < 5000, "30-level shared DAG projection took ${sw.ElapsedMilliseconds}ms")
+
+        // Verify exact projected reflection shape down to level 0 without losing Widget or sharing structure.
+        var cursor Type = exactDagClr
+        for var i = 0; i < 30; i++ {
+            Assert.Equal("SharedDag5144.Pair`2", cursor.GetGenericTypeDefinition().FullName)
+            let pairArgs = cursor.GetGenericArguments()
+            Assert.Same(pairArgs[0], pairArgs[1])
+            cursor = pairArgs[0]
+        }
+        Assert.Equal("SharedDag5144.Widget", cursor.FullName)
+        Assert.Same(exactDagClr.GetGenericTypeDefinition(), effectiveDagClr.GetGenericTypeDefinition())
+        Assert.Same(exactDagClr.GetGenericTypeDefinition(), unwrappedDagClr.GetGenericTypeDefinition())
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return

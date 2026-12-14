@@ -118,7 +118,7 @@ shared class NullableLifting {
     ) Type? {
         if typeSymbol != nil && MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(typeSymbol) {
             return if MetadataTypeSymbolQueries.TryGetExactReflectionType(typeSymbol, references, out var exactClr) {
-                MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(exactClr, references)
+                exactClr
             } else {
                 nil
             }
