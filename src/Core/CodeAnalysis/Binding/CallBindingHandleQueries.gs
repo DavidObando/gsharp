@@ -165,11 +165,11 @@ internal shared class CallBindingHandleQueries {
             clrType = nil
             return false
         }
-        if NullableTypeSymbol.GetEffectiveClrType(type) is {} legacy {
-            clrType = legacy
-            return true
-        }
         if !ContainsHandleBackedSymbolExtended(type) {
+            if NullableTypeSymbol.GetEffectiveClrType(type) is {} legacy {
+                clrType = legacy
+                return true
+            }
             clrType = nil
             return false
         }
@@ -207,12 +207,8 @@ internal shared class CallBindingHandleQueries {
             clrType = nil
             return false
         }
-        if MemberLookupHandleQueries.TryGetLegacyClrType(type, out clrType) {
-            return true
-        }
         if !ContainsHandleBackedSymbolExtended(type) {
-            clrType = nil
-            return false
+            return MemberLookupHandleQueries.TryGetLegacyClrType(type, out clrType)
         }
         let peeled = if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             nullableUnderlying
@@ -245,8 +241,9 @@ internal shared class CallBindingHandleQueries {
             clrType = nil
             return false
         }
+        let hasHandleBacked = ContainsHandleBackedSymbolExtended(type)
         if !allowSymbolicErasure {
-            if !ContainsHandleBackedSymbolExtended(type) {
+            if !hasHandleBacked {
                 return MemberLookupHandleQueries.TryGetReflectionType(
                     type,
                     references,
@@ -256,10 +253,13 @@ internal shared class CallBindingHandleQueries {
             }
             return MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out clrType)
         }
+        if hasHandleBacked && MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out clrType) {
+            return true
+        }
         if MemberLookupHandleQueries.TryGetReflectionType(type, references, out clrType, allowSymbolicErasure) {
             return true
         }
-        if !ContainsHandleBackedSymbolExtended(type) {
+        if !hasHandleBacked {
             clrType = nil
             return false
         }
@@ -460,16 +460,23 @@ internal shared class CallBindingHandleQueries {
         if type == nil {
             return false
         }
-        if type is ImportedTypeSymbol imported && MemberLookupHandleQueries.TryGetLegacyClrType(
-            imported,
-            out var legacyClr
-        ) {
-            clrType = legacyClr
-            if imported.OpenDefinition != nil && !imported.TypeArguments.IsDefaultOrEmpty {
-                openDefinition = imported.OpenDefinition
-                symbolicArgs = imported.TypeArguments
+        if type is ImportedTypeSymbol imported {
+            let resolvedImportedClr Type? = if ContainsHandleBackedSymbolExtended(imported) &&
+                MetadataTypeSymbolQueries.TryGetExactReflectionType(imported, references, out var exactImportedClr) {
+                exactImportedClr
+            } else if MemberLookupHandleQueries.TryGetLegacyClrType(imported, out var legacyClr) {
+                legacyClr
+            } else {
+                nil
             }
-            return true
+            if resolvedImportedClr != nil {
+                clrType = resolvedImportedClr
+                if imported.OpenDefinition != nil && !imported.TypeArguments.IsDefaultOrEmpty {
+                    openDefinition = imported.OpenDefinition
+                    symbolicArgs = imported.TypeArguments
+                }
+                return true
+            }
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare is MetadataTypeSymbol md && MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
@@ -866,7 +873,10 @@ internal shared class CallBindingHandleQueries {
         if symbol == TypeSymbol.Void {
             return reflectionType.IsSameAs(typeof(Void))
         }
-        if MemberLookupHandleQueries.TryGetLegacyClrType(symbol, out var legacyClr) {
+        if !ContainsHandleBackedSymbolExtended(symbol) && MemberLookupHandleQueries.TryGetLegacyClrType(
+            symbol,
+            out var legacyClr
+        ) {
             return legacyClr.IsSameAs(reflectionType)
         }
         return ConversionMetadataHelpers.SymbolMatchesReflectionType(symbol, reflectionType)
@@ -1102,7 +1112,10 @@ internal shared class CallBindingHandleQueries {
         if symbol == nil {
             return false
         }
-        if MemberLookupHandleQueries.TryGetLegacyClrType(symbol, out var legacyClr) {
+        if !ContainsHandleBackedSymbolExtended(symbol) && MemberLookupHandleQueries.TryGetLegacyClrType(
+            symbol,
+            out var legacyClr
+        ) {
             try {
                 return ClrTypeUtilities.AreSame(legacyClr, constraint) || ClrTypeUtilities.IsAssignableByName(
                     constraint,
@@ -1112,7 +1125,7 @@ internal shared class CallBindingHandleQueries {
                 return true
             }
         }
-        if ConversionMetadataHelpers.IsHandleBackedType(symbol) {
+        if ConversionMetadataHelpers.IsHandleBackedType(symbol) || ContainsHandleBackedSymbolExtended(symbol) {
             if constraint.IsSameAs(typeof(object)) {
                 return true
             }
@@ -1379,7 +1392,10 @@ internal shared class CallBindingHandleQueries {
         expectedClr Type,
         variance GenericParameterAttributes
     ) bool {
-        if MemberLookupHandleQueries.TryGetLegacyClrType(actualArg, out var actualClr) {
+        if !ContainsHandleBackedSymbolExtended(actualArg) && MemberLookupHandleQueries.TryGetLegacyClrType(
+            actualArg,
+            out var actualClr
+        ) {
             if variance == GenericParameterAttributes.Covariant && !actualClr.IsValueType && !expectedClr.IsValueType {
                 return ClrTypeUtilities.IsAssignableByName(expectedClr, actualClr)
             }
@@ -1390,7 +1406,7 @@ internal shared class CallBindingHandleQueries {
             }
             return ClrTypeUtilities.AreSame(expectedClr, actualClr)
         }
-        if ConversionMetadataHelpers.IsHandleBackedType(actualArg) {
+        if ConversionMetadataHelpers.IsHandleBackedType(actualArg) || ContainsHandleBackedSymbolExtended(actualArg) {
             if variance == GenericParameterAttributes.Covariant && ConversionMetadataHelpers.IsReferenceTypeForVariance(
                 actualArg
             ) &&

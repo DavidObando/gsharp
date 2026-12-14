@@ -124,12 +124,15 @@ internal shared class MemberLookupHandleQueries {
             clrType = nil
             return false
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out clrType) {
-            return true
+        let hasHandleBacked = MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(type)
+        if !hasHandleBacked {
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out clrType)
         }
-        if !ContainsHandleBackedSymbol(type) {
-            clrType = nil
-            return false
+        if !allowSymbolicErasure {
+            return MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out clrType)
+        }
+        if MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out clrType) {
+            return true
         }
         if TypeSymbol.ContainsTupleType(type) &&
             TryBuildTuplePreservingReflectionType(type, references, allowSymbolicErasure, out clrType) {

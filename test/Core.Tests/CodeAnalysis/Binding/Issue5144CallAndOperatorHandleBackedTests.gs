@@ -1483,6 +1483,62 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             "CallbackWrap5144.Widget",
             viaNullableLifting!!.GetElementType()!!.GetGenericArguments()[0].FullName
         )
+
+        // Argument projection (`TryGetEffectiveReflectionType` / `GetEffectiveReflectionTypeOrNull`)
+        // must NOT return cached erased `List<object>[]`.
+        Assert.True(
+            CallBindingHandleQueries.TryGetEffectiveReflectionType(
+                sliceOfSymbolicList,
+                resolver,
+                out var effectiveExact,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.True(effectiveExact.IsSZArray)
+        Assert.Equal("CallbackWrap5144.Widget", effectiveExact.GetElementType()!!.GetGenericArguments()[0].FullName)
+
+        let effectiveErased = CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(
+            sliceOfSymbolicList,
+            resolver,
+            allowSymbolicErasure: true
+        )
+        Assert.NotNull(effectiveErased)
+        Assert.Equal("CallbackWrap5144.Widget", effectiveErased!!.GetElementType()!!.GetGenericArguments()[0].FullName)
+
+        // Receiver projection (`TryGetUnwrappedReflectionType` / `MemberLookupHandleQueries.TryGetReflectionType` /
+        // `TryGetReflectionTypeExtended`) must also project `List<Widget>[]`, including through stated-nullable wrappers.
+        let nullableSliceOfSymbolicList = NullableTypeSymbol.Get(sliceOfSymbolicList)
+        Assert.True(
+            CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                sliceOfSymbolicList,
+                resolver,
+                out var unwrappedExact,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.True(unwrappedExact.IsSZArray)
+        Assert.Equal("CallbackWrap5144.Widget", unwrappedExact.GetElementType()!!.GetGenericArguments()[0].FullName)
+
+        Assert.True(
+            CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                nullableSliceOfSymbolicList,
+                resolver,
+                out var unwrappedNullable,
+                allowSymbolicErasure: true
+            )
+        )
+        Assert.True(unwrappedNullable.IsSZArray)
+        Assert.Equal("CallbackWrap5144.Widget", unwrappedNullable.GetElementType()!!.GetGenericArguments()[0].FullName)
+
+        Assert.True(
+            MemberLookupHandleQueries.TryGetReflectionType(
+                sliceOfSymbolicList,
+                resolver,
+                out var memberLookupExact,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.Equal("CallbackWrap5144.Widget", memberLookupExact.GetElementType()!!.GetGenericArguments()[0].FullName)
     }
 
     @Fact
