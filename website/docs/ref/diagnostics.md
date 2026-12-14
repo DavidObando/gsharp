@@ -952,7 +952,7 @@ Cause/fix:
 
 - **GS0306** — `type Foo class { … }` → `class Foo { … }`. Same for
   `struct`, `enum`, `interface`. Type aliases (`type Count = int32`) and
-  named delegates (`delegate Greeter(name string) `) are;
+  named delegates (`delegate Greeter(name string);`) are
   unaffected.
 - **GS0307** — `record Point { x int32; y int32 }` →
   `data struct Point(x int32, y int32)` (preserves value semantics) or
@@ -1976,7 +1976,7 @@ Cause/fix:
   passed to a native callback parameter is marshalled through a
   runtime-synthesized thunk that needs an explicit calling
   convention. Add `@UnmanagedFunctionPointer(CallingConvention.Cdecl)`
-  on the `delegate Name(...) R` declaration.;
+  on the `delegate Name(...) R;` declaration.
 - **GS0354 — unknown calling convention.** A convention identifier
   must be one of the four legacy names or resolve to a
   `System.Runtime.CompilerServices.CallConv<Name>` type in the

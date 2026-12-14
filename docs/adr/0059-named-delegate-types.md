@@ -1,4 +1,4 @@
-# ADR-0059: Named delegate types — `delegate Name(...) `;
+# ADR-0059: Named delegate types — `delegate Name(...);`
 
 - **Status**: Accepted; amended by issue #3510 (2026-08-23) — the declaration spelling changed from `type Name = delegate func(params) R` to the standalone `delegate Name(params) R;` (trailing semicolon required), and `type` left the reserved keyword set (erased aliases parse contextually). Code examples below have been updated to the current spelling.
 - **Date**: 2026-06-05
@@ -66,7 +66,7 @@ When no name is provided the emitter falls back to `arg0`/`arg1`/…, matching w
 
 ### CLR metadata shape
 
-For `public delegate ClickHandler(sender Object, e EventArgs) `:;
+For `public delegate ClickHandler(sender Object, e EventArgs);`:
 
 | Metadata row | Content |
 |--------------|---------|
@@ -104,7 +104,7 @@ different named delegate types merely because their signatures match.
 | Form | Meaning |
 |------|---------|
 | `type Handler = func(string) int32` | Type alias — `Handler` is `func(string) int32`, erased at emit, no new TypeDef. |
-| `delegate Handler(string) int32` | Delegate declaration — emits a sealed `MulticastDelegate`-derived TypeDef called `Handler`. |;
+| `delegate Handler(string) int32;` | Delegate declaration — emits a sealed `MulticastDelegate`-derived TypeDef called `Handler`. |
 
 ### Why a contextual keyword
 
@@ -137,7 +137,7 @@ ADR-0052 §1 said the event's `type_clause` "must resolve to a function type (`f
 
 ## Follow-up work (out of scope)
 
-- Generic delegate declarations (`delegate Predicate[T any](value T) bool`) are now supported (issue #1503): the binder binds the type-parameter list, and the emitter mangles the delegate TypeDef name with the backtick-arity suffix, threads one `GenericParam` row per type parameter, and references the slots as `VAR(idx)` in the `Invoke`/`.ctor` signatures — reusing the existing generic struct/class/interface emit mechanism. Constructed instantiations (`Predicate[int32]`) are constructed from a lambda/method group and invoked through a `MemberRef` parented at the delegate `TypeSpec`. **GS0234** has been retired.;
+- Generic delegate declarations (`delegate Predicate[T any](value T) bool;`) are now supported (issue #1503): the binder binds the type-parameter list, and the emitter mangles the delegate TypeDef name with the backtick-arity suffix, threads one `GenericParam` row per type parameter, and references the slots as `VAR(idx)` in the `Invoke`/`.ctor` signatures — reusing the existing generic struct/class/interface emit mechanism. Constructed instantiations (`Predicate[int32]`) are constructed from a lambda/method group and invoked through a `MemberRef` parented at the delegate `TypeSpec`. **GS0234** has been retired.
 - A `where T : delegate` constraint to make `Predicate[T]` instantiations of a generic delegate work as a generic-type-parameter constraint target.
 - Emitting `BeginInvoke` / `EndInvoke` if a project enables a legacy-delegate compatibility flag.
-- Variance annotations on generic delegate type parameters (`delegate Func[in T, out R](value T) R`).;
+- Variance annotations on generic delegate type parameters (`delegate Func[in T, out R](value T) R;`).
