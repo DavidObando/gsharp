@@ -1765,7 +1765,7 @@ partial class Binder {
             return BoundErrorExpression(syntax)
         }
         let userTarget InterfaceSymbol? = target as InterfaceSymbol
-        let clrTarget TypeSymbol? = if target.ClrType is {IsInterface: true} {
+        let clrTarget TypeSymbol? = if MetadataTypeSymbolQueries.IsImportedInterface(target) {
             target
         } else {
             default(TypeSymbol?)
@@ -1861,7 +1861,11 @@ partial class Binder {
                     let eventRequired = slot.IsFieldLike ||
                         slot.AddMethodSymbol?.IsAbstract != false ||
                         slot.RemoveMethodSymbol?.IsAbstract != false
-                    if sourceMemberType.ClrType is Type importedSource {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type importedSource {
                         let importedCandidates = GetImportedSourceEvents(importedSource).Where(
                             (candidate EventInfo) -> candidate.Name == slot.Name &&
                                 ImportedEventMetadataSupported(candidate) &&
@@ -1989,7 +1993,11 @@ partial class Binder {
                         }
                         continue
                     }
-                    if sourceMemberType.ClrType is Type importedSource {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type importedSource {
                         let importedCandidates = GetImportedSourceProperties(importedSource).Where(
                             (candidate PropertyInfo) -> candidate.Name == slot.Name &&
                                 ImportedPropertyMetadataSupported(candidate) &&
@@ -2100,7 +2108,11 @@ partial class Binder {
                 }
                 for rawSlot in iface.Methods {
                     let slot = GetUserAdapterMethodContract(iface, rawSlot)
-                    if sourceMemberType.ClrType is Type importedSource {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type importedSource {
                         let importedCandidates = MemberLookup
                             .SafeGetMethodsIncludingSelfAndInterfaces(importedSource, slot.Name)
                             .Where(
@@ -2442,7 +2454,7 @@ partial class Binder {
                     expression: "openRoot"
                 )
             } else {
-                root.ClrType
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(root, $scope.References, allowSymbolicErasure: true)
             }
             if rootClr == nil {
                 continue
@@ -2489,7 +2501,11 @@ partial class Binder {
                         failed = true
                         continue
                     }
-                    if sourceMemberType.ClrType is Type sourceClr {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type sourceClr {
                         let candidates = MemberLookup
                             .SafeGetMethodsIncludingSelfAndInterfaces(sourceClr, slot.Name)
                             .Where(
@@ -2602,7 +2618,11 @@ partial class Binder {
                         MemberLookup.GetClrMemberDeclaringTypeSymbol(root, slot)
                     }
                     let required = (slot.GetMethod?.IsAbstract ?? false) || (slot.SetMethod?.IsAbstract ?? false)
-                    if sourceMemberType.ClrType is Type sourceClr {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type sourceClr {
                         let candidates = GetImportedSourceProperties(sourceClr).Where(
                             (candidate PropertyInfo) -> candidate.Name == slot.Name &&
                                 ImportedPropertyMetadataSupported(candidate) &&
@@ -2723,7 +2743,11 @@ partial class Binder {
                     } else {
                         MemberLookup.GetClrMemberDeclaringTypeSymbol(root, slot)
                     }
-                    if sourceMemberType.ClrType is Type sourceClr {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        sourceMemberType,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type sourceClr {
                         let candidates = GetImportedSourceEvents(sourceClr).Where(
                             (candidate EventInfo) -> candidate.Name == slot.Name &&
                                 ImportedEventMetadataSupported(candidate) &&
@@ -3833,7 +3857,7 @@ partial class Binder {
         }
         if sourceMemberType == TypeSymbol.Void || TypeSymbol.ContainsNeverType(sourceMemberType) ||
             sourceMemberType is StructSymbol{IsSharedClass: true} ||
-            sourceMemberType.ClrType is {IsAbstract: true, IsSealed: true} {
+            MemberLookupHandleQueries.IsImportedStaticClass(sourceMemberType) {
             Diagnostics.ReportStructuralAdaptation(
                 syntax.Location,
                 sourceMemberType.Name,
@@ -3854,7 +3878,7 @@ partial class Binder {
             )
             return false
         }
-        if readOnlyHandle && sourceMemberType.ClrType == nil {
+        if readOnlyHandle && !MemberLookupHandleQueries.HasImportedClrMemberSurface(sourceMemberType) {
             Diagnostics.ReportStructuralAdaptation(
                 syntax.Location,
                 sourceMemberType.Name,
@@ -5290,7 +5314,11 @@ partial class Binder {
         out expectedArity int32
     ) bool {
         expectedArity = 0
-        let importedBase = TypeMemberModel.GetNearestImportedBase(container)?.ClrType
+        let importedBase = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            TypeMemberModel.GetNearestImportedBase(container),
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if importedBase == nil {
             return false
         }
@@ -5430,7 +5458,11 @@ partial class Binder {
                 ) {
                     if !blockedByHiding &&
                         previousDefinition is StructSymbol prevStruct &&
-                        TypeMemberModel.GetNearestImportedBase(prevStruct)?.ClrType is {} importedBaseClr {
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        TypeMemberModel.GetNearestImportedBase(prevStruct),
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is {} importedBaseClr {
                         let metaName = if requestedArity > 0 {
                             segmentTexts[i] + "`" + requestedArity.ToString()
                         } else {
@@ -5450,7 +5482,11 @@ partial class Binder {
                     ) {
                         if !blockedByHiding && syntax.SegmentHasTypeArguments(i) &&
                             previousDefinition is StructSymbol fallbackPrevStruct &&
-                            TypeMemberModel.GetNearestImportedBase(fallbackPrevStruct)?.ClrType is {} fallbackClrBase &&
+                            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                            TypeMemberModel.GetNearestImportedBase(fallbackPrevStruct),
+                            $scope.References,
+                            allowSymbolicErasure: true
+                        ) is {} fallbackClrBase &&
                             (
                             TryFindInheritedImportedClrNestedGenericArity(
                                 fallbackPrevStruct,
@@ -5626,14 +5662,19 @@ partial class Binder {
             } else {
                 default(TypeSymbol?)
             }
-            if importedBaseSymbol?.ClrType is not{} importedBaseClr {
+            if !MemberLookupHandleQueries.TryGetReflectionType(
+                importedBaseSymbol,
+                $scope.References,
+                out var importedBaseClr,
+                allowSymbolicErasure: true
+            ) {
                 return nil
             }
             return TryConstructClrNestedTail(
                 syntax,
                 segmentTexts,
                 importedBaseClr,
-                MemberLookup.GetProjectionReceiverImportedType(importedBaseSymbol),
+                MemberLookup.GetProjectionReceiverImportedType(importedBaseSymbol!!),
                 importedTailIndex,
                 segmentTexts.Length,
                 out failureHandled
@@ -6017,7 +6058,7 @@ partial class Binder {
             Diagnostics.ReportUndefinedType(qualifiedIdentifier.Location, syntax.DottedName)
             return nil
         }
-        var current Type? = outermost.ClrType
+        var current Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(outermost, $scope.References)
         if current == nil {
             // Outer is a built-in / GSharp-defined type with no CLR
             // representation reachable here; just report it as undefined.
@@ -6072,7 +6113,7 @@ partial class Binder {
                     -1
                 }
             )
-            return symbol?.ClrType
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(symbol, $scope.References)
         }
         let prefix = $scope.ExpandQualifiedTypeName(segmentTexts, outerLen)
         // A generic type's metadata name is arity-mangled (`Ns.IFoo`1`); when
@@ -6720,9 +6761,12 @@ partial class Binder {
                     ImportedGenericTypeHasPrecedence(segmentTexts[0], arity, imported) {
                     return imported
                 }
-                return LookupType(segmentTexts[0], arity)?.ClrType
+                return MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    LookupType(segmentTexts[0], arity),
+                    $scope.References
+                )
             }
-            return LookupType(segmentTexts[0])?.ClrType
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(LookupType(segmentTexts[0]), $scope.References)
         }
         var prefix = $scope.ExpandQualifiedTypeName(segmentTexts, outerLen)
         if arity > 0 {
@@ -6786,7 +6830,10 @@ partial class Binder {
         // `ContainsSourceArrayShape` is `ContainsFixedLengthArray` widened to
         // both spellings; see its remarks for why this is a representation
         // change and not a rule change.
-        if TypeSymbol.RequiresSymbolicProjection(type) || type.ClrType == nil || TypeSymbol.ContainsTupleType(type) ||
+        let resolvedTypeClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(type, $scope.References)
+        if TypeSymbol.RequiresSymbolicProjection(type) || resolvedTypeClr == nil || TypeSymbol.ContainsTupleType(
+            type
+        ) ||
             TypeSymbol.ContainsSourceArrayShape(type) || MemberLookup.ContainsReferenceTuple(type) {
             hasSymbolicArgument = true
             // Issue #2919 follow-up: a nullable source enum keeps the same
@@ -6809,19 +6856,21 @@ partial class Binder {
                     type is AsyncSequenceTypeSymbol ||
                     type is ChannelTypeSymbol ||
                     type.IsStatedNullable ||
-                    type is ImportedTypeSymbol
+                    type is ImportedTypeSymbol ||
+                    type is ConstructedMetadataTypeSymbol ||
+                    type is MetadataArrayTypeSymbol
             ) &&
                 MemberLookup.TryProjectErasedClrType(type, out var projected) {
                 return $scope.MapClrTypeToReferences(projected)!!
             }
             return if TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type) ||
-                type.ClrType == nil {
+                resolvedTypeClr == nil {
                 $scope.MapClrTypeToReferences(erasedArgument)!!
             } else {
-                (ResolveClrTypeForGenericArg(type) ?? $scope.MapClrTypeToReferences(type.ClrType))!!
+                (ResolveClrTypeForGenericArg(type) ?? $scope.MapClrTypeToReferences(resolvedTypeClr))!!
             }
         }
-        return (ResolveClrTypeForGenericArg(type) ?? $scope.MapClrTypeToReferences(type.ClrType))!!
+        return (ResolveClrTypeForGenericArg(type) ?? $scope.MapClrTypeToReferences(resolvedTypeClr))!!
     }
 
     /// Issues #4089/#4090: asks both constraint questions of a G#-declared
@@ -7067,7 +7116,9 @@ partial class Binder {
             case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
             default: symbol
         }
-        if deferObsoleteUseChecks && target is TypeSymbol{ClrType: nil} {
+        if deferObsoleteUseChecks && target is TypeSymbol ts && !MemberLookupHandleQueries.HasImportedClrMemberSurface(
+            ts
+        ) {
             pendingObsoleteUseChecks.Add((location, target, displayName))
             return
         }
@@ -7328,7 +7379,7 @@ partial class Binder {
         // Simple name honoring imports/aliases. This is the same path used
         // by expression-type contexts (e.g. `var g IClrInterface = ...`),
         // which is why those contexts already find the interface today.
-        var candidate Type? = LookupType(name)?.ClrType
+        var candidate Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(LookupType(name), $scope.References)
         // Fully-qualified fallback against the reference set
         // (e.g. `System.IDisposable`).
         if candidate == nil && $scope.TryResolveType(name, out var resolved) {
@@ -7349,7 +7400,7 @@ partial class Binder {
             return false
         }
         importedInterface = TypeSymbol.FromClrTypeWithoutNullability(candidate, NullabilityFreeReason.ResolvedTypeName)
-        return importedInterface?.ClrType != nil
+        return MemberLookupHandleQueries.HasImportedClrMemberSurface(importedInterface)
     }
 
     /// Issue #296: resolves a class declaration's base-type name to an imported
@@ -7366,7 +7417,7 @@ partial class Binder {
         // Simple name honoring imports/aliases, e.g. `MemoryStream` with
         // `import System.IO`. This is the same path used to resolve imported
         // types for construction and static access.
-        var candidate Type? = LookupType(baseName)?.ClrType
+        var candidate Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(LookupType(baseName), $scope.References)
         // Fully-qualified name, e.g. `System.IO.MemoryStream`, resolved directly
         // against the reference set.
         if candidate == nil && $scope.TryResolveType(baseName, out var resolvedType) {
@@ -7381,7 +7432,7 @@ partial class Binder {
             return false
         }
         importedBaseType = TypeSymbol.FromClrTypeWithoutNullability(candidate, NullabilityFreeReason.ResolvedTypeName)
-        return importedBaseType?.ClrType != nil
+        return MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBaseType)
     }
 
     /// Issue #526: resolves a dotted-string CLR type name such as
@@ -7400,7 +7451,7 @@ partial class Binder {
         for var outerLen = segments.Length; outerLen >= 1; outerLen-- {
             var outer Type?
             if outerLen == 1 {
-                outer = LookupType(segments[0])?.ClrType
+                outer = MemberLookupHandleQueries.GetReflectionTypeOrNull(LookupType(segments[0]), $scope.References)
             } else {
                 let prefix = $scope.ExpandQualifiedTypeName(segments, outerLen)
                 if !$scope.TryResolveType(prefix, out outer) {
@@ -10937,7 +10988,12 @@ partial class Binder {
             let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
-                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                (
+                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
+                    liftedClr,
+                    probeClr
+                )
+            ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -11004,7 +11060,12 @@ partial class Binder {
             let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
-                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                (
+                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
+                    liftedClr,
+                    probeClr
+                )
+            ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -11087,7 +11148,9 @@ partial class Binder {
                         }
                         clrTypeArgs[i] = methodTypeParams[i]
                     } else {
-                        clrTypeArgs[i] = NullableLifting.GetEffectiveClrType(bound) ?? bound.ClrType ?? typeof(object)
+                        clrTypeArgs[i] = NullableLifting.GetEffectiveClrType(bound) ??
+                            MemberLookupHandleQueries.GetReflectionTypeOrNull(bound, allowSymbolicErasure: true) ??
+                            typeof(object)
                     }
                 }
                 symTypeArgs = ImmutableArray.CreateRange(inferred)
@@ -11135,7 +11198,12 @@ partial class Binder {
             let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
-                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                (
+                !MemberLookupHandleQueries.TryGetLegacyClrType(probe, out var probeClr) || !ClrTypeUtilities.AreSame(
+                    liftedClr,
+                    probeClr
+                )
+            ) {
                 ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
             } else {
                 default(TypeSymbol?)
@@ -11174,7 +11242,9 @@ partial class Binder {
             receiverType TypeSymbol,
             references ReferenceResolver? = nil
         ) TypeSymbol? {
-            if receiverType.ClrType != nil && !TypeSymbol.ContainsSameCompilationUserType(receiverType) {
+            if MemberLookupHandleQueries.HasLegacyClrType(receiverType) && !TypeSymbol.ContainsSameCompilationUserType(
+                receiverType
+            ) {
                 return receiverType
             }
             var projected Type? = nil
@@ -11227,11 +11297,8 @@ partial class Binder {
                         let arg = constructed.TypeArguments[i]
                         if TryProjectMetadataReceiverToClrType(arg, resolver, out var mappedArg) && mappedArg != nil {
                             clrArgs[i] = mappedArg
-                        } else if arg.ClrType is {} rawArgClr && resolver.TryMapClrTypeToReferences(
-                            rawArgClr,
-                            out var remappedArg
-                        ) &&
-                            remappedArg != nil {
+                        } else if MemberLookupHandleQueries.TryGetLegacyClrType(arg, out var rawArgClr) &&
+                            resolver.TryMapClrTypeToReferences(rawArgClr, out var remappedArg) && remappedArg != nil {
                             clrArgs[i] = remappedArg
                         } else if resolver.TryResolveType(
                             "System.Object",
@@ -11263,7 +11330,7 @@ partial class Binder {
                     }
                     return true
                 }
-                case rect is RectangularArrayTypeSymbol when rect.ClrType == nil {
+                case rect is RectangularArrayTypeSymbol when !MemberLookupHandleQueries.HasLegacyClrType(rect) {
                     if !TryProjectMetadataReceiverToClrType(rect.ElementType, resolver, out var elemClr) ||
                         elemClr == nil {
                         return false
@@ -11272,11 +11339,8 @@ partial class Binder {
                     return true
                 }
                 default {
-                    if unwrapped.ClrType is {} builtInClr && resolver.TryMapClrTypeToReferences(
-                        builtInClr,
-                        out var mapped
-                    ) &&
-                        mapped != nil {
+                    if MemberLookupHandleQueries.TryGetLegacyClrType(unwrapped, out var builtInClr) &&
+                        resolver.TryMapClrTypeToReferences(builtInClr, out var mapped) && mapped != nil {
                         clrType = mapped
                         return true
                     }
@@ -12833,7 +12897,7 @@ partial class Binder {
                         clone.TypeParameterBound = mappedDependent
                     } else if substitutedDependent is InterfaceSymbol mappedIface {
                         clone.InterfaceConstraint = mappedIface
-                    } else if substitutedDependent.ClrType?.IsInterface == true {
+                    } else if MetadataTypeSymbolQueries.IsImportedInterface(substitutedDependent) {
                         clone.ClrInterfaceConstraint = substitutedDependent
                     } else {
                         clone.ClassConstraint = substitutedDependent
@@ -12987,9 +13051,8 @@ partial class Binder {
                     } else if mappedNullable && mappedNullableUnderlying is InterfaceSymbol nullableUserInterface {
                         target[i].InterfaceConstraint = nullableUserInterface
                         target[i].HasNullableInterfaceConstraint = true
-                    } else if constraint.IsInterface ||
-                        mapped.ClrType?.IsInterface == true ||
-                        (mappedNullable && mappedNullableUnderlying?.ClrType?.IsInterface == true) {
+                    } else if constraint.IsInterface || MetadataTypeSymbolQueries.IsImportedInterface(mapped) ||
+                        (mappedNullable && MetadataTypeSymbolQueries.IsImportedInterface(mappedNullableUnderlying)) {
                         target[i].ClrInterfaceConstraint = mapped
                     } else {
                         target[i].ClassConstraint = mapped
@@ -15206,32 +15269,7 @@ partial class Binder {
             if type is AsyncSequenceTypeSymbol {
                 return true
             }
-            let clr Type? = type.ClrType
-            if clr == nil {
-                return false
-            }
-            // Use FullName matching rather than typeof identity: when gsc is
-            // invoked with explicit `/r:` references (the production SDK build
-            // path) the IEnumerable types come from a MetadataLoadContext, not
-            // the host process, so `clr == typeof(System.Collections.IEnumerable)`
-            // would be false even for the canonical types. The async branch below
-            // already uses FullName for the same reason.
-            if clr.FullName == "System.Collections.IEnumerable" || clr.FullName == "System.Collections.IEnumerator" {
-                return true
-            }
-            if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-                let def = clr.GetGenericTypeDefinition()
-                if def.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IEnumerator`1" {
-                    return true
-                }
-                // Async iterators: IAsyncEnumerable<T> / IAsyncEnumerator<T>
-                if def.FullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                    def.FullName == "System.Collections.Generic.IAsyncEnumerator`1" {
-                    return true
-                }
-            }
-            return false
+            return MemberLookupHandleQueries.IsIteratorReturnTypeImported(type)
         }
 
         /// Checks if the return type is IAsyncEnumerable[T] or IAsyncEnumerator[T].
@@ -15250,14 +15288,7 @@ partial class Binder {
             if type is AsyncSequenceTypeSymbol {
                 return true
             }
-            let clr Type? = type?.ClrType
-            if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
-                return false
-            }
-            let def = clr.GetGenericTypeDefinition()
-            let fullName = def?.FullName
-            return fullName == "System.Collections.Generic.IAsyncEnumerable`1" ||
-                fullName == "System.Collections.Generic.IAsyncEnumerator`1"
+            return MemberLookupHandleQueries.IsAsyncIteratorReturnTypeImported(type)
         }
 
         /// Returns `true` when [`type`](paramref) denotes an
@@ -15274,34 +15305,16 @@ partial class Binder {
             if type is AsyncSequenceTypeSymbol {
                 return true
             }
-            let clr Type? = type?.ClrType
-            if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
-                return false
-            }
-            let def = clr.GetGenericTypeDefinition()
-            return def?.FullName == "System.Collections.Generic.IAsyncEnumerable`1"
+            return MemberLookupHandleQueries.IsAsyncSequenceReturnTypeImported(type)
         }
 
         /// Returns `true` when [`type`](paramref) already denotes a
         /// Task-shaped awaitable (Task, Task[T], ValueTask, or ValueTask[T]).
         /// Used by the `async func(...)` type-clause binder (ADR-0043) to
         /// reject explicit Task wrapping where the modifier already implies it.
-        private func IsTaskShapedReturn(type TypeSymbol) bool {
-            let clr Type? = type?.ClrType
-            if clr == nil {
-                return false
-            }
-            var fullName string?
-            if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-                fullName = clr.GetGenericTypeDefinition()?.FullName
-            } else {
-                fullName = clr.FullName
-            }
-            return fullName == "System.Threading.Tasks.Task" ||
-                fullName == "System.Threading.Tasks.Task`1" ||
-                fullName == "System.Threading.Tasks.ValueTask" ||
-                fullName == "System.Threading.Tasks.ValueTask`1"
-        }
+        private func IsTaskShapedReturn(type TypeSymbol) bool -> MemberLookupHandleQueries.IsTaskShapedReturnImported(
+            type
+        )
 
         // Issue #522: bind `T(args) { Prop1 = v1, Prop2 = v2, … }` object
         // initializer. The construction is lowered to a synthetic local plus a
@@ -15797,7 +15810,27 @@ partial class Binder {
                         out currentProjection,
                         out currentFound
                     )
-                } else if current.ClrType is {} clrType {
+                } else if MemberLookupHandleQueries.TryEnumerateMetadataHierarchyArguments(
+                    current,
+                    openDefinition,
+                    out var metadataProjections
+                ) {
+                    if metadataProjections.Count == 0 {
+                        currentFound = false
+                        currentAgrees = true
+                    } else {
+                        currentFound = true
+                        currentProjection = metadataProjections[0]
+                        currentAgrees = true
+                        for var k = 1; k < metadataProjections.Count; k++ {
+                            if !TypeArgumentVectorsEquivalent(currentProjection, metadataProjections[k]) {
+                                currentAgrees = false
+                                currentProjection = ImmutableArray[TypeSymbol].Empty
+                                break
+                            }
+                        }
+                    }
+                } else if MemberLookupHandleQueries.TryGetLegacyClrType(current, out var clrType) {
                     currentAgrees = TryFindUniqueClrGenericProjection(
                         clrType,
                         openDefinition,
@@ -15951,7 +15984,13 @@ partial class Binder {
             if type is ImportedTypeSymbol it && !it.TypeArguments.IsDefaultOrEmpty {
                 return it.TypeArguments
             }
-            let clr Type? = type?.ClrType
+            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                type
+            ) is ConstructedMetadataTypeSymbol constructed &&
+                !constructed.TypeArguments.IsDefaultOrEmpty {
+                return constructed.TypeArguments
+            }
+            let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(type)
             if clr == nil || !clr.IsGenericType {
                 return ImmutableArray[TypeSymbol].Empty
             }
@@ -16135,6 +16174,51 @@ partial class Binder {
                     type
                 }
             }
+            if type is ConstructedMetadataTypeSymbol constructedMeta &&
+                !constructedMeta.TypeArguments.IsDefaultOrEmpty {
+                let substitutedMetaArgs = ImmutableArray.CreateBuilder[TypeSymbol](constructedMeta.TypeArguments.Length)
+                var metaChanged = false
+                for arg in constructedMeta.TypeArguments {
+                    let sub = SubstituteType(arg, substitution, mapClrType)
+                    metaChanged |= !object.ReferenceEquals(sub, arg)
+                    substitutedMetaArgs.Add(sub)
+                }
+                if metaChanged {
+                    let set = constructedMeta.OwnerImageSet ?? constructedMeta.Definition.Module.Set
+                    let ctx = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, constructedMeta)
+                    if MetadataTypeSubstitution.TryConstruct(
+                        set,
+                        constructedMeta.Definition,
+                        substitutedMetaArgs.MoveToImmutable(),
+                        out var rebuiltMeta,
+                        ctx
+                    ) &&
+                        rebuiltMeta != nil {
+                        return rebuiltMeta
+                    }
+                }
+                return type
+            }
+            if type is MetadataArrayTypeSymbol metaArr {
+                let subElem = SubstituteType(metaArr.ElementType, substitution, mapClrType)
+                if !object.ReferenceEquals(subElem, metaArr.ElementType) {
+                    let set = metaArr.OwnerImageSet
+                    if set != nil && set.IsConsumerIndependent(subElem) {
+                        return if metaArr.IsVector {
+                            set.GetArray(subElem)
+                        } else {
+                            set.GetNonVectorArray(subElem)
+                        }
+                    }
+                    return MetadataArrayTypeSymbol(
+                        subElem,
+                        metaArr.IsVector,
+                        ownerImageSet: nil,
+                        isCompilationOwned: true
+                    )
+                }
+                return type
+            }
             if type is ImportedTypeSymbol it && it.HasTypeParameterArgument {
                 // #313: substitute a generic type parameterized by an in-scope type
                 // parameter (e.g. `List[T]` with {T: int32} → `List<int32>`). When
@@ -16195,7 +16279,7 @@ partial class Binder {
                                     actualType.IsStatedNullable {
                                     NullableLifting.GetEffectiveClrType(substitutedArgs[i])
                                 } else {
-                                    substitutedArgs[i].ClrType
+                                    MemberLookupHandleQueries.GetReflectionTypeOrNull(substitutedArgs[i])
                                 }
                             )
                         } else {
@@ -16267,9 +16351,9 @@ partial class Binder {
                 }
                 return ImportedTypeSymbol.GetConstructed(
                     Invariant.Required(
-                        it.ClrType,
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(it),
                         "a constructed imported type has a CLR representation",
-                        expression: "it.ClrType"
+                        expression: "it"
                     ),
                     it.OpenDefinition,
                     substitutedArgs
@@ -16462,11 +16546,7 @@ partial class Binder {
             }
             // `where TDerived : TBase` with TBase substituted by `object` is the
             // universal bound — every type argument, value types included, converts.
-            if boundArgument.ClrType is {} boundClr && string.Equals(
-                boundClr.FullName,
-                "System.Object",
-                StringComparison.Ordinal
-            ) {
+            if MetadataTypeSymbolQueries.IsObjectType(boundArgument) {
                 return true
             }
             // Propagation: the supplied argument is itself a dependently bounded
@@ -16487,7 +16567,7 @@ partial class Binder {
                     typeArgument
                 )
             }
-            if boundArgument.ClrType is {IsInterface: true} {
+            if MetadataTypeSymbolQueries.IsImportedInterface(boundArgument) {
                 // Review finding (#4068): a SAME-COMPILATION class or struct that
                 // implements the bound interface directly has no CLR type of its
                 // own, so the reflective walk returned false without ever reading
@@ -16585,10 +16665,11 @@ partial class Binder {
                 // it includes reaching it through a derived one (`IList` gives
                 // `IEnumerable`). This is the `class D : IDisposable` case.
                 if expected.IsDefaultOrEmpty {
-                    if implemented.ClrType is {} implementedClr && ClrTypeUtilities.IsAssignableByName(
-                        boundInterfaceClr,
-                        implementedClr
-                    ) {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        implemented,
+                        allowSymbolicErasure: true
+                    ) is {} implementedClr &&
+                        ClrTypeUtilities.IsAssignableByName(boundInterfaceClr, implementedClr) {
                         return true
                     }
                     continue
@@ -16644,7 +16725,8 @@ partial class Binder {
                     // sought and its arguments are CLR-level rather than symbolic —
                     // a same-compilation class reaching a GENERIC bound through an
                     // imported base is therefore still not answered here.
-                    if current.ImportedBaseType is {ClrType: not nil} importedBase {
+                    if current.ImportedBaseType is {} importedBase &&
+                        MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBase) {
                         yield importedBase
                     }
                 }
@@ -16709,11 +16791,7 @@ partial class Binder {
             // protects against malformed cycles without limiting valid chain depth.
             if typeArgument is TypeParameterSymbol {
                 let argProvesNotNull = SatisfiesNotNullConstraint(typeArgument)
-                if effectiveClassConstraint.ClrType is {} objConstraintClr && string.Equals(
-                    objConstraintClr.FullName,
-                    "System.Object",
-                    StringComparison.Ordinal
-                ) {
+                if MetadataTypeSymbolQueries.IsObjectType(effectiveClassConstraint) {
                     return classConstraint.ReferenceNullability != ReferenceNullabilityKind.NotNull || argProvesNotNull
                 }
                 var crossedNullable = false
@@ -16762,10 +16840,23 @@ partial class Binder {
                 }
                 return false
             }
+            // Handle-backed imported reference class constraint.
+            if DeclarationBinderHandleQueries.TryGetMetadataDefinition(effectiveClassConstraint, out _) {
+                if typeArgument != nil && MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                    typeArgument,
+                    effectiveClassConstraint,
+                    out var metaAssignable
+                ) {
+                    return metaAssignable
+                }
+            }
             // Imported reference class: use CLR assignability and compare
             // symbolic generic arguments when both project to a CLR type.
-            if effectiveClassConstraint.ClrType is {} constraintClr {
-                if typeArgument!!.ClrType != nil {
+            if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                effectiveClassConstraint,
+                allowSymbolicErasure: true
+            ) is {} constraintClr {
+                if MemberLookupHandleQueries.HasImportedClrMemberSurface(typeArgument) {
                     return SatisfiesImportedClassConstraint(typeArgument!!, effectiveClassConstraint, constraintClr)
                 }
                 let constraintFullName = constraintClr.FullName
@@ -16803,7 +16894,19 @@ partial class Binder {
             classConstraint TypeSymbol,
             constraintClr Type
         ) bool {
-            if candidate.ClrType is not{} candidateClr {
+            if MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                candidate,
+                classConstraint,
+                out var metaAssignable
+            ) {
+                return metaAssignable
+            }
+            if !MemberLookupHandleQueries.TryGetReflectionType(
+                candidate,
+                references: nil,
+                out var candidateClr,
+                allowSymbolicErasure: true
+            ) {
                 return false
             }
             if !constraintClr.IsGenericType || constraintClr.IsGenericTypeDefinition {
@@ -16836,13 +16939,19 @@ partial class Binder {
             }
             let pending = Queue[(Signature TypeSymbol, Depth int32)]()
             let seen = HashSet[(Type, string)]()
+            let seenMeta = HashSet[(MetadataTypeSymbol, string)]()
             pending.Enqueue((root, 0))
             while pending.Count > 0 {
                 let (current, depth) = pending.Dequeue()
                 if depth >= 256 {
                     break
                 }
-                if current.ClrType is {} currentClr {
+                if DeclarationBinderHandleQueries.TryGetMetadataDefinition(current, out var curMetaDef) {
+                    let flags = Convert.ToBase64String(NullableFlagsBuilder.Build(current).ToArray())
+                    if !seenMeta.Add((curMetaDef, flags)) {
+                        continue
+                    }
+                } else if MemberLookupHandleQueries.TryGetLegacyClrType(current, out var currentClr) {
                     let flags = Convert.ToBase64String(NullableFlagsBuilder.Build(current).ToArray())
                     if !seen.Add((currentClr, flags)) {
                         continue
@@ -16877,7 +16986,14 @@ partial class Binder {
                     }
                 }
                 for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
-                    if relationship.ClrType is not{} relClr {
+                    if DeclarationBinderHandleQueries.TryGetMetadataDefinition(relationship, out var relMetaDef) {
+                        if requireBaseOnly && relMetaDef.IsInterface {
+                            continue
+                        }
+                        pending.Enqueue((relationship, depth + 1))
+                        continue
+                    }
+                    if !MemberLookupHandleQueries.TryGetLegacyClrType(relationship, out var relClr) {
                         continue
                     }
                     if requireBaseOnly && relClr.IsInterface {
@@ -16938,12 +17054,12 @@ partial class Binder {
             if type == TypeSymbol.String || type == TypeSymbol.Object {
                 return true
             }
+            if MemberLookupHandleQueries.TryIsMetadataReferenceType(type, out var metaIsRef) {
+                return metaIsRef
+            }
             let importedType ImportedTypeSymbol? = type as ImportedTypeSymbol
-            if importedType != nil {
-                let clr Type? = importedType.ClrType
-                if clr != nil {
-                    return !ClrTypeUtilities.SafeIsValueType(clr)
-                }
+            if importedType != nil && MemberLookupHandleQueries.TryGetLegacyClrType(importedType, out var clr) {
+                return !ClrTypeUtilities.SafeIsValueType(clr)
             }
             return false
         }
@@ -16995,7 +17111,10 @@ partial class Binder {
             if type is EnumSymbol {
                 return true
             }
-            if type.ClrType is {} primitiveClr {
+            if MemberLookupHandleQueries.TryIsMetadataNonNullableValueType(type, out var metaIsValue) {
+                return metaIsValue
+            }
+            if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var primitiveClr) {
                 return primitiveClr.IsValueType && !NullableLifting.IsValueTypeNullableClr(primitiveClr)
             }
             return false
@@ -17040,7 +17159,10 @@ partial class Binder {
                 }
                 return HasDefaultConstructorForConstraint(nullableUnderlying)
             }
-            if type is ImportedTypeSymbol importedCandidate && importedCandidate.ClrType is {} importedClr {
+            if type is ImportedTypeSymbol importedCandidate && MemberLookupHandleQueries.TryGetLegacyClrType(
+                importedCandidate,
+                out var importedClr
+            ) {
                 try {
                     let ctor ConstructorInfo? = importedClr.GetConstructor(Type.EmptyTypes)
                     if ctor != nil &&
@@ -17079,7 +17201,10 @@ partial class Binder {
                 }
                 return false
             }
-            if type is ImportedTypeSymbol it && it.ClrType is {} clr {
+            if MemberLookupHandleQueries.TryCheckMetadataDefaultConstructorConstraint(type, out var metaHasCtor) {
+                return metaHasCtor
+            }
+            if type is ImportedTypeSymbol it && MemberLookupHandleQueries.TryGetLegacyClrType(it, out var clr) {
                 if clr.IsValueType {
                     return true
                 }
@@ -17286,47 +17411,48 @@ partial class Binder {
             if IsValueTupleSymbol(left) && IsValueTupleSymbol(right) {
                 return SameConstraintTypeArguments(left.GetElementPositions(), right.GetElementPositions())
             }
-            if left.ClrType is {IsArray: true} leftClrArr && right.ClrType is {IsArray: true} rightClrArr {
-                return leftClrArr.IsSZArray == rightClrArr.IsSZArray &&
-                    leftClrArr.GetArrayRank() == rightClrArr.GetArrayRank() &&
+            if MemberLookupHandleQueries.TryGetImportedArrayShape(left, out var leftRank, out var leftSz, out _) &&
+                MemberLookupHandleQueries.TryGetImportedArrayShape(right, out var rightRank, out var rightSz, out _) {
+                return leftSz == rightSz &&
+                    leftRank == rightRank &&
                     SameConstraintTypeArguments(left.GetElementPositions(), right.GetElementPositions())
             }
             if TryGetImportedGenericDefinitionAndArguments(left, out var leftOpen, out var leftArgs) &&
                 TryGetImportedGenericDefinitionAndArguments(right, out var rightOpen, out var rightArgs) {
                 return ClrTypeUtilities.AreSame(leftOpen, rightOpen) && SameConstraintTypeArguments(leftArgs, rightArgs)
             }
-            if left.GetElementPositions().IsDefaultOrEmpty && right.GetElementPositions().IsDefaultOrEmpty &&
-                left.ClrType is {ContainsGenericParameters: false} leftLeafClr &&
-                right.ClrType is {ContainsGenericParameters: false} rightLeafClr {
-                return ClrTypeUtilities.AreSame(leftLeafClr, rightLeafClr)
+            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                left
+            ) is ConstructedMetadataTypeSymbol leftMetaCon &&
+                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                right
+            ) is ConstructedMetadataTypeSymbol rightMetaCon {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftMetaCon.Definition, rightMetaCon.Definition) &&
+                    SameConstraintTypeArguments(leftMetaCon.TypeArguments, rightMetaCon.TypeArguments)
+            }
+            if left.GetElementPositions().IsDefaultOrEmpty && right.GetElementPositions().IsDefaultOrEmpty {
+                if ConversionMetadataHelpers.IsHandleBackedType(left) && ConversionMetadataHelpers.IsHandleBackedType(
+                    right
+                ) {
+                    return DeclarationBinderHandleQueries.AreSameImportedType(left, right)
+                }
+                if MemberLookupHandleQueries.TryGetLegacyClrType(left, out var leftLeafClr) &&
+                    !leftLeafClr.ContainsGenericParameters &&
+                    MemberLookupHandleQueries.TryGetLegacyClrType(right, out var rightLeafClr) &&
+                    !rightLeafClr.ContainsGenericParameters {
+                    return ClrTypeUtilities.AreSame(leftLeafClr, rightLeafClr)
+                }
             }
             return false
         }
 
-        private func IsValueTupleSymbol(type TypeSymbol) bool {
-            if type is TupleTypeSymbol {
-                return true
-            }
-            let bare = type.StripToBareShape()
-            let clr = if bare is ImportedTypeSymbol imp {
-                imp.OpenDefinition ?? imp.ClrType
-            } else {
-                bare.ClrType
-            }
-            if clr is not{IsGenericType: true} genericClr {
-                return false
-            }
-            let def = if genericClr.IsGenericTypeDefinition {
-                genericClr
-            } else {
-                genericClr.GetGenericTypeDefinition()
-            }
-            return def.FullName is {} name && name.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
-        }
+        private func IsValueTupleSymbol(type TypeSymbol) bool -> MemberLookupHandleQueries.IsCoreLibValueTuple(type)
 
         internal func GetClrSlotAlignedArguments(type TypeSymbol) ImmutableArray[TypeSymbol] {
             let positions = type.GetElementPositions()
-            if positions.Length < 8 || type.ClrType is not{IsGenericType: true, IsGenericTypeDefinition: false} clr {
+            if positions.Length < 8 || !MemberLookupHandleQueries.TryGetLegacyClrType(type, out var clr) ||
+                !clr.IsGenericType ||
+                clr.IsGenericTypeDefinition {
                 return positions
             }
             let defName = clr.GetGenericTypeDefinition().FullName
@@ -17408,22 +17534,26 @@ partial class Binder {
                     for var i = 0; i < fn.Arity; i++ {
                         erased.Add(TypeSymbol.Object)
                     }
-                    let natural = fn.ClrType ?? FunctionTypeSymbol.Get(
-                        erased.MoveToImmutable(),
-                        if isVoid {
-                            TypeSymbol.Void
-                        } else {
-                            TypeSymbol.Object
-                        }
+                    let natural = MemberLookupHandleQueries.GetReflectionTypeOrNull(fn) ??
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        FunctionTypeSymbol.Get(
+                            erased.MoveToImmutable(),
+                            if isVoid {
+                                TypeSymbol.Void
+                            } else {
+                                TypeSymbol.Object
+                            }
+                        )
                     )
-                        .ClrType
                     if natural is {IsGenericType: true} generic {
                         openDefinition = generic.GetGenericTypeDefinition()
                     }
                 }
             } else if bare is ImportedTypeSymbol imported && imported.OpenDefinition != nil {
                 openDefinition = imported.OpenDefinition
-            } else if bare.ClrType is {IsGenericType: true} clr {
+            } else if MemberLookupHandleQueries.GetReflectionTypeOrNull(bare, allowSymbolicErasure: true) is {
+                IsGenericType: true
+            } clr {
                 openDefinition = if clr.IsGenericTypeDefinition {
                     clr
                 } else {
@@ -17580,9 +17710,22 @@ partial class Binder {
             // cannot appear. Only consulted when the argument has NO CLR type,
             // which is exactly the case the reflective walk cannot see, so nothing
             // that walk already answers changes.
-            return typeArgument != nil &&
-                typeArgument.ClrType == nil &&
-                effectiveConstraint.ClrType is {IsInterface: true} constraintInterfaceClr &&
+            if typeArgument != nil && DeclarationBinderHandleQueries.TryGetMetadataDefinition(
+                effectiveConstraint,
+                out _
+            ) &&
+                MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                typeArgument,
+                effectiveConstraint,
+                out var metaIfaceOk
+            ) &&
+                metaIfaceOk {
+                return true
+            }
+            return typeArgument != nil && !MemberLookupHandleQueries.HasLegacyClrType(typeArgument) &&
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(effectiveConstraint, allowSymbolicErasure: true) is {
+                IsInterface: true
+            } constraintInterfaceClr &&
                 SourceSymbolImplementsImportedInterface(typeArgument, effectiveConstraint, constraintInterfaceClr, tp)
         }
 
@@ -17635,8 +17778,21 @@ partial class Binder {
                 }
                 return false
             }
-            let typeArgClr Type? = typeArgument?.ClrType
-            let constraintClr Type? = constraint?.ClrType
+            if MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                typeArgument,
+                constraint,
+                out var metaConstraintOk
+            ) {
+                return metaConstraintOk
+            }
+            let typeArgClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                typeArgument,
+                allowSymbolicErasure: true
+            )
+            let constraintClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                constraint,
+                allowSymbolicErasure: true
+            )
             if typeArgClr == nil || constraintClr == nil {
                 return false
             }
@@ -17802,7 +17958,14 @@ partial class Binder {
                         if constraintArgs[i] is TypeParameterSymbol cArgTp && object.ReferenceEquals(cArgTp, tp) {
                             typeArgClr.FullName
                         } else {
-                            SubstituteSelfReference(constraintArgs[i], tp, typeArgument).ClrType?.FullName
+                            if MetadataTypeSymbolQueries.TryGetFullName(
+                                SubstituteSelfReference(constraintArgs[i], tp, typeArgument),
+                                out var subFullName
+                            ) {
+                                subFullName
+                            } else {
+                                nil
+                            }
                         }
                     )
                 } else {

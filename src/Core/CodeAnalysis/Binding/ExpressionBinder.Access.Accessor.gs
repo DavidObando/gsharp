@@ -559,8 +559,13 @@ internal partial class ExpressionBinder {
                     userStructSymbol = foundAliasStruct
                 } else if aliasedType is InterfaceSymbol foundAliasInterface {
                     userInterfaceSymbol = foundAliasInterface
-                } else if aliasedType.ClrType != nil {
-                    classSymbol = $scope.CreateImportedClassSymbol(aliasedType.ClrType!!, leftName)
+                } else if MemberLookupHandleQueries.TryGetReflectionType(
+                    aliasedType,
+                    $scope.References,
+                    out var aliasedClr,
+                    allowSymbolicErasure: true
+                ) {
+                    classSymbol = $scope.CreateImportedClassSymbol(aliasedClr, leftName)
                 } else {
                     Diagnostics.ReportUnableToFindType(leftName.Location, name)
                     return BoundErrorExpression(nil)
@@ -859,10 +864,15 @@ internal partial class ExpressionBinder {
         } else {
             TypeMemberModel.GetNearestImportedBase(sourceType)
         }
-        if importedBaseType?.ClrType is not Type importedBase {
+        if !MemberLookupHandleQueries.TryGetReflectionType(
+            importedBaseType,
+            $scope.References,
+            out var importedBase,
+            allowSymbolicErasure: true
+        ) {
             return false
         }
-        let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, syntax.LeftPart)
+        let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType!!, syntax.LeftPart)
         if !TryResolveNestedTypeFromAccessorLeft(
             importedBaseSymbol,
             syntax.RightPart,
@@ -886,7 +896,15 @@ internal partial class ExpressionBinder {
         syntax ExpressionSyntax
     ) ImportedClassSymbol -> $scope
         .CreateImportedClassSymbol(
-        Invariant.Required(importedType.ClrType, "an imported base has a CLR type", expression: "importedType.ClrType"),
+        Invariant.Required(
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                importedType,
+                $scope.References,
+                allowSymbolicErasure: true
+            ),
+            "an imported base has a CLR type",
+            expression: "importedType"
+        ),
         syntax,
         constructedReceiver: MemberLookup.GetProjectionReceiverImportedType(importedType)
     )
@@ -1501,10 +1519,12 @@ internal partial class ExpressionBinder {
         // (resolved by TryLookupTypeAlias) have a null ClrType and are excluded.
         // `void` has a CLR type but is meaningless as a static-access receiver, so
         // exclude it and let the normal "cannot find type" diagnostic apply.
-        if typeSymbol == nil || typeSymbol.ClrType is not Type predefinedClrType || object.ReferenceEquals(
+        if typeSymbol == nil || !MemberLookupHandleQueries.TryGetReflectionType(
             typeSymbol,
-            TypeSymbol.Void
-        ) {
+            $scope.References,
+            out var predefinedClrType
+        ) ||
+            object.ReferenceEquals(typeSymbol, TypeSymbol.Void) {
             return false
         }
         // Primitive symbols hold host-runtime CLR types. Project the receiver
@@ -2554,8 +2574,14 @@ internal partial class ExpressionBinder {
             }
         }
         let clrType = lookupType(name)
-        if clrType?.ClrType != nil && !object.ReferenceEquals(clrType, TypeSymbol.Void) {
-            importedClassSymbol = $scope.CreateImportedClassSymbol(clrType.ClrType!!, leftName)
+        if clrType != nil && !object.ReferenceEquals(clrType, TypeSymbol.Void) &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+            clrType,
+            $scope.References,
+            out var resolvedClr,
+            allowSymbolicErasure: true
+        ) {
+            importedClassSymbol = $scope.CreateImportedClassSymbol(resolvedClr, leftName)
             return true
         }
         if $scope.TryLookupImportedClass(name, leftName, out var importedClass, out var ambiguity) {
@@ -2863,6 +2889,7 @@ internal partial class ExpressionBinder {
         switch rightPart {
             case nested is AccessorExpressionSyntax {
                 let importedBaseType = TypeMemberModel.GetNearestImportedBase(structSym)
+                let hasImportedBase = MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBaseType)
                 if TryResolveNestedTypeChainUnderReceiver(
                     structSym,
                     nested.LeftPart,
@@ -2871,7 +2898,7 @@ internal partial class ExpressionBinder {
                     out var innerInterface,
                     out var nestedFailureHandled,
                     out var nestedBlockedByHiding,
-                    exactArityOnly: importedBaseType?.ClrType != nil
+                    exactArityOnly: hasImportedBase
                 ) {
                     if innerEnum != nil {
                         return BindEnumAccessorStep(innerEnum, nested.RightPart)
@@ -2888,7 +2915,12 @@ internal partial class ExpressionBinder {
                 if nestedFailureHandled {
                     return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
-                if importedBaseType?.ClrType is Type importedBase {
+                if importedBaseType != nil && MemberLookupHandleQueries.TryGetReflectionType(
+                    importedBaseType,
+                    $scope.References,
+                    out var importedBase,
+                    allowSymbolicErasure: true
+                ) {
                     if !nestedBlockedByHiding {
                         let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, nested.LeftPart)
                         if TryResolveNestedTypeFromAccessorLeft(
@@ -2951,7 +2983,7 @@ internal partial class ExpressionBinder {
                 // nested types before falling back to a different-arity source namesake (#6289).
                 let importedBaseType = TypeMemberModel.GetNearestImportedBase(structSym)
                 let callExplicitArity = ce.TypeArgumentList?.Arguments.Count ?? -1
-                if importedBaseType?.ClrType != nil {
+                if importedBaseType != nil && MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBaseType) {
                     let exactArity = if callExplicitArity >= 0 {
                         callExplicitArity
                     } else {
@@ -3165,7 +3197,8 @@ internal partial class ExpressionBinder {
         if !foundSource {
             if !blockedByHiding &&
                 outerConstructed is StructSymbol outerStruct &&
-                TypeMemberModel.GetNearestImportedBase(outerStruct) is {ClrType: not nil} importedBaseType {
+                TypeMemberModel.GetNearestImportedBase(outerStruct) is {} importedBaseType &&
+                MemberLookupHandleQueries.HasImportedClrMemberSurface(importedBaseType) {
                 let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, structLiteral)
                 if TryResolveClosedNestedClrType(
                     importedBaseSymbol,
@@ -5237,7 +5270,9 @@ internal partial class ExpressionBinder {
             return staticGroup
         }
         let inheritedImportedType = TypeMemberModel.GetNearestImportedBase(structSym)
-        if inheritedImportedType?.ClrType is Type {
+        if inheritedImportedType != nil && MemberLookupHandleQueries.HasImportedClrMemberSurface(
+            inheritedImportedType
+        ) {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ne)
             return BindAccessorStep(receiver: nil, imported, ne)
         }
@@ -6158,7 +6193,9 @@ internal partial class ExpressionBinder {
         } else {
             TypeMemberModel.GetNearestImportedBase(structSym)
         }
-        if inheritedImportedType?.ClrType is Type {
+        if inheritedImportedType != nil && MemberLookupHandleQueries.HasImportedClrMemberSurface(
+            inheritedImportedType
+        ) {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ce)
             return BindAccessorCall(receiver: nil, imported, ce)
         }
@@ -6404,8 +6441,8 @@ internal partial class ExpressionBinder {
                 return !TypeMemberModel.GetMethods(type, headName, MemberQuery.InheritedStatic(MemberKinds.Method))
                     .IsEmpty ||
                     (
-                    type is StructSymbol structType && BinderContext.ClrTypeExposesStaticMember(
-                        TypeMemberModel.GetNearestImportedBase(structType)?.ClrType,
+                    type is StructSymbol structType && MemberLookupHandleQueries.ImportedTypeExposesStaticMember(
+                        TypeMemberModel.GetNearestImportedBase(structType),
                         headName
                     )
                 )
@@ -6416,8 +6453,8 @@ internal partial class ExpressionBinder {
                 MemberQuery.InheritedStatic(MemberKinds.Field | MemberKinds.Property)
             ) != nil ||
                 (
-                type is StructSymbol nonCallStructType && BinderContext.ClrTypeExposesStaticMember(
-                    TypeMemberModel.GetNearestImportedBase(nonCallStructType)?.ClrType,
+                type is StructSymbol nonCallStructType && MemberLookupHandleQueries.ImportedTypeExposesStaticMember(
+                    TypeMemberModel.GetNearestImportedBase(nonCallStructType),
                     headName
                 )
             )

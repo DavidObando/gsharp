@@ -3103,7 +3103,91 @@ partial class Binder {
         }
 
         private func ValidateFixedArrayMembers(receiver TypeSymbol, abi FixedArrayAbi) bool {
-            let type = receiver.ClrType!!
+            if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                receiver,
+                out var metaDef,
+                out var typeArgs,
+                out var imageSet
+            ) {
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, receiver)
+                var fixedBearing = ValidateFixedArrayMetadataConstraints(
+                    imageSet,
+                    metaDef,
+                    typeArgs,
+                    metaDef.TypeParameters,
+                    context,
+                    abi
+                )
+                for field in metaDef.Fields {
+                    if (field.Flags & FieldAttributes.FieldAccessMask) == FieldAttributes.Public {
+                        fixedBearing = ValidateFixedArraySignature(
+                            MetadataNullability.ApplyFieldType(field, typeArgs, context),
+                            abi
+                        ) ||
+                            fixedBearing
+                    }
+                }
+                for propSym in metaDef.Properties {
+                    let isPublicGetter = !propSym.Getter.IsNil &&
+                        (metaDef.Module.GetMethodSymbol(propSym.Getter).Flags & MethodAttributes.MemberAccessMask) ==
+                    MethodAttributes.Public
+                    let isPublicSetter = !propSym.Setter.IsNil &&
+                        (metaDef.Module.GetMethodSymbol(propSym.Setter).Flags & MethodAttributes.MemberAccessMask) ==
+                    MethodAttributes.Public
+                    if isPublicGetter || isPublicSetter {
+                        fixedBearing = ValidateFixedArraySignature(
+                            MetadataNullability.ApplyPropertyType(propSym, typeArgs, context),
+                            abi
+                        ) ||
+                            fixedBearing
+                    }
+                }
+                for ev in metaDef.Events {
+                    let isPublicAdder = !ev.Adder.IsNil &&
+                        (metaDef.Module.GetMethodSymbol(ev.Adder).Flags & MethodAttributes.MemberAccessMask) ==
+                    MethodAttributes.Public
+                    let isPublicRemover = !ev.Remover.IsNil &&
+                        (metaDef.Module.GetMethodSymbol(ev.Remover).Flags & MethodAttributes.MemberAccessMask) ==
+                    MethodAttributes.Public
+                    if isPublicAdder || isPublicRemover {
+                        fixedBearing = ValidateFixedArraySignature(
+                            MetadataNullability.ApplyEventHandlerType(ev, typeArgs, context),
+                            abi
+                        ) ||
+                            fixedBearing
+                    }
+                }
+                for method in metaDef.Methods {
+                    if (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                        continue
+                    }
+                    fixedBearing = ValidateFixedArrayMetadataConstraints(
+                        imageSet,
+                        metaDef,
+                        typeArgs,
+                        method.GenericParameters.Parameters,
+                        context,
+                        abi
+                    ) ||
+                        fixedBearing
+                    let (retType, parameters) = MetadataNullability.ApplyMethodSignature(method, typeArgs, context)
+                    fixedBearing = ValidateFixedArraySignature(retType, abi) || fixedBearing
+                    for param in parameters {
+                        fixedBearing = ValidateFixedArraySignature(param.Type, abi) || fixedBearing
+                    }
+                }
+                for ctor in metaDef.Constructors {
+                    if (ctor.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                        continue
+                    }
+                    let (_, parameters) = MetadataNullability.ApplyMethodSignature(ctor, typeArgs, context)
+                    for param in parameters {
+                        fixedBearing = ValidateFixedArraySignature(param.Type, abi) || fixedBearing
+                    }
+                }
+                return fixedBearing
+            }
+            let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(receiver)!!
             let definition = if type.IsGenericType {
                 type.GetGenericTypeDefinition()
             } else {
@@ -3165,7 +3249,9 @@ partial class Binder {
         private func ValidateFixedArrayRelationships(receiver TypeSymbol, abi FixedArrayAbi) {
             let pending = Queue[(Signature TypeSymbol, Depth int32)]()
             let seen = HashSet[(Type, string)]()
+            let seenMeta = HashSet[(MetadataTypeSymbol, string)]()
             let interfaceAnnotations = Dictionary[Type, string]()
+            let metaInterfaceAnnotations = Dictionary[MetadataTypeSymbol, string](ReferenceEqualityComparer.Instance)
             pending.Enqueue((receiver, 0))
             while pending.Count > 0 {
                 let (signature, depth) = pending.Dequeue()
@@ -3174,8 +3260,34 @@ partial class Binder {
                         "fixed-array relationship hierarchy exceeds the metadata complexity limit"
                     )
                 }
-                let type = signature.ClrType
+                let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(signature)
                 if type == nil {
+                    if DeclarationBinderHandleQueries.TryGetMetadataDefinition(signature, out var metaDef) {
+                        let metaFlags = Convert.ToBase64String(
+                            NullableFlagsBuilder.BuildBounded(signature, MaxFixedArraySignatureNodes).ToArray()
+                        )
+                        if !seenMeta.Add((metaDef, metaFlags)) {
+                            continue
+                        }
+                        if seen.Count + seenMeta.Count > MaxFixedArraySignatureNodes {
+                            throw InvalidDataException(
+                                "fixed-array relationship hierarchy exceeds the metadata complexity limit"
+                            )
+                        }
+                        abi.ValidateSignature(signature)
+                        let fixedMetaMembers = ValidateFixedArrayMembers(signature, abi)
+                        if metaDef.IsInterface && (FixedArrayAbi.ContainsCandidate(signature) || fixedMetaMembers) {
+                            if metaInterfaceAnnotations.TryGetValue(metaDef, out var prevMeta) &&
+                                prevMeta != metaFlags {
+                                throw InvalidDataException("ambiguous fixed-bearing interface annotations")
+                            }
+                            metaInterfaceAnnotations[metaDef] = metaFlags
+                        }
+                        for relationship in MemberLookup.GetClrRelationshipTypeSymbols(signature) {
+                            pending.Enqueue((relationship, depth + 1))
+                        }
+                        continue
+                    }
                     throw InvalidDataException("fixed-array relationship has no CLR identity")
                 }
                 let flags = Convert.ToBase64String(
@@ -3184,7 +3296,7 @@ partial class Binder {
                 if !seen.Add((type, flags)) {
                     continue
                 }
-                if seen.Count > MaxFixedArraySignatureNodes {
+                if seen.Count + seenMeta.Count > MaxFixedArraySignatureNodes {
                     throw InvalidDataException(
                         "fixed-array relationship hierarchy exceeds the metadata complexity limit"
                     )
@@ -3203,6 +3315,29 @@ partial class Binder {
                     pending.Enqueue((relationship, depth + 1))
                 }
             }
+        }
+
+        private func ValidateFixedArrayMetadataConstraints(
+            imageSet ReferenceImageSet,
+            definition MetadataTypeSymbol,
+            typeArgs ImmutableArray[TypeSymbol],
+            parameters ImmutableArray[TypeParameterSymbol],
+            context CompilationImportContext,
+            abi FixedArrayAbi
+        ) bool {
+            var fixedBearing = false
+            let typeMap = if typeArgs.IsDefaultOrEmpty {
+                MetadataTypeMap.Empty
+            } else {
+                MetadataTypeMap.ForType(definition, typeArgs)
+            }
+            for parameter in parameters {
+                for constraint in MetadataAssignability.GetTypeParameterConstraints(imageSet, parameter, context) {
+                    let substituted = MetadataTypeSubstitution.Substitute(imageSet, constraint, typeMap, context)
+                    fixedBearing = ValidateFixedArraySignature(substituted, abi) || fixedBearing
+                }
+            }
+            return fixedBearing
         }
 
         private func ValidateFixedArrayConstraints(receiver TypeSymbol, parameters[]Type, abi FixedArrayAbi) bool {

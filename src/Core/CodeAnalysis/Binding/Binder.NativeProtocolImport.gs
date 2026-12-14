@@ -317,7 +317,7 @@ partial class Binder {
     private func ValidateNativeProtocolSlots(recorded JsonElement, protocol TypeSymbol, origin string) ImmutableArray[
         FunctionSymbol
     ] {
-        let type = protocol.ClrType!!
+        let type = MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!
         let methods = type.GetMethods()
         if !type.IsInterface || !NativeProtocolMetadata.HasSupportedFeatureMarker(type) ||
             type.IsGenericType ||
