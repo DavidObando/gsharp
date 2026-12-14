@@ -376,20 +376,9 @@ internal shared class StatementBinderHandleQueries {
         if mdMvid != Guid.Empty && clrMvid != Guid.Empty && mdMvid == clrMvid {
             return true
         }
-        if definition.Module.IsCoreLibrary {
-            let asmName = clrType.Assembly.GetName().Name ?? ""
-            if string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                asmName,
-                "System.Runtime",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                string.Equals(asmName, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                asmName,
-                "netstandard",
-                StringComparison.OrdinalIgnoreCase
-            ) {
-                return true
-            }
+        if definition.Module.IsCoreLibrary && MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) {
+            let clrToken = clrType.Assembly.GetName().GetPublicKeyToken()
+            return clrToken != nil && HasTrustedFrameworkPublicKeyToken(clrToken.AsSpan())
         }
         return false
     }

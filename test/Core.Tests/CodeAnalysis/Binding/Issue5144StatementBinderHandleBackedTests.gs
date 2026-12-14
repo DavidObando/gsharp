@@ -4752,6 +4752,43 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
     }
 
     // -------------------------------------------------------------------------
+    // 22. Round-14 review regression test (Finding 1)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round14_Finding1_UnsignedFakeSystemRuntimeDll_DoesNotMatchCoreLibraryException() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let coreExceptionDef = RequireType(coreLib, "System.Exception")
+        Assert.Null(coreExceptionDef.ClrType)
+
+        // Build an unsigned fake assembly named "System.Runtime" defining its own `System.Exception`.
+        let fakeRuntimeBytes = BuildSimpleClassImage("System.Runtime", "System", "Exception")
+        let fakeRuntimeAsm = Assembly.Load(fakeRuntimeBytes)
+        let fakeExceptionClr = fakeRuntimeAsm.GetType("System.Exception", throwOnError: true)!!
+        let fakeExceptionLegacy = TypeSymbol.FromClrTypeWithoutNullability(
+            fakeExceptionClr,
+            NullabilityFreeReason.TypeLiteral
+        )
+
+        // Cross-MVID core-library match MUST reject the unsigned fake `System.Runtime.dll` across
+        // AreSameImportedRuntimeType, MatchesReflectionType, and catch-reachability IsCaughtBy.
+        Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(coreExceptionDef, fakeExceptionLegacy))
+        Assert.False(StatementBinderHandleQueries.AreSameImportedRuntimeType(fakeExceptionLegacy, coreExceptionDef))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(fakeExceptionLegacy, coreExceptionDef))
+        Assert.False(StatementBinderHandleQueries.IsCaughtBy(coreExceptionDef, fakeExceptionLegacy))
+
+        // Genuine core-library `System.Exception` MUST still match.
+        let realExceptionLegacy = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(Exception),
+            NullabilityFreeReason.TypeLiteral
+        )
+        Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(coreExceptionDef, realExceptionLegacy))
+        Assert.True(StatementBinderHandleQueries.IsCaughtBy(coreExceptionDef, realExceptionLegacy))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
