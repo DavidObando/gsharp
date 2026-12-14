@@ -1992,23 +1992,23 @@ internal shared class CallBindingHandleQueries {
             }
         }
         // Fallback: unique 1-parameter Add method across self, base, and implemented interfaces.
-        // Key visited entries by definition + substituted type arguments so distinct constructions
-        // (e.g. `ICombined : IAdd<string>, IAdd<int>`) are both inspected for uniqueness.
+        // Deduplicate interned constructed symbols by reference identity so distinct constructions
+        // (e.g. `ICombined : IAdd<string>, IAdd<int>`) are both inspected without expanding shared DAGs.
         var uniqueElement TypeSymbol? = nil
-        let visited = HashSet[string](StringComparer.Ordinal)
-        let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
+        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        let queue = Queue[(TypeSymbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
         let startNode TypeSymbol = if startArgs.IsDefaultOrEmpty {
             startDef
         } else {
             ctx.GetConstructed(startDef, startArgs)
         }
-        if visited.Add(MetadataTypeKeys.Of(startNode)) {
-            queue.Enqueue((startDef, startArgs))
+        if visited.Add(startNode) {
+            queue.Enqueue((startNode, startDef, startArgs))
         }
         var steps = 0
         while queue.Count > 0 && steps < MaxHierarchyDepth {
             steps++
-            let (currentDef, currentArgs) = queue.Dequeue()
+            let (currentNode, currentDef, currentArgs) = queue.Dequeue()
             for method in currentDef.Methods {
                 if (method.Flags & MethodAttributes.Static) != 0 || method.Signature.Parameters.Length != 1 {
                     continue
@@ -2032,11 +2032,6 @@ internal shared class CallBindingHandleQueries {
                 }
                 uniqueElement = paramType
             }
-            let currentNode TypeSymbol = if currentArgs.IsDefaultOrEmpty {
-                currentDef
-            } else {
-                ctx.GetConstructed(currentDef, currentArgs)
-            }
             if MemberLookupHandleQueries.TryGetMetadataRelationshipTypeSymbols(currentNode, out var rels) {
                 for rel in rels {
                     if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
@@ -2050,8 +2045,8 @@ internal shared class CallBindingHandleQueries {
                         } else {
                             ctx.GetConstructed(relDef, relArgs)
                         }
-                        if visited.Add(MetadataTypeKeys.Of(relNode)) {
-                            queue.Enqueue((relDef, relArgs))
+                        if visited.Add(relNode) {
+                            queue.Enqueue((relNode, relDef, relArgs))
                         }
                     }
                 }

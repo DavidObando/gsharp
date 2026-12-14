@@ -206,10 +206,35 @@ internal shared class MetadataAssignability {
         right TypeSymbol,
         context CompilationImportContext? = nil
     ) bool {
-        let a = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, left, context))
-        let b = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, right, context))
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let normLeft = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, left, context)
+        let normRight = MetadataTypeSubstitution.NormalizeSourceLinkedType(set, right, context)
+        var visits = 0
+        var equalPairs HashSet[(TypeSymbol, TypeSymbol)]? = nil
+        return AreStructurallyEqualNormalized(set, normLeft, normRight, context, &visits, &equalPairs)
+    }
+
+    private func AreStructurallyEqualNormalized(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext?,
+        ref visits int32,
+        ref equalPairs HashSet[(TypeSymbol, TypeSymbol)]?
+    ) bool {
+        let a = UnwrapStructural(set, left)
+        let b = UnwrapStructural(set, right)
         if object.ReferenceEquals(a, b) {
             return true
+        }
+        if equalPairs != nil && equalPairs.Contains((a, b)) {
+            return true
+        }
+        visits++
+        if equalPairs == nil && visits > 16 {
+            equalPairs = HashSet[(TypeSymbol, TypeSymbol)]()
         }
         if a is MissingTypeSymbol || b is MissingTypeSymbol {
             return false
@@ -222,48 +247,101 @@ internal shared class MetadataAssignability {
         let aIsNullable = TryGetValueNullableUnderlying(set, a, out var innerA)
         let bIsNullable = TryGetValueNullableUnderlying(set, b, out var innerB)
         if aIsNullable || bIsNullable {
-            return aIsNullable && bIsNullable && AreStructurallyEqual(set, innerA!!, innerB!!, context)
+            return aIsNullable &&
+                bIsNullable &&
+                AreStructurallyEqualNormalized(set, innerA!!, innerB!!, context, &visits, &equalPairs)
         }
         if a is MetadataTypeSymbol defA && b is MetadataTypeSymbol defB {
             return object.ReferenceEquals(defA.Module, defB.Module) && defA.Handle == defB.Handle
         }
         if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
-            if !AreStructurallyEqual(set, conA.Definition, conB.Definition, context) ||
+            if !AreStructurallyEqualNormalized(set, conA.Definition, conB.Definition, context, &visits, &equalPairs) ||
                 conA.TypeArguments.Length != conB.TypeArguments.Length {
                 return false
             }
             for var i = 0; i < conA.TypeArguments.Length; i++ {
-                if !AreStructurallyEqual(set, conA.TypeArguments[i], conB.TypeArguments[i], context) {
+                if !AreStructurallyEqualNormalized(
+                    set,
+                    conA.TypeArguments[i],
+                    conB.TypeArguments[i],
+                    context,
+                    &visits,
+                    &equalPairs
+                ) {
                     return false
                 }
             }
+            equalPairs?.Add((a, b))
             return true
         }
         if a is MetadataArrayTypeSymbol arrA && b is MetadataArrayTypeSymbol arrB {
             return arrA.IsVector == arrB.IsVector &&
-                AreStructurallyEqual(set, arrA.ElementType, arrB.ElementType, context)
+                AreStructurallyEqualNormalized(set, arrA.ElementType, arrB.ElementType, context, &visits, &equalPairs)
         }
         if a is SliceTypeSymbol sliceA && b is SliceTypeSymbol sliceB {
-            return AreStructurallyEqual(set, sliceA.ElementType, sliceB.ElementType, context)
+            return AreStructurallyEqualNormalized(
+                set,
+                sliceA.ElementType,
+                sliceB.ElementType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is SliceTypeSymbol sliceL && b is MetadataArrayTypeSymbol arrR && arrR.IsVector {
-            return AreStructurallyEqual(set, sliceL.ElementType, arrR.ElementType, context)
+            return AreStructurallyEqualNormalized(
+                set,
+                sliceL.ElementType,
+                arrR.ElementType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is MetadataArrayTypeSymbol arrL && arrL.IsVector && b is SliceTypeSymbol sliceR {
-            return AreStructurallyEqual(set, arrL.ElementType, sliceR.ElementType, context)
+            return AreStructurallyEqualNormalized(
+                set,
+                arrL.ElementType,
+                sliceR.ElementType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is RectangularArrayTypeSymbol rectA && b is RectangularArrayTypeSymbol rectB {
-            return rectA.Rank == rectB.Rank && AreStructurallyEqual(set, rectA.ElementType, rectB.ElementType, context)
+            return rectA.Rank == rectB.Rank &&
+                AreStructurallyEqualNormalized(set, rectA.ElementType, rectB.ElementType, context, &visits, &equalPairs)
         }
         if a is ArrayTypeSymbol fixedA && b is ArrayTypeSymbol fixedB {
             return fixedA.Length == fixedB.Length &&
-                AreStructurallyEqual(set, fixedA.ElementType, fixedB.ElementType, context)
+                AreStructurallyEqualNormalized(
+                set,
+                fixedA.ElementType,
+                fixedB.ElementType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is PointerTypeSymbol ptrA && b is PointerTypeSymbol ptrB {
-            return AreStructurallyEqual(set, ptrA.PointeeType, ptrB.PointeeType, context)
+            return AreStructurallyEqualNormalized(
+                set,
+                ptrA.PointeeType,
+                ptrB.PointeeType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is ByRefTypeSymbol refA && b is ByRefTypeSymbol refB {
-            return AreStructurallyEqual(set, refA.PointeeType, refB.PointeeType, context)
+            return AreStructurallyEqualNormalized(
+                set,
+                refA.PointeeType,
+                refB.PointeeType,
+                context,
+                &visits,
+                &equalPairs
+            )
         }
         if a is MetadataFunctionPointerTypeSymbol fpA && b is MetadataFunctionPointerTypeSymbol fpB {
             if fpA.Header.RawValue != fpB.Header.RawValue ||
@@ -277,18 +355,26 @@ internal shared class MetadataAssignability {
                 return false
             }
             for var i = 0; i < convsA.Length; i++ {
-                if !AreStructurallyEqual(set, convsA[i], convsB[i], context) {
+                if !AreStructurallyEqualNormalized(set, convsA[i], convsB[i], context, &visits, &equalPairs) {
                     return false
                 }
             }
-            if !AreStructurallyEqual(set, fpA.ReturnType, fpB.ReturnType, context) {
+            if !AreStructurallyEqualNormalized(set, fpA.ReturnType, fpB.ReturnType, context, &visits, &equalPairs) {
                 return false
             }
             for var i = 0; i < fpA.ParameterTypes.Length; i++ {
-                if !AreStructurallyEqual(set, fpA.ParameterTypes[i], fpB.ParameterTypes[i], context) {
+                if !AreStructurallyEqualNormalized(
+                    set,
+                    fpA.ParameterTypes[i],
+                    fpB.ParameterTypes[i],
+                    context,
+                    &visits,
+                    &equalPairs
+                ) {
                     return false
                 }
             }
+            equalPairs?.Add((a, b))
             return true
         }
         if a is FunctionPointerTypeSymbol srcFpA && b is FunctionPointerTypeSymbol srcFpB {
@@ -308,10 +394,18 @@ internal shared class MetadataAssignability {
                 return false
             }
             for var i = 0; i < tupA.ElementTypes.Length; i++ {
-                if !AreStructurallyEqual(set, tupA.ElementTypes[i], tupB.ElementTypes[i], context) {
+                if !AreStructurallyEqualNormalized(
+                    set,
+                    tupA.ElementTypes[i],
+                    tupB.ElementTypes[i],
+                    context,
+                    &visits,
+                    &equalPairs
+                ) {
                     return false
                 }
             }
+            equalPairs?.Add((a, b))
             return true
         }
         if a is TupleTypeSymbol tupL && b is ConstructedMetadataTypeSymbol conR {

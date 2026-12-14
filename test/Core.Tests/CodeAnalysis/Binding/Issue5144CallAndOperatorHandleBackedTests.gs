@@ -1806,7 +1806,9 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             "#nullable enable\n" +
                 "namespace SharedDag5144 {\n" +
                 "    public class Widget {}\n" +
-                "    public class Pair<A, B> {}\n" +
+                "    public class Pair<A, B> {\n" +
+                "        public void Add(A item) {}\n" +
+                "    }\n" +
                 "}\n",
             assemblyName: "SharedDag5144Lib"
         )
@@ -1821,8 +1823,10 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         // Build a 30-level shared diamond DAG: P0 = Widget; Pn = Pair[P(n-1), P(n-1)].
         // Without per-request memoization and avoiding redundant reflection remapping,
         // this requires 2^31 - 1 (~2.1B) calls and would hang; with memoization it takes ~31 calls.
+        var prevDagNode TypeSymbol = widgetSym
         var dagNode TypeSymbol = widgetSym
         for var i = 0; i < 30; i++ {
+            prevDagNode = dagNode
             dagNode = ctx.GetConstructed(pairDef, ImmutableArray.Create[TypeSymbol](dagNode, dagNode))
         }
 
@@ -1830,6 +1834,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagNode))
         Assert.True(CallBindingHandleQueries.HasConcreteClrBacking(dagNode))
         Assert.False(CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(dagNode))
+        Assert.True(CallBindingHandleQueries.TryGetMetadataCollectionElementType(dagNode, out var dagElem))
+        Assert.Same(prevDagNode, dagElem)
         Assert.True(MetadataTypeSymbolQueries.TryGetExactReflectionType(dagNode, resolver, out var exactDagClr))
         Assert.True(
             CallBindingHandleQueries.TryGetEffectiveReflectionType(

@@ -570,18 +570,51 @@ internal shared class MetadataTypeSubstitution {
         type TypeSymbol,
         context CompilationImportContext? = nil
     ) TypeSymbol {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, TypeSymbol]? = nil
+        return NormalizeSourceLinkedTypeCore(set, type, context, &visits, &memo)
+    }
+
+    private func NormalizeSourceLinkedTypeCore(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext?,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, TypeSymbol]?
+    ) TypeSymbol {
+        if memo != nil && memo.TryGetValue(type, out var cached) {
+            return cached
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+        }
+        let result = NormalizeSourceLinkedTypeUncached(set, type, context, &visits, &memo)
+        if memo is {} activeMemo {
+            activeMemo[type] = result
+        }
+        return result
+    }
+
+    private func NormalizeSourceLinkedTypeUncached(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext?,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, TypeSymbol]?
+    ) TypeSymbol {
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return NormalizeSourceLinkedType(set, annotatedBase, context)
+            return NormalizeSourceLinkedTypeCore(set, annotatedBase, context, &visits, &memo)
         }
         if type is ImportedTypeSymbol imported {
             return TryResolveImportedToMetadata(set, imported, context) ?? type
         }
         if type is MetadataModifiedTypeSymbol modified {
-            let normUnmod = NormalizeSourceLinkedType(set, modified.Unmodified, context)
+            let normUnmod = NormalizeSourceLinkedTypeCore(set, modified.Unmodified, context, &visits, &memo)
             var changed = !object.ReferenceEquals(normUnmod, modified.Unmodified)
             let mods = ImmutableArray.CreateBuilder[MetadataCustomModifier](modified.Modifiers.Length)
             for m in modified.Modifiers {
-                let normMod = NormalizeSourceLinkedType(set, m.Type, context)
+                let normMod = NormalizeSourceLinkedTypeCore(set, m.Type, context, &visits, &memo)
                 if !object.ReferenceEquals(normMod, m.Type) {
                     changed = true
                 }
@@ -594,7 +627,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            let norm = NormalizeSourceLinkedType(set, nullableUnderlying, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, nullableUnderlying, context, &visits, &memo)
             return if object.ReferenceEquals(norm, nullableUnderlying) {
                 type
             } else {
@@ -602,7 +635,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            let norm = NormalizeSourceLinkedType(set, platformUnderlying, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, platformUnderlying, context, &visits, &memo)
             return if object.ReferenceEquals(norm, platformUnderlying) {
                 type
             } else {
@@ -613,7 +646,7 @@ internal shared class MetadataTypeSubstitution {
             var changed = false
             let args = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
             for arg in constructed.TypeArguments {
-                let norm = NormalizeSourceLinkedType(set, arg, context)
+                let norm = NormalizeSourceLinkedTypeCore(set, arg, context, &visits, &memo)
                 if !object.ReferenceEquals(norm, arg) {
                     changed = true
                 }
@@ -626,7 +659,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is MetadataArrayTypeSymbol arr {
-            let norm = NormalizeSourceLinkedType(set, arr.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, arr.ElementType, context, &visits, &memo)
             if object.ReferenceEquals(norm, arr.ElementType) {
                 return type
             }
@@ -637,7 +670,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is RectangularArrayTypeSymbol rect {
-            let norm = NormalizeSourceLinkedType(set, rect.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, rect.ElementType, context, &visits, &memo)
             return if object.ReferenceEquals(norm, rect.ElementType) {
                 type
             } else {
@@ -645,7 +678,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is SliceTypeSymbol slice {
-            let norm = NormalizeSourceLinkedType(set, slice.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, slice.ElementType, context, &visits, &memo)
             return if object.ReferenceEquals(norm, slice.ElementType) {
                 type
             } else {
@@ -653,7 +686,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is ArrayTypeSymbol fixedArr {
-            let norm = NormalizeSourceLinkedType(set, fixedArr.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, fixedArr.ElementType, context, &visits, &memo)
             return if object.ReferenceEquals(norm, fixedArr.ElementType) {
                 type
             } else {
@@ -661,7 +694,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is PointerTypeSymbol ptr {
-            let norm = NormalizeSourceLinkedType(set, ptr.PointeeType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, ptr.PointeeType, context, &visits, &memo)
             return if object.ReferenceEquals(norm, ptr.PointeeType) {
                 type
             } else {
@@ -669,7 +702,7 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is ByRefTypeSymbol byRef {
-            let norm = NormalizeSourceLinkedType(set, byRef.PointeeType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, byRef.PointeeType, context, &visits, &memo)
             return if object.ReferenceEquals(norm, byRef.PointeeType) {
                 type
             } else {
@@ -677,22 +710,22 @@ internal shared class MetadataTypeSubstitution {
             }
         }
         if type is MapTypeSymbol mapSym {
-            let normK = NormalizeSourceLinkedType(set, mapSym.KeyType, context)
-            let normV = NormalizeSourceLinkedType(set, mapSym.ValueType, context)
+            let normK = NormalizeSourceLinkedTypeCore(set, mapSym.KeyType, context, &visits, &memo)
+            let normV = NormalizeSourceLinkedTypeCore(set, mapSym.ValueType, context, &visits, &memo)
             if object.ReferenceEquals(normK, mapSym.KeyType) && object.ReferenceEquals(normV, mapSym.ValueType) {
                 return type
             }
             return TryProjectMapToMetadata(set, normK, normV, context) ?? type
         }
         if type is SequenceTypeSymbol seqSym {
-            let norm = NormalizeSourceLinkedType(set, seqSym.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, seqSym.ElementType, context, &visits, &memo)
             if object.ReferenceEquals(norm, seqSym.ElementType) {
                 return type
             }
             return TryProjectSingleArgWellKnown(set, "System.Collections.Generic.IEnumerable`1", norm, context) ?? type
         }
         if type is AsyncSequenceTypeSymbol asyncSeqSym {
-            let norm = NormalizeSourceLinkedType(set, asyncSeqSym.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, asyncSeqSym.ElementType, context, &visits, &memo)
             if object.ReferenceEquals(norm, asyncSeqSym.ElementType) {
                 return type
             }
@@ -700,7 +733,7 @@ internal shared class MetadataTypeSubstitution {
                 type
         }
         if type is ChannelTypeSymbol chanSym {
-            let norm = NormalizeSourceLinkedType(set, chanSym.ElementType, context)
+            let norm = NormalizeSourceLinkedTypeCore(set, chanSym.ElementType, context, &visits, &memo)
             if object.ReferenceEquals(norm, chanSym.ElementType) {
                 return type
             }
@@ -710,7 +743,7 @@ internal shared class MetadataTypeSubstitution {
             var changed = false
             let elems = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
             for elem in tuple.ElementTypes {
-                let norm = NormalizeSourceLinkedType(set, elem, context)
+                let norm = NormalizeSourceLinkedTypeCore(set, elem, context, &visits, &memo)
                 if !object.ReferenceEquals(norm, elem) {
                     changed = true
                 }
