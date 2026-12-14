@@ -11906,6 +11906,9 @@ internal partial class StatementBinder {
                 inferenceTypes[0] = receiverClrType!!
             }
             let closedCandidates = List[MethodInfo]()
+            let isHandleBackedExtension = receiverOffset == 1 && StatementBinderHandleQueries.IsHandleBacked(
+                receiver.Type
+            )
             for candidate in candidates {
                 if !candidate.IsGenericMethodDefinition {
                     closedCandidates.Add(candidate)
@@ -11913,6 +11916,24 @@ internal partial class StatementBinder {
                 }
                 if !ClrOverloadResolution.TryInferTypeArguments(candidate, inferenceTypes, out var typeArguments) {
                     continue
+                }
+                if isHandleBackedExtension {
+                    if !StatementBinderHandleQueries.TryInferHandleBackedExtensionDeconstructTypeArguments(
+                        receiver.Type,
+                        candidate,
+                        identifiers.Count,
+                        out _,
+                        out var symbolicCandidateArgs
+                    ) {
+                        continue
+                    }
+                    if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                        candidate,
+                        typeArguments,
+                        symbolicCandidateArgs
+                    ) {
+                        continue
+                    }
                 }
                 try {
                     for var i = 0; i < typeArguments.Length; i++ {
@@ -11986,12 +12007,12 @@ internal partial class StatementBinder {
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
                 }
-                if StatementBinderHandleQueries.AreSameImportedRuntimeType(receiver.Type, receiverTargetType) {
-                    arguments.Add(receiver)
-                } else if hasSymbolicExtArgs && StatementBinderHandleQueries.IsHandleBacked(receiver.Type) {
-                    if MetadataTypeSymbolQueries.IsValueType(receiver.Type) && !MetadataTypeSymbolQueries.IsValueType(
-                        receiverTargetType
-                    ) {
+                if StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                    receiver.Type,
+                    receiverTargetType,
+                    out var needsBoxing
+                ) {
+                    if needsBoxing {
                         arguments.Add(BoundConversionExpression(nil, receiverTargetType, receiver))
                     } else {
                         arguments.Add(receiver)

@@ -792,7 +792,7 @@ internal shared class StatementBinderHandleQueries {
         return string.Equals(definition.FullName, ifaceName, StringComparison.Ordinal)
     }
 
-    private func TryMatchMetadataDisposeMethodOnType(
+    private func TryFindDeclaredMetadataDisposeMethodOnType(
         imageSet ReferenceImageSet,
         declaringType TypeSymbol,
         definition MetadataTypeSymbol,
@@ -800,13 +800,17 @@ internal shared class StatementBinderHandleQueries {
         isAsync bool,
         references ReferenceResolver?,
         context CompilationImportContext,
-        @NotNullWhen(true) out matched MetadataMethodInType?
+        out foundAnyCandidate bool,
+        out matched MetadataMethodInType?
     ) bool {
+        foundAnyCandidate = false
+        matched = nil
         for method in definition.GetMethods(methodName) {
             if (method.Flags & MethodAttributes.Static) == 0 &&
                 (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                 method.GenericParameters.Parameters.IsEmpty &&
                 method.Signature.Parameters.Length == 0 {
+                foundAnyCandidate = true
                 let candidate = MetadataMethodInType(declaringType, method)
                 let retType = MetadataModifiers.Strip(
                     candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
@@ -823,7 +827,6 @@ internal shared class StatementBinderHandleQueries {
                 }
             }
         }
-        matched = nil
         return false
     }
 
@@ -1153,7 +1156,7 @@ internal shared class StatementBinderHandleQueries {
         }
         if matchedCoreIface != nil &&
             TryGetMetadataDefinitionAndArgs(matchedCoreIface, out var coreIfaceDef, out _, out _) &&
-            TryMatchMetadataDisposeMethodOnType(
+            TryFindDeclaredMetadataDisposeMethodOnType(
             imageSet,
             matchedCoreIface,
             coreIfaceDef,
@@ -1161,6 +1164,7 @@ internal shared class StatementBinderHandleQueries {
             isAsync,
             references,
             context,
+            out _,
             out var coreMethod
         ) &&
             coreMethod != nil {
@@ -1168,13 +1172,14 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         // 2. Pattern-based disposal (ref struct / duck-typed Dispose() / DisposeAsync() returning ValueTask,
-        // and ordinary imported interfaces including inherited base-interface methods). Reject only spoofed
-        // framework namesakes (non-core System.IDisposable / System.IAsyncDisposable).
+        // and ordinary imported interfaces including inherited/implemented interface methods). Reject spoofed
+        // framework namesakes (non-core System.IDisposable / System.IAsyncDisposable) and stop at the nearest
+        // public parameterless declaration so an invalid derived method hides base/interface methods.
         if def.IsInterface {
             if IsSpoofedFrameworkDisposableInterface(def, isAsync) {
                 return false
             }
-            if TryMatchMetadataDisposeMethodOnType(
+            if TryFindDeclaredMetadataDisposeMethodOnType(
                 imageSet,
                 nonNullResource,
                 def,
@@ -1182,37 +1187,48 @@ internal shared class StatementBinderHandleQueries {
                 isAsync,
                 references,
                 context,
+                out var foundSelfIfaceCandidate,
                 out var selfIfaceMethod
             ) &&
                 selfIfaceMethod != nil {
                 shape = MetadataDisposableShape(nonNullResource, selfIfaceMethod, isAsync, isPatternBased: true)
                 return true
             }
+            if foundSelfIfaceCandidate {
+                return false
+            }
             for baseIface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
                 if TryGetMetadataDefinitionAndArgs(baseIface, out var baseIfaceDef, out _, out _) &&
-                    !IsSpoofedFrameworkDisposableInterface(baseIfaceDef, isAsync) &&
-                    TryMatchMetadataDisposeMethodOnType(
-                    imageSet,
-                    baseIface,
-                    baseIfaceDef,
-                    methodName,
-                    isAsync,
-                    references,
-                    context,
-                    out var inheritedIfaceMethod
-                ) &&
-                    inheritedIfaceMethod != nil {
-                    shape = MetadataDisposableShape(
-                        nonNullResource,
-                        inheritedIfaceMethod,
+                    !IsSpoofedFrameworkDisposableInterface(baseIfaceDef, isAsync) {
+                    if TryFindDeclaredMetadataDisposeMethodOnType(
+                        imageSet,
+                        baseIface,
+                        baseIfaceDef,
+                        methodName,
                         isAsync,
-                        isPatternBased: true
-                    )
-                    return true
+                        references,
+                        context,
+                        out var foundBaseIfaceCandidate,
+                        out var inheritedIfaceMethod
+                    ) &&
+                        inheritedIfaceMethod != nil {
+                        shape = MetadataDisposableShape(
+                            nonNullResource,
+                            inheritedIfaceMethod,
+                            isAsync,
+                            isPatternBased: true
+                        )
+                        return true
+                    }
+                    if foundBaseIfaceCandidate {
+                        return false
+                    }
                 }
             }
             return false
         }
+        // 2a. Concrete class/struct hierarchy: stop at the nearest type declaring a public parameterless
+        // Dispose / DisposeAsync method so an invalid derived declaration hides base and interface methods.
         let visitedHierarchy = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         var current TypeSymbol? = nonNullResource
         while current != nil {
@@ -1221,7 +1237,7 @@ internal shared class StatementBinderHandleQueries {
                 !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                 break
             }
-            if TryMatchMetadataDisposeMethodOnType(
+            if TryFindDeclaredMetadataDisposeMethodOnType(
                 imageSet,
                 curBare,
                 curDef,
@@ -1229,13 +1245,42 @@ internal shared class StatementBinderHandleQueries {
                 isAsync,
                 references,
                 context,
+                out var foundConcreteCandidate,
                 out var patternMethod
             ) &&
                 patternMethod != nil {
                 shape = MetadataDisposableShape(nonNullResource, patternMethod, isAsync, isPatternBased: true)
                 return true
             }
+            if foundConcreteCandidate {
+                return false
+            }
             current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+        }
+        // 2b. Ordinary implemented interfaces fallback (for example `class C : IResource` with only an
+        // explicit private `IResource.Dispose()` implementation), rejecting non-core framework spoofs.
+        for implIface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
+            if TryGetMetadataDefinitionAndArgs(implIface, out var implIfaceDef, out _, out _) &&
+                !IsSpoofedFrameworkDisposableInterface(implIfaceDef, isAsync) {
+                if TryFindDeclaredMetadataDisposeMethodOnType(
+                    imageSet,
+                    implIface,
+                    implIfaceDef,
+                    methodName,
+                    isAsync,
+                    references,
+                    context,
+                    out var foundImplIfaceCandidate,
+                    out var implIfaceMethod
+                ) &&
+                    implIfaceMethod != nil {
+                    shape = MetadataDisposableShape(nonNullResource, implIfaceMethod, isAsync, isPatternBased: true)
+                    return true
+                }
+                if foundImplIfaceCandidate {
+                    return false
+                }
+            }
         }
         return false
     }
@@ -1310,13 +1355,23 @@ internal shared class StatementBinderHandleQueries {
             }
         }
         if TryResolvePatternDisposeReflectionMethod(shape, references, out var patternMethod) && patternMethod != nil {
-            call = BoundImportedInstanceCallExpression(
-                nil,
-                receiver,
-                patternMethod,
-                TypeSymbol.Void,
-                ImmutableArray[BoundExpression].Empty
-            )
+            if patternMethod.DeclaringType is {IsInterface: true} patternIfaceClr {
+                call = BuildInterfaceDisposeCallExpression(
+                    receiver,
+                    unwrappedType,
+                    patternIfaceClr,
+                    patternMethod,
+                    TypeSymbol.Void
+                )
+            } else {
+                call = BoundImportedInstanceCallExpression(
+                    nil,
+                    receiver,
+                    patternMethod,
+                    TypeSymbol.Void,
+                    ImmutableArray[BoundExpression].Empty
+                )
+            }
             return true
         }
         diagnostics.ReportTypeNotDisposable(location, variableType)
@@ -1414,13 +1469,25 @@ internal shared class StatementBinderHandleQueries {
         }
         if TryResolvePatternDisposeReflectionMethod(shape, references, out var patternMethod) && patternMethod != nil {
             let valueTaskType = ClrNullability.GetReturnTypeSymbol(patternMethod).StripToBareShape()
-            let innerCall = BoundImportedInstanceCallExpression(
-                nil,
-                receiver,
-                patternMethod,
-                valueTaskType,
-                ImmutableArray[BoundExpression].Empty
-            )
+            let innerCall = if patternMethod.DeclaringType is {IsInterface: true} patternIfaceClr {
+                BuildInterfaceDisposeCallExpression(
+                    receiver,
+                    unwrappedType,
+                    patternIfaceClr,
+                    patternMethod,
+                    valueTaskType
+                )
+            } else {
+                cast[BoundExpression](
+                    BoundImportedInstanceCallExpression(
+                        nil,
+                        receiver,
+                        patternMethod,
+                        valueTaskType,
+                        ImmutableArray[BoundExpression].Empty
+                    )
+                )
+            }
             call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
             return true
         }
@@ -2133,6 +2200,213 @@ internal shared class StatementBinderHandleQueries {
         return current
     }
 
+    /// Tells whether [`from`](paramref) and [`to`](paramref) have identical inner nullability contracts
+    /// (ignoring top-level reference nullability on [`from`](paramref)/[`to`](paramref) themselves).
+    /// Used when reconciling repeated bindings of the same generic type parameter (e.g. `Pair<T, T>` on
+    /// `Pair[List[string], List[string?]]` must reject the conflicting inner contracts).
+    private func HaveSameInnerNullabilityContracts(from TypeSymbol, to TypeSymbol) bool {
+        let fromStripped = UnwrapModifiersAndAnnotation(from) ?? from
+        let toStripped = UnwrapModifiersAndAnnotation(to) ?? to
+        if TryGetSymbolicValueNullableUnderlying(fromStripped, out var fromVal) ||
+            TryGetSymbolicValueNullableUnderlying(toStripped, out var toVal) {
+            return TryGetSymbolicValueNullableUnderlying(fromStripped, out var fv) &&
+                TryGetSymbolicValueNullableUnderlying(toStripped, out var tv) &&
+                HaveFullNullabilityContractEquality(fv, tv)
+        }
+        let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(fromStripped) ?? fromStripped
+        let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(toStripped) ?? toStripped
+        if TryGetArrayShape(fromBare, out var fromElem, out var fromVec, out var fromRank) &&
+            TryGetArrayShape(toBare, out var toElem, out var toVec, out var toRank) {
+            return fromVec == toVec && fromRank == toRank && HaveFullNullabilityContractEquality(fromElem, toElem)
+        }
+        if fromBare is TupleTypeSymbol fromTuple && toBare is TupleTypeSymbol toTuple {
+            if fromTuple.ElementTypes.Length != toTuple.ElementTypes.Length {
+                return false
+            }
+            for var i = 0; i < fromTuple.ElementTypes.Length; i++ {
+                if !HaveFullNullabilityContractEquality(fromTuple.ElementTypes[i], toTuple.ElementTypes[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if TryGetGenericArgumentsForContractCheck(from, out var fromArgs) &&
+            TryGetGenericArgumentsForContractCheck(to, out var toArgs) {
+            if fromArgs.Length != toArgs.Length {
+                return false
+            }
+            for var i = 0; i < fromArgs.Length; i++ {
+                if !HaveFullNullabilityContractEquality(fromArgs[i], toArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        return true
+    }
+
+    private func HaveFullNullabilityContractEquality(left TypeSymbol, right TypeSymbol) bool {
+        let l = UnwrapModifiersAndAnnotation(left) ?? left
+        let r = UnwrapModifiersAndAnnotation(right) ?? right
+        if l.ReferenceNullability != r.ReferenceNullability || l.IsValueTypeNullable != r.IsValueTypeNullable {
+            return false
+        }
+        if !object.Equals(l, r) && !AreSameImportedRuntimeType(l, r) {
+            return false
+        }
+        return HaveSameInnerNullabilityContracts(l, r)
+    }
+
+    private func TryGetGenericArgumentsForContractCheck(type TypeSymbol, out args ImmutableArray[TypeSymbol]) bool {
+        var current = type
+        while current is MetadataModifiedTypeSymbol mod {
+            current = mod.Unmodified
+        }
+        if current.TryGetAnnotatedElementPositions(out var annotatedPositions) && !annotatedPositions.IsDefaultOrEmpty {
+            args = annotatedPositions
+            return true
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) ?? current
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            args = constructed.TypeArguments
+            return true
+        }
+        if bare is ImportedTypeSymbol imp {
+            if !imp.TypeArguments.IsDefaultOrEmpty {
+                args = imp.TypeArguments
+                return true
+            }
+            let positions = imp.GetElementPositions()
+            if !positions.IsDefaultOrEmpty {
+                args = positions
+                return true
+            }
+        }
+        if bare is StructSymbol s && !s.TypeArguments.IsDefaultOrEmpty {
+            args = s.TypeArguments
+            return true
+        }
+        if bare is InterfaceSymbol iface && !iface.TypeArguments.IsDefaultOrEmpty {
+            args = iface.TypeArguments
+            return true
+        }
+        if bare is SequenceTypeSymbol seq {
+            args = ImmutableArray.Create(seq.ElementType)
+            return true
+        }
+        if bare is AsyncSequenceTypeSymbol aseq {
+            args = ImmutableArray.Create(aseq.ElementType)
+            return true
+        }
+        if bare is MapTypeSymbol mapType {
+            args = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
+            return true
+        }
+        args = ImmutableArray[TypeSymbol].Empty
+        return false
+    }
+
+    /// Checks whether a handle-backed extension `Deconstruct` receiver can soundly convert to
+    /// [`targetType`](paramref) without violating top-level or nested `#4321` nullability contracts
+    /// (for example rejecting `Dictionary[int32, string?]` for `Dictionary[int32, string]`).
+    internal func IsHandleBackedExtensionReceiverContractCompatible(
+        receiverType TypeSymbol?,
+        targetType TypeSymbol?,
+        out needsBoxing bool
+    ) bool {
+        needsBoxing = false
+        if receiverType == nil || targetType == nil {
+            return false
+        }
+        if receiverType.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+            targetType.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+            return false
+        }
+        let recBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        let tgtBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetType)
+        if recBare == nil || tgtBare == nil {
+            return false
+        }
+        if AreSameImportedRuntimeType(recBare, tgtBare) {
+            return HaveCompatibleConstructedContracts(receiverType, targetType)
+        }
+        if TryGetMetadataDefinitionAndArgs(recBare, out _, out _, out var imageSet) {
+            let context = CreateImportContext(imageSet, recBare)
+            if MetadataTypeSymbolQueries.IsImportedInterface(tgtBare) {
+                for iface in MetadataAssignability.GetAllInterfaces(imageSet, recBare, context) {
+                    if AreSameImportedRuntimeType(iface, tgtBare) {
+                        needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare)
+                        return HaveCompatibleConstructedContracts(iface, targetType)
+                    }
+                }
+                return false
+            }
+            let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            var cur TypeSymbol? = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, recBare, context)
+            while cur != nil {
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cur)
+                if curBare == nil || !visited.Add(curBare) {
+                    break
+                }
+                if AreSameImportedRuntimeType(curBare, tgtBare) {
+                    needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare) &&
+                        !MetadataTypeSymbolQueries.IsValueType(tgtBare)
+                    return HaveCompatibleConstructedContracts(curBare, targetType)
+                }
+                if TryGetMetadataDefinitionAndArgs(curBare, out _, out _, out _) {
+                    cur = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+                } else {
+                    break
+                }
+            }
+        }
+        return false
+    }
+
+    private func HaveCompatibleConstructedContracts(sourceType TypeSymbol, targetType TypeSymbol) bool {
+        let sourceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType) ?? sourceType
+        if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
+            TryGetGenericArgumentsForContractCheck(targetType, out var tgtArgs) &&
+            srcCon.TypeArguments.Length == tgtArgs.Length {
+            let genParams = srcCon.Definition.GenericParameters
+            for var i = 0; i < srcCon.TypeArguments.Length; i++ {
+                let variance = if i < genParams.Length {
+                    genParams[i].Variance
+                } else {
+                    GenericParameterAttributes.None
+                }
+                let srcArg = srcCon.TypeArguments[i]
+                let tgtArg = tgtArgs[i]
+                if variance == GenericParameterAttributes.Covariant {
+                    if !IsCovariantNullabilityCompatible(srcArg, tgtArg) {
+                        return false
+                    }
+                } else if variance == GenericParameterAttributes.Contravariant {
+                    if !IsCovariantNullabilityCompatible(tgtArg, srcArg) {
+                        return false
+                    }
+                } else if !HaveFullNullabilityContractEquality(srcArg, tgtArg) {
+                    return false
+                }
+            }
+            return true
+        }
+        return HaveSameInnerNullabilityContracts(sourceType, targetType)
+    }
+
+    private func IsCovariantNullabilityCompatible(from TypeSymbol, to TypeSymbol) bool {
+        let f = UnwrapModifiersAndAnnotation(from) ?? from
+        let t = UnwrapModifiersAndAnnotation(to) ?? to
+        if f.IsValueTypeNullable != t.IsValueTypeNullable {
+            return false
+        }
+        if f.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+            t.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+            return false
+        }
+        return HaveSameInnerNullabilityContracts(f, t)
+    }
+
     private func TryUnifyClrTypeWithHandleBackedSymbol(
         openClrType Type,
         actualType TypeSymbol,
@@ -2158,6 +2432,10 @@ internal shared class StatementBinderHandleQueries {
                     return false
                 }
                 if !object.Equals(existing, preservedActual) && !AreSameImportedRuntimeType(existing, preservedActual) {
+                    return false
+                }
+                // Reject conflicting nested nullability contracts (for example `List[string]` vs `List[string?]`).
+                if !HaveSameInnerNullabilityContracts(existing, preservedActual) {
                     return false
                 }
                 if !object.Equals(existing, preservedActual) {
