@@ -2091,7 +2091,9 @@ class Conversion {
                     return Conversion.None
                 }
                 if AreTypeArgumentsEquivalent(sourceElement, importedTargetElement) {
-                    if !HaveIdenticalTypeArgumentContracts(sourceElement, importedTargetElement) {
+                    if annotatedFrom != nil &&
+                        annotatedTo != nil &&
+                        !HaveIdenticalTypeArgumentContracts(annotatedFrom, annotatedTo) {
                         return InvariantArgumentMismatch
                     }
                     return Conversion.Implicit

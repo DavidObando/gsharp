@@ -1200,8 +1200,8 @@ internal shared class ConversionMetadataHelpers {
             return ContainsOpenGenericParametersCore(nullableUnderlying, seen)
         }
         switch current {
-            case _ is TypeParameterSymbol {
-                return true
+            case tp is TypeParameterSymbol {
+                return tp.OwnerImageSet != nil
             }
             case metaDef is MetadataTypeSymbol {
                 return !metaDef.GenericParameters.IsEmpty
@@ -1270,14 +1270,6 @@ internal shared class ConversionMetadataHelpers {
                 }
                 for param in fn.ParameterTypes {
                     if ContainsOpenGenericParametersCore(param, seen) {
-                        return true
-                    }
-                }
-                return false
-            }
-            case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
-                for arg in imported.TypeArguments {
-                    if ContainsOpenGenericParametersCore(arg, seen) {
                         return true
                     }
                 }

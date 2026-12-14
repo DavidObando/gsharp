@@ -9310,11 +9310,13 @@ internal class ConversionClassifier {
                 reason = "the default value must be a compile-time constant (numeric, bool, char, string, enum, nil, or a value-type default(T))."
                 return false
             }
-            // `nil` is only valid for a reference-compatible or nullable parameter type.
+            // `nil` is only valid for a reference-compatible, pointer, or nullable parameter type.
             if value == nil {
-                if parameterType.IsStatedNullable || ConversionMetadataHelpers.IsImportedReferenceBacking(
-                    parameterType
-                ) {
+                if parameterType.IsStatedNullable ||
+                    parameterType is PointerTypeSymbol ||
+                    parameterType is FunctionPointerTypeSymbol ||
+                    parameterType is MetadataFunctionPointerTypeSymbol ||
+                    ConversionMetadataHelpers.IsImportedReferenceBacking(parameterType) {
                     if expressionType != TypeSymbol.Null && !Conversion.Classify(expressionType, parameterType)
                         .IsImplicit {
                         reason = "the default value of type '${expressionType.Name}' is not implicitly convertible to parameter type '${parameterType.Name}'."
