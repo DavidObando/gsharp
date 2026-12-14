@@ -33,6 +33,11 @@ CONTRACT_INPUTS = {
     "website/docs/ref/diagnostics.md": "core",
     "website/docs/tooling/repl.md": "interpreter",
 }
+# Every code block in the current documentation is an example for the
+# in-tree compiler: DocCodeBlockTests compiles it and DocTranscriptTests runs
+# REPL transcripts (#6524). Frozen versioned_docs snapshots are not included.
+DOC_EXAMPLE_PREFIX = "website/docs/"
+DOC_EXAMPLE_CONSUMERS = ("compiler", "interpreter")
 HARNESS = {
     "counters": ["build/test-cs2gs-counters.sh", "build/cs2gs-counters.sh"],
     "stage1": ["build/test-selfhost-pack-stage1.py", "build/selfhost-pack-stage1.py",
@@ -149,6 +154,9 @@ def select(paths, event, projects=None, go_exists=None):
             consumer = CONTRACT_INPUTS[path]
             suites.add(SUITES[consumer])
             reasons[path] += f" + {consumer} contract tests"
+        if path.startswith(DOC_EXAMPLE_PREFIX):
+            suites.update(SUITES[consumer] for consumer in DOC_EXAMPLE_CONSUMERS)
+            reasons[path] += " + documentation example tests"
     if full:
         jobs.update(BUILD_JOBS)
         suites.update(all_tests)

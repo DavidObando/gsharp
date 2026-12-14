@@ -1,0 +1,59 @@
+// <copyright file="DocTranscriptTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Interpreter.Tests
+
+import GSharp.Repl.Engine
+import GSharp.Tests
+import System
+import System.Collections.Generic
+import System.Linq
+import Xunit
+
+/// Issue #6524: a REPL transcript in the `next` documentation is written with
+/// its prompts and results in comments (`/* » */`, `/* = 12 */`) and is an
+/// example for the in-tree REPL. Each cell is evaluated in order in one
+/// session, as `gsi` would, and must give the value the page shows.
+open class DocTranscriptTests {
+    @Theory
+    @MemberData("Transcripts")
+    func DocumentationTranscript_EvaluatesAsShown(key string) {
+        let block = Blocks().Single((candidate DocCodeBlock) -> candidate.Key == key)
+        let cells = DocCodeBlocks.TranscriptCells(block.Body)
+        Assert.NotEmpty(cells)
+        using let engine = EmittedSessionEngine()
+        for cell in cells {
+            let result = engine.Evaluate(cell.Input)
+            Assert.False(
+                result.HasError,
+                "$key: cell '${cell.Input}' failed: " + string.Join(
+                    "; ",
+                    result.Diagnostics.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
+                )
+            )
+            if cell.Expected != nil {
+                Assert.Equal(cell.Expected, ReplValueFormatter.Format(result.Value))
+            }
+        }
+    }
+
+    @Fact
+    func Transcripts_AreDiscovered() {
+        Assert.Contains(Blocks(), (block DocCodeBlock) -> block.IsTranscript)
+    }
+
+    shared {
+        func Transcripts() sequence[[]object] {
+            for block in Blocks() {
+                if block.IsTranscript && !block.IsExempt {
+                    yield []object{block.Key}
+                }
+            }
+        }
+
+        private func Blocks() IReadOnlyList[DocCodeBlock] -> DocCodeBlocks.DiscoverFrom(
+            System.IO.Path.GetDirectoryName(typeof(DocTranscriptTests).Assembly.Location)
+        )
+    }
+}

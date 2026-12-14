@@ -727,3 +727,8 @@ td {
     scroll-behavior: auto !important;
   }
 }
+
+/* Setup lines a documentation example needs in order to compile (issue #6524). */
+.gs-code-hidden-line {
+  display: none;
+}
