@@ -1646,7 +1646,7 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
-                    if !MemberLookup.TryProjectErasedClrType(arguments[i].Type, out t) {
+                    if !MemberLookup.TryProjectErasedClrType(arguments[i].Type, $scope.References, out t) {
                         return false
                     }
                 }
@@ -3593,7 +3593,11 @@ internal partial class ExpressionBinder {
                                             }
                                             if sym != nil {
                                                 var clr Type? = NullableLifting.GetEffectiveClrType(sym)
-                                                if clr == nil && !MemberLookup.TryProjectErasedClrType(sym, out clr) {
+                                                if clr == nil && !MemberLookup.TryProjectErasedClrType(
+                                                    sym,
+                                                    $scope.References,
+                                                    out clr
+                                                ) {
                                                     clr = objClr
                                                 }
                                                 let mapped = $scope.References!!.MapClrTypeToReferences(
@@ -3654,7 +3658,11 @@ internal partial class ExpressionBinder {
                                 } else {
                                     var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundArgs[ai].Type)
                                     if t == nil && boundArgs[ai].Type != TypeSymbol.Null {
-                                        if !MemberLookup.TryProjectErasedClrType(boundArgs[ai].Type, out t) {
+                                        if !MemberLookup.TryProjectErasedClrType(
+                                            boundArgs[ai].Type,
+                                            $scope.References,
+                                            out t
+                                        ) {
                                             t = $scope.References!!.GetCoreType("System.Object")
                                         }
                                     }
@@ -4088,7 +4096,7 @@ internal partial class ExpressionBinder {
         }
         var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
         if argClr == nil && argExpr.Type != TypeSymbol.Null {
-            MemberLookup.TryProjectErasedClrType(argExpr.Type, out argClr)
+            MemberLookup.TryProjectErasedClrType(argExpr.Type, $scope.References, out argClr)
         }
         return argClr != nil && ClrOverloadResolution.CanBindSingleParamsNormalForm(
             impl,
@@ -4761,7 +4769,7 @@ internal partial class ExpressionBinder {
             }
             var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundIndices[i].Type)
             if t == nil && boundIndices[i].Type != TypeSymbol.Null {
-                if !MemberLookup.TryProjectErasedClrType(boundIndices[i].Type, out t) {
+                if !MemberLookup.TryProjectErasedClrType(boundIndices[i].Type, $scope.References, out t) {
                     t = $scope.References!!.GetCoreType("System.Object")
                 }
             }
@@ -5164,7 +5172,7 @@ internal partial class ExpressionBinder {
             allowSymbolicErasure: true
         )
         if receiverClrType == nil {
-            if !MemberLookup.TryProjectErasedClrType(receiverType, out receiverClrType) {
+            if !MemberLookup.TryProjectErasedClrType(receiverType, $scope.References, out receiverClrType) {
                 return false
             }
         }
@@ -6797,7 +6805,7 @@ internal partial class ExpressionBinder {
             if inferred[i] is {} sym {
                 knownSym[i] = sym
                 var clr Type? = NullableLifting.GetEffectiveClrType(sym)
-                if clr == nil && !MemberLookup.TryProjectErasedClrType(sym, out clr) {
+                if clr == nil && !MemberLookup.TryProjectErasedClrType(sym, $scope.References, out clr) {
                     clr = $scope.References!!.GetCoreType("System.Object")
                 }
                 if clr != nil {

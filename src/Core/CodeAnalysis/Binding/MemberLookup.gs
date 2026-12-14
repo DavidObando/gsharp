@@ -4523,7 +4523,14 @@ internal class MemberLookup {
         /// @param t The argument's bound type.
         /// @param erased On success, an erased CLR projection.
         /// @returns `true` when an erasure projection exists.
-        func TryProjectErasedClrType(t TypeSymbol?, @NotNullWhen(true) out erased Type?) bool {
+        func TryProjectErasedClrType(t TypeSymbol?, @NotNullWhen(true) out erased Type?) bool ->
+        TryProjectErasedClrType(t, references: nil, out erased)
+
+        internal func TryProjectErasedClrType(
+            t TypeSymbol?,
+            references ReferenceResolver?,
+            @NotNullWhen(true) out erased Type?
+        ) bool {
             erased = nil
             if t == nil {
                 return false
@@ -4534,7 +4541,7 @@ internal class MemberLookup {
             // imported call it gated (`Enumerable.Repeat(n, 2)` with `n Node!`)
             // reported GS0159.
             if t.TryGetPlatformUnderlying(out var platformUnderlying) {
-                return TryProjectErasedClrType(platformUnderlying, out erased)
+                return TryProjectErasedClrType(platformUnderlying, references, out erased)
             }
             if t is ImportedTypeSymbol imported {
                 let openDefinition Type? = imported.OpenDefinition
@@ -4569,7 +4576,7 @@ internal class MemberLookup {
                     return true
                 }
                 case metaArr is MetadataArrayTypeSymbol {
-                    if TryProjectErasedClrType(metaArr.ElementType, out var metaElem) && metaElem != nil {
+                    if TryProjectErasedClrType(metaArr.ElementType, references, out var metaElem) && metaElem != nil {
                         erased = if metaArr.IsVector {
                             metaElem.MakeArrayType()
                         } else {
@@ -4580,7 +4587,8 @@ internal class MemberLookup {
                     return false
                 }
                 case slice is SliceTypeSymbol {
-                    if TryProjectErasedClrType(slice.ElementType, out var sliceElement) && sliceElement != nil {
+                    if TryProjectErasedClrType(slice.ElementType, references, out var sliceElement) &&
+                        sliceElement != nil {
                         erased = sliceElement.MakeArrayType()
                         return true
                     }
@@ -4589,7 +4597,8 @@ internal class MemberLookup {
                 case channel is ChannelTypeSymbol {
                     // ADR-0174 D2: chan[T] / in chan[T] / out chan[T] over a symbolic
                     // element erases to Channel<erased T> / ChannelReader<…> / ChannelWriter<…>.
-                    if TryProjectErasedClrType(channel.ElementType, out var channelElement) && channelElement != nil {
+                    if TryProjectErasedClrType(channel.ElementType, references, out var channelElement) &&
+                        channelElement != nil {
                         let openChannel = ChannelTypeSymbol.OpenClrDefinition(channel.Direction)
                         if !channelElement.IsRuntimeProvidedType() &&
                             MapTypeSymbol.TryMakeErasedSingleArgumentClrTypeInReferenceContext(
@@ -4606,14 +4615,15 @@ internal class MemberLookup {
                     return false
                 }
                 case array is ArrayTypeSymbol {
-                    if TryProjectErasedClrType(array.ElementType, out var arrayElement) && arrayElement != nil {
+                    if TryProjectErasedClrType(array.ElementType, references, out var arrayElement) &&
+                        arrayElement != nil {
                         erased = arrayElement.MakeArrayType()
                         return true
                     }
                     return false
                 }
                 case array is RectangularArrayTypeSymbol {
-                    if TryProjectErasedClrType(array.ElementType, out var rectangularElement) &&
+                    if TryProjectErasedClrType(array.ElementType, references, out var rectangularElement) &&
                         rectangularElement != nil {
                         erased = rectangularElement.MakeArrayType(array.Rank)
                         return true
@@ -4633,8 +4643,8 @@ internal class MemberLookup {
                     // dead-ended with GS0159 while the monomorphic map bound
                     // fine). Symbolic recovery downstream re-derives the real
                     // key/value types when a generic candidate is chosen.
-                    if TryProjectErasedClrType(map_.KeyType, out var mapKeyErased) &&
-                        TryProjectErasedClrType(map_.ValueType, out var mapValueErased) &&
+                    if TryProjectErasedClrType(map_.KeyType, references, out var mapKeyErased) &&
+                        TryProjectErasedClrType(map_.ValueType, references, out var mapValueErased) &&
                         mapKeyErased != nil &&
                         mapValueErased != nil &&
                         !mapKeyErased.IsByRef &&
@@ -4690,7 +4700,7 @@ internal class MemberLookup {
                     return false
                 }
                 case byRef is ByRefTypeSymbol {
-                    if TryProjectErasedClrType(byRef.PointeeType, out var byRefPointee) &&
+                    if TryProjectErasedClrType(byRef.PointeeType, references, out var byRefPointee) &&
                         byRefPointee != nil &&
                         !byRefPointee.IsByRef {
                         erased = byRefPointee.MakeByRefType()
@@ -4709,7 +4719,7 @@ internal class MemberLookup {
                     // and re-form the pointer so the candidate's `!!0*` parameter can
                     // unify; symbolic recovery downstream re-derives the real type
                     // argument for the MethodSpec.
-                    if TryProjectErasedClrType(pointer.PointeeType, out var pointeeErased) &&
+                    if TryProjectErasedClrType(pointer.PointeeType, references, out var pointeeErased) &&
                         pointeeErased != nil &&
                         !pointeeErased.IsByRef {
                         erased = pointeeErased.MakePointerType()
@@ -4724,7 +4734,7 @@ internal class MemberLookup {
                     // constructed enumerable still passes the ClrType gate; the
                     // symbolic-argument recovery downstream re-derives the real
                     // element type for the member's return projection.
-                    if TryProjectErasedClrType(seq.ElementType, out var seqElement) && seqElement != nil {
+                    if TryProjectErasedClrType(seq.ElementType, references, out var seqElement) && seqElement != nil {
                         if !seqElement.IsRuntimeProvidedType() &&
                             MapTypeSymbol.TryMakeErasedSingleArgumentClrTypeInReferenceContext(
                             typeof(System.Collections.Generic.IEnumerable[_]),
@@ -4742,7 +4752,8 @@ internal class MemberLookup {
                 case aseq is AsyncSequenceTypeSymbol {
                     // Issue #1320: the async-iterator counterpart, alias for
                     // `IAsyncEnumerable<T>`.
-                    if TryProjectErasedClrType(aseq.ElementType, out var aseqElement) && aseqElement != nil {
+                    if TryProjectErasedClrType(aseq.ElementType, references, out var aseqElement) &&
+                        aseqElement != nil {
                         if !aseqElement.IsRuntimeProvidedType() &&
                             MapTypeSymbol.TryMakeErasedSingleArgumentClrTypeInReferenceContext(
                             typeof(System.Collections.Generic.IAsyncEnumerable[_]),
@@ -4758,7 +4769,7 @@ internal class MemberLookup {
                     return false
                 }
                 case _ when t.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-                    if !TryProjectErasedClrType(nullableUnderlying, out var erasedUnderlying) {
+                    if !TryProjectErasedClrType(nullableUnderlying, references, out var erasedUnderlying) {
                         return false
                     }
                     if erasedUnderlying == nil {
@@ -4766,6 +4777,15 @@ internal class MemberLookup {
                     }
                     if !erasedUnderlying.IsValueType || NullableLifting.IsValueTypeNullableClr(erasedUnderlying) {
                         erased = erasedUnderlying
+                        return true
+                    }
+                    if references != nil && NullableLifting.TryConstructNullable(
+                        references,
+                        erasedUnderlying,
+                        out var liftedInRefs
+                    ) &&
+                        liftedInRefs != nil {
+                        erased = liftedInRefs
                         return true
                     }
                     try {
@@ -4800,7 +4820,7 @@ internal class MemberLookup {
                     // delegate's parameter/return types line up with the inferred
                     // (erased) element type and the structural delegate conversion
                     // applies.
-                    return TryProjectErasedDelegateClrType(fn, out erased)
+                    return TryProjectErasedDelegateClrType(fn, references, out erased)
                 }
                 case StructSymbol{IsClass: true} userClass {
                     // Issue #1162: a slice/array element that is a same-compilation
@@ -4813,6 +4833,7 @@ internal class MemberLookup {
                     // re-derives the real element type for inference.
                     erased = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                         TypeMemberModel.GetNearestImportedBase(userClass),
+                        references,
                         allowSymbolicErasure: true
                     ) ??
                         typeof(object)
@@ -4846,7 +4867,11 @@ internal class MemberLookup {
                         for var i = 0; i < elementTypes.Length; i++ {
                             if elementTypes[i].TryGetStatedNullableUnderlying(out var nullableElemUnderlying) &&
                                 NullableLifting.IsValueTypeNullable(elementTypes[i]) {
-                                if !TryProjectErasedClrType(nullableElemUnderlying, out var erasedUnderlying) ||
+                                if !TryProjectErasedClrType(
+                                    nullableElemUnderlying,
+                                    references,
+                                    out var erasedUnderlying
+                                ) ||
                                     erasedUnderlying == nil {
                                     return false
                                 }
@@ -4855,14 +4880,22 @@ internal class MemberLookup {
                                     !NullableLifting.IsValueTypeNullableClr(erasedUnderlying)
                                 continue
                             }
-                            if !TryProjectErasedClrType(elementTypes[i], out var erasedElement) ||
+                            if !TryProjectErasedClrType(elementTypes[i], references, out var erasedElement) ||
                                 erasedElement == nil {
                                 return false
                             }
                             erasedElements[i] = erasedElement
                         }
-                        erased = TupleTypeSymbol.BuildClrType(erasedElements, liftToNullable)
-                        return erased != nil
+                        if MemberLookupHandleQueries.TryBuildTupleClrTypeInContext(
+                            erasedElements,
+                            liftToNullable,
+                            references,
+                            out var builtTuple
+                        ) {
+                            erased = builtTuple
+                            return true
+                        }
+                        return false
                     }
                 }
                 case StructSymbol {
@@ -4877,7 +4910,7 @@ internal class MemberLookup {
                     if !NullableLifting.IsValueTypeNullable(t) && ConversionMetadataHelpers.IsHandleBackedType(t) &&
                         MemberLookupHandleQueries.TryGetReflectionType(
                         t,
-                        references: nil,
+                        references,
                         out var metadataErased,
                         allowSymbolicErasure: true
                     ) {
@@ -11571,14 +11604,22 @@ internal class MemberLookup {
         /// @param functionType The literal's bound function type.
         /// @param erased On success, the erased delegate CLR type.
         /// @returns `true` when an erased delegate type was built.
-        private func TryProjectErasedDelegateClrType(functionType FunctionTypeSymbol?, out erased Type?) bool {
+        private func TryProjectErasedDelegateClrType(
+            functionType FunctionTypeSymbol?,
+            references ReferenceResolver?,
+            out erased Type?
+        ) bool {
             erased = nil
             if functionType == nil {
                 return false
             }
             let paramClr = [functionType.ParameterTypes.Length]Type
             for var i = 0; i < paramClr.Length; i++ {
-                if !TryEraseDelegateComponentClrType(functionType.ParameterTypes[i], out var parameterClr) ||
+                if !TryEraseDelegateComponentClrType(
+                    functionType.ParameterTypes[i],
+                    references,
+                    out var parameterClr
+                ) ||
                     parameterClr == nil {
                     return false
                 }
@@ -11591,7 +11632,7 @@ internal class MemberLookup {
             let isVoid = FunctionTypeSymbol.IsVoidReturn(functionType.ReturnType) ||
                 functionType.ReturnType == TypeSymbol.Never
             var returnClr Type? = nil
-            if !isVoid && !TryEraseDelegateComponentClrType(functionType.ReturnType, out returnClr) {
+            if !isVoid && !TryEraseDelegateComponentClrType(functionType.ReturnType, references, out returnClr) {
                 return false
             }
             if !isVoid && returnClr == nil {
@@ -11612,9 +11653,14 @@ internal class MemberLookup {
         /// `object`, enum → `int32`); non-symbolic and other erasable
         /// shapes fall back to (cref:TryProjectErasedClrType).
         /// @param t The component type to erase.
+        /// @param references The active reference resolver, if any.
         /// @param clr On success, the erased CLR type.
         /// @returns `true` when an erasure exists.
-        private func TryEraseDelegateComponentClrType(t TypeSymbol?, out clr Type?) bool {
+        private func TryEraseDelegateComponentClrType(
+            t TypeSymbol?,
+            references ReferenceResolver?,
+            out clr Type?
+        ) bool {
             clr = nil
             if t == nil {
                 return false
@@ -11626,6 +11672,7 @@ internal class MemberLookup {
                 case StructSymbol{IsClass: true} userClass {
                     clr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                         TypeMemberModel.GetNearestImportedBase(userClass),
+                        references,
                         allowSymbolicErasure: true
                     ) ??
                         typeof(object)
@@ -11636,7 +11683,7 @@ internal class MemberLookup {
                     return true
                 }
                 default {
-                    return TryProjectErasedClrType(t, out clr)
+                    return TryProjectErasedClrType(t, references, out clr)
                 }
             }
         }

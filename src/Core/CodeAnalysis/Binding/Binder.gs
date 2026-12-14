@@ -6860,7 +6860,7 @@ partial class Binder {
                     type is ConstructedMetadataTypeSymbol ||
                     type is MetadataArrayTypeSymbol
             ) &&
-                MemberLookup.TryProjectErasedClrType(type, out var projected) {
+                MemberLookup.TryProjectErasedClrType(type, $scope.References, out var projected) {
                 return $scope.MapClrTypeToReferences(projected)!!
             }
             return if TypeSymbol.ContainsTypeParameter(type) || TypeSymbol.ContainsSameCompilationUserType(type) ||
@@ -11251,7 +11251,7 @@ partial class Binder {
             if TryProjectMetadataReceiverToClrType(receiverType, references, out var metadataClr) &&
                 metadataClr != nil {
                 projected = metadataClr
-            } else if !MemberLookup.TryProjectErasedClrType(receiverType, out projected) {
+            } else if !MemberLookup.TryProjectErasedClrType(receiverType, references, out projected) {
                 projected = nil
             }
             if receiverType is StructSymbol{IsClass: true} userClass &&

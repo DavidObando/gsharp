@@ -1436,6 +1436,355 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(guidMeta, guidTuple.ElementTypes[1]))
     }
 
+    @Fact
+    func Round5_Finding1_CrossMvidOverloads_DisambiguateByFullSignature_NeverByTokenOrFirstArity() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        // 1. Overloaded indexers with identical parameter count (this[int] vs this[string]) across
+        //    reference-assembly metadata (System.Text.RegularExpressions ref) vs host runtime reflection (impl).
+        let groupColMeta = RequireWellKnown(set, "System.Text.RegularExpressions.GroupCollection")
+        Assert.Null(groupColMeta.ClrType)
+        let hostGroupCol = typeof(System.Text.RegularExpressions.GroupCollection)
+        let intIndexer = hostGroupCol.GetProperty("Item", []Type{typeof(int32)})!!
+        let strIndexer = hostGroupCol.GetProperty("Item", []Type{typeof(string)})!!
+        let groupColMvid = groupColMeta.Module.Reader.GetGuid(groupColMeta.Module.Reader.GetModuleDefinition().Mvid)
+        Assert.NotEqual(groupColMvid, intIndexer.Module.ModuleVersionId)
+
+        let intParam = MemberLookup.GetIndexerParameterTypeSymbol(groupColMeta, intIndexer, 0)
+        let strParam = MemberLookup.GetIndexerParameterTypeSymbol(groupColMeta, strIndexer, 0)
+        Assert.Equal(TypeSymbol.Int32, intParam)
+        Assert.Equal(TypeSymbol.String, strParam)
+
+        // 2. Overloaded methods with identical parameter count (Append(int) vs Append(string?)) across MVIDs.
+        let sbMeta = RequireWellKnown(set, "System.Text.StringBuilder")
+        Assert.Null(sbMeta.ClrType)
+        let hostSb = typeof(System.Text.StringBuilder)
+        let appendInt = hostSb.GetMethod("Append", []Type{typeof(int32)})!!
+        let appendStr = hostSb.GetMethod("Append", []Type{typeof(string)})!!
+        let sbMvid = sbMeta.Module.Reader.GetGuid(sbMeta.Module.Reader.GetModuleDefinition().Mvid)
+        Assert.NotEqual(sbMvid, appendInt.Module.ModuleVersionId)
+
+        let appendIntParam = MemberLookup.GetClrMethodParameterTypeSymbol(sbMeta, appendInt, 0)
+        let appendStrParam = MemberLookup.GetClrMethodParameterTypeSymbol(sbMeta, appendStr, 0)
+        Assert.Equal(TypeSymbol.Int32, appendIntParam)
+        Assert.True(appendStrParam.IsStatedNullable)
+        Assert.Equal(TypeSymbol.String, appendStrParam.UnwrapAnyNullability())
+    }
+
+    @Fact
+    func Round5_Finding2_NonCanonicalValueTupleRest_RetainsConstructedMetadataTypeSymbol() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace NonCanonTuple5144 {\n" +
+                "    public sealed class Holder {\n" +
+                "        public ValueTuple<int, int, int, int, int, int, int, DateTime> NonCanon => default;\n" +
+                "        public (int, int, int, int, int, int, int, DateTime) Canonical => default;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "NonCanonTuple5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("NonCanonTuple5144Lib")!!
+        let holderMeta = RequireType(mod_, "NonCanonTuple5144.Holder")
+        let holderRefl = ResolveRefl(resolver, "NonCanonTuple5144.Holder")
+
+        let nonCanonSym = MemberLookup.GetClrPropertyTypeSymbol(holderMeta, holderRefl.GetProperty("NonCanon")!!)
+        let nonCanonCon = Assert.IsType[ConstructedMetadataTypeSymbol](nonCanonSym)
+        Assert.Equal("System.ValueTuple`8", nonCanonCon.Definition.FullName)
+        Assert.Equal(8, nonCanonCon.TypeArguments.Length)
+        Assert.True(MemberLookupHandleQueries.GetValueTupleElementTypes(nonCanonCon).IsEmpty)
+
+        // Canonical 8-element tuple (TRest = ValueTuple<DateTime>) still normalizes to TupleTypeSymbol.
+        let canonSym = MemberLookup.GetClrPropertyTypeSymbol(holderMeta, holderRefl.GetProperty("Canonical")!!)
+        let canonTuple = Assert.IsType[TupleTypeSymbol](canonSym)
+        Assert.Equal(8, canonTuple.ElementTypes.Length)
+    }
+
+    @Fact
+    func Round5_Finding3_DeepValueTupleChainExceedingWalkDepth_ReturnsFalseInsteadOfTruncating() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let vt2 = RequireWellKnown(set, "System.ValueTuple`2")
+        let vt8 = RequireWellKnown(set, "System.ValueTuple`8")
+
+        // Build a 65-level nested ValueTuple<..., TRest> chain (65 * 7 + 2 = 457 elements > MaxTypeWalkDepth 64).
+        var current TypeSymbol = set.GetConstructed(
+            vt2,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32)
+        )
+        for var i = 0; i < 65; i++ {
+            current = set.GetConstructed(
+                vt8,
+                ImmutableArray.Create[TypeSymbol](
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    current
+                )
+            )
+        }
+        Assert.True(MemberLookupHandleQueries.GetValueTupleElementTypes(current).IsEmpty)
+
+        // A valid 9-element chain (1 level of nesting) still flattens cleanly with all 9 elements.
+        let nineTuple = set.GetConstructed(
+            vt8,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                set.GetConstructed(vt2, ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Bool))
+            )
+        )
+        let flatNine = MemberLookupHandleQueries.GetValueTupleElementTypes(nineTuple)
+        Assert.Equal(9, flatNine.Length)
+        Assert.Equal(TypeSymbol.String, flatNine[7])
+        Assert.Equal(TypeSymbol.Bool, flatNine[8])
+    }
+
+    @Fact
+    func Round5_Finding4_TryProjectErasedClrType_ThreadsReferenceResolver_ForReferenceOnlyMetadataTypes() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace RefOnly5144 {\n" +
+                "    public sealed class RefOnlyWidget {\n" +
+                "        public int Code;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RefOnly5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("RefOnly5144Lib")!!
+        let widgetMeta = RequireType(mod_, "RefOnly5144.RefOnlyWidget")
+        Assert.Null(widgetMeta.ClrType)
+
+        // Without resolver, reference-only assembly cannot be found; with resolver, it projects cleanly.
+        Assert.False(MemberLookup.TryProjectErasedClrType(widgetMeta, out _))
+        Assert.True(MemberLookup.TryProjectErasedClrType(widgetMeta, resolver, out var projected))
+        Assert.Equal("RefOnly5144.RefOnlyWidget", projected.FullName)
+
+        // Recursive containers (slice, tuple) also preserve the threaded resolver.
+        let sliceOfWidget = SliceTypeSymbol.Get(widgetMeta)
+        Assert.True(MemberLookup.TryProjectErasedClrType(sliceOfWidget, resolver, out var projectedArr))
+        Assert.True(projectedArr.IsSZArray)
+        Assert.Equal("RefOnly5144.RefOnlyWidget", projectedArr.GetElementType()?.FullName)
+
+        let tupleOfWidget = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](widgetMeta, TypeSymbol.Int32),
+            ImmutableArray.Create[string?](nil, nil)
+        )
+        Assert.True(MemberLookup.TryProjectErasedClrType(tupleOfWidget, resolver, out var projectedTuple))
+        Assert.True(projectedTuple.IsGenericType)
+        Assert.Equal("System.ValueTuple`2", projectedTuple.GetGenericTypeDefinition().FullName)
+        Assert.Equal("RefOnly5144.RefOnlyWidget", projectedTuple.GetGenericArguments()[0].FullName)
+    }
+
+    @Fact
+    func Round5_Finding5_HandleBackedTuple_ExactProjection_AndConcreteNullableSurface() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        Assert.Null(dateTimeMeta.ClrType)
+
+        let dtTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](dateTimeMeta, dateTimeMeta),
+            ImmutableArray.Create[string?](nil, nil)
+        )
+        Assert.Null(dtTuple.ClrType)
+        Assert.True(MemberLookupHandleQueries.ContainsHandleBackedSymbol(dtTuple))
+        Assert.True(MemberLookupHandleQueries.HasImportedClrMemberSurface(dtTuple))
+        Assert.True(MemberLookupHandleQueries.HasImportedClrMemberSurface(NullableTypeSymbol.Get(dtTuple)))
+
+        // Exact reflection projection (allowSymbolicErasure: false) succeeds for concrete imported tuple elements.
+        Assert.True(
+            MemberLookupHandleQueries.TryGetReflectionType(
+                dtTuple,
+                resolver,
+                out var exactClr,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.Equal("System.ValueTuple`2", exactClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.DateTime", exactClr.GetGenericArguments()[0].FullName)
+        Assert.Equal("System.DateTime", exactClr.GetGenericArguments()[1].FullName)
+
+        // Source-bearing tuple (DateTime, LocalStruct) retains its safeguards: not concrete imported surface,
+        // refuses exact projection, and erases cleanly to ValueTuple<DateTime, object> when erasure is allowed.
+        let program = BindProgram(
+            "package LocalTuple5144\npublic struct Local5144 { public var Value int32 }\n",
+            resolver
+        )
+        let localStruct = program.Structs.Single((s StructSymbol) -> s.Name == "Local5144")
+        let mixedTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](dateTimeMeta, localStruct),
+            ImmutableArray.Create[string?](nil, nil)
+        )
+        Assert.True(MemberLookupHandleQueries.ContainsHandleBackedSymbol(mixedTuple))
+        Assert.False(MemberLookupHandleQueries.HasImportedClrMemberSurface(mixedTuple))
+        Assert.False(
+            MemberLookupHandleQueries.TryGetReflectionType(mixedTuple, resolver, out _, allowSymbolicErasure: false)
+        )
+        Assert.True(
+            MemberLookupHandleQueries.TryGetReflectionType(
+                mixedTuple,
+                resolver,
+                out var erasedMixedClr,
+                allowSymbolicErasure: true
+            )
+        )
+        Assert.Equal("System.ValueTuple`2", erasedMixedClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.DateTime", erasedMixedClr.GetGenericArguments()[0].FullName)
+        Assert.Equal("System.Object", erasedMixedClr.GetGenericArguments()[1].FullName)
+    }
+
+    @Fact
+    func Round5_Finding6_UnsignedSpoofSystemLinqExpressions_IsNotTreatedAsExpressionTree() {
+        using let spoof = CSharpFixture(
+            "namespace System.Linq.Expressions {\n" + "    public class Expression<TDelegate> {}\n" + "}\n",
+            assemblyName: "System.Linq.Expressions"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{spoof.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        // Locate the unsigned spoof module (empty PublicKeyToken) vs genuine BCL System.Linq.Expressions.
+        var spoofMod MetadataModule? = nil
+        for m in set.Modules {
+            if string.Equals(m.Identity.Name, "System.Linq.Expressions", StringComparison.OrdinalIgnoreCase) &&
+                m.Identity.PublicKeyToken.IsDefaultOrEmpty {
+                spoofMod = m
+                break
+            }
+        }
+        Assert.NotNull(spoofMod)
+        let spoofExprDef = RequireType(spoofMod!!, "System.Linq.Expressions.Expression`1")
+        let spoofExprOfInt = set.GetConstructed(spoofExprDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.False(MemberLookupHandleQueries.TryGetMetadataExpressionTreeDelegateType(spoofExprOfInt, out _))
+
+        // Genuine trusted BCL Expression<Func<int>> still unwraps.
+        using let bclResolver = SampleReferences.CreateResolver()
+        let bclSet = bclResolver.ImageSet!!
+        let bclExprDef = RequireWellKnown(bclSet, "System.Linq.Expressions.Expression`1")
+        let bclFunc1Def = RequireWellKnown(bclSet, "System.Func`1")
+        let bclFuncInt = bclSet.GetConstructed(bclFunc1Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let bclExprOfFunc = bclSet.GetConstructed(bclExprDef, ImmutableArray.Create[TypeSymbol](bclFuncInt))
+        Assert.True(
+            MemberLookupHandleQueries.TryGetMetadataExpressionTreeDelegateType(bclExprOfFunc, out var unwrapped)
+        )
+        Assert.Same(bclFuncInt, unwrapped)
+    }
+
+    @Fact
+    func Round5_Finding7_UnsignedSpoofSystemThreadingTasksExtensions_IsNotTreatedAsFrameworkTask() {
+        using let spoof = CSharpFixture(
+            "namespace System.Threading.Tasks {\n" +
+                "    public class Task<TResult> {}\n" +
+                "    public struct ValueTask<TResult> {}\n" +
+                "}\n",
+            assemblyName: "System.Threading.Tasks.Extensions"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{spoof.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        var spoofMod MetadataModule? = nil
+        for m in set.Modules {
+            if string.Equals(
+                m.Identity.Name,
+                "System.Threading.Tasks.Extensions",
+                StringComparison.OrdinalIgnoreCase
+            ) &&
+                m.Identity.PublicKeyToken.IsDefaultOrEmpty {
+                spoofMod = m
+                break
+            }
+        }
+        Assert.NotNull(spoofMod)
+        let spoofTaskDef = RequireType(spoofMod!!, "System.Threading.Tasks.Task`1")
+        let spoofValueTaskDef = RequireType(spoofMod!!, "System.Threading.Tasks.ValueTask`1")
+        let spoofTaskInt = set.GetConstructed(spoofTaskDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let spoofValueTaskInt = set.GetConstructed(
+            spoofValueTaskDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.False(MemberLookupHandleQueries.IsTaskShapedReturnImported(spoofTaskInt))
+        Assert.False(MemberLookupHandleQueries.IsTaskShapedReturnImported(spoofValueTaskInt))
+
+        // Genuine trusted BCL Task<int> and ValueTask<int> still match.
+        using let bclResolver = SampleReferences.CreateResolver()
+        let bclSet = bclResolver.ImageSet!!
+        let bclTaskDef = RequireWellKnown(bclSet, "System.Threading.Tasks.Task`1")
+        let bclValueTaskDef = RequireWellKnown(bclSet, "System.Threading.Tasks.ValueTask`1")
+        Assert.True(
+            MemberLookupHandleQueries.IsTaskShapedReturnImported(
+                bclSet.GetConstructed(bclTaskDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+            )
+        )
+        Assert.True(
+            MemberLookupHandleQueries.IsTaskShapedReturnImported(
+                bclSet.GetConstructed(bclValueTaskDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+            )
+        )
+    }
+
+    @Fact
+    func Round5_Finding8_HandleBackedStaticMemberLookup_MatchesCollisionAwareEmittedNames() {
+        using let fixture = CSharpFixture(
+            "namespace KeywordStatic5144 {\n" +
+                "    public static class KeywordMembers {\n" +
+                "        public static int @switch => 42;\n" +
+                "        public static int @func() => 1;\n" +
+                "        public static int @return = 9;\n" +
+                "    }\n" +
+                "    public static class CollidingMembers {\n" +
+                "        public static int @switch => 1;\n" +
+                "        public static int switch_ => 2;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "KeywordStatic5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("KeywordStatic5144Lib")!!
+        let kwMeta = RequireType(mod_, "KeywordStatic5144.KeywordMembers")
+        let colMeta = RequireType(mod_, "KeywordStatic5144.CollidingMembers")
+        let kwRefl = ResolveRefl(resolver, "KeywordStatic5144.KeywordMembers")
+        let colRefl = ResolveRefl(resolver, "KeywordStatic5144.CollidingMembers")
+        Assert.Null(kwMeta.ClrType)
+        Assert.Null(colMeta.ClrType)
+
+        Assert.True(BinderContext.ClrTypeExposesStaticMember(kwRefl, "switch_"))
+        Assert.True(BinderContext.ClrTypeExposesStaticMember(kwRefl, "func_"))
+        Assert.True(BinderContext.ClrTypeExposesStaticMember(kwRefl, "return_"))
+        Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(kwMeta, "switch_"))
+        Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(kwMeta, "func_"))
+        Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(kwMeta, "return_"))
+        Assert.False(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(kwMeta, "missing_"))
+
+        // Collision-aware escaping: when `switch_` already exists, `@switch` emits as `switch__`.
+        Assert.True(BinderContext.ClrTypeExposesStaticMember(colRefl, "switch__"))
+        Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(colMeta, "switch_"))
+        Assert.True(MemberLookupHandleQueries.ImportedTypeExposesStaticMember(colMeta, "switch__"))
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
