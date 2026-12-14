@@ -26,12 +26,7 @@ partial class Binder {
                 !owned.IsRefStruct &&
                 (!owned.IsClass || !owned.IsOpen && !owned.IsSealedHierarchy)
         } else {
-            concrete.ClrType is {} imported &&
-                !imported.IsGenericType &&
-                !imported.IsEnum &&
-                !imported.IsInterface &&
-                !imported.IsByRefLike &&
-                (imported.IsValueType || imported.IsSealed)
+            MemberLookupHandleQueries.IsSupportedNativeProtocolImportedPayload(concrete)
         }
     )
 
@@ -275,7 +270,10 @@ partial class Binder {
         for protocol in candidates
             .Distinct()
             .OrderBy((item TypeSymbol) -> item.ToDisplayString(DisplayFormat.FullyQualified), StringComparer.Ordinal)
-            .ThenBy((item TypeSymbol) -> item.ClrType?.Assembly.FullName ?? string.Empty, StringComparer.Ordinal) {
+            .ThenBy(
+            (item TypeSymbol) -> MemberLookupHandleQueries.GetAssemblyFullNameOrEmpty(item),
+            StringComparer.Ordinal
+        ) {
             let selected = List[
                 (
                     Slot FunctionSymbol,
@@ -290,7 +288,8 @@ partial class Binder {
                 if protocol is InterfaceSymbol owned {
                     owned.Methods.Select((slot FunctionSymbol) -> (Slot: slot, ImportedSlot: default(MethodInfo?)))
                 } else {
-                    protocol.ClrType!!.GetMethods().Select(
+                    MemberLookupHandleQueries.GetReflectionTypeOrNull(protocol, $scope.References)!!.GetMethods()
+                        .Select(
                         (slot MethodInfo) -> (
                             Slot: CreateImportedAdapterContractMethod(slot, protocol),
                             ImportedSlot: cast[MethodInfo?](slot)
@@ -301,7 +300,7 @@ partial class Binder {
             let contractSlots = slots.Select((item(Slot FunctionSymbol, ImportedSlot MethodInfo?)) -> item.Slot)
                 .ToImmutableArray()
             for (slot, importedSlot) in slots {
-                if concrete.ClrType is {} importedSource {
+                if MemberLookupHandleQueries.GetReflectionTypeOrNull(concrete, $scope.References) is {} importedSource {
                     let importedInstances = MemberLookup
                         .SafeGetMethodsIncludingSelfAndInterfaces(importedSource, slot.Name)
                         .Where(
@@ -422,7 +421,10 @@ partial class Binder {
                                 method.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None)
                         )
                     ) ||
-                        concrete.ClrType is {} importedConcrete &&
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        concrete,
+                        $scope.References
+                    ) is {} importedConcrete &&
                         MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(importedConcrete, slot.Name).Any(
                         (method MethodInfo) -> method.IsPublic &&
                             !method.IsStatic &&
@@ -433,7 +435,10 @@ partial class Binder {
                                 method.GetParameters().Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef)
                         )
                     ) ||
-                        concrete.ClrType is {} importedReceiver &&
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        concrete,
+                        $scope.References
+                    ) is {} importedReceiver &&
                         importedExtensionCandidates.Any(
                         (method MethodInfo) -> {
                             let receiver = method.GetParameters()[0].ParameterType

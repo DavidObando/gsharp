@@ -151,7 +151,11 @@ internal partial class ExpressionBinder {
             }
         }
         for clrInterface in structType.ImplementedClrInterfaces {
-            let clrInterfaceType = clrInterface.ClrType
+            let clrInterfaceType = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                clrInterface,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
             if clrInterfaceType == nil || ClrTypeMayHaveMember(clrInterfaceType, name) {
                 return true
             }
@@ -182,7 +186,11 @@ internal partial class ExpressionBinder {
         }
         for constraint in[]TypeSymbol? {typeParameter.ClrInterfaceConstraint, typeParameter.ClassConstraint} {
             if constraint != nil {
-                let constraintClr = constraint.ClrType
+                let constraintClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    constraint,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
                 if constraintClr == nil || ClrTypeMayHaveMember(constraintClr, name) {
                     return true
                 }
@@ -1371,7 +1379,11 @@ internal partial class ExpressionBinder {
                 } else if receiver != nil &&
                     TryBindNullableInstanceMember(receiver, ne, out var nullableMember, receiverSyntax, receiverStart) {
                     return nullableMember
-                } else if TryGetClrInstanceMemberReceiverType(receiver, out var clrInstanceReceiverType) {
+                } else if TryGetClrInstanceMemberReceiverType(
+                    receiver,
+                    out var clrInstanceReceiverType,
+                    $scope.References
+                ) {
                     // Phase 4 exit: read a public instance property or field on
                     // a CLR receiver (e.g. `lst.Count`, `sb.Length`,
                     // `kvp.Key`). Static members are reached through
@@ -1389,9 +1401,13 @@ internal partial class ExpressionBinder {
                     // over the erased closed shape with symbolic [K, V]
                     // re-projection, exactly as on `Dictionary[K, V]`.
                     let declaredReceiverType = Invariant.Required(
-                        clrInstanceReceiverType.ClrType,
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                            clrInstanceReceiverType,
+                            $scope.References,
+                            allowSymbolicErasure: true
+                        ),
                         "a CLR member receiver has a CLR type",
-                        expression: "clrInstanceReceiverType.ClrType"
+                        expression: "clrInstanceReceiverType"
                     )
                     let memberName = ne.IdentifierToken.ValueText
                     // Issue #4924: the members of the target framework's declaration.
@@ -1521,7 +1537,7 @@ internal partial class ExpressionBinder {
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
                 } else if receiver != nil &&
                     (receiver.Type is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) &&
-                    receiver.Type.ClrType == nil {
+                    !MemberLookupHandleQueries.HasLegacyClrType(receiver.Type) {
                     // Issue #1162: a slice/array whose element is a
                     // same-compilation user type has a null backing
                     // ClrType during binding, so the CLR-property arm
@@ -1593,7 +1609,11 @@ internal partial class ExpressionBinder {
             return false
         }
         let memberName = name.IdentifierToken.ValueText
-        let nullableInnerClr = nullableUnderlying?.ClrType
+        let nullableInnerClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            nullableUnderlying,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if nullableInnerClr?.IsValueType == true && this.memberLookup.TryGetNullableConstructedType(
             nullableInnerClr,
             out var nullableClr
@@ -1676,7 +1696,11 @@ internal partial class ExpressionBinder {
                 if userCandidates.Length == 1 &&
                     userCandidates[0] is {IsExtension: true, TypeParameters: {IsDefaultOrEmpty: true}} single &&
                     single.Parameters.Length > 0 {
-                    if receiver.Type?.ClrType is {} srcExtRecvClr &&
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        receiver.Type,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is {} srcExtRecvClr &&
                         TryReportMissingAssemblyReferenceForMember(
                         name.IdentifierToken.Location,
                         srcExtRecvClr,
@@ -1775,7 +1799,11 @@ internal partial class ExpressionBinder {
             }
             if TryReportMissingAssemblyReferenceForMember(
                 memberNameSyntax.Location,
-                receiver.Type?.ClrType,
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    receiver.Type,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                ),
                 memberName,
                 isStatic: false,
                 canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver)
@@ -2201,7 +2229,11 @@ internal partial class ExpressionBinder {
             let tpImportedConstraint TypeSymbol? = tpSym.ClrInterfaceConstraint ?? tpSym.ClassConstraint
             if tpImportedConstraint != nil &&
                 !(tpImportedConstraint is StructSymbol) &&
-                tpImportedConstraint.ClrType is Type tpClr {
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                tpImportedConstraint,
+                $scope.References,
+                allowSymbolicErasure: true
+            ) is Type tpClr {
                 if allowEvents && ClrTypeUtilities.SafeGetEventIncludingInterfaces(
                     tpClr,
                     memberName,
@@ -2224,8 +2256,12 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        if TryGetClrInstanceMemberReceiverType(narrowedReceiver, out var clrInstanceReceiverType) &&
-            clrInstanceReceiverType?.ClrType is Type declaredClr &&
+        if TryGetClrInstanceMemberReceiverType(narrowedReceiver, out var clrInstanceReceiverType, $scope.References) &&
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            clrInstanceReceiverType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) is Type declaredClr &&
             $scope.References?.TryGetMemberLookupType(declaredClr, out var lookupClr) == true {
             if allowEvents && MemberLookup.SafeGetEventIncludingSelfAndInterfaces(
                 lookupClr,
@@ -2536,7 +2572,11 @@ internal partial class ExpressionBinder {
             }
             preBoundMultiArguments = multiArguments
         }
-        let multiClrTarget Type? = target.Type.ClrType ??
+        let multiClrTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol multiStruct {
                 GetInheritedClrBaseType(multiStruct)
@@ -2545,7 +2585,12 @@ internal partial class ExpressionBinder {
             }
         )
         if rectangular == nil &&
-            (target.Type is ImportedTypeSymbol or StructSymbol || target.Type.HasNullabilityAnnotation) &&
+            (
+            target.Type is ImportedTypeSymbol or
+                StructSymbol ||
+                target.Type.HasNullabilityAnnotation ||
+                ConversionMetadataHelpers.IsHandleBackedType(target.Type)
+        ) &&
             multiClrTarget != nil {
             // Issue #4350: a multi-parameter IMPORTED indexer — the runtime's
             // `Slice<T>.this[int index, bool fromEnd]`, reached through the
@@ -2692,10 +2737,15 @@ internal partial class ExpressionBinder {
                 }
                 builder.MoveToImmutable()
             }
+            let targetMultiReflectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                target.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
             if TryReportMissingApplicableInstanceIndexer(
                 targetLocation,
                 target,
-                target.Type.ClrType,
+                targetMultiReflectionClr,
                 extMultiArgs.Length
             ) {
                 return FailedMultiIndexError(target, extMultiArgs)
@@ -2710,7 +2760,7 @@ internal partial class ExpressionBinder {
             ) {
                 return fallbackMultiExtIdx
             }
-            if target.Type.ClrType is {} multiMissingClr &&
+            if targetMultiReflectionClr is {} multiMissingClr &&
                 TryReportMissingAssemblyReferenceForMember(
                 targetLocation,
                 multiMissingClr,
@@ -2876,7 +2926,7 @@ internal partial class ExpressionBinder {
         }
         // Issue #1022: a from-end index (`a[^n]`) reads the single element
         // `length - n`.
-        if boundIndexOverride != nil && ClrTypeUtilities.AreSame(boundIndexOverride.Type?.ClrType, typeof(Index)) {
+        if boundIndexOverride != nil && MemberLookupHandleQueries.IsWellKnownSystemIndex(boundIndexOverride.Type) {
             return BindSystemIndexAccess(
                 target,
                 boundIndexOverride,
@@ -2910,7 +2960,7 @@ internal partial class ExpressionBinder {
             if IsSystemRangeType(boundIndex.Type) {
                 return BindRangeValueSlice(target, boundIndex, targetLocation, indexSyntax, capturedReceiverAddress)
             }
-            if ClrTypeUtilities.AreSame(boundIndex.Type.ClrType, typeof(Index)) {
+            if MemberLookupHandleQueries.IsWellKnownSystemIndex(boundIndex.Type) {
                 return BindSystemIndexAccess(target, boundIndex, targetLocation, indexSyntax, capturedReceiverAddress)
             }
         }
@@ -3016,7 +3066,11 @@ internal partial class ExpressionBinder {
             }
         }
         let clrAnnotIdx Type? = if target.Type.HasNullabilityAnnotation {
-            target.Type.ClrType
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                target.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
             default(Type?)
         }
@@ -3138,7 +3192,11 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
             }
         }
-        let clrTarget Type? = target.Type.ClrType ??
+        let clrTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structTarget {
                 GetInheritedClrBaseType(structTarget)
@@ -3146,7 +3204,12 @@ internal partial class ExpressionBinder {
                 default(Type?)
             }
         )
-        if (target.Type is ImportedTypeSymbol || target.Type is StructSymbol) && clrTarget != nil {
+        if (
+            target.Type is ImportedTypeSymbol ||
+                target.Type is StructSymbol ||
+                ConversionMetadataHelpers.IsHandleBackedType(target.Type)
+        ) &&
+            clrTarget != nil {
             let idxArgs = ImmutableArray.Create(BoundIndexArg())
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrTarget, target)
             let outcome = this.memberLookup.TryResolveClrIndexer(
@@ -3217,10 +3280,15 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
+        let targetSingleReflectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
             clrIndexerOutcome != ClrIndexerResolutionOutcome.MissingAssemblyReference {
             let singleIndexArg = BoundIndexArg()
-            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, target.Type.ClrType, 1) {
+            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetSingleReflectionClr, 1) {
                 return BoundErrorExpression.WithFailedOperands(target, singleIndexArg)
             }
             if TryBindImportedExtensionIndexerRead(
@@ -3238,9 +3306,9 @@ internal partial class ExpressionBinder {
         if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
             return BoundErrorExpression.WithFailedOperands(target, boundIndex)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, target.Type.ClrType, 1) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetSingleReflectionClr, 1) &&
             target.Type != TypeSymbol.Error {
-            if target.Type.ClrType is {} singleMissingClr &&
+            if targetSingleReflectionClr is {} singleMissingClr &&
                 TryReportMissingAssemblyReferenceForMember(
                 targetLocation,
                 singleMissingClr,
@@ -3776,7 +3844,13 @@ internal partial class ExpressionBinder {
                             Diagnostics.ReportProtectedMemberInaccessible(
                                 diagnosticLocation,
                                 clrRead.Indexer.Name,
-                                ClrTypeDisplayName(clrRead.Indexer.DeclaringType ?? clrRead.Target.Type.ClrType)
+                                ClrTypeDisplayName(
+                                    clrRead.Indexer.DeclaringType ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                                        clrRead.Target.Type,
+                                        $scope.References,
+                                        allowSymbolicErasure: true
+                                    )
+                                )
                             )
                         } else {
                             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, boundReceiver.Type)
@@ -4358,7 +4432,7 @@ internal partial class ExpressionBinder {
         if NativeSliceTypes.TryGetElement(targetType, out _, out _) {
             return BindNativeSliceAssignment(target, indexSyntax, BindValue, diagnosticLocation, boundIndexOverride)
         }
-        if boundIndexOverride != nil && ClrTypeUtilities.AreSame(boundIndexOverride.Type?.ClrType, typeof(Index)) {
+        if boundIndexOverride != nil && MemberLookupHandleQueries.IsWellKnownSystemIndex(boundIndexOverride.Type) {
             return BindSystemIndexAssignment(
                 variable,
                 target,
@@ -4485,7 +4559,11 @@ internal partial class ExpressionBinder {
             ) {
                 return constrainedWrite
             }
-        } else if targetType.HasNullabilityAnnotation && targetType.ClrType is Type clrAnnotWr {
+        } else if targetType.HasNullabilityAnnotation && MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) is Type clrAnnotWr {
             let idxArgsAnnotWr = ImmutableArray.Create(BindIndexValue())
             let outcome = this.memberLookup.TryResolveClrIndexer(
                 targetType,
@@ -4604,13 +4682,8 @@ internal partial class ExpressionBinder {
                     let preProbeSnapshot = CaptureNarrowingBindSnapshot()
                     let prevCachedIndex = cachedIndexValue
                     let soleWriteIdx = BindIndexValue()
-                    let isIndexOrRangeWrite = soleWriteIdx.Type?.ClrType is {} idxClr &&
-                        (
-                        ClrTypeUtilities.AreSame(idxClr, typeof(Index)) || ClrTypeUtilities.AreSame(
-                            idxClr,
-                            typeof(Range)
-                        )
-                    )
+                    let isIndexOrRangeWrite = MemberLookupHandleQueries.IsWellKnownSystemIndex(soleWriteIdx.Type) ||
+                        MemberLookupHandleQueries.IsWellKnownSystemRange(soleWriteIdx.Type)
                     let soleWriteParam = writeIndexer.Parameters[0]
                     let soleWriteParamType = SubstituteIndexerType(soleWriteParam.Type, writeSubstitution)
                     if isIndexOrRangeWrite &&
@@ -4772,7 +4845,11 @@ internal partial class ExpressionBinder {
                 deferredUserWriteNoApplicable = true
             }
         }
-        let clrWriteTarget Type? = targetType.ClrType ??
+        let clrWriteTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if targetType is StructSymbol structWriteTarget {
                 GetInheritedClrBaseType(structWriteTarget)
@@ -4782,7 +4859,11 @@ internal partial class ExpressionBinder {
         )
         if !(targetType is TypeParameterSymbol) &&
             !targetType.HasNullabilityAnnotation &&
-            (targetType is ImportedTypeSymbol || targetType is StructSymbol) &&
+            (
+            targetType is ImportedTypeSymbol ||
+                targetType is StructSymbol ||
+                ConversionMetadataHelpers.IsHandleBackedType(targetType)
+        ) &&
             clrWriteTarget is Type clrTarget {
             let idxArgs = ImmutableArray.Create(BindIndexValue())
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrTarget, target)
@@ -4946,11 +5027,16 @@ internal partial class ExpressionBinder {
                 blockStringBuiltInExtensionWrite = true
             }
         }
+        let targetWriteReflectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if !blockStringBuiltInExtensionWrite &&
             clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
             clrIndexerOutcome != ClrIndexerResolutionOutcome.MissingAssemblyReference {
             let writeIndexArg = BindIndexValue()
-            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetType.ClrType, 1) {
+            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetWriteReflectionClr, 1) {
                 if valueSyntax != nil {
                     let _ = BindExpression(valueSyntax)
                 }
@@ -4981,9 +5067,9 @@ internal partial class ExpressionBinder {
         if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
             return BoundErrorExpression(nil)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetType.ClrType, 1) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetWriteReflectionClr, 1) &&
             targetType != TypeSymbol.Error {
-            if targetType.ClrType is {} writeMissingClr &&
+            if targetWriteReflectionClr is {} writeMissingClr &&
                 TryReportMissingAssemblyReferenceForMember(
                 diagnosticLocation,
                 writeMissingClr,
@@ -5381,7 +5467,7 @@ internal partial class ExpressionBinder {
         let diagMark = Diagnostics.Count
         let preProbe = CaptureNarrowingBindSnapshot()
         let bound = BindExpression(syntax)
-        if !(bound is BoundErrorExpression) && ClrTypeUtilities.AreSame(bound.Type.ClrType, typeof(Index)) {
+        if !(bound is BoundErrorExpression) && MemberLookupHandleQueries.IsWellKnownSystemIndex(bound.Type) {
             ApplySubExpressionNarrowingEffects(syntax, bound)
             indexValue = bound
             return true
@@ -5420,7 +5506,11 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350: a user type that declares a
         // `this[System.Index]` indexer (among possibly several overloads)
         // receives the Index value directly, as C# binds it.
-        let clrType Type? = target.Type.ClrType ??
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structIndexTarget {
                 GetInheritedClrBaseType(structIndexTarget)
@@ -5798,7 +5888,11 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350: a user `this[System.Index]` indexer
         // receives the Index value directly; a ref-returning getter with no
         // setter stores through the returned reference.
-        let clrType Type? = targetType.ClrType ??
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if targetType is StructSymbol structIndexAssignTarget {
                 GetInheritedClrBaseType(structIndexAssignTarget)
@@ -6608,7 +6702,11 @@ internal partial class ExpressionBinder {
             return true
         }
         let clrAnnotIdx Type? = if target.Type.HasNullabilityAnnotation {
-            target.Type.ClrType
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                target.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
             default(Type?)
         }
@@ -6654,7 +6752,11 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        let concreteClrTarget Type? = target.Type.ClrType ??
+        let concreteClrTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structConcreteTarget {
                 GetInheritedClrBaseType(structConcreteTarget)
@@ -6665,7 +6767,7 @@ internal partial class ExpressionBinder {
         let concreteClrAncestors = if target.Type is StructSymbol or InterfaceSymbol {
             CollectConcreteSourceClrAncestors(target.Type, concreteClrTarget)
         } else {
-            default(List[(Symbol TypeSymbol, ClrType Type)]?)
+            default(List[(Symbol TypeSymbol, RuntimeType Type)]?)
         }
         let usedConcreteJointRead = concreteClrAncestors != nil && concreteClrAncestors.Count > 0
         if usedConcreteJointRead &&
@@ -6773,7 +6875,11 @@ internal partial class ExpressionBinder {
                 deferredUserNoApplicable = true
             }
         }
-        let clrTarget Type? = target.Type.ClrType ??
+        let clrTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structTarget {
                 GetInheritedClrBaseType(structTarget)
@@ -6782,7 +6888,11 @@ internal partial class ExpressionBinder {
             }
         )
         if !usedConcreteJointRead &&
-            (target.Type is ImportedTypeSymbol || target.Type is StructSymbol) &&
+            (
+            target.Type is ImportedTypeSymbol ||
+                target.Type is StructSymbol ||
+                ConversionMetadataHelpers.IsHandleBackedType(target.Type)
+        ) &&
             clrTarget != nil {
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrTarget, target)
             let outcome = this.memberLookup.TryResolveClrIndexer(
@@ -6856,16 +6966,21 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
+        let fallbackReadReflectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if clrIndexerOutcome == ClrIndexerResolutionOutcome.Ambiguous ||
             clrIndexerOutcome == ClrIndexerResolutionOutcome.MissingAssemblyReference {
-            let _ = ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexLocation, target.Type.ClrType, 1)
+            let _ = ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexLocation, fallbackReadReflectionClr, 1)
             result = BoundErrorExpression.WithFailedOperands(target, indexValue)
             return true
         }
         if !allowExtensions {
             return false
         }
-        if TryReportMissingApplicableInstanceIndexer(indexLocation, target, target.Type.ClrType, 1) {
+        if TryReportMissingApplicableInstanceIndexer(indexLocation, target, fallbackReadReflectionClr, 1) {
             result = BoundErrorExpression.WithFailedOperands(target, indexValue)
             return true
         }
@@ -6947,7 +7062,11 @@ internal partial class ExpressionBinder {
             result = constrainedFallbackWrite
             return true
         }
-        let concreteWriteClrTarget Type? = targetType.ClrType ??
+        let concreteWriteClrTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if targetType is StructSymbol structConcreteWriteTarget {
                 GetInheritedClrBaseType(structConcreteWriteTarget)
@@ -6958,7 +7077,7 @@ internal partial class ExpressionBinder {
         let concreteWriteClrAncestors = if targetType is StructSymbol or InterfaceSymbol {
             CollectConcreteSourceClrAncestors(targetType, concreteWriteClrTarget)
         } else {
-            default(List[(Symbol TypeSymbol, ClrType Type)]?)
+            default(List[(Symbol TypeSymbol, RuntimeType Type)]?)
         }
         let usedConcreteJointWrite = concreteWriteClrAncestors != nil && concreteWriteClrAncestors.Count > 0
         if usedConcreteJointWrite &&
@@ -7157,7 +7276,11 @@ internal partial class ExpressionBinder {
                 deferredUserNoApplicable = true
             }
         }
-        let clrWriteTarget Type? = targetType.ClrType ??
+        let clrWriteTarget Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if targetType is StructSymbol structWriteTarget {
                 GetInheritedClrBaseType(structWriteTarget)
@@ -7167,7 +7290,12 @@ internal partial class ExpressionBinder {
         )
         if !usedConcreteJointWrite &&
             !(targetType is TypeParameterSymbol) &&
-            (targetType is ImportedTypeSymbol || targetType is StructSymbol || targetType.HasNullabilityAnnotation) &&
+            (
+            targetType is ImportedTypeSymbol ||
+                targetType is StructSymbol ||
+                targetType.HasNullabilityAnnotation ||
+                ConversionMetadataHelpers.IsHandleBackedType(targetType)
+        ) &&
             clrWriteTarget is Type clrTarget {
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrTarget, target)
             let outcome = this.memberLookup.TryResolveClrIndexer(
@@ -7325,16 +7453,26 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
+        let fallbackWriteReflectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            targetType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if clrIndexerOutcome == ClrIndexerResolutionOutcome.Ambiguous ||
             clrIndexerOutcome == ClrIndexerResolutionOutcome.MissingAssemblyReference {
-            let _ = ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetType.ClrType, 1)
+            let _ = ReportClrIndexerResolutionFailure(
+                clrIndexerOutcome,
+                indexSyntax.Location,
+                fallbackWriteReflectionClr,
+                1
+            )
             result = BoundErrorExpression(nil)
             return true
         }
         if !allowExtensions {
             return false
         }
-        if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetType.ClrType, 1) {
+        if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, fallbackWriteReflectionClr, 1) {
             if valueSyntax != nil {
                 let _ = BindExpression(valueSyntax)
             }
@@ -7475,7 +7613,7 @@ internal partial class ExpressionBinder {
     private func CollectConstrainedIndexerConstraints(
         tp TypeParameterSymbol,
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)]
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)]
     ) {
         let visited = HashSet[TypeParameterSymbol]()
         let seenUser = HashSet[TypeSymbol]()
@@ -7502,7 +7640,11 @@ internal partial class ExpressionBinder {
                     } else {
                         baseClr
                     }
-                    if effective.ClrType is {} baseClrType {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        effective,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is {} baseClrType {
                         AddClrConstraint(effective, baseClrType)
                     }
                 }
@@ -7514,7 +7656,11 @@ internal partial class ExpressionBinder {
             if cur.InterfaceConstraint is {} iface {
                 AddUserInterface(iface)
             }
-            if cur.ClrInterfaceConstraint is {} clrIface && clrIface.ClrType is {} clrIfaceType {
+            if cur.ClrInterfaceConstraint is {} clrIface && MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                clrIface,
+                $scope.References,
+                allowSymbolicErasure: true
+            ) is {} clrIfaceType {
                 AddClrConstraint(clrIface, clrIfaceType)
             }
             if cur.ClassConstraint is {} rawClass {
@@ -7526,7 +7672,11 @@ internal partial class ExpressionBinder {
                     if GetInheritedClrBaseType(userClass) is {} inheritedClr {
                         AddClrConstraint(userClass, inheritedClr)
                     }
-                } else if unwrappedClass.ClrType is {} clrClassType {
+                } else if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    unwrappedClass,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                ) is {} clrClassType {
                     AddClrConstraint(unwrappedClass, clrClassType)
                 }
             }
@@ -7536,7 +7686,7 @@ internal partial class ExpressionBinder {
 
     private func HasConstrainedIndexerConstraint(tp TypeParameterSymbol) bool {
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         return userConstraints.Count > 0 || clrConstraints.Count > 0
     }
@@ -7622,7 +7772,11 @@ internal partial class ExpressionBinder {
             if clrDeclaringOwnerSymbol != nil {
                 return ClrSymbolicTypeInheritsOrEquals(candidateClrSym, clrDeclaringOwnerSymbol)
             }
-            return candidateClrSym.ClrType is {} ic &&
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                candidateClrSym,
+                $scope.References,
+                allowSymbolicErasure: true
+            ) is {} ic &&
                 (
                 ClrTypeUtilities.AreSame(ic, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
                     ic,
@@ -7715,9 +7869,9 @@ internal partial class ExpressionBinder {
     }
 
     private func CollectConcreteSourceClrAncestors(receiverType TypeSymbol, clrType Type?) List[
-        (Symbol TypeSymbol, ClrType Type)
+        (Symbol TypeSymbol, RuntimeType Type)
     ] {
-        let clrList = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrList = List[(Symbol TypeSymbol, RuntimeType Type)]()
         if clrType != nil {
             clrList.Add((receiverType, clrType))
         }
@@ -7735,7 +7889,11 @@ internal partial class ExpressionBinder {
                     } else {
                         baseClr
                     }
-                    if effective.ClrType is {} effectiveClr {
+                    if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        effective,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is {} effectiveClr {
                         clrList.Add((effective, effectiveClr))
                     }
                 }
@@ -7879,7 +8037,7 @@ internal partial class ExpressionBinder {
     /// parameters and by-value over `in` on related owners while reporting ambiguity on ties (#6388).
     private func TryResolveConstrainedIndexerByParamType(
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)],
         target BoundExpression?,
         expectedParamClrType Type,
         out userWinner(
@@ -8023,8 +8181,8 @@ internal partial class ExpressionBinder {
         }
         let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
         for clrEntry in clrConstraints {
-            let allowProt = target != nil && IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+            let allowProt = target != nil && IsFamilyAccessibleClrMember(clrEntry.RuntimeType, target)
+            for candidateType in EnumerateNativeShapeTypes(clrEntry.RuntimeType) {
                 let flags = ClrMemberVisibility.Widen(
                     BindingFlags.Public | BindingFlags.Instance,
                     allowProt || CanAccessInternalsOf(candidateType)
@@ -8185,7 +8343,7 @@ internal partial class ExpressionBinder {
     /// getter accessibility, and reporting ambiguity on unrelated inherited slots (#6388).
     private func TryResolveConstrainedCountProperty(
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)],
         target BoundExpression,
         out userCount(Property PropertySymbol, Owner TypeSymbol)?,
         out clrCount(Symbol TypeSymbol, Member MemberInfo)?,
@@ -8265,8 +8423,8 @@ internal partial class ExpressionBinder {
             let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
             let clrAllowProt = Dictionary[MemberInfo, bool](ReferenceEqualityComparer.Instance)
             for clrEntry in clrConstraints {
-                let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-                for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+                let allowProt = IsFamilyAccessibleClrMember(clrEntry.RuntimeType, target)
+                for candidateType in EnumerateNativeShapeTypes(clrEntry.RuntimeType) {
                     let flags = ClrMemberVisibility.Widen(
                         BindingFlags.Public | BindingFlags.Instance,
                         allowProt || CanAccessInternalsOf(candidateType)
@@ -8341,7 +8499,7 @@ internal partial class ExpressionBinder {
     /// ambiguity detection (#6388).
     private func TryResolveConstrainedSliceMethod(
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)],
         target BoundExpression,
         out userSlice(Method FunctionSymbol, Owner TypeSymbol, ReturnType TypeSymbol)?,
         out clrSlice(Symbol TypeSymbol, Method MethodInfo)?,
@@ -8429,8 +8587,8 @@ internal partial class ExpressionBinder {
         }
         let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
         for clrEntry in clrConstraints {
-            let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+            let allowProt = IsFamilyAccessibleClrMember(clrEntry.RuntimeType, target)
+            for candidateType in EnumerateNativeShapeTypes(clrEntry.RuntimeType) {
                 let flags = ClrMemberVisibility.Widen(
                     BindingFlags.Public | BindingFlags.Instance,
                     allowProt || CanAccessInternalsOf(candidateType)
@@ -8521,7 +8679,13 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportProtectedMemberInaccessible(
                     targetLocation,
                     clrWinner.Property.Name,
-                    ClrTypeDisplayName(clrWinner.Property.DeclaringType ?? clrWinner.Symbol.ClrType)
+                    ClrTypeDisplayName(
+                        clrWinner.Property.DeclaringType ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                            clrWinner.Symbol,
+                            $scope.References,
+                            allowSymbolicErasure: true
+                        )
+                    )
                 )
             } else {
                 Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
@@ -8564,7 +8728,7 @@ internal partial class ExpressionBinder {
     ) bool {
         result = nil
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         if userConstraints.Count == 0 && clrConstraints.Count == 0 {
             return false
@@ -8770,7 +8934,7 @@ internal partial class ExpressionBinder {
     ) bool {
         result = nil
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         if userConstraints.Count == 0 && clrConstraints.Count == 0 {
             return false
@@ -8923,7 +9087,13 @@ internal partial class ExpressionBinder {
                     Diagnostics.ReportProtectedMemberInaccessible(
                         diagnosticLocation,
                         exactProp.Name,
-                        ClrTypeDisplayName(exactProp.DeclaringType ?? ec.Symbol.ClrType)
+                        ClrTypeDisplayName(
+                            exactProp.DeclaringType ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                                ec.Symbol,
+                                $scope.References,
+                                allowSymbolicErasure: true
+                            )
+                        )
                     )
                 } else {
                     Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
@@ -9194,7 +9364,13 @@ internal partial class ExpressionBinder {
                         Diagnostics.ReportProtectedMemberInaccessible(
                             diagnosticLocation,
                             intIndexer.Name,
-                            ClrTypeDisplayName(intIndexer.DeclaringType ?? ic.Symbol.ClrType)
+                            ClrTypeDisplayName(
+                                intIndexer.DeclaringType ?? MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                                    ic.Symbol,
+                                    $scope.References,
+                                    allowSymbolicErasure: true
+                                )
+                            )
                         )
                     } else {
                         Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
@@ -9319,7 +9495,7 @@ internal partial class ExpressionBinder {
     ) bool {
         result = nil
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         if userConstraints.Count == 0 && clrConstraints.Count == 0 {
             return false
@@ -9506,7 +9682,7 @@ internal partial class ExpressionBinder {
     ) bool {
         result = nil
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         if userConstraints.Count == 0 && clrConstraints.Count == 0 {
             return false
@@ -10107,7 +10283,7 @@ internal partial class ExpressionBinder {
         out deferredUserNoApplicable bool
     ) bool {
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tpIndexTarget, userConstraints, clrConstraints)
         return TryBindJointNativeSingleArgIndexerRead(
             tpIndexTarget,
@@ -10129,7 +10305,7 @@ internal partial class ExpressionBinder {
     private func TryBindJointNativeSingleArgIndexerRead(
         tpIndexTarget TypeParameterSymbol?,
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)],
         target BoundExpression,
         nativeTarget BoundExpression,
         indexValue BoundExpression,
@@ -10159,7 +10335,7 @@ internal partial class ExpressionBinder {
             userJointMeta.Add((u.Owner, u.Synthetic, u.Applicable, i))
         }
         let resolvedClrs = List[
-            (Symbol TypeSymbol, ClrType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
+            (Symbol TypeSymbol, RuntimeType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
         ]()
         let clrJointMeta = List[
             (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
@@ -10167,7 +10343,7 @@ internal partial class ExpressionBinder {
         var anyVisibleClr = false
         for clrEntry in clrConstraints {
             let clrConstraint = clrEntry.Symbol
-            let clrConstraintType = clrEntry.ClrType
+            let clrConstraintType = clrEntry.RuntimeType
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrConstraintType, target)
             let clrMatches = this.memberLookup.CollectApplicableSingleArgClrIndexers(
                 clrConstraint,
@@ -10251,7 +10427,7 @@ internal partial class ExpressionBinder {
             if TryReportMissingApplicableInstanceIndexer(
                 indexLocation,
                 target,
-                c.ClrType,
+                c.RuntimeType,
                 1,
                 maxLevel: c.Property.DeclaringType
             ) {
@@ -10265,7 +10441,7 @@ internal partial class ExpressionBinder {
                     Diagnostics.ReportProtectedMemberInaccessible(
                         targetLocation,
                         c.Property.Name,
-                        ClrTypeDisplayName(c.Property.DeclaringType ?? c.ClrType)
+                        ClrTypeDisplayName(c.Property.DeclaringType ?? c.RuntimeType)
                     )
                 } else {
                     Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
@@ -10408,7 +10584,7 @@ internal partial class ExpressionBinder {
         out deferredUserNoApplicable bool
     ) bool {
         let userConstraints = List[TypeSymbol]()
-        let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
+        let clrConstraints = List[(Symbol TypeSymbol, RuntimeType Type)]()
         CollectConstrainedIndexerConstraints(tpIndexTarget, userConstraints, clrConstraints)
         return TryBindJointNativeSingleArgIndexerWrite(
             tpIndexTarget,
@@ -10438,7 +10614,7 @@ internal partial class ExpressionBinder {
     private func TryBindJointNativeSingleArgIndexerWrite(
         tpIndexTarget TypeParameterSymbol?,
         userConstraints List[TypeSymbol],
-        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        clrConstraints List[(Symbol TypeSymbol, RuntimeType Type)],
         variable VariableSymbol,
         target BoundExpression,
         liveWriteTarget BoundExpression,
@@ -10621,7 +10797,7 @@ internal partial class ExpressionBinder {
             writeUserJointMeta.Add((u.Owner, u.Synthetic, u.Applicable, i))
         }
         let resolvedWriteClrs = List[
-            (Symbol TypeSymbol, ClrType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
+            (Symbol TypeSymbol, RuntimeType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
         ]()
         let writeClrJointMeta = List[
             (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
@@ -10629,7 +10805,7 @@ internal partial class ExpressionBinder {
         var anyVisibleWriteClr = false
         for clrEntry in clrConstraints {
             let clrConstraint = clrEntry.Symbol
-            let clrConstraintType = clrEntry.ClrType
+            let clrConstraintType = clrEntry.RuntimeType
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrConstraintType, target)
             let clrMatches = this.memberLookup.CollectApplicableSingleArgClrIndexers(
                 clrConstraint,
@@ -10674,7 +10850,7 @@ internal partial class ExpressionBinder {
             if TryReportMissingApplicableInstanceIndexer(
                 indexSyntax.Location,
                 target,
-                c.ClrType,
+                c.RuntimeType,
                 1,
                 maxLevel: c.Property.DeclaringType
             ) {
@@ -10693,7 +10869,7 @@ internal partial class ExpressionBinder {
                         Diagnostics.ReportProtectedMemberInaccessible(
                             diagnosticLocation,
                             c.Property.Name,
-                            ClrTypeDisplayName(c.Property.DeclaringType ?? c.ClrType)
+                            ClrTypeDisplayName(c.Property.DeclaringType ?? c.RuntimeType)
                         )
                     } else {
                         Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
@@ -10836,8 +11012,8 @@ internal partial class ExpressionBinder {
         if soleInapplicableWriteUserIndex >= 0 {
             let fallbackUser = visibleWriteUsers[soleInapplicableWriteUserIndex]
             if !deferUserNoApplicable {
-                let isIndexOrRangeWrite = idxArgs[0].Type?.ClrType is {} idxClr &&
-                    (ClrTypeUtilities.AreSame(idxClr, typeof(Index)) || ClrTypeUtilities.AreSame(idxClr, typeof(Range)))
+                let isIndexOrRangeWrite = MemberLookupHandleQueries.IsWellKnownSystemIndex(idxArgs[0].Type) ||
+                    MemberLookupHandleQueries.IsWellKnownSystemRange(idxArgs[0].Type)
                 if isIndexOrRangeWrite &&
                     TryBindImportedExtensionIndexerWrite(
                     target,
@@ -11054,9 +11230,8 @@ internal partial class ExpressionBinder {
     // matches `Index.GetOffset`. From-start indices stay on `Index.GetOffset`
     // so counted receivers still evaluate `Length`/`Count`.
     private func TryGetNonNegativeConstantFromEndIndex(indexValue BoundExpression, out constantOffset int32) bool {
-        if indexValue is BoundClrConstructorCallExpression ctor && ClrTypeUtilities.AreSame(
-            ctor.ClrType,
-            typeof(Index)
+        if indexValue is BoundClrConstructorCallExpression ctor && MemberLookupHandleQueries.IsWellKnownSystemIndex(
+            ctor.Type
         ) &&
             ctor.Arguments.Length == 2 &&
             TryGetNonNegativeConstantInt32(ctor.Arguments[0], out var offset) &&
@@ -11096,8 +11271,8 @@ internal partial class ExpressionBinder {
         if target.Type == TypeSymbol.String {
             return true
         }
-        if target.Type.ClrType is {IsGenericType: true} clrType {
-            let defName = clrType.GetGenericTypeDefinition().FullName
+        if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(target.Type, out var defName) &&
+            ConversionMetadataHelpers.IsCoreLibrarySymbol(target.Type) {
             return defName is "System.Span`1" or "System.ReadOnlySpan`1"
         }
         return false
@@ -11157,7 +11332,11 @@ internal partial class ExpressionBinder {
         if target.Type == TypeSymbol.String {
             return BindStringSlice(target, $range)
         }
-        let clrType Type? = target.Type.ClrType ??
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structSliceTarget {
                 GetInheritedClrBaseType(structSliceTarget)
@@ -11514,7 +11693,7 @@ internal partial class ExpressionBinder {
             return Capture(RangeBound(convertedSpecial, FromEnd: false, IsIndexValue: false))
         }
         let bound = BindExpression(boundSyntax)
-        if !(bound is BoundErrorExpression) && ClrTypeUtilities.AreSame(bound.Type?.ClrType, typeof(Index)) {
+        if !(bound is BoundErrorExpression) && MemberLookupHandleQueries.IsWellKnownSystemIndex(bound.Type) {
             ApplySubExpressionNarrowingEffects(boundSyntax, bound)
             return Capture(RangeBound(bound, FromEnd: false, IsIndexValue: true))
         }
@@ -11753,7 +11932,11 @@ internal partial class ExpressionBinder {
             )
             return BoundBlockExpression(nil, statements.ToImmutable(), call)
         }
-        let clrType Type? = target.Type.ClrType ??
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            target.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) ??
             (
             if target.Type is StructSymbol structRangeValueTarget {
                 GetInheritedClrBaseType(structRangeValueTarget)
@@ -12212,17 +12395,16 @@ internal partial class ExpressionBinder {
             return
         }
         // The receiver of GetAwaiter() must have a ValueTask or ValueTask<T> type.
-        let awaiterReceiverType Type? = getAwaiterCall.Receiver?.Type?.ClrType
-        if awaiterReceiverType == nil {
+        let awaiterReceiverSym = getAwaiterCall.Receiver?.Type
+        if awaiterReceiverSym == nil {
             return
         }
-        var fullName string?
-        if awaiterReceiverType.IsGenericType && !awaiterReceiverType.IsGenericTypeDefinition {
-            fullName = awaiterReceiverType.GetGenericTypeDefinition()?.FullName
-        } else {
-            fullName = awaiterReceiverType.FullName
-        }
-        if fullName == "System.Threading.Tasks.ValueTask" || fullName == "System.Threading.Tasks.ValueTask`1" {
+        if ConversionMetadataHelpers.IsWellKnownValueTaskType(awaiterReceiverSym, $scope.References) ||
+            (
+            MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(awaiterReceiverSym, out var vtDefName) &&
+                vtDefName == "System.Threading.Tasks.ValueTask`1" &&
+                MemberLookupHandleQueries.IsTaskShapedReturnImported(awaiterReceiverSym)
+        ) {
             Diagnostics.ReportValueTaskDirectGetResult(callSyntax.Identifier.Location)
         }
     }
@@ -12297,7 +12479,11 @@ internal partial class ExpressionBinder {
             }
         }
         let importedClassConstraint TypeSymbol? = tpRecv.ClassConstraint
-        let importedClass Type? = importedClassConstraint?.ClrType
+        let importedClass Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            importedClassConstraint,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if importedClassConstraint != nil && importedClass != nil {
             let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                 importedClass,
@@ -12339,7 +12525,11 @@ internal partial class ExpressionBinder {
             return propertyAccess
         }
         if tpRecv.ClrInterfaceConstraint is TypeSymbol clrInterfaceConstraint &&
-            clrInterfaceConstraint.ClrType is Type clrInterface &&
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            clrInterfaceConstraint,
+            $scope.References,
+            allowSymbolicErasure: true
+        ) is Type clrInterface &&
             clrInterface.IsInterface {
             let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                 clrInterface,
@@ -12545,7 +12735,11 @@ internal partial class ExpressionBinder {
                     // static method via reflection rather than TypeMemberModel,
                     // mirroring the imported-instance CLR path (issue #943).
                     if tpSym.ClrInterfaceConstraint is TypeSymbol clrConstraint &&
-                        clrConstraint.ClrType is Type clrInterface &&
+                        MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        clrConstraint,
+                        $scope.References,
+                        allowSymbolicErasure: true
+                    ) is Type clrInterface &&
                         clrInterface.IsInterface &&
                         TryBindTypeParameterStaticClrCall(
                         tpSym,
@@ -13345,12 +13539,12 @@ internal partial class ExpressionBinder {
             if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(tupleType.ElementTypes[index], out _) {
                 return false
             }
-            if tupleType.ClrType == nil {
+            if !MemberLookupHandleQueries.TryGetLegacyClrType(tupleType, out var tupleClr) {
                 return true
             }
             let fieldName = "Item" + (index + 1).ToString(CultureInfo.InvariantCulture)
             let field FieldInfo? = ClrTypeUtilities.SafeGetField(
-                tupleType.ClrType,
+                tupleClr,
                 fieldName,
                 BindingFlags.Public | BindingFlags.Instance
             )
@@ -13806,7 +14000,10 @@ internal partial class ExpressionBinder {
                     default(MethodInfo?)
                 }
             }
-            let declaredClrType Type? = declaredType.ClrType
+            let declaredClrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                declaredType,
+                allowSymbolicErasure: true
+            )
             if declaredClrType == nil {
                 return if IsClrMethodAvailableOnSourceType(declaredType, selected) {
                     WithCompatibleReturn(selected)
@@ -13845,13 +14042,14 @@ internal partial class ExpressionBinder {
             // against the narrowed receiver's CLR type; selected.DeclaringType is
             // the base type for an inherited method. An unresolvable receiver
             // (for example a source type) keeps the concrete call (fail-safe).
-            let receiverClrType Type? = (
+            let receiverClrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                 if receiverType.TryGetStatedNullableUnderlying(out var nullableReceiverUnderlying) {
                     nullableReceiverUnderlying
                 } else {
                     receiverType
-                }
-            ).ClrType
+                },
+                allowSymbolicErasure: true
+            )
             if !declaredClrType.IsInterface ||
                 selected.DeclaringType == nil ||
                 receiverClrType == nil ||
@@ -14206,17 +14404,19 @@ internal partial class ExpressionBinder {
                 return false
             }
             for current in structType.GetHierarchy() {
-                if current.ImportedBaseType?.ClrType is {} importedBase && ClrTypeUtilities.IsAssignableByName(
-                    declaringClrType,
-                    importedBase
-                ) {
+                if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    current.ImportedBaseType,
+                    allowSymbolicErasure: true
+                ) is {} importedBase &&
+                    ClrTypeUtilities.IsAssignableByName(declaringClrType, importedBase) {
                     return true
                 }
                 if current.ImplementedClrInterfaces.Any(
-                    (type TypeSymbol) -> type.ClrType is {} clrInterface && ClrTypeUtilities.IsAssignableByName(
-                        declaringClrType,
-                        clrInterface
-                    )
+                    (type TypeSymbol) -> MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                        type,
+                        allowSymbolicErasure: true
+                    ) is {} clrInterface &&
+                        ClrTypeUtilities.IsAssignableByName(declaringClrType, clrInterface)
                 ) {
                     return true
                 }
@@ -14279,7 +14479,8 @@ internal partial class ExpressionBinder {
         /// cs2gs output depended on it; #4356 fixed cs2gs and deleted it, along
         /// with its twin in (cref:TryGetUserInstanceMemberReceiverType).
         private func CanBindClrInstanceMember(receiver BoundExpression?) bool {
-            return receiver?.Type?.ClrType != nil && !receiver.Type.IsStatedNullable
+            return receiver?.Type != nil && MemberLookupHandleQueries.HasImportedClrMemberSurface(receiver.Type) &&
+                !receiver.Type.IsStatedNullable
         }
 
         /// Returns the G#-declared class or struct whose instance members a
@@ -14313,7 +14514,8 @@ internal partial class ExpressionBinder {
         /// @returns `true` when CLR instance lookup may proceed.
         private func TryGetClrInstanceMemberReceiverType(
             receiver BoundExpression?,
-            @NotNullWhen(true) out effectiveType TypeSymbol?
+            @NotNullWhen(true) out effectiveType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             if CanBindClrInstanceMember(receiver) {
                 // CanBindClrInstanceMember proves that the receiver expression is present.
@@ -14324,6 +14526,7 @@ internal partial class ExpressionBinder {
             // elements): surface the symbolic constructed BCL view.
             if receiver?.Type is TypeSymbol receiverType && MemberLookup.TryGetSymbolicOpenReceiverView(
                 receiverType,
+                references,
                 out var symbolicView
             ) {
                 effectiveType = symbolicView
@@ -14342,11 +14545,10 @@ internal partial class ExpressionBinder {
             if type.IsStatedNullable {
                 return nil
             }
-            return if type.ClrType is {IsArray: true} clr && clr.GetArrayRank() > 1 {
-                RectangularArrayTypeSymbol.Get(
-                    TypeSymbol.FromClrTypeWithoutNullability(clr.GetElementType(), NullabilityFreeReason.TypeStructure),
-                    clr.GetArrayRank()
-                )
+            return if MemberLookupHandleQueries.TryGetImportedArrayShape(type, out var rank, out _, out var elemSym) &&
+                rank > 1 &&
+                elemSym != nil {
+                RectangularArrayTypeSymbol.Get(elemSym, rank)
             } else {
                 default(RectangularArrayTypeSymbol?)
             }
@@ -14620,18 +14822,24 @@ internal partial class ExpressionBinder {
             return switch type {
                 case arr is ArrayTypeSymbol: arr.ElementType
                 case slice is SliceTypeSymbol: slice.ElementType
-                case imp is ImportedTypeSymbol when imp.ClrType?.IsSZArray == true: if imp.TypeArguments.Length == 1 {
+                case metaArr is MetadataArrayTypeSymbol when metaArr.IsVector: metaArr.ElementType
+                case imp is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
+                    imp,
+                    out var impClr
+                ) &&
+                    impClr.IsSZArray: if imp.TypeArguments.Length == 1 {
                     imp.TypeArguments[0]
                 } else {
                     ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                        imp.ClrType!!.GetElementType(),
+                        impClr.GetElementType(),
                         TypeSymbol.FromClrTypeWithoutNullability(
-                            imp.ClrType!!.GetElementType(),
+                            impClr.GetElementType(),
                             NullabilityFreeReason.TypeStructure
                         )
                     )
                 }
-                default: if type.ClrType is {IsSZArray: true} annotSzArray &&
+                default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotSzArray) &&
+                    annotSzArray.IsSZArray &&
                     type.TryGetAnnotatedTypeArgumentForClrType(annotSzArray.GetElementType()!!, out var annotatedElem) {
                     ByRefStorageMatching.PreserveReferenceTupleIdentity(annotSzArray.GetElementType(), annotatedElem)
                 } else {
@@ -14688,9 +14896,7 @@ internal partial class ExpressionBinder {
         // Issue #1038: a `System.Range`-typed value used as an index argument
         // (`a[r]`) slices the target. Uses ClrTypeUtilities.IsSameAs per the issue
         // #835 guard against reference-identity typeof comparisons.
-        private func IsSystemRangeType(type TypeSymbol) bool {
-            return type?.ClrType != nil && type.ClrType.IsSameAs(typeof(Range))
-        }
+        private func IsSystemRangeType(type TypeSymbol) bool -> MemberLookupHandleQueries.IsWellKnownSystemRange(type)
 
         private func EnumerateNativeShapeTypes(clrType Type) IEnumerable[Type] {
             if clrType.IsInterface {
@@ -14742,10 +14948,11 @@ internal partial class ExpressionBinder {
 
         private func ResolveClrCandidateDeclaringOwner(receiverSym TypeSymbol, member MemberInfo) TypeSymbol {
             let projected = MemberLookup.GetClrMemberDeclaringTypeSymbol(receiverSym, member)
-            if member.DeclaringType is {} decl && projected.ClrType is {} projClr && !ClrTypeUtilities.AreSame(
-                projClr,
-                decl
-            ) {
+            if member.DeclaringType is {} decl && MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                projected,
+                allowSymbolicErasure: true
+            ) is {} projClr &&
+                !ClrTypeUtilities.AreSame(projClr, decl) {
                 return TypeSymbol.FromClrTypeWithoutNullability(decl, NullabilityFreeReason.TypeStructure)
             }
             return projected
@@ -14755,8 +14962,22 @@ internal partial class ExpressionBinder {
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(candidateClrSym, targetClrOwner) {
                 return true
             }
-            if candidateClrSym.ClrType is {} candClr &&
-                targetClrOwner.ClrType is {} targetClr &&
+            if MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
+                candidateClrSym,
+                targetClrOwner,
+                out var metaInherits
+            ) &&
+                metaInherits {
+                return true
+            }
+            if MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                candidateClrSym,
+                allowSymbolicErasure: true
+            ) is {} candClr &&
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                targetClrOwner,
+                allowSymbolicErasure: true
+            ) is {} targetClr &&
                 !targetClr.IsGenericType {
                 return ClrTypeUtilities.AreSame(candClr, targetClr) || MemberLookup.IsMoreDerivedClrType(
                     candClr,
@@ -14910,20 +15131,29 @@ internal partial class ExpressionBinder {
             return switch type {
                 case arr is ArrayTypeSymbol: arr.ElementType
                 case slice is SliceTypeSymbol: slice.ElementType
-                case imp is ImportedTypeSymbol when imp.ClrType?.IsArray == true &&
-                    imp.ClrType.GetArrayRank() == 1: if imp.TypeArguments.Length == 1 {
+                case metaArr is MetadataArrayTypeSymbol: metaArr.ElementType
+                case imp is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
+                    imp,
+                    out var impClr
+                ) &&
+                    impClr.IsArray &&
+                    impClr.GetArrayRank() == 1: if imp.TypeArguments.Length == 1 {
                     imp.TypeArguments[0]
                 } else {
                     ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                        imp.ClrType!!.GetElementType(),
+                        impClr.GetElementType(),
                         TypeSymbol.FromClrTypeWithoutNullability(
-                            imp.ClrType!!.GetElementType(),
+                            impClr.GetElementType(),
                             NullabilityFreeReason.TypeStructure
                         )
                     )
                 }
-                default: if type.ClrType is {IsArray: true} annotArray && annotArray.GetArrayRank() == 1 &&
-                    type.TryGetAnnotatedTypeArgumentForClrType(annotArray.GetElementType()!!, out var annotatedElem) {
+                default: if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var annotArray) &&
+                    annotArray.IsArray &&
+                    annotArray.GetArrayRank() == 1 && type.TryGetAnnotatedTypeArgumentForClrType(
+                    annotArray.GetElementType()!!,
+                    out var annotatedElem
+                ) {
                     ByRefStorageMatching.PreserveReferenceTupleIdentity(annotArray.GetElementType(), annotatedElem)
                 } else {
                     default(TypeSymbol?)

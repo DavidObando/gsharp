@@ -1187,22 +1187,12 @@ internal class BinderContext {
             if type is not StructSymbol{IsClass: true} enclosingClass {
                 continue
             }
-            let importedBase = TypeMemberModel.GetNearestImportedBase(enclosingClass)?.ClrType
-            var currentClr Type? = importedBase
-            while currentClr != nil {
-                let currentDef = if currentClr.IsGenericType {
-                    currentClr.GetGenericTypeDefinition()
-                } else {
-                    currentClr
-                }
-                if currentClr.IsSameAs(declaringType) || currentDef.IsSameAs(declaringDefinition) {
-                    return true
-                }
-                try {
-                    currentClr = currentClr.BaseType
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
-                    break
-                }
+            if MemberLookupHandleQueries.IsImportedBaseDerivedFromReflectionType(
+                TypeMemberModel.GetNearestImportedBase(enclosingClass),
+                declaringType,
+                declaringDefinition
+            ) {
+                return true
             }
         }
         return false
@@ -1691,9 +1681,7 @@ internal class BinderContext {
                 nullableUnderlying == narrowedType {
                 return declaredType.IsValueTypeNullable
             }
-            return declaredType.ClrType == nil ||
-                narrowedType.ClrType == nil ||
-                declaredType.ClrType != narrowedType.ClrType
+            return !MemberLookupHandleQueries.HaveSameRuntimeClrType(declaredType, narrowedType)
         }
     }
 }

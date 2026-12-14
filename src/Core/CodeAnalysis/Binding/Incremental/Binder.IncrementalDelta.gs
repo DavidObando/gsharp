@@ -1319,7 +1319,7 @@ partial class Binder {
                 )
                 binder.statements.FinalizeUserLabels()
                 let combined = BoundBlockStatement(nil, boundBlocks)
-                let lowered = Lowerer.Lower(combined, structSym)
+                let lowered = Lowerer.Lower(combined, structSym, parentScope.References)
                 return lowered.Statements
             } finally {
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
@@ -1429,7 +1429,7 @@ partial class Binder {
                     }
                 )
                 tlsBinder.statements.FinalizeUserLabels()
-                return Lowerer.Lower(BoundBlockStatement(nil, boundStatements))
+                return Lowerer.Lower(BoundBlockStatement(nil, boundStatements), references)
             } finally {
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
                 parentScope.SetCurrentReferencingSyntaxTree(previousTree)

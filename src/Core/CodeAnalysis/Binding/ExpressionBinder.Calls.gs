@@ -750,7 +750,7 @@ internal partial class ExpressionBinder {
         }
         return ImmutableArray.Create[BoundStatement](
             BoundVariableDeclaration(spread, sourceLocal, source),
-            Lowerer.Lower(bound)
+            Lowerer.Lower(bound, $scope.References)
         )
     }
 
