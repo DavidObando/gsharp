@@ -1384,13 +1384,30 @@ internal shared class ConversionMetadataHelpers {
                 reflectionType.GetElementType() is {} rectElemReflection &&
                 SymbolMatchesReflectionType(rectArr.ElementType, rectElemReflection)
         }
+        if bare is ImportedTypeSymbol{OpenDefinition: {} openDef} imp && !imp.TypeArguments.IsDefaultOrEmpty {
+            if !reflectionType.IsGenericType ||
+                reflectionType.IsGenericTypeDefinition ||
+                !AreSameReflectionTypeStrict(openDef, reflectionType.GetGenericTypeDefinition()) {
+                return false
+            }
+            let reflectionArgs = reflectionType.GetGenericArguments()
+            if imp.TypeArguments.Length != reflectionArgs.Length {
+                return false
+            }
+            for var i = 0; i < reflectionArgs.Length; i++ {
+                if !SymbolMatchesReflectionType(imp.TypeArguments[i], reflectionArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
         if MetadataTypeSymbolQueries.TryGetReflectionType(
             bare,
             references: nil,
             out var legacyClr,
             allowSymbolicErasure: true
         ) {
-            return ClrTypeUtilities.AreSame(legacyClr, reflectionType)
+            return AreSameReflectionTypeStrict(legacyClr, reflectionType)
         }
         return false
     }

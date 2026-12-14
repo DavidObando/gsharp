@@ -5102,7 +5102,7 @@ internal class ConversionClassifier {
         ) {
             directDisposeClr
         } else {
-            GetNearestImportedBaseClrType(resourceType)
+            GetNearestImportedBaseClrType(resourceType, binderCtx.References)
         }
         if clrType == nil {
             Diagnostics.ReportTypeNotDisposable(location, variableType)
@@ -5187,7 +5187,7 @@ internal class ConversionClassifier {
         ) {
             directDisposeAsyncClr
         } else {
-            GetNearestImportedBaseClrType(resourceType)
+            GetNearestImportedBaseClrType(resourceType, binderCtx.References)
         }
         if clrType == nil {
             Diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
@@ -8316,12 +8316,12 @@ internal class ConversionClassifier {
         /// imported CLR base, that base's reflectible type carries the inherited
         /// members (e.g. `Dispose`/`DisposeAsync`) that duck-typed
         /// protocol probes need to see.
-        private func GetNearestImportedBaseClrType(type TypeSymbol?) Type? {
+        private func GetNearestImportedBaseClrType(type TypeSymbol?, references ReferenceResolver?) Type? {
             if type is StructSymbol structSymbol {
                 for current in structSymbol.GetHierarchy() {
                     if MetadataTypeSymbolQueries.TryGetReflectionType(
                         current,
-                        references: nil,
+                        references,
                         out var ownClr,
                         allowSymbolicErasure: true
                     ) {
@@ -8329,7 +8329,7 @@ internal class ConversionClassifier {
                     }
                     if current.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.TryGetReflectionType(
                         importedBase,
-                        references: nil,
+                        references,
                         out var baseClr,
                         allowSymbolicErasure: true
                     ) {

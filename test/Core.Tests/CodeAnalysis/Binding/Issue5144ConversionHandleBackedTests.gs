@@ -3005,6 +3005,118 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 22. Round-14 Copilot review regressions:
+    //     - 4907246431: `SymbolMatchesReflectionType` uses `AreSameReflectionTypeStrict` so handle-backed
+    //       `Box[legacy A::Widget]` / `Box[legacy List<A::Widget>]` / `Box[legacy A::Widget[]]` never match
+    //       reflected `Box<B::Widget>` / `Box<List<B::Widget>>` / `Box<B::Widget[]>`
+    //     - 4907246467: Source class deriving from `WithReferences`-only handle-backed base with pattern
+    //       `Dispose()` / `DisposeAsync()` binds cleanly in `using` and `await using`
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round14Regressions_SymbolMatchesStrictNestedLegacy_And_WithReferencesInheritedPatternDispose() {
+        using let fixtureA = CSharpFixture(
+            "using System.Threading.Tasks;\n" +
+                "namespace R14Lib {\n" +
+                "    public class Widget {}\n" +
+                "    public class Box<T> {}\n" +
+                "    public class SyncBase { public void Dispose() {} }\n" +
+                "    public class AsyncBase { public ValueTask DisposeAsync() => default; }\n" +
+                "}\n",
+            assemblyName: "R14AsmA"
+        )
+        using let fixtureB = CSharpFixture(
+            "namespace R14Lib {\n" + "    public class Widget {}\n" + "    public class Box<T> {}\n" + "}\n",
+            assemblyName: "R14AsmB"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverBoth = ReferenceResolver.WithReferences(
+            []string{fixtureA.AssemblyPath, fixtureB.AssemblyPath}
+        )
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R14AsmA")!!
+        let boxDefA = RequireType(modA, "R14Lib.Box`1")
+        let ctxA = CompilationImportContext(setA)
+
+        Assert.True(resolverA.TryResolveType("R14Lib.Widget", out var widgetAClr))
+        Assert.True(resolverA.TryResolveType("System.Collections.Generic.List`1", out var listOpenAClr))
+        let setBoth = resolverBoth.ImageSet!!
+        Assert.True(
+            resolverBoth.TryResolveMetadataType(
+                RequireType(setBoth.FindModule("R14AsmA")!!, "R14Lib.Box`1"),
+                out var boxOpenBothClr
+            )
+        )
+        Assert.True(resolverBoth.TryResolveType("System.Collections.Generic.List`1", out var listOpenBothClr))
+        Assert.True(
+            resolverBoth.TryResolveMetadataType(
+                RequireType(setBoth.FindModule("R14AsmA")!!, "R14Lib.Widget"),
+                out var widgetABothClr
+            )
+        )
+        Assert.True(
+            resolverBoth.TryResolveMetadataType(
+                RequireType(setBoth.FindModule("R14AsmB")!!, "R14Lib.Widget"),
+                out var widgetBBothClr
+            )
+        )
+
+        let legacyWidgetA = ImportedTypeSymbol.Get(widgetAClr)
+        let legacyListWidgetA = ImportedTypeSymbol.GetConstructed(
+            listOpenAClr.MakeGenericType(widgetAClr),
+            listOpenAClr,
+            ImmutableArray.Create[TypeSymbol](legacyWidgetA)
+        )
+        let legacyArrWidgetA = ImportedTypeSymbol.Get(widgetAClr.MakeArrayType())
+
+        let metaBoxOfLegacyWidgetA = ctxA.GetConstructed(boxDefA, ImmutableArray.Create[TypeSymbol](legacyWidgetA))
+        let metaBoxOfLegacyListA = ctxA.GetConstructed(boxDefA, ImmutableArray.Create[TypeSymbol](legacyListWidgetA))
+        let metaBoxOfLegacyArrA = ctxA.GetConstructed(boxDefA, ImmutableArray.Create[TypeSymbol](legacyArrWidgetA))
+
+        // 4907246431: handle-backed Box[legacy A::Widget / List<A::Widget> / A::Widget[]] MUST NOT match
+        // reflected Box<B::Widget / List<B::Widget> / B::Widget[]>, while matching A's own reflected types.
+        let reflectedBoxWidgetA = boxOpenBothClr.MakeGenericType(widgetABothClr)
+        let reflectedBoxWidgetB = boxOpenBothClr.MakeGenericType(widgetBBothClr)
+        let reflectedBoxListA = boxOpenBothClr.MakeGenericType(listOpenBothClr.MakeGenericType(widgetABothClr))
+        let reflectedBoxListB = boxOpenBothClr.MakeGenericType(listOpenBothClr.MakeGenericType(widgetBBothClr))
+        let reflectedBoxArrA = boxOpenBothClr.MakeGenericType(widgetABothClr.MakeArrayType())
+        let reflectedBoxArrB = boxOpenBothClr.MakeGenericType(widgetBBothClr.MakeArrayType())
+
+        Assert.True(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyWidgetA, reflectedBoxWidgetA))
+        Assert.False(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyWidgetA, reflectedBoxWidgetB))
+        Assert.False(
+            Conversion.Classify(metaBoxOfLegacyWidgetA, ImportedTypeSymbol.Get(reflectedBoxWidgetB)).IsIdentity
+        )
+
+        Assert.True(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyListA, reflectedBoxListA))
+        Assert.False(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyListA, reflectedBoxListB))
+
+        Assert.True(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyArrA, reflectedBoxArrA))
+        Assert.False(ConversionMetadataHelpers.SymbolMatchesReflectionType(metaBoxOfLegacyArrA, reflectedBoxArrB))
+
+        // 4907246467: source classes deriving from `WithReferences`-only handle-backed `SyncBase` / `AsyncBase`
+        // (no IDisposable/IAsyncDisposable interface, pattern-only Dispose/DisposeAsync) bind cleanly.
+        let disposeProgram = BindProgram(
+            "package ConsumerR14\n" +
+                "import System.Threading.Tasks\n" +
+                "import R14Lib\n" +
+                "public class DerivedSync : SyncBase {}\n" +
+                "public class DerivedAsync : AsyncBase {}\n" +
+                "public func UseSync() {\n" +
+                "    using let s = DerivedSync()\n" +
+                "}\n" +
+                "public async func UseAsync() Task {\n" +
+                "    await using let a = DerivedAsync()\n" +
+                "}\n",
+            resolverA
+        )
+        Assert.DoesNotContain(disposeProgram.Diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
