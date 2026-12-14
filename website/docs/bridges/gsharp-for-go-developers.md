@@ -142,7 +142,7 @@ Go's lexer inserts a semicolon at the end of most lines, so a newline usually en
 | Situation | Go | G# |
 | --- | --- | --- |
 | A line begins with a binary operator | It starts a new statement, which is usually an error (`-3 (untyped int constant) is not used`). End the previous line with the operator instead. | It continues the previous expression: `let b = a` followed by a line `- 3` sets `b` to `a - 3`. A line that begins with `*` is the exception: it starts a pointer dereference. |
-| `{` on its own line after `if`, `for`, or `func` | A syntax error. | Allowed. |
+| `{` on its own line after `if`, `for`, or `func` | A syntax error, because Go ends the line with a `;`. The exceptions are a bare `for` and a `for` header that ends in `;`, where Go adds no `;`. | Allowed. |
 | `return` followed by a newline | Returns no value. | The same: the value must start on the same line as `return`. |
 | A label after `break` or `continue` | Must be on the same line. | The same. |
 | A line begins with `(` | It starts a new expression and does not call the previous line; Go reports the unused value. | It does not call the previous line either, but G# accepts it: `let r = f` followed by a line `(3)` sets `r` to the function `f`. |
