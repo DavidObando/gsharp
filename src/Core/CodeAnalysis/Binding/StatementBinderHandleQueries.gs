@@ -3156,12 +3156,19 @@ internal shared class StatementBinderHandleQueries {
                 TryProjectFunctionAliasPreservingNullability(effectiveSet, srcFn, out var projSrc) &&
                 projSrc != nil {
                 sourceBare = projSrc
+            } else if TryNormalizeLegacyImportedToMetadata(effectiveSet, sourceType, out var normSrc) &&
+                normSrc != nil {
+                sourceBare = normSrc
             }
             if targetBare is FunctionTypeSymbol tgtFn &&
                 TryProjectFunctionAliasPreservingNullability(effectiveSet, tgtFn, out var projTgt) &&
                 projTgt != nil {
                 targetBare = projTgt
                 effectiveTarget = projTgt
+            } else if TryNormalizeLegacyImportedToMetadata(effectiveSet, targetType, out var normTgt) &&
+                normTgt != nil {
+                targetBare = normTgt
+                effectiveTarget = normTgt
             }
         }
         if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
@@ -3440,9 +3447,10 @@ internal shared class StatementBinderHandleQueries {
             }
             return true
         }
-        // Normalize function aliases (`(P...) -> R`) and built-in special types (`string`, etc.) to their
-        // metadata symbols using `effectiveSet` so delegate variance (`Func<in T, out R>`, `Action<in T>`)
-        // and built-in interface/base hierarchies work uniformly for both alias and metadata representations.
+        // Normalize function aliases (`(P...) -> R`), legacy `ImportedTypeSymbol` bounds (preserving lazy
+        // nullability annotations and symbolic type arguments), and built-in special types (`string`, etc.)
+        // to their metadata symbols using `effectiveSet` so delegate variance, legacy/metadata variance,
+        // and built-in interface/base hierarchies work uniformly.
         var fromNorm = from
         var toNorm = to
         var fNorm = fBare
@@ -3453,6 +3461,9 @@ internal shared class StatementBinderHandleQueries {
                 projFrom != nil {
                 fNorm = projFrom
                 fromNorm = projFrom
+            } else if TryNormalizeLegacyImportedToMetadata(effectiveSet, from, out var normFrom) && normFrom != nil {
+                fNorm = normFrom
+                fromNorm = normFrom
             } else if !TryGetMetadataDefinitionAndArgs(fBare, out _, out _, out _) {
                 let fSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(fBare)
                 if fSpecial != SpecialType.None {
@@ -3467,6 +3478,9 @@ internal shared class StatementBinderHandleQueries {
                 projTo != nil {
                 tNorm = projTo
                 toNorm = projTo
+            } else if TryNormalizeLegacyImportedToMetadata(effectiveSet, to, out var normTo) && normTo != nil {
+                tNorm = normTo
+                toNorm = normTo
             }
         }
         if HaveSameGenericDefinitionForContractCheck(fNorm, tNorm) &&
@@ -4380,9 +4394,14 @@ internal shared class StatementBinderHandleQueries {
         if pattern.IsByRef {
             pattern = pattern.GetElementType() ?? pattern
         }
-        // Preserve nullable (`T?`) and platform (`T!`) wrappers for bare generic method parameters;
-        // unwrap only custom modifiers and lazy annotation carriers here.
-        let preservedActual = UnwrapModifiersAndAnnotation(actualType)
+        // Preserve nullable (`T?`), platform (`T!`), AND lazy annotation carriers (`NullabilityAnnotatedTypeSymbol`)
+        // when recording inference bounds or deferred checks so annotated legacy elements (e.g. `List<string?>`)
+        // keep their inner nullability contracts; unwrap carriers only when inspecting structural shape below.
+        var boundActual = actualType
+        while boundActual is MetadataModifiedTypeSymbol mod {
+            boundActual = mod.Unmodified
+        }
+        let preservedActual = UnwrapModifiersAndAnnotation(boundActual)
         if preservedActual == nil {
             return false
         }
@@ -4392,11 +4411,11 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
             if variance == GenericParameterAttributes.Covariant {
-                lowerBounds[pos].Add(preservedActual)
+                lowerBounds[pos].Add(boundActual)
             } else if variance == GenericParameterAttributes.Contravariant {
-                upperBounds[pos].Add(preservedActual)
+                upperBounds[pos].Add(boundActual)
             } else {
-                exactBounds[pos].Add(preservedActual)
+                exactBounds[pos].Add(boundActual)
             }
             return true
         }
@@ -4430,9 +4449,15 @@ internal shared class StatementBinderHandleQueries {
             if TryGetArrayShape(actual, out var actualElem, out var actualVec, out var actualRank) &&
                 actualElem != nil &&
                 actualRank == pattern.GetArrayRank() && actualVec == pattern.IsSZArray {
+                let effectiveElem = if boundActual.TryGetAnnotatedElementPositions(out var arrAnnot) &&
+                    arrAnnot.Length == 1 {
+                    arrAnnot[0]
+                } else {
+                    actualElem
+                }
                 let isValueElem = patternElem.IsValueType ||
-                    (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, actualElem)) ||
-                    (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(actualElem))
+                    (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, effectiveElem)) ||
+                    (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(effectiveElem))
                 let elemVariance = if isValueElem {
                     GenericParameterAttributes.None
                 } else {
@@ -4440,7 +4465,7 @@ internal shared class StatementBinderHandleQueries {
                 }
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     patternElem,
-                    actualElem,
+                    effectiveElem,
                     exactBounds,
                     lowerBounds,
                     upperBounds,
@@ -4451,7 +4476,7 @@ internal shared class StatementBinderHandleQueries {
             }
             if pattern.ContainsGenericParameters {
                 if variance != GenericParameterAttributes.None {
-                    deferredChecks.Add((pattern, preservedActual, variance))
+                    deferredChecks.Add((pattern, boundActual, variance))
                     return true
                 }
                 return false
@@ -4463,7 +4488,7 @@ internal shared class StatementBinderHandleQueries {
             let openDefParams = openDef.GetGenericArguments()
             if TryGetMatchingGenericArgumentsForClrOpenDef(
                 actual,
-                actualType,
+                boundActual,
                 openDef,
                 receiverImageSet,
                 out var actualArgs
@@ -4493,7 +4518,7 @@ internal shared class StatementBinderHandleQueries {
             }
             if pattern.ContainsGenericParameters {
                 if variance != GenericParameterAttributes.None {
-                    deferredChecks.Add((pattern, preservedActual, variance))
+                    deferredChecks.Add((pattern, boundActual, variance))
                     return true
                 }
                 return false
@@ -4785,10 +4810,16 @@ internal shared class StatementBinderHandleQueries {
             substituted == nil {
             return false
         }
-        let actualBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actual)
-        let subBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(substituted)
+        var actualBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actual)
+        var subBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(substituted)
         if actualBare == nil || subBare == nil {
             return false
+        }
+        if TryNormalizeLegacyImportedToMetadata(set, actual, out var normActual) && normActual != nil {
+            actualBare = normActual
+        }
+        if TryNormalizeLegacyImportedToMetadata(set, substituted, out var normSub) && normSub != nil {
+            subBare = normSub
         }
         let ctx = CreateImportContext(set, actualBare)
         if variance == GenericParameterAttributes.Contravariant {
@@ -4915,7 +4946,7 @@ internal shared class StatementBinderHandleQueries {
         if !HaveSameInnerNullabilityContracts(left, right) {
             return false
         }
-        if object.Equals(left, right) {
+        if object.Equals(left, right) || left.ReferenceNullability == right.ReferenceNullability {
             joined = left
             return true
         }
@@ -4952,8 +4983,8 @@ internal shared class StatementBinderHandleQueries {
         receiverImageSet ReferenceImageSet?,
         allowLiftTargetNullability bool
     ) bool {
-        let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(from)
-        let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(to)
+        var fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(from)
+        var toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(to)
         if fromBare == nil || toBare == nil {
             return false
         }
@@ -4967,6 +4998,14 @@ internal shared class StatementBinderHandleQueries {
         }
         if imageSet == nil {
             return false
+        }
+        // Normalize legacy `ImportedTypeSymbol` bounds into `imageSet` (preserving annotations and symbolic
+        // type arguments) so mixed legacy/metadata bounds participate in variance and assignability checks.
+        if TryNormalizeLegacyImportedToMetadata(imageSet, from, out var normFrom) && normFrom != nil {
+            fromBare = normFrom
+        }
+        if TryNormalizeLegacyImportedToMetadata(imageSet, to, out var normTo) && normTo != nil {
+            toBare = normTo
         }
         let context = CreateImportContext(imageSet, fromBare)
         if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, fromBare, context) ||
@@ -4984,6 +5023,74 @@ internal shared class StatementBinderHandleQueries {
             requireReferenceTypeForVariance: true,
             fallbackImageSet: imageSet
         )
+    }
+
+    /// Normalizes a legacy `ImportedTypeSymbol` (plain closed, symbolic, or wrapped in a lazy
+    /// `NullabilityAnnotatedTypeSymbol`) into a canonical metadata symbol in [`set`](paramref),
+    /// preferring annotation-aware element positions over raw symbolic arguments when both exist while
+    /// preserving non-erased source type arguments.
+    private func TryNormalizeLegacyImportedToMetadata(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        @NotNullWhen(true) out normalized TypeSymbol?
+    ) bool {
+        normalized = nil
+        var annotated = type
+        while annotated is MetadataModifiedTypeSymbol mod {
+            annotated = mod.Unmodified
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+            UnwrapModifiersAndAnnotation(annotated) ?? annotated
+        )
+        if bare is not ImportedTypeSymbol imp {
+            return false
+        }
+        let openClr = imp.OpenDefinition ?? if imp.Type.IsGenericType {
+            imp.Type.GetGenericTypeDefinition()
+        } else {
+            default(Type?)
+        }
+        if openClr != nil {
+            let hasAnnot = annotated.TryGetAnnotatedElementPositions(out var annotElems) && !annotElems.IsDefaultOrEmpty
+            let hasSym = !imp.TypeArguments.IsDefaultOrEmpty
+            if hasAnnot || hasSym {
+                if TryResolveOpenMetadataDefInImageSet(set, openClr, out var mdDef) && mdDef != nil {
+                    var args = ImmutableArray[TypeSymbol].Empty
+                    if hasAnnot && hasSym && annotElems.Length == imp.TypeArguments.Length {
+                        let merged = ImmutableArray.CreateBuilder[TypeSymbol](annotElems.Length)
+                        for var i = 0; i < annotElems.Length; i++ {
+                            let symArg = imp.TypeArguments[i]
+                            let annotArg = annotElems[i]
+                            if AreSameImportedRuntimeType(symArg, annotArg) {
+                                merged.Add(annotArg)
+                            } else if annotArg.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+                                symArg.ReferenceNullability != ReferenceNullabilityKind.Nullable {
+                                merged.Add(
+                                    TypeSymbol.JoinReferenceNullability(
+                                        symArg.StripReferenceNullability(deep: false),
+                                        symArg,
+                                        annotArg
+                                    )
+                                )
+                            } else {
+                                merged.Add(symArg)
+                            }
+                        }
+                        args = merged.MoveToImmutable()
+                    } else if hasAnnot {
+                        args = annotElems
+                    } else {
+                        args = imp.TypeArguments
+                    }
+                    if args.Length == mdDef.GenericParameters.Length {
+                        let ctx = CreateImportContext(set, annotated)
+                        return MetadataTypeSubstitution.TryConstruct(set, mdDef, args, out normalized, ctx) &&
+                            normalized != nil
+                    }
+                }
+            }
+        }
+        return TryResolveConcreteReflectionTypeInImageSet(set, imp.Type, out normalized) && normalized != nil
     }
 
     private func JoinVariantBoundNullability(wider TypeSymbol, narrower TypeSymbol) TypeSymbol {
@@ -5054,53 +5161,12 @@ internal shared class StatementBinderHandleQueries {
                 candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projected) ?? projected
             }
         }
-        // Normalize legacy `ImportedTypeSymbol` (both plain closed `ImportedTypeSymbol.Get(typeof(List<string>))`
-        // and annotated/symbolic legacy constructions) into `receiverImageSet` before walking metadata definitions
-        // and interfaces, preserving any outer/inner nullability annotations or symbolic type arguments.
-        if receiverImageSet != nil && candidate is ImportedTypeSymbol impCand {
-            if impCand.OpenDefinition != nil && !impCand.TypeArguments.IsDefaultOrEmpty {
-                if TryResolveOpenMetadataDefInImageSet(receiverImageSet, impCand.OpenDefinition, out var impMdDef) &&
-                    impMdDef != nil {
-                    let impCtx = CreateImportContext(receiverImageSet, impCand)
-                    if MetadataTypeSubstitution.TryConstruct(
-                        receiverImageSet,
-                        impMdDef,
-                        impCand.TypeArguments,
-                        out var impConstructed,
-                        impCtx
-                    ) &&
-                        impConstructed != nil {
-                        candidate = impConstructed
-                    }
-                }
-            } else if impCand.Type.IsGenericType && annotatedActual.TryGetAnnotatedElementPositions(
-                out var annotatedElems
-            ) &&
-                !annotatedElems.IsDefaultOrEmpty {
-                let clrOpen = impCand.Type.GetGenericTypeDefinition()
-                if TryResolveOpenMetadataDefInImageSet(receiverImageSet, clrOpen, out var impMdDef) &&
-                    impMdDef != nil &&
-                    impMdDef.GenericParameters.Length == annotatedElems.Length {
-                    let impCtx = CreateImportContext(receiverImageSet, annotatedActual)
-                    if MetadataTypeSubstitution.TryConstruct(
-                        receiverImageSet,
-                        impMdDef,
-                        annotatedElems,
-                        out var impAnnotatedConstructed,
-                        impCtx
-                    ) &&
-                        impAnnotatedConstructed != nil {
-                        candidate = impAnnotatedConstructed
-                    }
-                }
-            } else if TryResolveConcreteReflectionTypeInImageSet(
-                receiverImageSet,
-                impCand.Type,
-                out var resolvedLegacy
-            ) &&
-                resolvedLegacy != nil {
-                candidate = resolvedLegacy
-            }
+        // Normalize legacy `ImportedTypeSymbol` (plain closed, annotated, or symbolic with lazy annotations)
+        // into `receiverImageSet` using the shared annotation-preserving normalizer.
+        if receiverImageSet != nil &&
+            TryNormalizeLegacyImportedToMetadata(receiverImageSet, annotatedActual, out var normLegacy) &&
+            normLegacy != nil {
+            candidate = normLegacy
         }
         // Resolve built-in special types (e.g. `TypeSymbol.String` -> `System.String` implementing
         // `IEnumerable<char>`, `TypeSymbol.Int32` -> `System.Int32` implementing `IComparable<int>`)
