@@ -90,8 +90,13 @@ jobs:
           fi
 
           CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
-          if ! python3 build/bump-website-release.py --check-upgrade --tag "$TAG"; then
-            echo "Website ($CURRENT_TAG) is already at or newer than $TAG; skipping."
+          CHECK_ARGS=(--check-upgrade --tag "$TAG")
+          OPEN_SYNC_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "chore/website-release" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN_SYNC_PR" ] && git fetch --quiet origin chore/website-release 2>/dev/null; then
+            CHECK_ARGS+=(--against-ref FETCH_HEAD)
+          fi
+          if ! python3 build/bump-website-release.py "${CHECK_ARGS[@]}"; then
+            echo "Website ($CURRENT_TAG / open sync PR #${OPEN_SYNC_PR:-none}) is already at or newer than $TAG; skipping."
             echo "should_sync=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

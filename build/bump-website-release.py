@@ -507,7 +507,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent, help="Repository root")
     parser.add_argument("--force", action="store_true", help="Re-apply even if release.json already matches --tag")
     parser.add_argument("--allow-downgrade", action="store_true", help="Permit downgrading to a version older than release.json")
-    parser.add_argument("--check-upgrade", action="store_true", help="Exit 0 iff --tag is strictly newer than release.json, else exit 1")
+    parser.add_argument("--check-upgrade", action="store_true", help="Exit 0 iff --tag is strictly newer than release.json (and any --against-ref), else exit 1")
+    parser.add_argument("--against-ref", action="append", default=[], help="Additional git ref whose website/src/data/release.json must also be older than --tag")
     parser.add_argument("--from-working-tree", action="store_true", help="Copy snapshot docs/sidebars from working tree instead of git archive <tag>")
     parser.add_argument("--skip-exec", action="store_true", help="Skip prepare-showcase, concurrency verifier, and check script")
     args = parser.parse_args(argv)
@@ -516,11 +517,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_upgrade:
         new_version, _ = parse_version(args.tag)
         current = json.loads((root / "website/src/data/release.json").read_text(encoding="utf-8"))["version"]
-        if version_key(new_version) > version_key(current):
-            print(f"upgrade: {current} -> {new_version}")
-            return 0
-        print(f"skip: target {new_version} is not newer than current {current}")
-        return 1
+        if version_key(new_version) <= version_key(current):
+            print(f"skip: target {new_version} is not newer than current {current}")
+            return 1
+        for ref in args.against_ref:
+            ref_version, _ = read_tag_release_metadata(root, ref)
+            if ref_version and version_key(new_version) <= version_key(ref_version):
+                print(f"skip: target {new_version} is not newer than {ref} ({ref_version})")
+                return 1
+        print(f"upgrade: {current} -> {new_version}")
+        return 0
 
     highlights = Path(args.highlights_file).read_text(encoding="utf-8") if args.highlights_file else ""
     result = bump_website_release(

@@ -176,6 +176,47 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.5.767"]), 1)
             self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.85"]), 0)
 
+    def test_check_upgrade_against_pending_rolling_pr_ref_blocks_older_release(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "main at 0.5.767"],
+                ["git", "checkout", "-qb", "chore/website-release"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.6.86",
+                "docsVersion": "0.6",
+                "tag": "v0.6.86",
+                "sourceCommit": "5555555555555555555555555555555555555555",
+                "publishedAt": "2026-12-11T00:00:00Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            for cmd in (
+                ["git", "add", "website/src/data/release.json"],
+                ["git", "commit", "-qm", "pending PR for 0.6.86"],
+                ["git", "checkout", "-q", "-"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            # main is at 0.5.767, rolling PR is at 0.6.86: 0.6.85 and 0.6.86 must skip, 0.6.87 must pass.
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.85", "--against-ref", "chore/website-release"]),
+                1,
+            )
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.86", "--against-ref", "chore/website-release"]),
+                1,
+            )
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.87", "--against-ref", "chore/website-release"]),
+                0,
+            )
+
     def test_sanitize_mdx_markdown_escapes_bare_braces_and_angles_but_preserves_code(self) -> None:
         raw = (
             "- Support List<T> and Type{ expr } in `List<T>` and `Type{ a }` (<https://example.com>)\n"
