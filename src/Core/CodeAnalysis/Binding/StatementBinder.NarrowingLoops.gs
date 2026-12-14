@@ -17293,6 +17293,9 @@ internal partial class StatementBinder {
                 }
             }
         } catch (ex NotSupportedException) { }
+        if StatementBinderHandleQueries.TryGetLegacyEnumerableElementType(targetType, out var legacyEnumElem) {
+            return legacyEnumElem
+        }
         return nil
     }
 

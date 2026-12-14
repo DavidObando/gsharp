@@ -5206,6 +5206,81 @@ internal shared class StatementBinderHandleQueries {
             elementType = MetadataModifiers.Strip(enumElem)
             return true
         }
+        if TryResolveHandleBackedForRangeShape(bare, out _, out _, out var patternElem) && patternElem != nil {
+            elementType = patternElem
+            return true
+        }
+        return false
+    }
+
+    /// Resolves a substituted, annotation-aware element type for a legacy imported enumerable without an indexer
+    /// (such as `ImmutableHashSet[Item]`, `HashSet[Item]`, `Queue[Item]`, `Stack[Item]`, or pattern enumerables),
+    /// preserving source type arguments and `#4321` nullability annotations.
+    internal func TryGetLegacyEnumerableElementType(
+        receiverType TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if receiverType == nil {
+            return false
+        }
+        var target = receiverType
+        while target is MetadataModifiedTypeSymbol mod {
+            target = mod.Unmodified
+        }
+        if target.TryGetPlatformUnderlying(out var platUnderlying) {
+            target = platUnderlying
+        }
+        if target.TryGetReferenceNullableUnderlying(out var refNullUnderlying) {
+            target = refNullUnderlying
+        }
+        if MemberLookup.GetProjectionReceiverImportedType(target) is ImportedTypeSymbol projected {
+            let probeClr = projected.OpenDefinition ?? GetClrTypeOrNull(projected, nil)
+            if probeClr != nil {
+                if MemberLookup.TryGetClrDictionaryTypes(probeClr, out _, out var openDictVal) && openDictVal != nil {
+                    elementType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+                        openDictVal,
+                        projected,
+                        NullabilityFreeReason.TypeStructure
+                    )
+                    return true
+                }
+                if MemberLookup.TryGetClrEnumerableElementType(probeClr, out var openElemClr) && openElemClr != nil {
+                    elementType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+                        openElemClr,
+                        projected,
+                        NullabilityFreeReason.TypeStructure
+                    )
+                    return true
+                }
+                if MemberLookup.TryGetClrPatternEnumerableCurrentMember(probeClr, out var openCurrent) {
+                    elementType = MemberLookup.DereferenceByRefElement(
+                        MemberLookup.GetClrMemberValueTypeSymbol(
+                            openCurrent,
+                            projected.OpenDefinition,
+                            projected.TypeArguments
+                        )
+                    )
+                    return true
+                }
+            }
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var closedClr) {
+            if MemberLookup.TryGetClrDictionaryTypes(closedClr, out _, out var dictVal) && dictVal != nil {
+                elementType = TypeSymbol.FromClrTypeWithoutNullability(dictVal, NullabilityFreeReason.TypeStructure)
+                return true
+            }
+            if MemberLookup.TryGetClrEnumerableElementType(closedClr, out var elemClr) && elemClr != nil {
+                elementType = TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+                return true
+            }
+            if MemberLookup.TryGetClrPatternEnumerableCurrentMember(closedClr, out var patternCurrent) {
+                elementType = MemberLookup.DereferenceByRefElement(
+                    MemberLookup.GetClrMemberValueTypeSymbol(patternCurrent)
+                )
+                return true
+            }
+        }
         return false
     }
 

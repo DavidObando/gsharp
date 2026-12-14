@@ -4606,6 +4606,152 @@ open class Issue5144StatementBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 21. Round-13 review regression test (Finding 1)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round13_Finding1_GetElementOrIndexerTypeOf_ResolvesLegacyAndHandleBackedEnumerablesWithoutIndexers() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let binder = CreateStatementBinderForTests(resolver)
+        let getElemMethod = typeof(StatementBinder).GetMethod(
+            "GetElementOrIndexerTypeOf",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        )!!
+        let itemClass = MakeSourceClass("Item")
+
+        // 1. Legacy symbolic ImportedTypeSymbol for ImmutableHashSet[Item], HashSet[Item], Queue[Item] (no indexers).
+        let legacyImmSet = ImportedTypeSymbol.GetConstructed(
+            typeof(ImmutableHashSet[object]),
+            typeof(ImmutableHashSet[object]).GetGenericTypeDefinition(),
+            ImmutableArray.Create[TypeSymbol](itemClass)
+        )
+        let legacyHashSet = ImportedTypeSymbol.GetConstructed(
+            typeof(HashSet[object]),
+            typeof(HashSet[object]).GetGenericTypeDefinition(),
+            ImmutableArray.Create[TypeSymbol](itemClass)
+        )
+        let legacyQueue = ImportedTypeSymbol.GetConstructed(
+            typeof(Queue[object]),
+            typeof(Queue[object]).GetGenericTypeDefinition(),
+            ImmutableArray.Create[TypeSymbol](itemClass)
+        )
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyImmSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyHashSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyQueue})))
+
+        // 2. Closed legacy HashSet<string> and Queue<int32>.
+        let closedHashSet = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(HashSet[string]),
+            NullabilityFreeReason.TypeLiteral
+        )
+        let closedQueue = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(Queue[int32]),
+            NullabilityFreeReason.TypeLiteral
+        )
+        Assert.Equal(TypeSymbol.String, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {closedHashSet})))
+        Assert.Equal(TypeSymbol.Int32, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {closedQueue})))
+
+        // 3. Handle-backed ConstructedMetadataTypeSymbol for ImmutableHashSet[Item], HashSet[Item], Queue[Item].
+        let ctx = CompilationImportContext(set)
+        let immSetDef = set.GetTypeSymbol(set.TryResolveName("System.Collections.Immutable.ImmutableHashSet`1")!!)!!
+        let hashSetDef = set.GetTypeSymbol(set.TryResolveName("System.Collections.Generic.HashSet`1")!!)!!
+        let queueDef = set.GetTypeSymbol(set.TryResolveName("System.Collections.Generic.Queue`1")!!)!!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                immSetDef,
+                ImmutableArray.Create[TypeSymbol](itemClass),
+                out var mdImmSet,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                hashSetDef,
+                ImmutableArray.Create[TypeSymbol](itemClass),
+                out var mdHashSet,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                queueDef,
+                ImmutableArray.Create[TypeSymbol](itemClass),
+                out var mdQueue,
+                ctx
+            )
+        )
+        Assert.Null(mdImmSet.ClrType)
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdImmSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdHashSet})))
+        Assert.Same(itemClass, cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdQueue})))
+
+        // 4. Non-enumerable non-indexable generic KeyValuePair<int32, string> MUST still return nil (no arbitrary genArgs[0]).
+        let kvpDef = RequireType(coreLib, "System.Collections.Generic.KeyValuePair`2")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                kvpDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String),
+                out var mdKvp,
+                ctx
+            )
+        )
+        let legacyKvp = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(KeyValuePair[int32, string]),
+            NullabilityFreeReason.TypeLiteral
+        )
+        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {mdKvp})))
+        Assert.Null(cast[TypeSymbol?](getElemMethod.Invoke(binder, []object? {legacyKvp})))
+
+        // 5. End-to-end narrowing invalidation in default `mlc` mode: `string.Join(",", set)` on sealed
+        // `ImmutableHashSet[Item]` invokes `Item.ToString()`, which mutates `holder.Name = nil`, so
+        // dereferencing `holder.Name.Length` after `string.Join` MUST report GS0159!
+        let source = `
+package Test5144
+import System
+import System.Collections.Immutable
+
+public class Holder {
+    public var Name string? = "ok"
+}
+
+public class Item {
+    private let holder Holder
+    public init(holder Holder) {
+        this.holder = holder
+    }
+    public override func ToString() string {
+        this.holder.Name = nil
+        return "item"
+    }
+}
+
+public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
+    if holder.Name != nil {
+        var i = 0
+        for i < 2 {
+            let _ = string.Join(",", items)
+            let n = holder.Name.Length
+            i += n + 1
+        }
+    }
+    return 0
+}
+`
+        using let mlcOverride = MetadataModel.Override(MetadataModelMode.Mlc)
+        using let sampleResolver = SampleReferences.CreateResolver()
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r13f1_join.gs"))
+        using let compilation = Compilation(sampleResolver, ownsReferences: false, tree)
+        let diags = compilation.GetDiagnostics()
+        Assert.Contains(diags, (d Diagnostic) -> d.Message.Contains("may be nil", StringComparison.Ordinal))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
