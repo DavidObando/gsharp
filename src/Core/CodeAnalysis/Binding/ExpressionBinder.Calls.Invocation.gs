@@ -969,7 +969,8 @@ internal partial class ExpressionBinder {
             openDef,
             symbolicArgs,
             staticFn.Method,
-            effectiveMethodTypeArgs
+            effectiveMethodTypeArgs,
+            $scope.References
         ) {
             return false
         }

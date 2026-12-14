@@ -116,6 +116,13 @@ shared class NullableLifting {
         typeSymbol TypeSymbol?,
         consumerAssemblyName string?
     ) Type? {
+        if typeSymbol != nil && MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(typeSymbol) {
+            return if MetadataTypeSymbolQueries.TryGetExactReflectionType(typeSymbol, references, out var exactClr) {
+                MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(exactClr, references)
+            } else {
+                nil
+            }
+        }
         if typeSymbol is NullableTypeSymbol nullable {
             let innerVt = nullable.UnderlyingType?.ClrType
             if ClrTypeUtilities.SafeIsValueType(innerVt) &&
@@ -126,13 +133,6 @@ shared class NullableLifting {
         let clr Type? = typeSymbol?.ClrType
         if clr != nil {
             return references.ProjectClrType(clr, consumerAssemblyName)
-        }
-        if typeSymbol != nil && MetadataTypeSymbolQueries.TryGetExactReflectionType(
-            typeSymbol,
-            references,
-            out var bridgedClr
-        ) {
-            return MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(bridgedClr, references)
         }
         return nil
     }

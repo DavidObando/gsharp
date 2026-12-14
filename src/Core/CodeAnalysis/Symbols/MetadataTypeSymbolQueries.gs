@@ -435,6 +435,121 @@ internal shared class MetadataTypeSymbolQueries {
         return clrType != nil
     }
 
+    /// Zero-allocation check for whether [`type`](paramref) or any nested composite/symbolic
+    /// argument reaches a handle-backed metadata symbol.
+    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool -> ContainsHandleBackedSymbolCore(type, depth: 0)
+
+    private func ContainsHandleBackedSymbolCore(type TypeSymbol?, depth int32) bool {
+        var current = type
+        var steps = depth
+        while current != nil && steps < MaxExactProjectionDepth {
+            if current is MetadataTypeSymbol ||
+                current is ConstructedMetadataTypeSymbol ||
+                current is MetadataArrayTypeSymbol ||
+                current is MetadataFunctionPointerTypeSymbol ||
+                (current is TypeParameterSymbol tp && tp.OwnerImageSet != nil) {
+                return true
+            }
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                steps++
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                steps++
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                steps++
+                continue
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                current = nullableUnderlying
+                steps++
+                continue
+            }
+            if current is SliceTypeSymbol slice {
+                current = slice.ElementType
+                steps++
+                continue
+            }
+            if current is ArrayTypeSymbol arr {
+                current = arr.ElementType
+                steps++
+                continue
+            }
+            if current is RectangularArrayTypeSymbol rect {
+                current = rect.ElementType
+                steps++
+                continue
+            }
+            if current is PointerTypeSymbol ptr {
+                current = ptr.PointeeType
+                steps++
+                continue
+            }
+            if current is ByRefTypeSymbol byRef {
+                current = byRef.PointeeType
+                steps++
+                continue
+            }
+            if current is SequenceTypeSymbol seq {
+                current = seq.ElementType
+                steps++
+                continue
+            }
+            if current is AsyncSequenceTypeSymbol aseq {
+                current = aseq.ElementType
+                steps++
+                continue
+            }
+            if current is ChannelTypeSymbol ch {
+                current = ch.ElementType
+                steps++
+                continue
+            }
+            if current is MapTypeSymbol map_ {
+                let nextDepth = steps + 1
+                return ContainsHandleBackedSymbolCore(map_.KeyType, nextDepth) ||
+                    ContainsHandleBackedSymbolCore(map_.ValueType, nextDepth)
+            }
+            if current is TupleTypeSymbol tuple {
+                let nextDepth = steps + 1
+                for elem in tuple.ElementTypes {
+                    if ContainsHandleBackedSymbolCore(elem, nextDepth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is FunctionTypeSymbol fn {
+                let nextDepth = steps + 1
+                if ContainsHandleBackedSymbolCore(fn.ReturnType, nextDepth) {
+                    return true
+                }
+                for p in fn.ParameterTypes {
+                    if ContainsHandleBackedSymbolCore(p, nextDepth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+                let nextDepth = steps + 1
+                for arg in imp.TypeArguments {
+                    if ContainsHandleBackedSymbolCore(arg, nextDepth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            return false
+        }
+        return false
+    }
+
     /// Recursively resolves an exact, shape-preserving reflection (cref:Type) for [`type`](paramref)
     /// in [`references`](paramref)'s load context without EVER substituting placeholder erasures (`object`/`int`).
     /// Preserves `Nullable<V>`, tuples (`ValueTuple<...>`), maps (`Dictionary<,>`), sequences, channels,
@@ -493,6 +608,29 @@ internal shared class MetadataTypeSymbolQueries {
             }
             try {
                 clrType = openMapped.MakeGenericType(args)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ImportedTypeSymbol impArr &&
+            impArr.ClrType is {IsArray: true} impArrClr &&
+            !impArr.TypeArguments.IsDefaultOrEmpty &&
+            impArr.TypeArguments.Length == 1 {
+            if TypeSymbol.ContainsTypeParameter(impArr) || TypeSymbol.ContainsSameCompilationUserType(impArr) {
+                return false
+            }
+            if !TryGetExactReflectionTypeCore(impArr.TypeArguments[0], references, depth + 1, out var elemClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
+            try {
+                clrType = if impArrClr.IsSZArray {
+                    mapped.MakeArrayType()
+                } else {
+                    mapped.MakeArrayType(impArrClr.GetArrayRank())
+                }
                 return true
             } catch (Exception) {
                 clrType = nil

@@ -1431,6 +1431,186 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 9. Round-5 Copilot review regression tests (callback bypass, receiver-
+    //    dependent handle-backed constraints, and rank-1 non-SZ ImportedTypeSymbol)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round5_Finding1_TryResolveGenericArgReflectionType_ProjectsSymbolicSliceOfListBeforeCallback() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace CallbackWrap5144 {\n" + "    public class Widget {}\n" + "}\n",
+            assemblyName: "CallbackWrap5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("CallbackWrap5144Lib")!!
+        let widgetSym = RequireType(mod_, "CallbackWrap5144.Widget")
+        let nullableWidget = NullableTypeSymbol.Get(widgetSym)
+        Assert.Null(widgetSym.ClrType)
+
+        let openListClr = ResolveRefl(resolver, "System.Collections.Generic.List`1")
+        let objClr = ResolveRefl(resolver, "System.Object")
+        let erasedListClr = openListClr.MakeGenericType(objClr)
+        let symbolicListOfWidget = ImportedTypeSymbol.GetConstructed(
+            erasedListClr,
+            openListClr,
+            ImmutableArray.Create[TypeSymbol](nullableWidget)
+        )
+        let sliceOfSymbolicList = SliceTypeSymbol.Get(symbolicListOfWidget)
+        Assert.NotNull(sliceOfSymbolicList.ClrType)
+
+        // Even with a callback that naively returns cached erased ClrType (`List<object>[]`),
+        // TryResolveGenericArgReflectionType AND NullableLifting.ResolveClrTypeForGenericArg must
+        // recursively project `List<Widget>[]`.
+        let naiveCallback = (t TypeSymbol) -> t.ClrType
+        Assert.True(
+            CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+                sliceOfSymbolicList,
+                naiveCallback,
+                resolver,
+                out var resolved
+            )
+        )
+        Assert.True(resolved.IsSZArray)
+        let elemClr = resolved.GetElementType()!!
+        Assert.Equal("System.Collections.Generic.List`1", elemClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("CallbackWrap5144.Widget", elemClr.GetGenericArguments()[0].FullName)
+
+        let viaNullableLifting = NullableLifting.ResolveClrTypeForGenericArg(resolver, sliceOfSymbolicList)
+        Assert.NotNull(viaNullableLifting)
+        Assert.Equal(
+            "CallbackWrap5144.Widget",
+            viaNullableLifting!!.GetElementType()!!.GetGenericArguments()[0].FullName
+        )
+    }
+
+    @Fact
+    func Round5_Finding2_SatisfiesMethodConstraintsWithReceiver_HandlesReferenceOnlyHandleBackedArgsWithAndWithoutResolver() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace RecvConstraint5144 {\n" +
+                "    public interface ITag<T> {}\n" +
+                "    public class Widget {}\n" +
+                "    public class Other {}\n" +
+                "    public class Holder : ITag<Widget> {}\n" +
+                "    public class WrongHolder : ITag<Other> {}\n" +
+                "    public class Host<T, TExtra> {\n" +
+                "        public static int M<U>() where U : ITag<T> => 1;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RecvConstraint5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("RecvConstraint5144Lib")!!
+        let widgetSym = RequireType(mod_, "RecvConstraint5144.Widget")
+        let holderSym = RequireType(mod_, "RecvConstraint5144.Holder")
+        let wrongHolderSym = RequireType(mod_, "RecvConstraint5144.WrongHolder")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.Null(widgetSym.ClrType)
+        Assert.Null(holderSym.ClrType)
+        Assert.Null(wrongHolderSym.ClrType)
+
+        let openHostRefl = ResolveReflFromAssembly(resolver, "RecvConstraint5144Lib", "RecvConstraint5144.Host`2")
+        let openMRefl = openHostRefl.GetMethod("M")!!
+        let receiverArgs = ImmutableArray.Create[TypeSymbol](widgetSym, nullableStr)
+
+        // 1. With active ReferenceResolver threaded: Holder satisfies ITag<Widget>, WrongHolder is rejected.
+        Assert.True(
+            ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
+                openHostRefl,
+                receiverArgs,
+                openMRefl,
+                ImmutableArray.Create[TypeSymbol?](holderSym),
+                resolver
+            )
+        )
+        Assert.False(
+            ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
+                openHostRefl,
+                receiverArgs,
+                openMRefl,
+                ImmutableArray.Create[TypeSymbol?](wrongHolderSym),
+                resolver
+            )
+        )
+
+        // 2. Even WITHOUT a ReferenceResolver (placeholder fallback to System.Object), symbolic constraint checking
+        //    must NOT be skipped: Holder still satisfies ITag<Widget>, and WrongHolder is still rejected.
+        Assert.True(
+            ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
+                openHostRefl,
+                receiverArgs,
+                openMRefl,
+                ImmutableArray.Create[TypeSymbol?](holderSym)
+            )
+        )
+        Assert.False(
+            ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
+                openHostRefl,
+                receiverArgs,
+                openMRefl,
+                ImmutableArray.Create[TypeSymbol?](wrongHolderSym)
+            )
+        )
+
+        // 3. End-to-end G# call in Handles mode: Host[Widget, string?].M[Holder]() binds cleanly and WrongHolder fails.
+        let okBound = BindProgram(
+            "package demo\n" +
+                "import \"RecvConstraint5144\"\n" +
+                "public func CallOk() int32 -> RecvConstraint5144.Host[RecvConstraint5144.Widget, string?].M[RecvConstraint5144.Holder]()\n",
+            resolver,
+            "Round5Finding2Ok"
+        )
+        Assert.Empty(okBound.Diagnostics.Where((d Diagnostic) -> d.IsError))
+
+        let badBound = BindProgram(
+            "package demo\n" +
+                "import \"RecvConstraint5144\"\n" +
+                "public func CallBad() int32 -> RecvConstraint5144.Host[RecvConstraint5144.Widget, string?].M[RecvConstraint5144.WrongHolder]()\n",
+            resolver,
+            "Round5Finding2Bad"
+        )
+        Assert.NotEmpty(badBound.Diagnostics.Where((d Diagnostic) -> d.IsError))
+    }
+
+    @Fact
+    func Round5_Finding3_RankOneNonSzImportedArray_ProjectsExactElementTypeInsteadOfCachedObjectPlaceholder() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace NonSzArr5144 {\n" + "    public class Widget {}\n" + "}\n",
+            assemblyName: "NonSzArr5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("NonSzArr5144Lib")!!
+        let widgetSym = RequireType(mod_, "NonSzArr5144.Widget")
+        Assert.Null(widgetSym.ClrType)
+
+        let objClr = ResolveRefl(resolver, "System.Object")
+        let nonSzWidget = MemberLookup.ConstructRankOneNonSzArray(widgetSym, objClr)
+        Assert.NotNull(nonSzWidget.ClrType)
+        Assert.Equal("System.Object", nonSzWidget.ClrType!!.GetElementType()!!.FullName)
+
+        // Exact projection must reconstruct `Widget[*]` (rank-1 non-SZ array), NOT cached `object[*]`.
+        Assert.True(MetadataTypeSymbolQueries.TryGetExactReflectionType(nonSzWidget, resolver, out var exactNonSz))
+        Assert.True(exactNonSz.IsArray)
+        Assert.False(exactNonSz.IsSZArray)
+        Assert.Equal(1, exactNonSz.GetArrayRank())
+        Assert.Equal("NonSzArr5144.Widget", exactNonSz.GetElementType()!!.FullName)
+
+        let rawViaNullableLifting = NullableLifting.ResolveClrTypeForGenericArg(resolver, nonSzWidget)
+        Assert.NotNull(rawViaNullableLifting)
+        let viaNullableLifting = rawViaNullableLifting!!
+        Assert.False(viaNullableLifting.IsSZArray)
+        Assert.Equal("NonSzArr5144.Widget", viaNullableLifting.GetElementType()!!.FullName)
+
+        // Open type parameter inside rank-1 non-SZ array MUST fail exact projection (never return `object[*]`).
+        let openTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let nonSzOpen = MemberLookup.ConstructRankOneNonSzArray(openTp, objClr)
+        Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(nonSzOpen, resolver, out _))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return

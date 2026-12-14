@@ -8895,14 +8895,16 @@ internal shared class ClrOverloadResolution {
         openDeclaringType Type?,
         receiverTypeArgs ImmutableArray[TypeSymbol],
         closedOrOpenMethod MethodInfo?,
-        methodTypeArgSymbols ImmutableArray[TypeSymbol?]
+        methodTypeArgSymbols ImmutableArray[TypeSymbol?],
+        references ReferenceResolver? = nil
     ) bool -> SatisfiesMethodConstraintsWithReceiver(
         openDeclaringType,
         receiverTypeArgs,
         closedOrOpenMethod,
         methodTypeArgSymbols,
         out _,
-        out _
+        out _,
+        references
     )
 
     internal func SatisfiesMethodConstraintsWithReceiver(
@@ -8911,7 +8913,8 @@ internal shared class ClrOverloadResolution {
         closedOrOpenMethod MethodInfo?,
         methodTypeArgSymbols ImmutableArray[TypeSymbol?],
         out missingConstraintMethod MethodInfo?,
-        out missingArgumentHierarchyType Type?
+        out missingArgumentHierarchyType Type?,
+        references ReferenceResolver? = nil
     ) bool {
         missingConstraintMethod = nil
         missingArgumentHierarchyType = nil
@@ -8961,7 +8964,10 @@ internal shared class ClrOverloadResolution {
         let contextObject = ResolveObjectInSameContext(openDeclaringType) ?? typeof(object)
         for var i = 0; i < declaringTypeParams.Length; i++ {
             combinedParams[i] = declaringTypeParams[i]
-            combinedClrArgs[i] = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(receiverTypeArgs[i]) ??
+            combinedClrArgs[i] = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiverTypeArgs[i],
+                references
+            ) ??
                 contextObject
             combinedSymbols.Add(receiverTypeArgs[i])
         }
@@ -8969,10 +8975,12 @@ internal shared class ClrOverloadResolution {
             let idx = declaringTypeParams.Length + j
             combinedParams[idx] = methodTypeParams[j]
             combinedClrArgs[idx] = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
-                effectiveMethodSymbols[j]
+                effectiveMethodSymbols[j],
+                references
             ) ??
                 (
-                if j < closedMethodArgs.Length {
+                if j < closedMethodArgs.Length &&
+                    (effectiveMethodSymbols[j] == nil || !closedMethodArgs[j].IsGenericParameter) {
                     closedMethodArgs[j]
                 } else {
                     contextObject
@@ -9347,8 +9355,8 @@ internal shared class ClrOverloadResolution {
                 // whose actual receiver bindings are not yet in `typeParams`.
                 if rawConstraint.IsGenericType &&
                     (
-                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
-                        IsErasedForDependentCheck(argSymbol)
+                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgs, typeArgSymbols) ||
+                        IsSlotErasedForDependentCheck(argSymbol, arg)
                 ) {
                     let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
                     if TryEvaluateGenericConstraintSymbolically(
@@ -9382,7 +9390,7 @@ internal shared class ClrOverloadResolution {
                 // Issue #4041 / #4063: bare dependent bound (`where TDerived : TBase`)
                 // over an erased vector is answered via `Binder.SatisfiesDependentBound`.
                 if rawConstraint.IsGenericParameter &&
-                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) &&
+                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgs, typeArgSymbols) &&
                     TrySatisfiesDependentBoundSymbolically(
                     rawConstraint,
                     typeParams,
@@ -9406,6 +9414,19 @@ internal shared class ClrOverloadResolution {
                     failedConstraint = rawConstraint
                     return false
                 }
+                if unwrappedArgSymbol is {} handleFallbackSymbol && ConversionMetadataHelpers.IsHandleBackedType(
+                    handleFallbackSymbol
+                ) &&
+                    IsSlotErasedForDependentCheck(handleFallbackSymbol, arg) &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgs, typeArgSymbols) {
+                    if CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(
+                        handleFallbackSymbol,
+                        constraint!!
+                    ) {
+                        continue
+                    }
+                    return false
+                }
                 // Issue #2617: a same-compilation type argument is represented by
                 // `object` while imported generic methods are resolved. Check CLR
                 // interface constraints against the symbol's declared interfaces
@@ -9417,6 +9438,7 @@ internal shared class ClrOverloadResolution {
                     let targetExactOnClr = CanCheckSubstitutedConstraintOnClrType(
                         rawConstraint,
                         typeParams,
+                        typeArgs,
                         typeArgSymbols
                     )
                     if ErasedSymbolSatisfiesInterfaceConstraint(
@@ -9473,6 +9495,7 @@ internal shared class ClrOverloadResolution {
                         requireExactGenericCandidate: CanCheckSubstitutedConstraintOnClrType(
                             rawConstraint,
                             typeParams,
+                            typeArgs,
                             typeArgSymbols
                         )
                     ) {
@@ -9510,7 +9533,7 @@ internal shared class ClrOverloadResolution {
                 if unwrappedArgSymbol is TypeParameterSymbol erasedBoundedParameter &&
                     CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(erasedBoundedParameter) &&
                     !constraint!!.IsInterface &&
-                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols) &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgs, typeArgSymbols) &&
                     TypeParameterSatisfiesClrClassBound(erasedBoundedParameter, constraint!!) {
                     continue
                 }
@@ -10457,6 +10480,7 @@ internal shared class ClrOverloadResolution {
     private func AnyDependentPositionIsErased(
         rawConstraint Type,
         typeParams[]?Type,
+        typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?]
     ) bool {
         if typeArgSymbols.IsDefaultOrEmpty || typeParams == nil {
@@ -10466,7 +10490,12 @@ internal shared class ClrOverloadResolution {
             if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
                 continue
             }
-            if IsErasedForDependentCheck(typeArgSymbols[p]) {
+            let clrArg Type? = if typeArgs != nil && p < typeArgs.Length {
+                typeArgs[p]
+            } else {
+                nil
+            }
+            if IsSlotErasedForDependentCheck(typeArgSymbols[p], clrArg) {
                 return true
             }
         }
@@ -10483,6 +10512,7 @@ internal shared class ClrOverloadResolution {
     private func CanCheckSubstitutedConstraintOnClrType(
         rawConstraint Type,
         typeParams[]?Type,
+        typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?]
     ) bool {
         if !rawConstraint.ContainsGenericParameters {
@@ -10495,12 +10525,30 @@ internal shared class ClrOverloadResolution {
             if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
                 continue
             }
-            if p >= typeArgSymbols.Length || typeArgSymbols[p] == nil || IsErasedForDependentCheck(typeArgSymbols[p]) {
+            let clrArg Type? = if typeArgs != nil && p < typeArgs.Length {
+                typeArgs[p]
+            } else {
+                nil
+            }
+            if p >= typeArgSymbols.Length ||
+                typeArgSymbols[p] == nil ||
+                IsSlotErasedForDependentCheck(typeArgSymbols[p], clrArg) {
                 return false
             }
         }
         return true
     }
+
+    /// Tells whether a constraint slot was erased to a placeholder (either because the symbol has
+    /// no imported CLR backing or because reflection projection fell back to `System.Object` for a
+    /// non-`object` handle-backed symbol, e.g. from a reference-only third-party DLL without a resolver).
+    private func IsSlotErasedForDependentCheck(symbol TypeSymbol?, clrArg Type?) bool ->
+    IsErasedForDependentCheck(symbol) ||
+        (
+        symbol != nil && clrArg != nil && clrArg.IsSameAs(typeof(object)) && !ConversionMetadataHelpers.IsObjectType(
+            symbol
+        )
+    )
 
     /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
     /// check as a placeholder rather than as itself — a same-compilation type

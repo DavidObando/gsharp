@@ -28,83 +28,9 @@ internal shared class CallBindingHandleQueries {
     // -------------------------------------------------------------------------
 
     /// Zero-allocation check for whether [`type`](paramref) or a composite around it reaches a
-    /// handle-backed metadata symbol, including sequence, map, channel, and function composites.
+    /// handle-backed metadata symbol, including sequence, map, channel, function, and symbolic imported composites.
     internal func ContainsHandleBackedSymbolExtended(type TypeSymbol?) bool ->
-    ContainsHandleBackedSymbolExtendedCore(type, depth: 0)
-
-    private func ContainsHandleBackedSymbolExtendedCore(type TypeSymbol?, depth int32) bool {
-        if type == nil || depth >= MaxTypeWalkDepth {
-            return false
-        }
-        if MemberLookupHandleQueries.ContainsHandleBackedSymbol(type) {
-            return true
-        }
-        let current = ConversionMetadataHelpers.StripModifiers(type)
-        if current == nil {
-            return false
-        }
-        if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return ContainsHandleBackedSymbolExtendedCore(annotatedBase, depth + 1)
-        }
-        if current.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return ContainsHandleBackedSymbolExtendedCore(platformUnderlying, depth + 1)
-        }
-        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return ContainsHandleBackedSymbolExtendedCore(nullableUnderlying, depth + 1)
-        }
-        switch current {
-            case seq is SequenceTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(seq.ElementType, depth + 1)
-            }
-            case aseq is AsyncSequenceTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(aseq.ElementType, depth + 1)
-            }
-            case ch is ChannelTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(ch.ElementType, depth + 1)
-            }
-            case map_ is MapTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(map_.KeyType, depth + 1) ||
-                    ContainsHandleBackedSymbolExtendedCore(map_.ValueType, depth + 1)
-            }
-            case fn is FunctionTypeSymbol {
-                if ContainsHandleBackedSymbolExtendedCore(fn.ReturnType, depth + 1) {
-                    return true
-                }
-                for p in fn.ParameterTypes {
-                    if ContainsHandleBackedSymbolExtendedCore(p, depth + 1) {
-                        return true
-                    }
-                }
-                return false
-            }
-            case slice is SliceTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(slice.ElementType, depth + 1)
-            }
-            case arr is ArrayTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(arr.ElementType, depth + 1)
-            }
-            case rect is RectangularArrayTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(rect.ElementType, depth + 1)
-            }
-            case ptr is PointerTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(ptr.PointeeType, depth + 1)
-            }
-            case byRef is ByRefTypeSymbol {
-                return ContainsHandleBackedSymbolExtendedCore(byRef.PointeeType, depth + 1)
-            }
-            case tuple is TupleTypeSymbol {
-                for elem in tuple.ElementTypes {
-                    if ContainsHandleBackedSymbolExtendedCore(elem, depth + 1) {
-                        return true
-                    }
-                }
-                return false
-            }
-            default {
-                return false
-            }
-        }
-    }
+    MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(type)
 
     /// Tells whether [`type`](paramref) has a concrete imported or built-in CLR backing
     /// (legacy `ClrType` OR handle-backed metadata representation with no same-compilation
@@ -501,16 +427,18 @@ internal shared class CallBindingHandleQueries {
             clrType = nil
             return false
         }
+        // Always project handle-backed composites recursively before trusting any callback
+        // that might return cached erased backing (e.g. `[]List[Widget?]` caching `List<object>[]`).
+        if ContainsHandleBackedSymbolExtended(type) {
+            if MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out var exactResolved) {
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(exactResolved, references)
+                return true
+            }
+            clrType = nil
+            return false
+        }
         if resolveClrTypeForGenericArg?.Invoke(type) is {} projected {
             clrType = projected
-            return true
-        }
-        if HasConcreteClrBacking(type) && MetadataTypeSymbolQueries.TryGetExactReflectionType(
-            type,
-            references,
-            out var resolved
-        ) {
-            clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }
         clrType = nil

@@ -3364,7 +3364,7 @@ internal class MemberLookup {
                                     !mappedClr.ContainsGenericParameters
                             ) ||
                                 mapped is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} ||
-                                mapped is ConstructedMetadataTypeSymbol
+                                MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(mapped)
                         )
                     ) {
                         anyParam = true
