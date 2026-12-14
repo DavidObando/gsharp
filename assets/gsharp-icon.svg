@@ -1,33 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="285" height="285" viewBox="0 0 285 285" fill="none">
   <title>G# Programming Language Logo</title>
   <defs>
-    <clipPath id="gs-hex-clip">
-      <path d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
-    </clipPath>
-    <linearGradient id="gs-spark-base" x1="24" y1="20" x2="260" y2="262" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFB020"/>
-      <stop offset="46%" stop-color="#FF5A36"/>
-      <stop offset="82%" stop-color="#F43F5E"/>
-      <stop offset="100%" stop-color="#EC4899"/>
+    <linearGradient id="gs-spark-linear" x1="42" y1="36" x2="244" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFBE1A"/>
+      <stop offset="25%" stop-color="#FF7A24"/>
+      <stop offset="47%" stop-color="#FF4C45"/>
+      <stop offset="65%" stop-color="#EB3882"/>
+      <stop offset="80%" stop-color="#4A95F0"/>
+      <stop offset="93%" stop-color="#0AC2E8"/>
+      <stop offset="100%" stop-color="#06D6E0"/>
     </linearGradient>
-    <radialGradient id="gs-spark-cyan" cx="238" cy="244" r="165" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#06B6D4" stop-opacity="1"/>
-      <stop offset="36%" stop-color="#22D3EE" stop-opacity="0.92"/>
-      <stop offset="62%" stop-color="#3B82F6" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="gs-spark-amber" cx="56" cy="54" r="145" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FDE047" stop-opacity="0.45"/>
-      <stop offset="60%" stop-color="#FFB020" stop-opacity="0"/>
-    </radialGradient>
   </defs>
-  <g clip-path="url(#gs-hex-clip)">
-    <rect width="285" height="285" fill="url(#gs-spark-base)"/>
-    <rect width="285" height="285" fill="url(#gs-spark-amber)"/>
-    <rect width="285" height="285" fill="url(#gs-spark-cyan)"/>
-  </g>
+  <path fill="url(#gs-spark-linear)" d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
   <g fill="#FFFFFF">
-    <path d="M 145 134 L 97 134 L 97 154 L 120.4 154 A 29 29 0 1 1 118.0 125.8 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
-    <path d="M 181 96 L 198 96 L 184 188 L 167 188 Z M 218 96 L 235 96 L 221 188 L 204 188 Z M 161 119 L 243 119 L 240.5 135 L 158.5 135 Z M 155 151 L 237 151 L 234.5 167 L 152.5 167 Z"/>
+    <path d="M94.38 185.56Q85.42 185.56 77.70 182.32Q69.97 179.07 64.14 173.24Q58.32 167.42 55.07 159.58Q51.82 151.74 51.82 142.44Q51.82 133.15 54.96 125.25Q58.10 117.36 63.81 111.59Q69.52 105.82 77.19 102.63Q84.86 99.44 93.94 99.44Q103.01 99.44 110.23 102.46Q117.46 105.48 122.50 110.52Q127.54 115.56 129.66 121.72L114.32 129.12Q112.19 123.07 106.87 119.09Q101.55 115.12 93.94 115.12Q86.54 115.12 80.94 118.59Q75.34 122.06 72.26 128.16Q69.18 134.27 69.18 142.44Q69.18 150.62 72.43 156.78Q75.68 162.94 81.34 166.41Q86.99 169.88 94.38 169.88Q100.10 169.88 105.08 167.70Q110.06 165.52 113.14 161.37Q116.22 157.23 116.22 151.40L116.22 144.46L124.18 151.18L93.94 151.18L93.94 136.62L133.58 136.62L133.58 145.47Q133.58 155.66 130.22 163.22Q126.86 170.78 121.21 175.76Q115.55 180.75 108.55 183.16Q101.55 185.56 94.38 185.56Z"/>
+    <path fill-rule="evenodd" d="M167.10 184.22L150.30 184.22L155.22 167.08L141.78 167.08L141.78 152.52L159.37 152.52L165.19 132.36L151.75 132.36L151.75 117.80L169.34 117.80L174.26 100.78L191.06 100.78L186.14 117.80L202.94 117.80L207.75 100.78L224.55 100.78L219.74 117.80L233.18 117.80L233.18 132.36L215.48 132.36L209.77 152.52L223.21 152.52L223.21 167.08L205.51 167.08L200.70 184.22L183.90 184.22L188.71 167.08L172.02 167.08L167.10 184.22ZM181.99 132.36L176.17 152.52L192.97 152.52L198.68 132.36Z"/>
   </g>
 </svg>
