@@ -232,6 +232,13 @@ const config: Config = {
           line: 'highlight-next-line',
           block: {start: 'highlight-start', end: 'highlight-end'},
         },
+        {
+          // Setup lines a documentation example needs in order to compile
+          // (imports, names from elsewhere on the page), kept out of view.
+          className: 'gs-code-hidden-line',
+          line: 'hide-next-line',
+          block: {start: 'hide-start', end: 'hide-end'},
+        },
       ],
     },
   } satisfies Preset.ThemeConfig,

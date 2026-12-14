@@ -50,7 +50,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["docs_jobs"], ["build", "visual"])
 
     def test_prose_and_website_do_not_select_product_jobs(self):
-        for path in ("README.md", "docs/guide.md", "tools/cs2gs/README.md", "website/docs/intro.md",
+        for path in ("README.md", "docs/guide.md", "tools/cs2gs/README.md",
+                     "website/versioned_docs/version-0.6/intro.md",
                      "website/src/pages/index.tsx", "website/package.json"):
             with self.subTest(path=path):
                 plan = selection(path)
@@ -65,6 +66,20 @@ class SelectionTests(unittest.TestCase):
         mixed = selection("tools/go2gs/go.mod", "docs/go.md")
         self.assertEqual(mixed["jobs"], go["jobs"])
         self.assertEqual(mixed["docs_jobs"], ["build", "visual"])
+
+    def test_documentation_examples_select_the_suites_that_check_them(self):
+        for path in ("website/docs/intro.md", "website/docs/guide/concurrency.md"):
+            with self.subTest(path=path):
+                plan = selection(path)
+                projects = plan["projects"].split()
+                for consumer in ci.DOC_EXAMPLE_CONSUMERS:
+                    self.assertIn(ci.SUITES[consumer], projects)
+                self.assertFalse(plan["full"])
+                self.assertIn("tests", plan["jobs"])
+                self.assertNotIn("ilverify", plan["jobs"])
+                self.assertEqual(plan["docs_jobs"], ["build", "visual"])
+        # Do not let an empty consumer list make this test vacuous.
+        self.assertEqual(set(ci.DOC_EXAMPLE_CONSUMERS), {"compiler", "interpreter"})
 
     def test_documentation_consumed_by_product_contracts_keeps_its_suite(self):
         for path, consumer in ci.CONTRACT_INPUTS.items():
