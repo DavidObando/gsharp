@@ -2000,6 +2000,159 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(annotatedSlice, metaIEnumNullStr, tp: nil))
     }
 
+    @Fact
+    func Round7_Finding1_KeyValuePairWithNullableIntAndHandleBackedTuple_PreservesNullableIntInBridge() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let kvpDef = RequireWellKnown(set, "System.Collections.Generic.KeyValuePair`2")
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        let dtTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](dateTimeMeta, dateTimeMeta),
+            ImmutableArray.Create[string?](nil, nil)
+        )
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let kvpSym = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](nullableInt, dtTuple))
+        Assert.Null(kvpSym.ClrType)
+
+        Assert.True(
+            MemberLookupHandleQueries.TryGetReflectionType(
+                kvpSym,
+                resolver,
+                out var exactClr,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.Equal("System.Collections.Generic.KeyValuePair`2", exactClr.GetGenericTypeDefinition().FullName)
+        let keyClr = exactClr.GetGenericArguments()[0]
+        let valClr = exactClr.GetGenericArguments()[1]
+        Assert.True(keyClr.IsGenericType)
+        Assert.Equal("System.Nullable`1", keyClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.Int32", keyClr.GetGenericArguments()[0].FullName)
+        Assert.Equal("System.ValueTuple`2", valClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("System.DateTime", valClr.GetGenericArguments()[0].FullName)
+        Assert.Equal("System.DateTime", valClr.GetGenericArguments()[1].FullName)
+    }
+
+    @Fact
+    func Round7_Finding2_DualGenericTupleInterfaceWithSourceClass_SelectsExactErasedInterface() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace DualGenericTuple5144 {\n" +
+                "    public interface IBox<T> {\n" +
+                "        T Value { get; }\n" +
+                "    }\n" +
+                "    public class Dual<T> : IBox<(T, int)>, IBox<(string, T)> {\n" +
+                "        (T, int) IBox<(T, int)>.Value => default;\n" +
+                "        (string, T) IBox<(string, T)>.Value => default;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "DualGenericTuple5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("DualGenericTuple5144Lib")!!
+        let dualDef = RequireType(mod_, "DualGenericTuple5144.Dual`1")
+
+        let program = BindProgram("package DualLocal5144\npublic class Local7 { public var Id int32 }\n", resolver)
+        let localClass = program.Structs.Single((s StructSymbol) -> s.Name == "Local7")
+        let importCtx = CompilationImportContext(set)
+        let dualOfLocal = importCtx.GetConstructed(dualDef, ImmutableArray.Create[TypeSymbol](localClass))
+        Assert.Null(dualOfLocal.ClrType)
+
+        let iBoxOpen = ResolveRefl(resolver, "DualGenericTuple5144.IBox`1")
+        let vt2Open = ResolveRefl(resolver, "System.ValueTuple`2")
+        let reflObj = ResolveRefl(resolver, "System.Object")
+        let reflInt = ResolveRefl(resolver, "System.Int32")
+        let reflStr = ResolveRefl(resolver, "System.String")
+
+        let iBoxStrObjProp = iBoxOpen.MakeGenericType(vt2Open.MakeGenericType(reflStr, reflObj)).GetProperty("Value")!!
+        let iBoxObjIntProp = iBoxOpen.MakeGenericType(vt2Open.MakeGenericType(reflObj, reflInt)).GetProperty("Value")!!
+
+        // Second interface IBox<(string, object)> must select IBox<(string, Local7)>, NOT fall back to IBox<(Local7, int)>.
+        let strLocalResult = MemberLookup.GetClrPropertyTypeSymbol(dualOfLocal, iBoxStrObjProp)
+        let strLocalTuple = Assert.IsType[TupleTypeSymbol](strLocalResult)
+        Assert.Equal(TypeSymbol.String, strLocalTuple.ElementTypes[0])
+        Assert.Same(localClass, strLocalTuple.ElementTypes[1])
+
+        // First interface IBox<(object, int)> selects IBox<(Local7, int)>.
+        let localIntResult = MemberLookup.GetClrPropertyTypeSymbol(dualOfLocal, iBoxObjIntProp)
+        let localIntTuple = Assert.IsType[TupleTypeSymbol](localIntResult)
+        Assert.Same(localClass, localIntTuple.ElementTypes[0])
+        Assert.Equal(TypeSymbol.Int32, localIntTuple.ElementTypes[1])
+    }
+
+    @Fact
+    func Round7_Finding3_DualCanonicalAndNonCanonicalEightTupleInterfaces_DisambiguateExactOwner() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace DualEightTuple5144 {\n" +
+                "    public interface IBox<T> {\n" +
+                "        T Value { get; }\n" +
+                "    }\n" +
+                "    public class DualEight :\n" +
+                "        IBox<(int, int, int, int, int, int, int, DateTime)>,\n" +
+                "        IBox<ValueTuple<int, int, int, int, int, int, int, DateTime>> {\n" +
+                "        (int, int, int, int, int, int, int, DateTime) IBox<(int, int, int, int, int, int, int, DateTime)>.Value => default;\n" +
+                "        ValueTuple<int, int, int, int, int, int, int, DateTime> IBox<ValueTuple<int, int, int, int, int, int, int, DateTime>>.Value => default;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "DualEightTuple5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("DualEightTuple5144Lib")!!
+        let dualEightMeta = RequireType(mod_, "DualEightTuple5144.DualEight")
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        Assert.Null(dualEightMeta.ClrType)
+
+        let iBoxOpen = ResolveRefl(resolver, "DualEightTuple5144.IBox`1")
+        let vt1Open = ResolveRefl(resolver, "System.ValueTuple`1")
+        let vt8Open = ResolveRefl(resolver, "System.ValueTuple`8")
+        let reflInt = ResolveRefl(resolver, "System.Int32")
+        let reflDateTime = ResolveRefl(resolver, "System.DateTime")
+
+        let canonEightRefl = vt8Open.MakeGenericType(
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            vt1Open.MakeGenericType(reflDateTime)
+        )
+        let nonCanonEightRefl = vt8Open.MakeGenericType(
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflInt,
+            reflDateTime
+        )
+
+        let canonProp = iBoxOpen.MakeGenericType(canonEightRefl).GetProperty("Value")!!
+        let nonCanonProp = iBoxOpen.MakeGenericType(nonCanonEightRefl).GetProperty("Value")!!
+
+        // Non-canonical ValueTuple<..., DateTime> must NOT match canonical interface #1; must return ConstructedMetadataTypeSymbol.
+        let nonCanonResult = MemberLookup.GetClrPropertyTypeSymbol(dualEightMeta, nonCanonProp)
+        let nonCanonCon = Assert.IsType[ConstructedMetadataTypeSymbol](nonCanonResult)
+        Assert.Equal("System.ValueTuple`8", nonCanonCon.Definition.FullName)
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(dateTimeMeta, nonCanonCon.TypeArguments[7]))
+
+        // Canonical 8-element tuple matches interface #1 and returns TupleTypeSymbol.
+        let canonResult = MemberLookup.GetClrPropertyTypeSymbol(dualEightMeta, canonProp)
+        let canonTuple = Assert.IsType[TupleTypeSymbol](canonResult)
+        Assert.Equal(8, canonTuple.ElementTypes.Length)
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(dateTimeMeta, canonTuple.ElementTypes[7]))
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

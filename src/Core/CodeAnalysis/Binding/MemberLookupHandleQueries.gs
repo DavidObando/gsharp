@@ -395,6 +395,32 @@ internal shared class MemberLookupHandleQueries {
         allowSymbolicErasure bool,
         @NotNullWhen(true) out componentClr Type?
     ) bool {
+        if component.TryGetValueNullableUnderlying(out var valueNullInner) {
+            if !TryResolveTupleComponentReflectionType(
+                valueNullInner,
+                references,
+                allowSymbolicErasure,
+                out var innerClr
+            ) {
+                componentClr = nil
+                return false
+            }
+            if !innerClr.IsValueType || NullableLifting.IsValueTypeNullableClr(innerClr) {
+                componentClr = innerClr
+                return true
+            }
+            let mappedInner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerClr, references)
+            if references != nil && NullableLifting.TryConstructNullable(references, mappedInner, out componentClr) {
+                return true
+            }
+            try {
+                componentClr = typeof(Nullable[_]).MakeGenericType(mappedInner)
+                return true
+            } catch (Exception) {
+                componentClr = nil
+                return false
+            }
+        }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(component, out componentClr) {
             return true
         }
@@ -1609,7 +1635,8 @@ internal shared class MemberLookupHandleQueries {
 
     private func MetadataArgumentsMatchReflectionArgs(
         typeArguments ImmutableArray[TypeSymbol],
-        targetReflectionType Type
+        targetReflectionType Type,
+        allowSymbolicErasure bool = true
     ) bool {
         if !targetReflectionType.IsGenericType || targetReflectionType.IsGenericTypeDefinition {
             return true
@@ -1624,24 +1651,28 @@ internal shared class MemberLookupHandleQueries {
             if refArg.IsGenericParameter {
                 continue
             }
-            if TypeSymbol.RequiresSymbolicProjection(symArg) && refArg.IsSameAs(typeof(object)) {
-                continue
-            }
-            if !MetadataTypeMatchesReflectionArg(symArg, refArg) {
+            if !MetadataTypeMatchesReflectionArg(symArg, refArg, allowSymbolicErasure) {
                 return false
             }
         }
         return true
     }
 
-    private func MetadataTypeMatchesReflectionArg(sym TypeSymbol, refType Type) bool {
+    private func MetadataTypeMatchesReflectionArg(
+        sym TypeSymbol,
+        refType Type,
+        allowSymbolicErasure bool = false
+    ) bool {
         let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sym)
         if unwrapped == nil {
             return false
         }
+        if allowSymbolicErasure && refType.IsGenericParameter {
+            return true
+        }
         if unwrapped.TryGetValueNullableUnderlying(out var valueUnderlying) {
             return NullableLifting.GetValueTypeNullableUnderlyingClr(refType) is {} refUnderlying &&
-                MetadataTypeMatchesReflectionArg(valueUnderlying, refUnderlying)
+                MetadataTypeMatchesReflectionArg(valueUnderlying, refUnderlying, allowSymbolicErasure)
         }
         if unwrapped is MetadataTypeSymbol md {
             return MetadataDefinitionMatchesReflectionType(md, refType) &&
@@ -1649,35 +1680,42 @@ internal shared class MemberLookupHandleQueries {
         }
         if unwrapped is ConstructedMetadataTypeSymbol con {
             return MetadataDefinitionMatchesReflectionType(con.Definition, refType) &&
-                MetadataArgumentsMatchReflectionArgs(con.TypeArguments, refType)
+                MetadataArgumentsMatchReflectionArgs(con.TypeArguments, refType, allowSymbolicErasure)
         }
         if unwrapped is MetadataArrayTypeSymbol arr {
             return refType.IsArray && refType.GetArrayRank() == 1 &&
                 refType.IsSZArray == arr.IsVector &&
-                refType.GetElementType() is {} refElem && MetadataTypeMatchesReflectionArg(arr.ElementType, refElem)
+                refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(arr.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is TupleTypeSymbol tuple {
-            return TupleElementsMatchReflectionValueTuple(tuple.ElementTypes, startIndex: 0, refType)
+            return TupleElementsMatchReflectionValueTuple(
+                tuple.ElementTypes,
+                startIndex: 0,
+                refType,
+                allowSymbolicErasure
+            )
         }
         if unwrapped is SliceTypeSymbol slice {
             return refType.IsSZArray && refType.GetElementType() is {} refElem &&
-                MetadataTypeMatchesReflectionArg(slice.ElementType, refElem)
+                MetadataTypeMatchesReflectionArg(slice.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is ArrayTypeSymbol fixedArr {
             return refType.IsSZArray && refType.GetElementType() is {} refElem &&
-                MetadataTypeMatchesReflectionArg(fixedArr.ElementType, refElem)
+                MetadataTypeMatchesReflectionArg(fixedArr.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is RectangularArrayTypeSymbol rect {
             return refType.IsArray && !refType.IsSZArray && refType.GetArrayRank() == rect.Rank &&
-                refType.GetElementType() is {} refElem && MetadataTypeMatchesReflectionArg(rect.ElementType, refElem)
+                refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(rect.ElementType, refElem, allowSymbolicErasure)
         }
         if unwrapped is PointerTypeSymbol ptr {
             return refType.IsPointer && refType.GetElementType() is {} refElem &&
-                MetadataTypeMatchesReflectionArg(ptr.PointeeType, refElem)
+                MetadataTypeMatchesReflectionArg(ptr.PointeeType, refElem, allowSymbolicErasure)
         }
         if unwrapped is ByRefTypeSymbol byRef {
             return refType.IsByRef && refType.GetElementType() is {} refElem &&
-                MetadataTypeMatchesReflectionArg(byRef.PointeeType, refElem)
+                MetadataTypeMatchesReflectionArg(byRef.PointeeType, refElem, allowSymbolicErasure)
         }
         if unwrapped is MapTypeSymbol mapSym {
             return refType.IsGenericType &&
@@ -1690,7 +1728,8 @@ internal shared class MemberLookupHandleQueries {
             ) &&
                 MetadataArgumentsMatchReflectionArgs(
                 ImmutableArray.Create[TypeSymbol](mapSym.KeyType, mapSym.ValueType),
-                refType
+                refType,
+                allowSymbolicErasure
             )
         }
         if unwrapped is SequenceTypeSymbol seqSym {
@@ -1702,7 +1741,11 @@ internal shared class MemberLookupHandleQueries {
                 "System.Collections.Generic.IEnumerable`1",
                 StringComparison.Ordinal
             ) &&
-                MetadataArgumentsMatchReflectionArgs(ImmutableArray.Create[TypeSymbol](seqSym.ElementType), refType)
+                MetadataArgumentsMatchReflectionArgs(
+                ImmutableArray.Create[TypeSymbol](seqSym.ElementType),
+                refType,
+                allowSymbolicErasure
+            )
         }
         if unwrapped is AsyncSequenceTypeSymbol asyncSeqSym {
             return refType.IsGenericType &&
@@ -1715,7 +1758,8 @@ internal shared class MemberLookupHandleQueries {
             ) &&
                 MetadataArgumentsMatchReflectionArgs(
                 ImmutableArray.Create[TypeSymbol](asyncSeqSym.ElementType),
-                refType
+                refType,
+                allowSymbolicErasure
             )
         }
         if unwrapped is FunctionPointerTypeSymbol fp {
@@ -1724,11 +1768,15 @@ internal shared class MemberLookupHandleQueries {
             }
             let refParams = refType.GetFunctionPointerParameterTypes()
             if refParams.Length != fp.ParameterTypes.Length ||
-                !MetadataTypeMatchesReflectionArg(fp.ReturnType, refType.GetFunctionPointerReturnType()) {
+                !MetadataTypeMatchesReflectionArg(
+                fp.ReturnType,
+                refType.GetFunctionPointerReturnType(),
+                allowSymbolicErasure
+            ) {
                 return false
             }
             for var i = 0; i < refParams.Length; i++ {
-                if !MetadataTypeMatchesReflectionArg(fp.ParameterTypes[i], refParams[i]) {
+                if !MetadataTypeMatchesReflectionArg(fp.ParameterTypes[i], refParams[i], allowSymbolicErasure) {
                     return false
                 }
             }
@@ -1742,12 +1790,17 @@ internal shared class MemberLookupHandleQueries {
             if refParams.Length != mfp.ParameterTypes.Length ||
                 !MetadataTypeMatchesReflectionArg(
                 MetadataModifiers.Strip(mfp.ReturnType),
-                refType.GetFunctionPointerReturnType()
+                refType.GetFunctionPointerReturnType(),
+                allowSymbolicErasure
             ) {
                 return false
             }
             for var i = 0; i < refParams.Length; i++ {
-                if !MetadataTypeMatchesReflectionArg(MetadataModifiers.Strip(mfp.ParameterTypes[i]), refParams[i]) {
+                if !MetadataTypeMatchesReflectionArg(
+                    MetadataModifiers.Strip(mfp.ParameterTypes[i]),
+                    refParams[i],
+                    allowSymbolicErasure
+                ) {
                     return false
                 }
             }
@@ -1756,13 +1809,28 @@ internal shared class MemberLookupHandleQueries {
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var legacyClr) {
             return ClrTypeUtilities.AreSame(legacyClr, refType)
         }
+        if allowSymbolicErasure {
+            if unwrapped is StructSymbol{IsClass: true} userClass && TypeMemberModel.GetNearestImportedBase(
+                userClass
+            ) is {} importedBase &&
+                MetadataTypeMatchesReflectionArg(importedBase, refType, allowSymbolicErasure: true) {
+                return true
+            }
+            if unwrapped is EnumSymbol && (refType.IsSameAs(typeof(int32)) || refType.IsSameAs(typeof(object))) {
+                return true
+            }
+            if TypeSymbol.RequiresSymbolicProjection(unwrapped) && refType.IsSameAs(typeof(object)) {
+                return true
+            }
+        }
         return false
     }
 
     private func TupleElementsMatchReflectionValueTuple(
         elements ImmutableArray[TypeSymbol],
         startIndex int32,
-        refType Type
+        refType Type,
+        allowSymbolicErasure bool
     ) bool {
         if !refType.IsGenericType || refType.IsGenericTypeDefinition {
             return false
@@ -1780,29 +1848,19 @@ internal shared class MemberLookupHandleQueries {
                 return false
             }
             for var i = 0; i < 7; i++ {
-                if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i]) {
+                if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i], allowSymbolicErasure) {
                     return false
                 }
             }
-            let restRef = refArgs[7]
-            if remaining == 8 &&
-                (
-                !restRef.IsGenericType ||
-                    restRef.IsGenericTypeDefinition ||
-                    restRef
-                    .GetGenericTypeDefinition()
-                    .FullName
-                    ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) != true
-            ) {
-                return MetadataTypeMatchesReflectionArg(elements[startIndex + 7], restRef)
-            }
-            return TupleElementsMatchReflectionValueTuple(elements, startIndex + 7, restRef)
+            // Canonical 8+-element tuples always encode TRest as a nested System.ValueTuple<...>;
+            // never accept a raw non-ValueTuple TRest as the 8th tuple element.
+            return TupleElementsMatchReflectionValueTuple(elements, startIndex + 7, refArgs[7], allowSymbolicErasure)
         }
         if refArgs.Length != remaining {
             return false
         }
         for var i = 0; i < remaining; i++ {
-            if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i]) {
+            if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i], allowSymbolicErasure) {
                 return false
             }
         }
