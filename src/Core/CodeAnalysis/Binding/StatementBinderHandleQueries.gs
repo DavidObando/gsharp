@@ -2881,47 +2881,7 @@ internal shared class StatementBinderHandleQueries {
     }
 
     private func TryGetGenericArgumentsForContractCheck(type TypeSymbol, out args ImmutableArray[TypeSymbol]) bool {
-        if TryGetAnnotatedElementPositionsThroughOuterNullability(type, out var annotatedPositions) {
-            args = annotatedPositions
-            return true
-        }
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
-        if bare is ConstructedMetadataTypeSymbol constructed {
-            args = constructed.TypeArguments
-            return true
-        }
-        if bare is ImportedTypeSymbol imp {
-            if !imp.TypeArguments.IsDefaultOrEmpty {
-                args = imp.TypeArguments
-                return true
-            }
-            let positions = imp.GetElementPositions()
-            if !positions.IsDefaultOrEmpty {
-                args = positions
-                return true
-            }
-        }
-        if bare is StructSymbol s && !s.TypeArguments.IsDefaultOrEmpty {
-            args = s.TypeArguments
-            return true
-        }
-        if bare is InterfaceSymbol iface && !iface.TypeArguments.IsDefaultOrEmpty {
-            args = iface.TypeArguments
-            return true
-        }
-        if bare is SequenceTypeSymbol seq {
-            args = ImmutableArray.Create(seq.ElementType)
-            return true
-        }
-        if bare is AsyncSequenceTypeSymbol aseq {
-            args = ImmutableArray.Create(aseq.ElementType)
-            return true
-        }
-        if bare is MapTypeSymbol mapType {
-            args = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
-            return true
-        }
-        let elementPositions = ConversionMetadataHelpers.GetElementPositions(bare)
+        let elementPositions = ConversionMetadataHelpers.GetElementPositions(type)
         if !elementPositions.IsDefaultOrEmpty {
             args = elementPositions
             return true
@@ -3242,6 +3202,24 @@ internal shared class StatementBinderHandleQueries {
                 effectiveTarget = normTgt
             }
         }
+        if (sourceBare is TupleTypeSymbol || IsMetadataValueTuple8(sourceBare)) &&
+            (targetBare is TupleTypeSymbol || IsMetadataValueTuple8(targetBare)) &&
+            TryGetGenericArgumentsForContractCheck(sourceType, out var srcTupleArgs) &&
+            TryGetGenericArgumentsForContractCheck(effectiveTarget, out var tgtTupleArgs) &&
+            srcTupleArgs.Length == tgtTupleArgs.Length {
+            for var i = 0; i < srcTupleArgs.Length; i++ {
+                let srcArg = srcTupleArgs[i]
+                let tgtArg = tgtTupleArgs[i]
+                if !IsPlatformArgumentPairCompatible(srcArg, tgtArg) {
+                    return false
+                }
+                if !HaveFullNullabilityContractEquality(srcArg, tgtArg) &&
+                    (requireStrictNullabilityEquality || !Conversion.IsPlatformArgumentWidening(srcArg, tgtArg)) {
+                    return false
+                }
+            }
+            return true
+        }
         if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
             HaveSameGenericDefinitionForContractCheck(sourceBare, targetBare) &&
             TryGetGenericArgumentsForContractCheck(effectiveTarget, out var tgtArgs) &&
@@ -3295,6 +3273,10 @@ internal shared class StatementBinderHandleQueries {
         return IsPlatformArgumentPairCompatible(sourceType, targetType) &&
             HaveSameInnerNullabilityContracts(sourceType, targetType)
     }
+
+    private func IsMetadataValueTuple8(type TypeSymbol) bool -> type is ConstructedMetadataTypeSymbol con &&
+        con.TypeArguments.Length == 8 &&
+        IsCoreLibraryDefinition(con.Definition, "System.ValueTuple`8")
 
     private func ResolveEffectiveImageSet(
         first TypeSymbol,

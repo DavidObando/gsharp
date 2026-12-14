@@ -8663,6 +8663,303 @@ func Run(h Holder, xs []int32, ref flag string?) int32 {
     }
 
     // -------------------------------------------------------------------------
+    // 35. PR #6510 Review Round 27 regressions (ADR-0154 witnesses)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round27_Finding1_ExtensionDeconstruct_MixedNineElementTupleAliasAndMetadataValueTuple() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconTuple9IGrp5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildIGroupingRepeatedExtensionDeconstructImage("ExtDeconTuple9IGrp5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let vt8Def = RequireType(coreLib, "System.ValueTuple`8")
+            let vt2Def = RequireType(coreLib, "System.ValueTuple`2")
+            let stringDef = RequireType(coreLib, "System.String")
+
+            // 9-element TupleTypeSymbol: (int32 x 8, string)
+            let tuple9 = TupleTypeSymbol.Get(
+                ImmutableArray.Create[TypeSymbol](
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.Int32,
+                    TypeSymbol.String
+                )
+            )
+            // Equivalent 9-element metadata ValueTuple`8<int32 x 7, ValueTuple`2<int32, string>>
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    vt2Def,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, stringDef),
+                    out var rest2NonNull,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    vt2Def,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, NullableTypeSymbol.Get(stringDef)),
+                    out var rest2Nullable,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    vt8Def,
+                    ImmutableArray.Create[TypeSymbol](
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        rest2NonNull
+                    ),
+                    out var mdVt9NonNull,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    vt8Def,
+                    ImmutableArray.Create[TypeSymbol](
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        TypeSymbol.Int32,
+                        rest2Nullable
+                    ),
+                    out var mdVt9Nullable,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](tuple9, mdVt9NonNull),
+                    out var okGroup1,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](mdVt9NonNull, tuple9),
+                    out var okGroup2,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](tuple9, mdVt9Nullable),
+                    out var badGroup,
+                    ctx
+                )
+            )
+            Assert.Null(okGroup1.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (k, v) = g }", "r27f1.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            // Positives: both orderings of mixed 9-element TupleTypeSymbol & metadata ValueTuple`8 MUST succeed.
+            for okGrp in[]TypeSymbol{okGroup1, okGroup2} {
+                let okScope = BoundScope(nil, resolver)
+                let _ = okScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+                let okBinder = GSharpBinder(okScope, function: nil)
+                let okStmt = cast[StatementBinder](stmtField.GetValue(okBinder)!!)
+                Assert.True(
+                    okStmt.TryBindImportedDeconstruct(
+                        BoundVariableExpression(nil, ParameterSymbol("g", okGrp)),
+                        deconStmt.Identifiers,
+                        deconStmt.Location,
+                        isReadOnly: true,
+                        out _
+                    )
+                )
+                Assert.Empty(okBinder.Diagnostics)
+            }
+
+            // Negative: mismatched 9th element (`string` vs `string?`) MUST be rejected.
+            let badScope = BoundScope(nil, resolver)
+            let _ = badScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let badBinder = GSharpBinder(badScope, function: nil)
+            let badStmt = cast[StatementBinder](stmtField.GetValue(badBinder)!!)
+            Assert.False(
+                badStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    @Fact
+    func Round27_Finding2_ContractCheck_IncludesEnclosingGenericArgumentsForNestedSourceStructsAndInterfaces() {
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let source = `
+package Test5144
+
+class Outer[T] {
+    public class Inner[U] { }
+    public interface IInner[U] { }
+}
+
+func Probe(
+    a Outer[string].Inner[int32],
+    b Outer[string?].Inner[int32],
+    c Outer[string].IInner[int32],
+    d Outer[string?].IInner[int32]
+) { }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r27f2.gs"))
+        using let comp = Compilation(resolver, ownsReferences: false, tree)
+        Assert.Empty(comp.GetDiagnostics())
+        let probe = comp.GlobalScope.Functions.First((f FunctionSymbol) -> f.Name == "Probe")
+        let innerNonNull = probe.Parameters[0].Type
+        let innerNullable = probe.Parameters[1].Type
+        let ifaceNonNull = probe.Parameters[2].Type
+        let ifaceNullable = probe.Parameters[3].Type
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](innerNonNull),
+                out var listInnerNonNull,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](innerNullable),
+                out var listInnerNullable,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](innerNonNull),
+                out var ienumInnerNonNull,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](innerNullable),
+                out var ienumInnerNullable,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](ifaceNonNull),
+                out var ienumIfaceNonNull,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](ifaceNullable),
+                out var ienumIfaceNullable,
+                ctx
+            )
+        )
+        Assert.Null(listInnerNonNull.ClrType)
+
+        // Both invariant `List[...]` AND covariant `IEnumerable[...]` MUST reject enclosing `T` nullability mismatch
+        // on nested source classes (`Outer[string].Inner[int32]` vs `Outer[string?].Inner[int32]`) and interfaces.
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                listInnerNonNull,
+                listInnerNullable,
+                out _
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                ienumInnerNonNull,
+                ienumInnerNullable,
+                out _
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                ienumInnerNonNull,
+                ienumInnerNonNull,
+                out _
+            )
+        )
+
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                ienumIfaceNonNull,
+                ienumIfaceNullable,
+                out _
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                ienumIfaceNonNull,
+                ienumIfaceNonNull,
+                out _
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
