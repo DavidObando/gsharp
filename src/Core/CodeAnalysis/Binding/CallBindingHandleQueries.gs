@@ -319,6 +319,17 @@ internal shared class CallBindingHandleQueries {
             clrType = nil
             return false
         }
+        if !allowSymbolicErasure {
+            if !ContainsHandleBackedSymbolExtended(type) {
+                return MemberLookupHandleQueries.TryGetReflectionType(
+                    type,
+                    references,
+                    out clrType,
+                    allowSymbolicErasure: false
+                )
+            }
+            return MetadataTypeSymbolQueries.TryGetExactReflectionType(type, references, out clrType)
+        }
         if MemberLookupHandleQueries.TryGetReflectionType(type, references, out clrType, allowSymbolicErasure) {
             return true
         }
@@ -494,7 +505,11 @@ internal shared class CallBindingHandleQueries {
             clrType = projected
             return true
         }
-        if HasConcreteClrBacking(type) && TryGetEffectiveReflectionType(type, references, out var resolved) {
+        if HasConcreteClrBacking(type) && MetadataTypeSymbolQueries.TryGetExactReflectionType(
+            type,
+            references,
+            out var resolved
+        ) {
             clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }

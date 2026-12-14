@@ -18,6 +18,7 @@ internal shared class MetadataTypeSymbolQueries {
     BindingFlags.NonPublic |
     BindingFlags.Static |
     BindingFlags.FlattenHierarchy
+    private const MaxExactProjectionDepth int32 = 64
 
     /// Unwraps custom modifiers, lazy nullability annotations, platform wrappers,
     /// and reference-type nullable wrappers while keeping value-type `Nullable<V>` intact.
@@ -432,6 +433,417 @@ internal shared class MetadataTypeSymbolQueries {
     internal func TryGetLegacyClrType(type TypeSymbol?, @NotNullWhen(true) out clrType Type?) bool {
         clrType = type?.ClrType
         return clrType != nil
+    }
+
+    /// Recursively resolves an exact, shape-preserving reflection (cref:Type) for [`type`](paramref)
+    /// in [`references`](paramref)'s load context without EVER substituting placeholder erasures (`object`/`int`).
+    /// Preserves `Nullable<V>`, tuples (`ValueTuple<...>`), maps (`Dictionary<,>`), sequences, channels,
+    /// function types, arrays, pointers, by-refs, and constructed metadata/imported generics.
+    /// Returns `false` if [`type`](paramref) or any nested component is a same-compilation user type,
+    /// an open type parameter, or otherwise lacks an exact reflection projection.
+    internal func TryGetExactReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool -> TryGetExactReflectionTypeCore(type, references, depth: 0, out clrType)
+
+    private func TryGetExactReflectionTypeCore(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        depth int32,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        if type == nil || depth >= MaxExactProjectionDepth {
+            return false
+        }
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
+            if !TryGetExactReflectionTypeCore(nullableUnderlying, references, depth + 1, out var innerClr) {
+                return false
+            }
+            if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(innerClr, references)
+            try {
+                clrType = nullableOpen.MakeGenericType(mapped)
+                return true
+            } catch (ArgumentException) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ImportedTypeSymbol imp &&
+            imp.OpenDefinition is {} impOpenDef &&
+            !imp.TypeArguments.IsDefaultOrEmpty {
+            if TypeSymbol.ContainsTypeParameter(imp) || TypeSymbol.ContainsSameCompilationUserType(imp) {
+                return false
+            }
+            let openMapped = MapToReferencesPreservingArrayShape(impOpenDef, references)
+            let args = [imp.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                if !TryGetExactReflectionTypeCore(imp.TypeArguments[i], references, depth + 1, out var argClr) {
+                    return false
+                }
+                args[i] = MapToReferencesPreservingArrayShape(argClr, references)
+            }
+            try {
+                clrType = openMapped.MakeGenericType(args)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current.ClrType is {} existing {
+            if TypeSymbol.ContainsTypeParameter(current) || TypeSymbol.ContainsSameCompilationUserType(current) {
+                return false
+            }
+            clrType = MapToReferencesPreservingArrayShape(existing, references)
+            return true
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return TryResolveMetadataDefinitionReflectionType(metadataType, references, out clrType)
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            if !TryResolveMetadataDefinitionReflectionType(constructed.Definition, references, out var openClr) ||
+                !openClr.IsGenericTypeDefinition {
+                return false
+            }
+            let args = [constructed.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                if !TryGetExactReflectionTypeCore(constructed.TypeArguments[i], references, depth + 1, out var argClr) {
+                    return false
+                }
+                args[i] = MapToReferencesPreservingArrayShape(argClr, references)
+            }
+            try {
+                clrType = openClr.MakeGenericType(args)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is TupleTypeSymbol tuple {
+            let elemTypes = tuple.ElementTypes
+            if elemTypes.IsDefaultOrEmpty {
+                return false
+            }
+            let elemClrs = [elemTypes.Length]Type
+            for var i = 0; i < elemTypes.Length; i++ {
+                if !TryGetExactReflectionTypeCore(elemTypes[i], references, depth + 1, out var elemClr) {
+                    return false
+                }
+                elemClrs[i] = MapToReferencesPreservingArrayShape(elemClr, references)
+            }
+            return TryBuildExactValueTupleChain(elemClrs, startIndex: 0, references, out clrType)
+        }
+        if current is MapTypeSymbol map_ {
+            if !TryGetExactReflectionTypeCore(map_.KeyType, references, depth + 1, out var keyClr) ||
+                !TryGetExactReflectionTypeCore(map_.ValueType, references, depth + 1, out var valClr) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.Dictionary`2",
+                typeof(Dictionary[_, _]),
+                []Type{keyClr, valClr},
+                references,
+                out clrType
+            )
+        }
+        if current is SequenceTypeSymbol seq {
+            if !TryGetExactReflectionTypeCore(seq.ElementType, references, depth + 1, out var seqElem) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.IEnumerable`1",
+                typeof(IEnumerable[_]),
+                []Type{seqElem},
+                references,
+                out clrType
+            )
+        }
+        if current is AsyncSequenceTypeSymbol aseq {
+            if !TryGetExactReflectionTypeCore(aseq.ElementType, references, depth + 1, out var aseqElem) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                typeof(System.Collections.Generic.IAsyncEnumerable[_]),
+                []Type{aseqElem},
+                references,
+                out clrType
+            )
+        }
+        if current is ChannelTypeSymbol ch {
+            if !TryGetExactReflectionTypeCore(ch.ElementType, references, depth + 1, out var chElem) {
+                return false
+            }
+            let openHost = ChannelTypeSymbol.OpenClrDefinition(ch.Direction)
+            return TryMakeExactGeneric(
+                openHost.FullName ?? string.Empty,
+                openHost,
+                []Type{chElem},
+                references,
+                out clrType
+            )
+        }
+        if current is FunctionTypeSymbol fn {
+            return TryBuildExactFunctionReflectionType(fn, references, depth + 1, out clrType)
+        }
+        if current is MetadataArrayTypeSymbol metadataArray {
+            if !TryGetExactReflectionTypeCore(metadataArray.ElementType, references, depth + 1, out var elemClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
+            try {
+                clrType = if metadataArray.IsVector {
+                    mapped.MakeArrayType()
+                } else {
+                    mapped.MakeArrayType(1)
+                }
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is RectangularArrayTypeSymbol rectArray {
+            if !TryGetExactReflectionTypeCore(rectArray.ElementType, references, depth + 1, out var elemClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
+            try {
+                clrType = mapped.MakeArrayType(rectArray.Rank)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is SliceTypeSymbol sliceType {
+            if !TryGetExactReflectionTypeCore(sliceType.ElementType, references, depth + 1, out var elemClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
+            try {
+                clrType = mapped.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ArrayTypeSymbol arrayType {
+            if !TryGetExactReflectionTypeCore(arrayType.ElementType, references, depth + 1, out var elemClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(elemClr, references)
+            try {
+                clrType = mapped.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is PointerTypeSymbol pointerType {
+            if !TryGetExactReflectionTypeCore(pointerType.PointeeType, references, depth + 1, out var pointeeClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(pointeeClr, references)
+            try {
+                clrType = mapped.MakePointerType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ByRefTypeSymbol byRefType {
+            if !TryGetExactReflectionTypeCore(byRefType.PointeeType, references, depth + 1, out var pointeeClr) {
+                return false
+            }
+            let mapped = MapToReferencesPreservingArrayShape(pointeeClr, references)
+            try {
+                clrType = mapped.MakeByRefType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        return false
+    }
+
+    private func TryMakeExactGeneric(
+        fullName string,
+        hostFallback Type,
+        args[]Type,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out result Type?
+    ) bool {
+        result = nil
+        var openType Type? = nil
+        if references != nil && !string.IsNullOrEmpty(fullName) && references.TryResolveType(
+            fullName,
+            requireExternalVisibility: false,
+            out var resolvedOpen
+        ) {
+            openType = resolvedOpen
+        }
+        openType ??= hostFallback
+        let mappedArgs = [args.Length]Type
+        for var i = 0; i < args.Length; i++ {
+            mappedArgs[i] = MapToReferencesPreservingArrayShape(args[i], references)
+        }
+        try {
+            result = openType.MakeGenericType(mappedArgs)
+            return true
+        } catch (Exception) {
+            result = nil
+            return false
+        }
+    }
+
+    private func TryBuildExactValueTupleChain(
+        elements[]Type,
+        startIndex int32,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out tupleClr Type?
+    ) bool {
+        tupleClr = nil
+        let remaining = elements.Length - startIndex
+        if remaining <= 0 {
+            return false
+        }
+        if remaining <= 7 {
+            let openName = "System.ValueTuple`" + remaining.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            var openVt Type? = nil
+            if references != nil && references.TryResolveType(
+                openName,
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
+                openVt = resolved
+            } else {
+                openVt = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
+            }
+            if openVt == nil {
+                return false
+            }
+            let slice = [remaining]Type
+            for var i = 0; i < remaining; i++ {
+                slice[i] = elements[startIndex + i]
+            }
+            try {
+                tupleClr = openVt.MakeGenericType(slice)
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if !TryBuildExactValueTupleChain(elements, startIndex + 7, references, out var restClr) || restClr == nil {
+            return false
+        }
+        var openVt8 Type? = nil
+        if references != nil && references.TryResolveType(
+            "System.ValueTuple`8",
+            requireExternalVisibility: false,
+            out var resolved8
+        ) {
+            openVt8 = resolved8
+        } else {
+            openVt8 = typeof(object).Assembly.GetType("System.ValueTuple`8", throwOnError: false, ignoreCase: false)
+        }
+        if openVt8 == nil {
+            return false
+        }
+        let args = [8]Type
+        for var i = 0; i < 7; i++ {
+            args[i] = elements[startIndex + i]
+        }
+        args[7] = restClr
+        try {
+            tupleClr = openVt8.MakeGenericType(args)
+            return true
+        } catch (Exception) {
+            return false
+        }
+    }
+
+    private func TryBuildExactFunctionReflectionType(
+        fn FunctionTypeSymbol,
+        references ReferenceResolver?,
+        depth int32,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        let isVoid = fn.ReturnType == TypeSymbol.Void
+        let paramCount = fn.ParameterTypes.Length
+        if paramCount > 16 {
+            return false
+        }
+        if isVoid && paramCount == 0 {
+            if references != nil && references.TryResolveType(
+                "System.Action",
+                requireExternalVisibility: false,
+                out var actionClr
+            ) {
+                clrType = actionClr
+                return true
+            }
+            clrType = typeof(Action)
+            return true
+        }
+        let totalArgs = if isVoid {
+            paramCount
+        } else {
+            paramCount + 1
+        }
+        let openName = if isVoid {
+            "System.Action`$totalArgs"
+        } else {
+            "System.Func`$totalArgs"
+        }
+        var openDef Type? = nil
+        if references != nil && references.TryResolveType(
+            openName,
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
+            openDef = resolved
+        } else {
+            openDef = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
+        }
+        if openDef == nil {
+            return false
+        }
+        let args = [totalArgs]Type
+        for var i = 0; i < paramCount; i++ {
+            if !TryGetExactReflectionTypeCore(fn.ParameterTypes[i], references, depth, out var pClr) {
+                return false
+            }
+            args[i] = MapToReferencesPreservingArrayShape(pClr, references)
+        }
+        if !isVoid {
+            if !TryGetExactReflectionTypeCore(fn.ReturnType, references, depth, out var rClr) {
+                return false
+            }
+            args[paramCount] = MapToReferencesPreservingArrayShape(rClr, references)
+        }
+        try {
+            clrType = openDef.MakeGenericType(args)
+            return true
+        } catch (Exception) {
+            clrType = nil
+            return false
+        }
     }
 
     /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols by declaring module MVID.

@@ -1181,6 +1181,106 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
     }
 
+    // -------------------------------------------------------------------------
+    // 7. Round-3 Copilot review regression tests (exact composite projection
+    //    without placeholder erasure)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round3_Finding1_ExactGenericArgBridge_PreservesNestedMapAndTupleComposites_AndRejectsPlaceholders() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace ExactBridge5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public static class ExactApi {\n" +
+                "        public static int TakeDict<T>(Dictionary<string, T> d) => d.Count;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "ExactBridge5144Lib"
+        )
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let set = resolver.ImageSet!!
+            let ctx = CompilationImportContext(set)
+            let mod_ = set.FindModule("ExactBridge5144Lib")!!
+            let widgetSym = RequireType(mod_, "ExactBridge5144.Widget")
+            let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+            let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+            Assert.Null(widgetSym.ClrType)
+
+            // 1. []map[Widget, string?] -> Dictionary<Widget, string>[] (NEVER object[])
+            let sliceOfMap = SliceTypeSymbol.Get(MapTypeSymbol.Get(widgetSym, nullableStr))
+            let rawProjectedSliceMap = NullableLifting.ResolveClrTypeForGenericArg(resolver, sliceOfMap)
+            Assert.NotNull(rawProjectedSliceMap)
+            let projectedSliceMap = rawProjectedSliceMap!!
+            Assert.True(projectedSliceMap.IsSZArray)
+            let mapElemClr = projectedSliceMap.GetElementType()!!
+            Assert.True(mapElemClr.IsGenericType)
+            Assert.Equal("System.Collections.Generic.Dictionary`2", mapElemClr.GetGenericTypeDefinition().FullName)
+            let mapGenArgs = mapElemClr.GetGenericArguments()
+            Assert.Equal("ExactBridge5144.Widget", mapGenArgs[0].FullName)
+            Assert.Equal("System.String", mapGenArgs[1].FullName)
+
+            // 2. List[(Widget, string?)] -> List<ValueTuple<Widget, string>> (NEVER List<object>)
+            let tupleSym = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](widgetSym, nullableStr))
+            let listOfTuple = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](tupleSym))
+            let rawProjectedListTuple = NullableLifting.ResolveClrTypeForGenericArg(resolver, listOfTuple)
+            Assert.NotNull(rawProjectedListTuple)
+            let projectedListTuple = rawProjectedListTuple!!
+            Assert.True(projectedListTuple.IsGenericType)
+            Assert.Equal("System.Collections.Generic.List`1", projectedListTuple.GetGenericTypeDefinition().FullName)
+            let listElemClr = projectedListTuple.GetGenericArguments()[0]
+            Assert.True(listElemClr.IsGenericType)
+            Assert.Equal("System.ValueTuple`2", listElemClr.GetGenericTypeDefinition().FullName)
+            let tupleGenArgs = listElemClr.GetGenericArguments()
+            Assert.Equal("ExactBridge5144.Widget", tupleGenArgs[0].FullName)
+            Assert.Equal("System.String", tupleGenArgs[1].FullName)
+
+            // 3. Composites containing an unprojectable/placeholder component MUST return null (never object[] / List<object>)
+            let openTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+            let sliceOfOpenMap = SliceTypeSymbol.Get(MapTypeSymbol.Get(widgetSym, openTp))
+            let listOfOpenTuple = ctx.GetConstructed(
+                listDef,
+                ImmutableArray.Create[TypeSymbol](
+                    TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](widgetSym, openTp))
+                )
+            )
+            Assert.Null(NullableLifting.ResolveClrTypeForGenericArg(resolver, sliceOfOpenMap))
+            Assert.Null(NullableLifting.ResolveClrTypeForGenericArg(resolver, listOfOpenTuple))
+            Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(sliceOfOpenMap, resolver, out _))
+            Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(listOfOpenTuple, resolver, out _))
+        }
+
+        // End-to-end mlc vs handles byte-identical PE parity for explicit generic calls over []map[Widget, string?]
+        // and List[(Widget, string?)].
+        let source = "package ExactBridgeConsumer5144\n" +
+            "import System.Collections.Generic\n" +
+            "import ExactBridge5144\n" +
+            "public func Run() int32 {\n" +
+            "    let a = ExactApi.TakeDict[[]map[Widget, string?]](map[string, []map[Widget, string?]]{})\n" +
+            "    let b = ExactApi.TakeDict[List[(Widget, string?)]](map[string, List[(Widget, string?)]]{})\n" +
+            "    return a + b\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "ExactBridgeConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "ExactBridgeConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return
