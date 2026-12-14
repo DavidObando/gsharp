@@ -4503,6 +4503,109 @@ open class Issue5144StatementBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 20. Round-12 review regression tests (Findings 1–2)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round12_Finding1_TypeMatchesOrImplementsClrInterface_And_TypeDerivesFromClrClass_HandleMetadataArrays() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let stringDef = RequireType(coreLib, "System.String")
+
+        let vecArr = set.GetArray(stringDef)
+        let nonVecArr = set.GetNonVectorArray(stringDef)
+        Assert.Null(vecArr.ClrType)
+        Assert.Null(nonVecArr.ClrType)
+
+        // Vector MetadataArrayTypeSymbol implements both non-generic IEnumerable and generic IEnumerable<T>,
+        // and derives from System.Array and System.Object.
+        Assert.True(
+            StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                vecArr,
+                typeof(System.Collections.IEnumerable),
+                (_, _) -> false
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                vecArr,
+                typeof(IEnumerable[object]).GetGenericTypeDefinition(),
+                (_, _) -> false
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                vecArr,
+                typeof(IDisposable),
+                (_, _) -> false
+            )
+        )
+        // Non-vector array implements non-generic IEnumerable, NOT generic IEnumerable<T>.
+        Assert.True(
+            StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                nonVecArr,
+                typeof(System.Collections.IEnumerable),
+                (_, _) -> false
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                nonVecArr,
+                typeof(IEnumerable[object]).GetGenericTypeDefinition(),
+                (_, _) -> false
+            )
+        )
+        // Array class derivation.
+        Assert.True(StatementBinderHandleQueries.TypeDerivesFromClrClass(vecArr, typeof(Array), (_, _) -> false))
+        Assert.True(StatementBinderHandleQueries.TypeDerivesFromClrClass(vecArr, typeof(object), (_, _) -> false))
+        Assert.False(StatementBinderHandleQueries.TypeDerivesFromClrClass(vecArr, typeof(Exception), (_, _) -> false))
+    }
+
+    @Fact
+    func Round12_Finding2_TryIsMetadataNullConstantStaticField_IgnoresInternalAndProtectedNullConstantsHidingPublicBase() {
+        let img = BuildHidingNonPublicNullConstImage("HidingNullConst5144")
+        let set = BuildImageSetWithCustomImages(img)
+        let customMod = set.FindModule("HidingNullConst5144")!!
+
+        let derivedInternal = RequireType(customMod, "N5144.DerivedInternal")
+        let derivedProtected = RequireType(customMod, "N5144.DerivedProtected")
+        let publicNullHolder = RequireType(customMod, "N5144.PublicNullHolder")
+        Assert.Null(derivedInternal.ClrType)
+        Assert.Null(derivedProtected.ClrType)
+
+        // Internal (Assembly=3) and protected (Family=4) null constants MUST NOT shadow Base's public non-null
+        // constant "Marker" (FieldAttributes.Public is 6, a masked enum value, not a standalone bit!).
+        Assert.True(
+            StatementBinderHandleQueries.TryIsMetadataNullConstantStaticField(
+                derivedInternal,
+                "Marker",
+                out var internalIsNull
+            )
+        )
+        Assert.False(internalIsNull)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryIsMetadataNullConstantStaticField(
+                derivedProtected,
+                "Marker",
+                out var protectedIsNull
+            )
+        )
+        Assert.False(protectedIsNull)
+
+        // Genuine public static literal null constant MUST still report true.
+        Assert.True(
+            StatementBinderHandleQueries.TryIsMetadataNullConstantStaticField(
+                publicNullHolder,
+                "NullMarker",
+                out var publicIsNull
+            )
+        )
+        Assert.True(publicIsNull)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -8143,6 +8246,83 @@ open class Issue5144StatementBinderHandleBackedTests {
             let _ = mb.AddGenericParameter(pairDef, GenericParameterAttributes.None, mb.GetOrAddString("T1"), 0)
             let _ = mb.AddGenericParameter(pairDef, GenericParameterAttributes.None, mb.GetOrAddString("T2"), 1)
             let _ = mb.AddGenericParameter(rowsDef, GenericParameterAttributes.None, mb.GetOrAddString("X"), 0)
+            return SerializePe(mb)
+        }
+
+        private func BuildHidingNonPublicNullConstImage(assemblyName string)[]uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let strSig = BlobBuilder()
+            BlobEncoder(strSig).FieldSignature().String()
+            let strSigHandle = mb.GetOrAddBlob(strSig)
+
+            // Field 1 (on Base): public const string Marker = "non-null"
+            let baseField = mb.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                mb.GetOrAddString("Marker"),
+                strSigHandle
+            )
+            let _ = mb.AddConstant(baseField, "non-null")
+
+            // Field 2 (on DerivedInternal): internal const string Marker = null (Assembly = 3, shares bit 1 with Public = 6!)
+            let internalField = mb.AddFieldDefinition(
+                FieldAttributes.Assembly | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                mb.GetOrAddString("Marker"),
+                strSigHandle
+            )
+            let _ = mb.AddConstant(internalField, nil)
+
+            // Field 3 (on DerivedProtected): protected const string Marker = null (Family = 4, shares bit 2 with Public = 6!)
+            let protectedField = mb.AddFieldDefinition(
+                FieldAttributes.Family | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                mb.GetOrAddString("Marker"),
+                strSigHandle
+            )
+            let _ = mb.AddConstant(protectedField, nil)
+
+            // Field 4 (on PublicNullHolder): public const string NullMarker = null
+            let publicNullField = mb.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                mb.GetOrAddString("NullMarker"),
+                strSigHandle
+            )
+            let _ = mb.AddConstant(publicNullField, nil)
+
+            // TypeDef 2: N5144.Base
+            let baseDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("Base"),
+                objRef,
+                baseField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // TypeDef 3: N5144.DerivedInternal : Base
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("DerivedInternal"),
+                baseDef,
+                internalField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // TypeDef 4: N5144.DerivedProtected : Base
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("DerivedProtected"),
+                baseDef,
+                protectedField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // TypeDef 5: N5144.PublicNullHolder
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("PublicNullHolder"),
+                objRef,
+                publicNullField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
             return SerializePe(mb)
         }
 

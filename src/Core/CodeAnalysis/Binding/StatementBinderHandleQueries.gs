@@ -4850,11 +4850,12 @@ internal shared class StatementBinderHandleQueries {
         if type == nil {
             return false
         }
-        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out var imageSet) {
-            if MetadataDefinitionMatchesReflection(def, targetOpenInterface) {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var imageSet) {
+            if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out _) &&
+                MetadataDefinitionMatchesReflection(def, targetOpenInterface) {
                 return true
             }
-            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)!!
             let context = CreateImportContext(imageSet, bare)
             for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
                 if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
@@ -4879,10 +4880,15 @@ internal shared class StatementBinderHandleQueries {
         if type == nil {
             return false
         }
-        if TryGetMetadataDefinitionAndArgs(type, out _, out _, out var imageSet) {
-            let context = CreateImportContext(imageSet, type)
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var imageSet) {
+            let context = CreateImportContext(imageSet, bare)
             let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-            var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+            var current TypeSymbol? = if bare is MetadataArrayTypeSymbol {
+                imageSet.GetTypeSymbol(imageSet.WellKnown.Get(SpecialType.Array))
+            } else {
+                bare
+            }
             while current != nil {
                 let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
                 if curBare == nil || !visited.Add(curBare) ||
@@ -5220,7 +5226,8 @@ internal shared class StatementBinderHandleQueries {
             }
             for field in curDef.GetFields(name) {
                 let flags = field.Flags
-                if (flags & FieldAttributes.Static) != 0 && (flags & FieldAttributes.Public) != 0 {
+                if (flags & FieldAttributes.Static) != 0 &&
+                    (flags & FieldAttributes.FieldAccessMask) == FieldAttributes.Public {
                     if (flags & FieldAttributes.Literal) != 0 {
                         let reader = curDef.Module.Reader
                         let constHandle = reader.GetFieldDefinition(field.Handle).GetDefaultValue()
