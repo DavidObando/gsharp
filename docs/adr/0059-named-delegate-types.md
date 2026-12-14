@@ -1,6 +1,6 @@
 # ADR-0059: Named delegate types — `delegate Name(...) `;
 
-- **Status**: Accepted; amended by issue #3510 (2026-08-23) — the declaration spelling changed from `type Name = delegate func(params) R` to the standalone `delegate Name(params) R;` (trailing semicolon required), and `type` left the reserved keyword set (erased aliases parse contextually). Code examples below have been updated to the current spelling.
+- **Status**: Accepted; amended by issue #3510 (2026-08-23) — the declaration spelling changed from `type Name = delegate func(params) R` to the standalone `delegate Name(params) R;` (trailing semicolon required), and `type` left the reserved keyword set (erased aliases parse contextually). Code examples below have been updated to the current spelling. A delegate declaration has no body, so it ends with the `;` that [ADR-0085](0085-default-interface-methods-implementation.md) requires for every `func` declaration without a body. The parser has no newline sensitivity ([ADR-0176](0176-rethrow-statement.md)), and the optional return type would otherwise take the next declaration as its type (#3510).
 - **Date**: 2026-06-05
 - **Phase**: Phase 9 — language depth (post-primitive)
 - **Related**: ADR-0052 (event declarations); ADR-0036 (event subscription); issue #255; issue #140
