@@ -512,7 +512,11 @@ internal shared class MemberLookupHandleQueries {
             // Prefer the original symbol's element position so symbolic element nullability
             // (for example `[]string?` or annotated `string?[]`) is preserved instead of
             // being erased by reflection.
-            let positions = type?.GetElementPositions() ?? default(ImmutableArray[TypeSymbol])
+            let positions = if type != nil {
+                ConversionMetadataHelpers.GetElementPositions(type)
+            } else {
+                default(ImmutableArray[TypeSymbol])
+            }
             if !positions.IsDefault && positions.Length == 1 {
                 elementType = positions[0]
             } else {
@@ -540,7 +544,7 @@ internal shared class MemberLookupHandleQueries {
         if bare is ConstructedMetadataTypeSymbol vtCon && TryFlattenMetadataValueTuple(vtCon, out var flat) {
             return flat
         }
-        return type.GetElementPositions()
+        return ConversionMetadataHelpers.GetElementPositions(type)
     }
 
     /// Tells whether [`type`](paramref) is a core-library `System.ValueTuple` generic construction.
@@ -953,8 +957,92 @@ internal shared class MemberLookupHandleQueries {
         return false
     }
 
+    private func IsTrustedBclPublicKeyToken(token ImmutableArray[uint8]) bool {
+        if token.IsDefault || token.Length != 8 {
+            return false
+        }
+        return (
+            token[0] == 0x7C &&
+                token[1] == 0xEC &&
+                token[2] == 0x85 &&
+                token[3] == 0xD7 &&
+                token[4] == 0xBE &&
+                token[5] == 0xA7 &&
+                token[6] == 0x79 &&
+                token[7] == 0x8E
+        ) ||
+            (
+            token[0] == 0xB0 &&
+                token[1] == 0x3F &&
+                token[2] == 0x5F &&
+                token[3] == 0x7F &&
+                token[4] == 0x11 &&
+                token[5] == 0xD5 &&
+                token[6] == 0x0A &&
+                token[7] == 0x3A
+        ) ||
+            (
+            token[0] == 0xCC &&
+                token[1] == 0x7B &&
+                token[2] == 0x13 &&
+                token[3] == 0xFF &&
+                token[4] == 0xCD &&
+                token[5] == 0x2D &&
+                token[6] == 0xDD &&
+                token[7] == 0x51
+        ) ||
+            (
+            token[0] == 0xB7 &&
+                token[1] == 0x7A &&
+                token[2] == 0x5C &&
+                token[3] == 0x56 &&
+                token[4] == 0x19 &&
+                token[5] == 0x34 &&
+                token[6] == 0xE0 &&
+                token[7] == 0x89
+        )
+    }
+
+    private func IsTrustedBclModule(module MetadataModule) bool {
+        if module.IsCoreLibrary {
+            return true
+        }
+        let name = module.Identity.Name
+        return IsTrustedBclPublicKeyToken(module.Identity.PublicKeyToken) &&
+            (
+            name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                name,
+                "mscorlib",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
+        )
+    }
+
+    private func IsTrustedBclReflectionAssembly(assembly Assembly) bool {
+        if IsCoreLibraryReflectionAssembly(assembly) {
+            return true
+        }
+        let asmName = assembly.GetName()
+        let rawToken = asmName.GetPublicKeyToken()
+        if rawToken == nil || rawToken.Length != 8 {
+            return false
+        }
+        let token = ImmutableArray.Create(rawToken)
+        let name = asmName.Name ?? string.Empty
+        return IsTrustedBclPublicKeyToken(token) &&
+            (
+            name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                name,
+                "mscorlib",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase)
+        )
+    }
+
     /// Compares a handle-backed (cref:MetadataTypeSymbol) definition against a reflection (cref:Type)
-    /// using module MVID + handle/full name (or core-library equivalence), never unverified name-only.
+    /// using module MVID + handle/full name (or PKT-authenticated BCL equivalence), never unverified name-only.
     internal func MetadataDefinitionMatchesReflectionType(definition MetadataTypeSymbol, reflectionType Type?) bool {
         if reflectionType == nil {
             return false
@@ -973,13 +1061,91 @@ internal shared class MemberLookupHandleQueries {
             if defMvid == refMvid {
                 return true
             }
-            return definition.Module.IsCoreLibrary && IsCoreLibraryReflectionAssembly(targetDef.Assembly)
+            return IsTrustedBclModule(definition.Module) && IsTrustedBclReflectionAssembly(targetDef.Assembly)
         }
-        return definition.Module.IsCoreLibrary && IsCoreLibraryReflectionAssembly(targetDef.Assembly) || string.Equals(
+        return IsTrustedBclModule(definition.Module) &&
+            IsTrustedBclReflectionAssembly(targetDef.Assembly) ||
+            string.Equals(
             definition.Module.Identity.Name,
             targetDef.Assembly.GetName().Name,
             StringComparison.OrdinalIgnoreCase
         )
+    }
+
+    /// Matches two constructed generic types across handle-backed (`ConstructedMetadataTypeSymbol`)
+    /// and legacy reflection (`ImportedTypeSymbol` / semantic aggregate) representations without
+    /// requiring reflection bridging through a `ReferenceResolver`.
+    internal func TryMatchCrossRepresentationConstructedGenerics(
+        left TypeSymbol,
+        right TypeSymbol,
+        out leftArgs ImmutableArray[TypeSymbol],
+        out rightArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        leftArgs = ImmutableArray[TypeSymbol].Empty
+        rightArgs = ImmutableArray[TypeSymbol].Empty
+        let leftBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+        let rightBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
+        if leftBare is ConstructedMetadataTypeSymbol leftMeta && rightBare is ConstructedMetadataTypeSymbol rightMeta {
+            if MetadataTypeSymbolQueries.AreSameDefinition(leftMeta.Definition, rightMeta.Definition) {
+                leftArgs = leftMeta.TypeArguments
+                rightArgs = rightMeta.TypeArguments
+                return true
+            }
+            return false
+        }
+        if leftBare is ConstructedMetadataTypeSymbol leftMetaCon &&
+            TryGetLegacyOpenGenericDefinition(rightBare, out var rightLegacyOpen) &&
+            MetadataDefinitionMatchesReflectionType(leftMetaCon.Definition, rightLegacyOpen) {
+            let extractedRight = ConversionMetadataHelpers.GetElementPositions(right)
+            if extractedRight.Length == leftMetaCon.TypeArguments.Length {
+                leftArgs = leftMetaCon.TypeArguments
+                rightArgs = extractedRight
+                return true
+            }
+        }
+        if rightBare is ConstructedMetadataTypeSymbol rightMetaCon &&
+            TryGetLegacyOpenGenericDefinition(leftBare, out var leftLegacyOpen) &&
+            MetadataDefinitionMatchesReflectionType(rightMetaCon.Definition, leftLegacyOpen) {
+            let extractedLeft = ConversionMetadataHelpers.GetElementPositions(left)
+            if extractedLeft.Length == rightMetaCon.TypeArguments.Length {
+                leftArgs = extractedLeft
+                rightArgs = rightMetaCon.TypeArguments
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryGetLegacyOpenGenericDefinition(bare TypeSymbol?, @NotNullWhen(true) out openDefinition Type?) bool {
+        openDefinition = nil
+        if bare == nil {
+            return false
+        }
+        if MapTypeSymbol.TryGetMapShape(bare, out _, out _) {
+            openDefinition = typeof(Dictionary[_, _])
+            return true
+        }
+        if SequenceTypeSymbol.TryGetEnumerableInterfaceShape(bare, out var seqDef, out _) {
+            openDefinition = seqDef
+            return true
+        }
+        if bare is ChannelTypeSymbol channel {
+            openDefinition = ChannelTypeSymbol.OpenClrDefinition(channel.Direction)
+            return true
+        }
+        if bare is ImportedTypeSymbol imp && imp.OpenDefinition != nil {
+            openDefinition = imp.OpenDefinition
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsGenericType {
+            openDefinition = if clr.IsGenericTypeDefinition {
+                clr
+            } else {
+                clr.GetGenericTypeDefinition()
+            }
+            return true
+        }
+        return false
     }
 
     private func TryGetMetadataModuleMvid(module MetadataModule) Guid {
@@ -1232,10 +1398,157 @@ internal shared class MemberLookupHandleQueries {
                 refType.IsSZArray == arr.IsVector &&
                 refType.GetElementType() is {} refElem && MetadataTypeMatchesReflectionArg(arr.ElementType, refElem)
         }
+        if unwrapped is TupleTypeSymbol tuple {
+            return TupleElementsMatchReflectionValueTuple(tuple.ElementTypes, startIndex: 0, refType)
+        }
+        if unwrapped is SliceTypeSymbol slice {
+            return refType.IsSZArray && refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(slice.ElementType, refElem)
+        }
+        if unwrapped is ArrayTypeSymbol fixedArr {
+            return refType.IsSZArray && refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(fixedArr.ElementType, refElem)
+        }
+        if unwrapped is RectangularArrayTypeSymbol rect {
+            return refType.IsArray && !refType.IsSZArray && refType.GetArrayRank() == rect.Rank &&
+                refType.GetElementType() is {} refElem && MetadataTypeMatchesReflectionArg(rect.ElementType, refElem)
+        }
+        if unwrapped is PointerTypeSymbol ptr {
+            return refType.IsPointer && refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(ptr.PointeeType, refElem)
+        }
+        if unwrapped is ByRefTypeSymbol byRef {
+            return refType.IsByRef && refType.GetElementType() is {} refElem &&
+                MetadataTypeMatchesReflectionArg(byRef.PointeeType, refElem)
+        }
+        if unwrapped is MapTypeSymbol mapSym {
+            return refType.IsGenericType &&
+                !refType.IsGenericTypeDefinition &&
+                IsCoreLibraryReflectionAssembly(refType.GetGenericTypeDefinition().Assembly) &&
+                string.Equals(
+                refType.GetGenericTypeDefinition().FullName,
+                "System.Collections.Generic.Dictionary`2",
+                StringComparison.Ordinal
+            ) &&
+                MetadataArgumentsMatchReflectionArgs(
+                ImmutableArray.Create[TypeSymbol](mapSym.KeyType, mapSym.ValueType),
+                refType
+            )
+        }
+        if unwrapped is SequenceTypeSymbol seqSym {
+            return refType.IsGenericType &&
+                !refType.IsGenericTypeDefinition &&
+                IsCoreLibraryReflectionAssembly(refType.GetGenericTypeDefinition().Assembly) &&
+                string.Equals(
+                refType.GetGenericTypeDefinition().FullName,
+                "System.Collections.Generic.IEnumerable`1",
+                StringComparison.Ordinal
+            ) &&
+                MetadataArgumentsMatchReflectionArgs(ImmutableArray.Create[TypeSymbol](seqSym.ElementType), refType)
+        }
+        if unwrapped is AsyncSequenceTypeSymbol asyncSeqSym {
+            return refType.IsGenericType &&
+                !refType.IsGenericTypeDefinition &&
+                IsCoreLibraryReflectionAssembly(refType.GetGenericTypeDefinition().Assembly) &&
+                string.Equals(
+                refType.GetGenericTypeDefinition().FullName,
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                StringComparison.Ordinal
+            ) &&
+                MetadataArgumentsMatchReflectionArgs(
+                ImmutableArray.Create[TypeSymbol](asyncSeqSym.ElementType),
+                refType
+            )
+        }
+        if unwrapped is FunctionPointerTypeSymbol fp {
+            if !refType.IsFunctionPointer {
+                return false
+            }
+            let refParams = refType.GetFunctionPointerParameterTypes()
+            if refParams.Length != fp.ParameterTypes.Length ||
+                !MetadataTypeMatchesReflectionArg(fp.ReturnType, refType.GetFunctionPointerReturnType()) {
+                return false
+            }
+            for var i = 0; i < refParams.Length; i++ {
+                if !MetadataTypeMatchesReflectionArg(fp.ParameterTypes[i], refParams[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if unwrapped is MetadataFunctionPointerTypeSymbol mfp {
+            if !refType.IsFunctionPointer {
+                return false
+            }
+            let refParams = refType.GetFunctionPointerParameterTypes()
+            if refParams.Length != mfp.ParameterTypes.Length ||
+                !MetadataTypeMatchesReflectionArg(
+                MetadataModifiers.Strip(mfp.ReturnType),
+                refType.GetFunctionPointerReturnType()
+            ) {
+                return false
+            }
+            for var i = 0; i < refParams.Length; i++ {
+                if !MetadataTypeMatchesReflectionArg(MetadataModifiers.Strip(mfp.ParameterTypes[i]), refParams[i]) {
+                    return false
+                }
+            }
+            return true
+        }
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var legacyClr) {
             return ClrTypeUtilities.AreSame(legacyClr, refType)
         }
         return false
+    }
+
+    private func TupleElementsMatchReflectionValueTuple(
+        elements ImmutableArray[TypeSymbol],
+        startIndex int32,
+        refType Type
+    ) bool {
+        if !refType.IsGenericType || refType.IsGenericTypeDefinition {
+            return false
+        }
+        let openDef = refType.GetGenericTypeDefinition()
+        if !IsCoreLibraryReflectionAssembly(openDef.Assembly) ||
+            openDef.FullName is not{} fullName ||
+            !fullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
+            return false
+        }
+        let remaining = elements.Length - startIndex
+        let refArgs = refType.GetGenericArguments()
+        if remaining >= 8 {
+            if refArgs.Length != 8 {
+                return false
+            }
+            for var i = 0; i < 7; i++ {
+                if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i]) {
+                    return false
+                }
+            }
+            let restRef = refArgs[7]
+            if remaining == 8 &&
+                (
+                !restRef.IsGenericType ||
+                    restRef.IsGenericTypeDefinition ||
+                    restRef
+                    .GetGenericTypeDefinition()
+                    .FullName
+                    ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) != true
+            ) {
+                return MetadataTypeMatchesReflectionArg(elements[startIndex + 7], restRef)
+            }
+            return TupleElementsMatchReflectionValueTuple(elements, startIndex + 7, restRef)
+        }
+        if refArgs.Length != remaining {
+            return false
+        }
+        for var i = 0; i < remaining; i++ {
+            if !MetadataTypeMatchesReflectionArg(elements[startIndex + i], refArgs[i]) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Reads direct base and interface relationships of a handle-backed type with receiver arguments
@@ -1674,11 +1987,11 @@ internal shared class MemberLookupHandleQueries {
                 }
             }
         }
-        if IsCoreLibraryReflectionAssembly(reflectionDef.Assembly) {
+        if IsTrustedBclReflectionAssembly(reflectionDef.Assembly) {
             if (set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)) is {} resolved && set.GetTypeSymbol(
                 resolved
             ) is {} coreSym &&
-                coreSym.Module.IsCoreLibrary {
+                IsTrustedBclModule(coreSym.Module) {
                 found = coreSym
                 return true
             }
@@ -2631,7 +2944,7 @@ internal shared class MemberLookupHandleQueries {
             !legacyClr.IsGenericTypeDefinition {
             let openReflDef = legacyClr.GetGenericTypeDefinition()
             if TryFindMetadataTypeByReflection(imageSet, openReflDef, out var resolvedDef) {
-                let annotatedPositions = originalConstraint.GetElementPositions()
+                let annotatedPositions = ConversionMetadataHelpers.GetElementPositions(originalConstraint)
                 if !annotatedPositions.IsDefault && annotatedPositions.Length == resolvedDef.GenericParameters.Length {
                     targetDef = resolvedDef
                     expectedArgs = annotatedPositions

@@ -8147,7 +8147,7 @@ internal class MemberLookup {
                     return recovered
                 }
                 openDef = recvClr.GetGenericTypeDefinition()
-                recvTypeArgs = receiverType.GetElementPositions()
+                recvTypeArgs = ConversionMetadataHelpers.GetElementPositions(receiverType)
             }
             if openDef == nil || !openDef.IsGenericTypeDefinition || recvTypeArgs.IsDefaultOrEmpty {
                 return recovered
@@ -8227,7 +8227,7 @@ internal class MemberLookup {
             if MemberLookupHandleQueries.IsSzArrayType(source) && Conversion.IsArrayElementInterface(
                 targetOpenDefinition
             ) {
-                let positions = source.GetElementPositions()
+                let positions = ConversionMetadataHelpers.GetElementPositions(source)
                 if positions.Length == 1 {
                     yield positions
                 } else if MemberLookupHandleQueries.TryGetImportedArrayShape(
@@ -8425,7 +8425,7 @@ internal class MemberLookup {
                 } else {
                     sourceClr
                 }
-                sourceArguments = source.GetElementPositions()
+                sourceArguments = ConversionMetadataHelpers.GetElementPositions(source)
             } else {
                 yield break
             }
@@ -8514,8 +8514,8 @@ internal class MemberLookup {
             ) {
                 return false
             }
-            let leftPositions = left.GetElementPositions()
-            let rightPositions = right.GetElementPositions()
+            let leftPositions = ConversionMetadataHelpers.GetElementPositions(left)
+            let rightPositions = ConversionMetadataHelpers.GetElementPositions(right)
             if leftPositions.Length != rightPositions.Length {
                 return false
             }
@@ -9812,7 +9812,7 @@ internal class MemberLookup {
                 }
                 var slot = ClrNullability.GetParameterTypeSymbol(parameter)
                 if paramsElement {
-                    let elements = slot.GetElementPositions()
+                    let elements = ConversionMetadataHelpers.GetElementPositions(slot)
                     slot = if elements.Length == 1 {
                         elements[0]
                     } else {
@@ -10625,9 +10625,8 @@ internal class MemberLookup {
                 let actualElement TypeSymbol? = TryGetElementType(actual) ??
                     (
                     if (annotatedActualForProjection ?? actual) is {} arrayCarrier &&
-                        MemberLookupHandleQueries.IsSzArrayType(arrayCarrier) && arrayCarrier.GetElementPositions() is [
-                        var carrierElement
-                    ] {
+                        MemberLookupHandleQueries.IsSzArrayType(arrayCarrier) &&
+                        ConversionMetadataHelpers.GetElementPositions(arrayCarrier) is [var carrierElement] {
                         carrierElement
                     } else {
                         default(TypeSymbol?)

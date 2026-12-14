@@ -1312,6 +1312,131 @@ open class Issue5144MemberLookupHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-4 Copilot review regression tests (Findings 1–3)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round4_Finding1_CrossRepresentationLeaf_MetadataListDateTime_SatisfiesLegacyIListDateTime() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        let guidMeta = RequireWellKnown(set, "System.Guid")
+        Assert.Null(dateTimeMeta.ClrType)
+
+        let legacyDateTime = ImportedTypeSymbol.Get(typeof(DateTime))
+        let legacyGuid = ImportedTypeSymbol.Get(typeof(Guid))
+        Assert.NotNull(legacyDateTime.ClrType)
+
+        Assert.True(GSharpBinder.SameConstraintType(dateTimeMeta, legacyDateTime))
+        Assert.True(GSharpBinder.SameConstraintType(legacyDateTime, dateTimeMeta))
+        Assert.False(GSharpBinder.SameConstraintType(dateTimeMeta, legacyGuid))
+        Assert.False(GSharpBinder.SameConstraintType(guidMeta, legacyDateTime))
+
+        let metaListDateTime = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](dateTimeMeta))
+        let legacyIListDateTime = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[DateTime]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](legacyDateTime)
+        )
+        let legacyIListGuid = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[Guid]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](legacyGuid)
+        )
+
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListDateTime, legacyIListDateTime, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListDateTime, legacyIListGuid, tp: nil))
+    }
+
+    @Fact
+    func Round4_Finding2_CrossRepresentationGeneric_MetadataListOfString_MatchesLegacyListOfString_AndNestedIList() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+
+        let metaListStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let metaListNullStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+        let legacyListStr = ImportedTypeSymbol.GetConstructed(
+            typeof(List[string]),
+            typeof(List[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+
+        Assert.Null(metaListStr.ClrType)
+        Assert.NotNull(legacyListStr.ClrType)
+        Assert.True(GSharpBinder.SameConstraintType(metaListStr, legacyListStr))
+        Assert.True(GSharpBinder.SameConstraintType(legacyListStr, metaListStr))
+        Assert.False(GSharpBinder.SameConstraintType(metaListNullStr, legacyListStr))
+
+        // Nested mixed constraint: handle-backed List[List[string]] vs reflected IList<List<string>>.
+        let metaListOfListStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](metaListStr))
+        let metaListOfListNullStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](metaListNullStr))
+        let legacyIListOfListStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[List[string]]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](legacyListStr)
+        )
+
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListOfListStr, legacyIListOfListStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListOfListNullStr, legacyIListOfListStr, tp: nil))
+    }
+
+    @Fact
+    func Round4_Finding3_DualTupleInterfaceImpl_ExactDeclaringContext_SelectsMatchingTupleInterface() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace DualTupleIface5144 {\n" +
+                "    public interface IBox<T> {\n" +
+                "        T Value { get; }\n" +
+                "    }\n" +
+                "    public class DualTupleBox : IBox<(DateTime, DateTime)>, IBox<(Guid, Guid)> {\n" +
+                "        (DateTime, DateTime) IBox<(DateTime, DateTime)>.Value => default;\n" +
+                "        (Guid, Guid) IBox<(Guid, Guid)>.Value => default;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "DualTupleIface5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("DualTupleIface5144Lib")!!
+        let dualBoxDef = RequireType(mod_, "DualTupleIface5144.DualTupleBox")
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        let guidMeta = RequireWellKnown(set, "System.Guid")
+        Assert.Null(dualBoxDef.ClrType)
+        Assert.Null(dateTimeMeta.ClrType)
+        Assert.Null(guidMeta.ClrType)
+
+        let iBoxOpen = ResolveRefl(resolver, "DualTupleIface5144.IBox`1")
+        let vt2Open = ResolveRefl(resolver, "System.ValueTuple`2")
+        let reflDateTime = ResolveRefl(resolver, "System.DateTime")
+        let reflGuid = ResolveRefl(resolver, "System.Guid")
+        let dtTupleRefl = vt2Open.MakeGenericType(reflDateTime, reflDateTime)
+        let guidTupleRefl = vt2Open.MakeGenericType(reflGuid, reflGuid)
+
+        let iBoxDtProp = iBoxOpen.MakeGenericType(dtTupleRefl).GetProperty("Value")!!
+        let iBoxGuidProp = iBoxOpen.MakeGenericType(guidTupleRefl).GetProperty("Value")!!
+
+        let dtResult = MemberLookup.GetClrPropertyTypeSymbol(dualBoxDef, iBoxDtProp)
+        let dtTuple = Assert.IsType[TupleTypeSymbol](dtResult)
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(dateTimeMeta, dtTuple.ElementTypes[0]))
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(dateTimeMeta, dtTuple.ElementTypes[1]))
+
+        // Second interface (Guid, Guid) must NOT fall through to loose fallback and return (DateTime, DateTime).
+        let guidResult = MemberLookup.GetClrPropertyTypeSymbol(dualBoxDef, iBoxGuidProp)
+        let guidTuple = Assert.IsType[TupleTypeSymbol](guidResult)
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(guidMeta, guidTuple.ElementTypes[0]))
+        Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(guidMeta, guidTuple.ElementTypes[1]))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

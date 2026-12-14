@@ -16633,7 +16633,7 @@ partial class Binder {
             if typeArgument is SliceTypeSymbol or ArrayTypeSymbol {
                 if boundInterfaceClr.IsGenericType && Conversion.IsArrayElementInterface(openDefinition) &&
                     expected.Length == 1 &&
-                    typeArgument.GetElementPositions() is {Length: 1} elemPositions {
+                    ConversionMetadataHelpers.GetElementPositions(typeArgument) is {Length: 1} elemPositions {
                     let openParams = openDefinition.GetGenericArguments()
                     let variance = if openParams.Length == 1 {
                         openParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
@@ -17437,21 +17437,21 @@ partial class Binder {
                     rightElem != nil &&
                     SameConstraintType(leftElem, rightElem)
             }
+            if MemberLookupHandleQueries.TryMatchCrossRepresentationConstructedGenerics(
+                left,
+                right,
+                out var crossLeftArgs,
+                out var crossRightArgs
+            ) {
+                return SameConstraintTypeArguments(crossLeftArgs, crossRightArgs)
+            }
             if TryGetImportedGenericDefinitionAndArguments(left, out var leftOpen, out var leftArgs) &&
                 TryGetImportedGenericDefinitionAndArguments(right, out var rightOpen, out var rightArgs) {
                 return ClrTypeUtilities.AreSame(leftOpen, rightOpen) && SameConstraintTypeArguments(leftArgs, rightArgs)
             }
-            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
-                left
-            ) is ConstructedMetadataTypeSymbol leftMetaCon &&
-                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
-                right
-            ) is ConstructedMetadataTypeSymbol rightMetaCon {
-                return MetadataTypeSymbolQueries.AreSameDefinition(leftMetaCon.Definition, rightMetaCon.Definition) &&
-                    SameConstraintTypeArguments(leftMetaCon.TypeArguments, rightMetaCon.TypeArguments)
-            }
-            if left.GetElementPositions().IsDefaultOrEmpty && right.GetElementPositions().IsDefaultOrEmpty {
-                if ConversionMetadataHelpers.IsHandleBackedType(left) && ConversionMetadataHelpers.IsHandleBackedType(
+            if ConversionMetadataHelpers.GetElementPositions(left).IsDefaultOrEmpty &&
+                ConversionMetadataHelpers.GetElementPositions(right).IsDefaultOrEmpty {
+                if ConversionMetadataHelpers.IsHandleBackedType(left) || ConversionMetadataHelpers.IsHandleBackedType(
                     right
                 ) {
                     return DeclarationBinderHandleQueries.AreSameImportedType(left, right)
@@ -17469,7 +17469,7 @@ partial class Binder {
         private func IsValueTupleSymbol(type TypeSymbol) bool -> MemberLookupHandleQueries.IsCoreLibValueTuple(type)
 
         internal func GetClrSlotAlignedArguments(type TypeSymbol) ImmutableArray[TypeSymbol] {
-            let positions = type.GetElementPositions()
+            let positions = ConversionMetadataHelpers.GetElementPositions(type)
             if positions.Length < 8 || !MemberLookupHandleQueries.TryGetLegacyClrType(type, out var clr) ||
                 !clr.IsGenericType ||
                 clr.IsGenericTypeDefinition {
@@ -17583,7 +17583,7 @@ partial class Binder {
             if openDefinition == nil {
                 return false
             }
-            arguments = type.GetElementPositions()
+            arguments = ConversionMetadataHelpers.GetElementPositions(type)
             return !arguments.IsDefaultOrEmpty
         }
 
