@@ -415,8 +415,12 @@ internal shared class StatementBinderHandleQueries {
         if leftBare == nil || rightBare == nil {
             return false
         }
-        if object.ReferenceEquals(leftBare, rightBare) {
+        if object.ReferenceEquals(leftBare, rightBare) || object.Equals(leftBare, rightBare) {
             return true
+        }
+        if TryGetArrayShape(leftBare, out var leftElem, out var leftVec, out var leftRank) &&
+            TryGetArrayShape(rightBare, out var rightElem, out var rightVec, out var rightRank) {
+            return leftVec == rightVec && leftRank == rightRank && AreSameImportedRuntimeType(leftElem, rightElem)
         }
         if leftBare.TryGetStatedNullableUnderlying(out var leftInner) && rightBare.TryGetStatedNullableUnderlying(
             out var rightInner
@@ -2460,10 +2464,10 @@ internal shared class StatementBinderHandleQueries {
         if AreSameImportedRuntimeType(recBare, tgtBare) {
             return HaveCompatibleConstructedContracts(receiverType, targetType)
         }
-        if TryGetMetadataDefinitionAndArgs(recBare, out _, out _, out var imageSet) {
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(recBare, out var imageSet) {
             let context = CreateImportContext(imageSet, recBare)
             if MetadataTypeSymbolQueries.IsImportedInterface(tgtBare) {
-                for iface in MetadataAssignability.GetAllInterfaces(imageSet, recBare, context) {
+                for iface in GetAnnotatedAllInterfaces(imageSet, recBare, context) {
                     if AreSameImportedRuntimeType(iface, tgtBare) {
                         needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare)
                         return HaveCompatibleConstructedContracts(iface, targetType)
@@ -2471,26 +2475,205 @@ internal shared class StatementBinderHandleQueries {
                 }
                 return false
             }
-            let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-            var cur TypeSymbol? = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, recBare, context)
-            while cur != nil {
-                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cur)
-                if curBare == nil || !visited.Add(curBare) {
-                    break
-                }
+            let baseTypes = GetAnnotatedBaseTypes(imageSet, recBare, context)
+            for var i = 1; i < baseTypes.Count; i++ {
+                let curBare = baseTypes[i]
                 if AreSameImportedRuntimeType(curBare, tgtBare) {
                     needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare) &&
                         !MetadataTypeSymbolQueries.IsValueType(tgtBare)
                     return HaveCompatibleConstructedContracts(curBare, targetType)
                 }
-                if TryGetMetadataDefinitionAndArgs(curBare, out _, out _, out _) {
-                    cur = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
-                } else {
-                    break
-                }
             }
         }
         return false
+    }
+
+    /// Walks [`root`](paramref) and its substituted base-class chain, applying declared `[Nullable]` /
+    /// `[NullableContext]` annotations on every `TypeDef` base-type inheritance edge (for example
+    /// `Rows<T> : List<string?>` -> `List<string?>`), with cycle protection and `System.Array` handling.
+    private func GetAnnotatedBaseTypes(set ReferenceImageSet, root TypeSymbol, context CompilationImportContext) List[
+        TypeSymbol
+    ] {
+        let levels = List[TypeSymbol]()
+        let visited = List[TypeSymbol]()
+        var current TypeSymbol? = root
+        while current != nil {
+            let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            if unwrapped == nil {
+                break
+            }
+            var alreadySeen = false
+            for prev in visited {
+                if MetadataAssignability.AreStructurallyEqual(set, prev, unwrapped, context) {
+                    alreadySeen = true
+                    break
+                }
+            }
+            if alreadySeen {
+                break
+            }
+            visited.Add(unwrapped)
+            levels.Add(unwrapped)
+            if unwrapped is MetadataTypeSymbol || unwrapped is ConstructedMetadataTypeSymbol {
+                current = GetAnnotatedSubstitutedBaseType(set, unwrapped, context)
+            } else if unwrapped is MetadataArrayTypeSymbol ||
+                unwrapped is SliceTypeSymbol ||
+                unwrapped is ArrayTypeSymbol ||
+                unwrapped is RectangularArrayTypeSymbol {
+                current = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array))
+            } else if unwrapped is StructSymbol sourceStruct {
+                current = sourceStruct.BaseClass ?? sourceStruct.ImportedBaseType
+            } else {
+                break
+            }
+        }
+        return levels
+    }
+
+    /// Computes the transitive interface closure of [`root`](paramref) in deterministic order, applying declared
+    /// `[Nullable]` / `[NullableContext]` annotations on every `TypeDef` base-class edge and every `InterfaceImpl`
+    /// edge (and preserving SZ-array element nullability for vector `MetadataArrayTypeSymbol`).
+    private func GetAnnotatedAllInterfaces(
+        set ReferenceImageSet,
+        root TypeSymbol,
+        context CompilationImportContext
+    ) List[TypeSymbol] {
+        let result = List[TypeSymbol]()
+        let queue = Queue[TypeSymbol]()
+        for level in GetAnnotatedBaseTypes(set, root, context) {
+            queue.Enqueue(level)
+        }
+        while queue.Count > 0 {
+            let node = queue.Dequeue()
+            for iface in GetAnnotatedSubstitutedDirectInterfaces(set, node, context) {
+                let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface)
+                if unwrapped == nil {
+                    continue
+                }
+                var seen = false
+                for prev in result {
+                    if MetadataAssignability.AreStructurallyEqual(set, prev, unwrapped, context) &&
+                        HaveSameInnerNullabilityContracts(prev, unwrapped) {
+                        seen = true
+                        break
+                    }
+                }
+                if seen {
+                    continue
+                }
+                result.Add(unwrapped)
+                queue.Enqueue(unwrapped)
+            }
+        }
+        return result
+    }
+
+    private func GetAnnotatedSubstitutedBaseType(
+        set ReferenceImageSet,
+        owner TypeSymbol,
+        context CompilationImportContext
+    ) TypeSymbol? {
+        var def MetadataTypeSymbol? = nil
+        var typeArgs = ImmutableArray[TypeSymbol].Empty
+        if owner is MetadataTypeSymbol md {
+            def = md
+        } else if owner is ConstructedMetadataTypeSymbol con {
+            def = con.Definition
+            typeArgs = con.TypeArguments
+        } else {
+            return nil
+        }
+        let rawBase = def.BaseType
+        if rawBase == nil || rawBase is MissingTypeSymbol {
+            return nil
+        }
+        let holders = MetadataNullability.ContextHolders(def.Module, default(EntityHandle), def.Handle)
+        let baseFlags = MetadataNullability.ReadFlags(def.Module, def.Handle, holders)
+        let typeMap = MetadataTypeMap.ForType(def, typeArgs)
+        return MetadataNullability
+            .ApplyPositionSubstituted(set, rawBase, baseFlags, typeMap, liftNullDefault: false, context)
+            .StripTopLevelPlatform()
+            .StripTopLevelReferenceNullability()
+    }
+
+    private func GetAnnotatedSubstitutedDirectInterfaces(
+        set ReferenceImageSet,
+        owner TypeSymbol,
+        context CompilationImportContext
+    ) List[TypeSymbol] {
+        let result = List[TypeSymbol]()
+        if owner is MetadataTypeSymbol || owner is ConstructedMetadataTypeSymbol {
+            var def MetadataTypeSymbol
+            var typeArgs = ImmutableArray[TypeSymbol].Empty
+            if owner is MetadataTypeSymbol md {
+                def = md
+            } else {
+                let con = cast[ConstructedMetadataTypeSymbol](owner)
+                def = con.Definition
+                typeArgs = con.TypeArguments
+            }
+            let directIfaces = def.Interfaces
+            if directIfaces.IsEmpty {
+                return result
+            }
+            let module = def.Module
+            let implHandles = module.Reader.GetTypeDefinition(def.Handle).GetInterfaceImplementations()
+            let holders = MetadataNullability.ContextHolders(module, default(EntityHandle), def.Handle)
+            let typeMap = MetadataTypeMap.ForType(def, typeArgs)
+            var idx = 0
+            for implHandle in implHandles {
+                if idx >= directIfaces.Length {
+                    break
+                }
+                let rawIface = directIfaces[idx]
+                idx++
+                if rawIface is MissingTypeSymbol {
+                    continue
+                }
+                let ifaceFlags = MetadataNullability.ReadFlags(module, implHandle, holders)
+                let applied = MetadataNullability
+                    .ApplyPositionSubstituted(set, rawIface, ifaceFlags, typeMap, liftNullDefault: false, context)
+                    .StripTopLevelPlatform()
+                    .StripTopLevelReferenceNullability()
+                result.Add(applied)
+            }
+            return result
+        }
+        if owner is StructSymbol srcStruct {
+            if !srcStruct.Interfaces.IsDefaultOrEmpty {
+                for si in srcStruct.Interfaces {
+                    result.Add(si)
+                }
+            }
+            if !srcStruct.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                for ci in srcStruct.ImplementedClrInterfaces {
+                    result.Add(ci)
+                }
+            }
+            return result
+        }
+        if owner is InterfaceSymbol srcIface {
+            if !srcIface.BaseInterfaces.IsDefaultOrEmpty {
+                for bi in srcIface.BaseInterfaces {
+                    result.Add(bi)
+                }
+            }
+            if !srcIface.BaseClrInterfaces.IsDefaultOrEmpty {
+                for bci in srcIface.BaseClrInterfaces {
+                    result.Add(bci)
+                }
+            }
+            return result
+        }
+        if owner is MetadataArrayTypeSymbol ||
+            owner is SliceTypeSymbol ||
+            owner is ArrayTypeSymbol ||
+            owner is RectangularArrayTypeSymbol {
+            for arrIface in MetadataAssignability.GetAllInterfaces(set, owner, context) {
+                result.Add(arrIface)
+            }
+        }
+        return result
     }
 
     private func HaveCompatibleConstructedContracts(sourceType TypeSymbol, targetType TypeSymbol) bool {
@@ -2641,6 +2824,7 @@ internal shared class StatementBinderHandleQueries {
             if IsHandleBacked(argSymbol) {
                 if !SatisfiesHandleBackedTypeParameterConstraints(
                     imageSet,
+                    openMethod,
                     param,
                     typeParams,
                     symbolicTypeArgs,
@@ -2654,6 +2838,7 @@ internal shared class StatementBinderHandleQueries {
                 }
                 if !SatisfiesDependentConstraintsAgainstHandleBackedSiblings(
                     imageSet,
+                    openMethod,
                     param,
                     typeParams,
                     symbolicTypeArgs,
@@ -2668,6 +2853,7 @@ internal shared class StatementBinderHandleQueries {
 
     private func SatisfiesDependentConstraintsAgainstHandleBackedSiblings(
         imageSet ReferenceImageSet,
+        openMethod MethodInfo,
         param Type,
         typeParams[]Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
@@ -2686,23 +2872,17 @@ internal shared class StatementBinderHandleQueries {
             if rawConstraint == nil || !rawConstraint.ContainsGenericParameters {
                 continue
             }
-            if !TryProjectClrConstraintToMetadataSymbol(
+            if !SatisfiesProjectedConstraintRow(
                 imageSet,
+                openMethod,
+                param,
+                c,
                 rawConstraint,
                 typeParams,
                 symbolicTypeArgs,
-                context,
-                out var constraintSymbol
-            ) ||
-                constraintSymbol == nil {
-                return false
-            }
-            if !MetadataAssignability.IsAssignableTo(
-                imageSet,
+                argSymbol,
                 argBare,
-                constraintSymbol,
-                context,
-                allowNullableLift: false
+                context
             ) {
                 return false
             }
@@ -2712,6 +2892,7 @@ internal shared class StatementBinderHandleQueries {
 
     private func SatisfiesHandleBackedTypeParameterConstraints(
         imageSet ReferenceImageSet,
+        openMethod MethodInfo,
         param Type,
         typeParams[]Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
@@ -2774,31 +2955,240 @@ internal shared class StatementBinderHandleQueries {
             if rawConstraint == nil {
                 continue
             }
-            if argSymbol.IsStatedNullable && IsNonNullConstraintRow(param, c) {
-                return false
-            }
-            if !TryProjectClrConstraintToMetadataSymbol(
+            if !SatisfiesProjectedConstraintRow(
                 imageSet,
+                openMethod,
+                param,
+                c,
                 rawConstraint,
                 typeParams,
                 symbolicTypeArgs,
-                context,
-                out var constraintSymbol
-            ) ||
-                constraintSymbol == nil {
-                return false
-            }
-            if !MetadataAssignability.IsAssignableTo(
-                imageSet,
+                argSymbol,
                 argBare,
-                constraintSymbol,
-                context,
-                allowNullableLift: false
+                context
             ) {
                 return false
             }
         }
         return true
+    }
+
+    /// Validates both runtime assignability and annotated `#4321` / ADR-0186 nested nullability contracts for a
+    /// single `GenericParameterConstraint` row (mirroring `ClrOverloadResolution.SatisfiesAnnotatedClrTypeConstraint`).
+    private func SatisfiesProjectedConstraintRow(
+        imageSet ReferenceImageSet,
+        openMethod MethodInfo,
+        param Type,
+        constraintIndex int32,
+        rawConstraint Type,
+        typeParams[]Type,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        argSymbol TypeSymbol,
+        argBare TypeSymbol,
+        context CompilationImportContext
+    ) bool {
+        if rawConstraint.IsGenericParameter &&
+            argSymbol.IsStatedNullable &&
+            !IsNullableConstraintRow(param, constraintIndex) {
+            let boundIndex = IndexOfGenericParameter(typeParams, rawConstraint)
+            let boundSymbol = if boundIndex >= 0 && boundIndex < symbolicTypeArgs.Length {
+                symbolicTypeArgs[boundIndex]
+            } else {
+                default(TypeSymbol?)
+            }
+            if HasDeclaredNotNullConstraint(rawConstraint) || Binder.SatisfiesNotNullConstraint(boundSymbol) {
+                return false
+            }
+        }
+        if argSymbol.IsStatedNullable && IsNonNullConstraintRow(param, constraintIndex) {
+            return false
+        }
+        var hasAnnotatedRow = false
+        var constraintSymbol TypeSymbol? = nil
+        if TryProjectAnnotatedConstraintViaMetadataNullability(
+            imageSet,
+            openMethod,
+            param,
+            constraintIndex,
+            symbolicTypeArgs,
+            context,
+            out var annotatedConstraint,
+            out hasAnnotatedRow
+        ) &&
+            annotatedConstraint != nil {
+            constraintSymbol = annotatedConstraint
+        } else if !TryProjectClrConstraintToMetadataSymbol(
+            imageSet,
+            rawConstraint,
+            typeParams,
+            symbolicTypeArgs,
+            context,
+            out constraintSymbol,
+            preserveNullability: true
+        ) ||
+            constraintSymbol == nil {
+            return false
+        }
+        let constraintBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(constraintSymbol) ?? constraintSymbol
+        if !MetadataAssignability.IsAssignableTo(imageSet, argBare, constraintBare, context, allowNullableLift: false) {
+            return false
+        }
+        // Validate nested nullability contracts whenever the constraint row carries declared nullability flags
+        // or substitutes a generic parameter (mirroring ClrOverloadResolution.SatisfiesAnnotatedClrTypeConstraint).
+        if !hasAnnotatedRow && !rawConstraint.ContainsGenericParameters {
+            return true
+        }
+        if argSymbol.IsStatedNullable && constraintSymbol.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+            return false
+        }
+        if rawConstraint.IsGenericParameter {
+            return HaveCompatibleConstructedContracts(argSymbol, constraintSymbol)
+        }
+        if !rawConstraint.IsGenericType {
+            return true
+        }
+        if constraintBare is ConstructedMetadataTypeSymbol targetCon {
+            if argBare is ConstructedMetadataTypeSymbol argCon && MetadataTypeSymbolQueries.AreSameDefinition(
+                argCon.Definition,
+                targetCon.Definition
+            ) {
+                return HaveCompatibleConstructedContracts(argSymbol, constraintSymbol)
+            }
+            let candidates = if targetCon.Definition.IsInterface {
+                GetAnnotatedAllInterfaces(imageSet, argBare, context)
+            } else {
+                GetAnnotatedBaseTypes(imageSet, argBare, context)
+            }
+            for cand in candidates {
+                if cand is ConstructedMetadataTypeSymbol candCon && MetadataTypeSymbolQueries.AreSameDefinition(
+                    candCon.Definition,
+                    targetCon.Definition
+                ) &&
+                    MetadataAssignability.IsAssignableTo(
+                    imageSet,
+                    cand,
+                    constraintBare,
+                    context,
+                    allowNullableLift: false
+                ) &&
+                    HaveCompatibleConstructedContracts(cand, constraintSymbol) {
+                    return true
+                }
+            }
+            return false
+        }
+        return true
+    }
+
+    private func TryProjectAnnotatedConstraintViaMetadataNullability(
+        imageSet ReferenceImageSet,
+        openMethod MethodInfo,
+        param Type,
+        constraintIndex int32,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        context CompilationImportContext,
+        @NotNullWhen(true) out projected TypeSymbol?,
+        out hasAnnotatedRow bool
+    ) bool {
+        projected = nil
+        hasAnnotatedRow = false
+        let declaringType = openMethod.DeclaringType
+        if declaringType == nil ||
+            !TryFindMetadataDefinitionForClrType(imageSet, declaringType, out var ownerDef) ||
+            ownerDef == nil {
+            return false
+        }
+        let targetToken = openMethod.MetadataToken
+        var mdMethod MetadataMethodSymbol? = nil
+        for m in ownerDef.Methods {
+            if MetadataTokens.GetToken(m.Handle) == targetToken {
+                mdMethod = m
+                break
+            }
+        }
+        let paramPos = param.GenericParameterPosition
+        if mdMethod == nil ||
+            paramPos < 0 ||
+            paramPos >= mdMethod.GenericParameters.Constraints.Length ||
+            constraintIndex < 0 ||
+            constraintIndex >= mdMethod.GenericParameters.Constraints[paramPos].Length {
+            return false
+        }
+        let methodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](symbolicTypeArgs.Length)
+        for sym in symbolicTypeArgs {
+            if sym == nil {
+                return false
+            }
+            methodArgsBuilder.Add(sym)
+        }
+        let module = ownerDef.Module
+        let reader = module.Reader
+        let methodDef = reader.GetMethodDefinition(mdMethod.Handle)
+        var gpHandle = default(GenericParameterHandle)
+        for h in methodDef.GetGenericParameters() {
+            if reader.GetGenericParameter(h).Index == paramPos {
+                gpHandle = h
+                break
+            }
+        }
+        if gpHandle.IsNil {
+            return false
+        }
+        var constraintHandle = default(GenericParameterConstraintHandle)
+        var idx = 0
+        for ch in reader.GetGenericParameter(gpHandle).GetConstraints() {
+            if idx == constraintIndex {
+                constraintHandle = ch
+                break
+            }
+            idx++
+        }
+        if constraintHandle.IsNil {
+            return false
+        }
+        let holders = MetadataNullability.ContextHolders(module, mdMethod.Handle, methodDef.GetDeclaringType())
+        let flags = MetadataNullability.ReadFlags(module, constraintHandle, holders)
+        hasAnnotatedRow = !flags.IsDefaultOrEmpty
+        let rawStructure = mdMethod.GenericParameters.Constraints[paramPos][constraintIndex]
+        let typeMap = MetadataTypeMap(
+            ImmutableArray[TypeParameterSymbol].Empty,
+            ImmutableArray[TypeSymbol].Empty,
+            ImmutableArray[TypeParameterSymbol].Empty,
+            methodArgsBuilder.MoveToImmutable()
+        )
+        projected = MetadataNullability.ApplyPositionSubstituted(
+            imageSet,
+            rawStructure,
+            flags,
+            typeMap,
+            liftNullDefault: false,
+            context
+        )
+        return true
+    }
+
+    private func IndexOfGenericParameter(typeParams[]Type, target Type) int32 {
+        for var p = 0; p < typeParams.Length; p++ {
+            if object.ReferenceEquals(typeParams[p], target) ||
+                (
+                typeParams[p].GenericParameterPosition == target.GenericParameterPosition &&
+                    (typeParams[p].DeclaringMethod != nil) == (target.DeclaringMethod != nil)
+            ) {
+                return p
+            }
+        }
+        return -1
+    }
+
+    private func IsNullableConstraintRow(param Type, constraintIndex int32) bool {
+        try {
+            let metadataRows = ClrSignatureMetadata.Constraints(param)
+            return uint32(constraintIndex) < uint32(metadataRows.Length) &&
+                !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
+                metadataRows[constraintIndex].Flags[0] == NullableFlagsBuilder.Annotated
+        } catch (Exception) {
+            return false
+        }
     }
 
     private func HandleBackedSatisfiesDefaultConstructorConstraint(
@@ -3238,7 +3628,7 @@ internal shared class StatementBinderHandleQueries {
             }
             let context = CreateImportContext(imageSet, actual)
             if openDef.IsInterface {
-                for iface in MetadataAssignability.GetAllInterfaces(imageSet, actual, context) {
+                for iface in GetAnnotatedAllInterfaces(imageSet, actual, context) {
                     if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
                         MetadataDefinitionMatchesReflection(ifaceDef, openDef) {
                         actualArgs = ifaceArgs
@@ -3246,19 +3636,13 @@ internal shared class StatementBinderHandleQueries {
                     }
                 }
             } else if openDef.IsClass {
-                let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-                var cur TypeSymbol? = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, actual, context)
-                while cur != nil {
-                    let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cur)
-                    if curBare == nil || !visited.Add(curBare) ||
-                        !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
-                        break
-                    }
-                    if MetadataDefinitionMatchesReflection(curDef, openDef) {
+                let baseTypes = GetAnnotatedBaseTypes(imageSet, actual, context)
+                for var i = 1; i < baseTypes.Count; i++ {
+                    if TryGetMetadataDefinitionAndArgs(baseTypes[i], out var curDef, out var curArgs, out _) &&
+                        MetadataDefinitionMatchesReflection(curDef, openDef) {
                         actualArgs = curArgs
                         return true
                     }
-                    cur = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
                 }
             }
             return false
@@ -3371,34 +3755,32 @@ internal shared class StatementBinderHandleQueries {
             let selectedToken = TryGetMethodMetadataToken(method)
             let selectedMvid = TryReadMethodModuleMvid(method)
 
-            // Collect receiver itself, its substituted base-class chain, and all substituted interfaces.
+            // Collect receiver itself, its annotation-aware substituted base-class chain, and all
+            // annotation-aware substituted interfaces (e.g. `IChild<T> : IParent<string?>`).
             let candidateTypes = List[TypeSymbol]()
-            let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-            var current TypeSymbol? = bare
-            while current != nil {
-                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-                if curBare == nil || !visited.Add(curBare) {
-                    break
-                }
-                candidateTypes.Add(curBare)
-                if TryGetMetadataDefinitionAndArgs(curBare, out _, out _, out _) {
-                    current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
-                } else {
-                    break
-                }
+            for baseLevel in GetAnnotatedBaseTypes(imageSet, bare, context) {
+                candidateTypes.Add(baseLevel)
             }
-            for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
-                let ifaceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface)
-                if ifaceBare != nil && visited.Add(ifaceBare) {
-                    candidateTypes.Add(ifaceBare)
-                }
+            for iface in GetAnnotatedAllInterfaces(imageSet, bare, context) {
+                candidateTypes.Add(iface)
             }
 
             for curBare in candidateTypes {
                 if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
                     continue
                 }
-                if openMethodDecl == nil || MetadataDefinitionMatchesReflection(curDef, openMethodDecl) {
+                if openMethodDecl == nil ||
+                    (
+                    MetadataDefinitionMatchesReflection(curDef, openMethodDecl) &&
+                        (
+                        methodDecl == nil ||
+                            methodDecl.IsGenericTypeDefinition ||
+                            TypeSymbol.ContainsSameCompilationUserType(curBare) || TypeSymbol.ContainsTypeParameter(
+                            curBare
+                        ) ||
+                            MetadataTypeMatchesReflection(curBare, methodDecl)
+                    )
+                ) {
                     let curMvid = TryReadModuleMvid(curDef.Module)
                     let requireExactToken = selectedToken != 0 &&
                         selectedMvid != Guid.Empty &&
