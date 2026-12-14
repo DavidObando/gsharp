@@ -1005,9 +1005,9 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.String, iEnumChar, tp: nil))
         Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.String, iCompInt, tp: nil))
 
-        // Uninspectable candidate (legacy TupleTypeSymbol) must NOT return a false definitive negative.
-        let tuplePair = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32))
-        let handled = MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(tuplePair, iCompInt, out _)
+        // Uninspectable candidate (legacy ImportedTypeSymbol with no handle-backed seeds) must NOT return a false definitive negative.
+        let uninspectable = ImportedTypeSymbol.Get(typeof(int32))
+        let handled = MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(uninspectable, iCompInt, out _)
         Assert.False(handled)
     }
 
@@ -1062,6 +1062,252 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(
             errors.Length == 0,
             "Failed to bind tuple deconstruction: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Round-3 Copilot review regression tests (Findings 1–6)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round3_Finding1_MetadataArray_MatchesSourceSlice_InSameConstraintType() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+
+        let metaSzStr = set.GetArray(TypeSymbol.String)
+        let metaSzNullStr = set.GetArray(nullableStr)
+        let metaNonSzStr = set.GetNonVectorArray(TypeSymbol.String)
+        let sourceSliceStr = SliceTypeSymbol.Get(TypeSymbol.String)
+        let sourceSliceNullStr = SliceTypeSymbol.Get(nullableStr)
+
+        Assert.True(GSharpBinder.SameConstraintType(metaSzStr, sourceSliceStr))
+        Assert.True(GSharpBinder.SameConstraintType(sourceSliceStr, metaSzStr))
+        Assert.True(GSharpBinder.SameConstraintType(metaSzNullStr, sourceSliceNullStr))
+        Assert.False(GSharpBinder.SameConstraintType(metaSzNullStr, sourceSliceStr))
+        Assert.False(GSharpBinder.SameConstraintType(metaSzStr, sourceSliceNullStr))
+        Assert.False(GSharpBinder.SameConstraintType(metaNonSzStr, sourceSliceStr))
+    }
+
+    @Fact
+    func Round3_Finding2_MetadataArrayOfSourceTuple_PreservesValueTupleInReflectionBridge() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let program = BindProgram(
+            "package LocalTupleArr5144\npublic class LocalItem { public var X int32 }\n",
+            resolver
+        )
+        let localItem = program.Structs.Single((s StructSymbol) -> s.Name == "LocalItem")
+        let importCtx = CompilationImportContext(set)
+
+        let tupleSym = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](localItem, localItem),
+            ImmutableArray.Create[string?]("Left", "Right")
+        )
+        let metaTupleArr = importCtx.GetArray(tupleSym)
+        Assert.Null(metaTupleArr.ClrType)
+
+        let bridged = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            metaTupleArr,
+            resolver,
+            allowSymbolicErasure: true
+        )
+        Assert.NotNull(bridged)
+        let nonNullBridged = bridged!!
+        Assert.True(nonNullBridged.IsSZArray)
+        let elemClr = nonNullBridged.GetElementType()
+        Assert.NotNull(elemClr)
+        let nonNullElem = elemClr!!
+        Assert.True(nonNullElem.IsGenericType)
+        Assert.Equal("System.ValueTuple`2", nonNullElem.GetGenericTypeDefinition().FullName)
+
+        let erasedOk = MemberLookup.TryProjectErasedClrType(metaTupleArr, out var erased)
+        Assert.True(erasedOk)
+        Assert.NotNull(erased)
+        Assert.True(erased.IsSZArray)
+        Assert.Equal("System.ValueTuple`2", erased.GetElementType()!!.GetGenericTypeDefinition().FullName)
+    }
+
+    @Fact
+    func Round3_Finding3_MixedRepresentation_HandleBackedListNullableString_RejectedForLegacyIListString() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let metaListStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let metaListNullStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+
+        let legacyIListStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[string]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let legacyIListNullStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[string]),
+            typeof(IList[_]),
+            ImmutableArray.Create[TypeSymbol](nullableStr)
+        )
+        let legacyIEnumNullStr = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create[TypeSymbol](nullableStr)
+        )
+
+        Assert.Null(metaListNullStr.ClrType)
+        Assert.NotNull(legacyIListStr.ClrType)
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListNullStr, legacyIListStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListStr, legacyIListStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListStr, legacyIListNullStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(metaListStr, legacyIEnumNullStr, tp: nil))
+    }
+
+    @Fact
+    func Round3_Finding4_TupleWithHandleBackedElements_SatisfiesIEquatableSelfConstraint() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let dateTimeMeta = RequireWellKnown(set, "System.DateTime")
+        let iEquatableDef = RequireWellKnown(set, "System.IEquatable`1")
+        Assert.Null(dateTimeMeta.ClrType)
+
+        let tuplePair = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](dateTimeMeta, dateTimeMeta))
+        Assert.Null(tuplePair.ClrType)
+
+        let tpT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let importCtx = CompilationImportContext(set)
+        let selfEqT = importCtx.GetConstructed(iEquatableDef, ImmutableArray.Create[TypeSymbol](tpT))
+        let eqInt = set.GetConstructed(iEquatableDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(tuplePair, selfEqT, tp: tpT))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(tuplePair, eqInt, tp: nil))
+    }
+
+    @Fact
+    func Round3_Finding5_VolatileFieldWithCompilationOwnedNamedTuple_DoesNotThrowEnsureSetOwned() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace VolatileTuple5144 {\n" +
+                "    public class VolatileBox<T> {\n" +
+                "        public volatile List<(T X, T Y)>? Items;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "VolatileTuple5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("VolatileTuple5144Lib")!!
+        let boxDef = RequireType(mod_, "VolatileTuple5144.VolatileBox`1")
+        Assert.Null(boxDef.ClrType)
+
+        let program = BindProgram("package LocalVol5144\npublic class LocalPayload { public var Id int32 }\n", resolver)
+        let localPayload = program.Structs.Single((s StructSymbol) -> s.Name == "LocalPayload")
+        let importCtx = CompilationImportContext(set)
+        let boxLocal = importCtx.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](localPayload))
+
+        let boxOpenRefl = ResolveRefl(resolver, "VolatileTuple5144.VolatileBox`1")
+        let itemsFieldRefl = boxOpenRefl.MakeGenericType(ResolveRefl(resolver, "System.Object")).GetField("Items")!!
+
+        // Semantic field read strips volatile modreq and preserves named tuple over LocalPayload without throwing.
+        let fieldSym = MemberLookup.GetClrFieldTypeSymbol(boxLocal, itemsFieldRefl)
+        Assert.True(fieldSym.IsStatedNullable)
+        let hasList = fieldSym.TryGetReferenceNullableUnderlying(out var listSym)
+        Assert.True(hasList)
+        let listCon = Assert.IsType[ConstructedMetadataTypeSymbol](listSym)
+        let elemTuple = Assert.IsType[TupleTypeSymbol](listCon.TypeArguments[0])
+        Assert.Equal([]string? {"X", "Y"}, elemTuple.ElementNames)
+        Assert.Equal(localPayload, elemTuple.ElementTypes[0])
+        Assert.Equal(localPayload, elemTuple.ElementTypes[1])
+
+        // Rebuilding with preserveModifiers: true routes through CompilationImportContext (never throws EnsureSetOwned).
+        let rawMetaField = boxDef.MemberIndex.GetFields("Items")[0]
+        let rawApplied = MetadataNullability.ApplyFieldType(
+            rawMetaField,
+            ImmutableArray.Create[TypeSymbol](localPayload),
+            importCtx
+        )
+        let preserved = MemberLookupHandleQueries.ApplyMetadataTupleElementNames(
+            set,
+            rawApplied,
+            rawMetaField.FieldType,
+            ImmutableArray.Create[string?]("X", "Y"),
+            importCtx,
+            preserveModifiers: true
+        )
+        Assert.IsType[MetadataModifiedTypeSymbol](preserved)
+    }
+
+    @Fact
+    func Round3_Finding6_RefReadOnlyIndexerAndMethodReturn_SurfaceAsByRefTypeSymbol_AndAutoDereference() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace RefReadOnly5144 {\n" +
+                "    public class RefReadOnlyHolder<T> {\n" +
+                "        private readonly T[] _data = new T[4];\n" +
+                "        public ref readonly T this[int index] => ref _data[index];\n" +
+                "        public ref readonly T Peek(in T fallback) => ref _data[0];\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RefReadOnly5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("RefReadOnly5144Lib")!!
+        let holderDef = RequireType(mod_, "RefReadOnly5144.RefReadOnlyHolder`1")
+        let holderInt = set.GetConstructed(holderDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Null(holderInt.ClrType)
+
+        let holderRefl = ResolveRefl(resolver, "RefReadOnly5144.RefReadOnlyHolder`1").MakeGenericType(
+            ResolveRefl(resolver, "System.Int32")
+        )
+        let indexerProp = holderRefl.GetProperty("Item")!!
+        let peekMethod = holderRefl.GetMethod("Peek")!!
+
+        // Indexer, method return, and `in` parameter must surface as ByRefTypeSymbol (not MetadataModifiedTypeSymbol).
+        let idxType = MemberLookup.GetClrPropertyTypeSymbol(holderInt, indexerProp)
+        let idxByRef = Assert.IsType[ByRefTypeSymbol](idxType)
+        Assert.Equal(TypeSymbol.Int32, idxByRef.PointeeType)
+
+        let retType = MemberLookup.GetClrMethodReturnTypeSymbol(holderInt, peekMethod)
+        let retByRef = Assert.IsType[ByRefTypeSymbol](retType)
+        Assert.Equal(TypeSymbol.Int32, retByRef.PointeeType)
+
+        let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(holderInt, peekMethod, 0)
+        let paramByRef = Assert.IsType[ByRefTypeSymbol](paramType)
+        Assert.Equal(TypeSymbol.Int32, paramByRef.PointeeType)
+
+        // ConversionClassifier.AutoDereferenceRefReturn must unwrap the ref-readonly indexer read to int32.
+        let dummyParam = ParameterSymbol("h", holderInt)
+        let rawRead = BoundClrIndexExpression(
+            nil,
+            BoundVariableExpression(nil, dummyParam),
+            indexerProp,
+            ImmutableArray.Create[BoundExpression](BoundLiteralExpression(nil, 0)),
+            idxType
+        )
+        let dereferenced = ConversionClassifier.AutoDereferenceRefReturn(rawRead)
+        Assert.IsType[BoundDereferenceExpression](dereferenced)
+        Assert.Equal(TypeSymbol.Int32, dereferenced.Type)
+
+        // End-to-end binding of ref-readonly indexer read and `in`-parameter call in handles mode.
+        let source = "package RefReadOnlyConsumer5144\n" +
+            "import RefReadOnly5144\n" +
+            "public func ReadValues(h RefReadOnlyHolder[int32]) int32 {\n" +
+            "    let a int32 = h[0]\n" +
+            "    let b int32 = h.Peek(a)\n" +
+            "    return a + b\n" +
+            "}\n"
+        let program = BindProgram(source, resolver, assemblyName: "RefReadOnlyConsumer5144")
+        let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+        Assert.True(
+            errors.Length == 0,
+            "Failed to bind ref-readonly reads: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
         )
     }
 

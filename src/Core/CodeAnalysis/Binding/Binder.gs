@@ -17414,13 +17414,28 @@ partial class Binder {
                 return SameConstraintTypeArguments(leftTuple.ElementTypes, rightTuple.ElementTypes)
             }
             if IsValueTupleSymbol(left) && IsValueTupleSymbol(right) {
-                return SameConstraintTypeArguments(left.GetElementPositions(), right.GetElementPositions())
+                return SameConstraintTypeArguments(
+                    MemberLookupHandleQueries.GetValueTupleElementTypes(left),
+                    MemberLookupHandleQueries.GetValueTupleElementTypes(right)
+                )
             }
-            if MemberLookupHandleQueries.TryGetImportedArrayShape(left, out var leftRank, out var leftSz, out _) &&
-                MemberLookupHandleQueries.TryGetImportedArrayShape(right, out var rightRank, out var rightSz, out _) {
+            if MemberLookupHandleQueries.TryGetImportedArrayShape(
+                left,
+                out var leftRank,
+                out var leftSz,
+                out var leftElem
+            ) &&
+                MemberLookupHandleQueries.TryGetImportedArrayShape(
+                right,
+                out var rightRank,
+                out var rightSz,
+                out var rightElem
+            ) {
                 return leftSz == rightSz &&
                     leftRank == rightRank &&
-                    SameConstraintTypeArguments(left.GetElementPositions(), right.GetElementPositions())
+                    leftElem != nil &&
+                    rightElem != nil &&
+                    SameConstraintType(leftElem, rightElem)
             }
             if TryGetImportedGenericDefinitionAndArguments(left, out var leftOpen, out var leftArgs) &&
                 TryGetImportedGenericDefinitionAndArguments(right, out var rightOpen, out var rightArgs) {

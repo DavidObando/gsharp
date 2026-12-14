@@ -100,6 +100,8 @@ internal shared class MemberLookupHandleQueries {
     }
 
     /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols by MVID.
+    /// Preserves `ValueTuple` structure when erasing symbolic/source tuple elements inside handle-backed
+    /// arrays or constructed generics so LINQ/extension lookup never sees an over-erased `object[]`.
     internal func TryGetReflectionType(
         type TypeSymbol?,
         references ReferenceResolver?,
@@ -117,7 +119,191 @@ internal shared class MemberLookupHandleQueries {
             clrType = nil
             return false
         }
+        if allowSymbolicErasure && TypeSymbol.ContainsTupleType(type) &&
+            TryBuildTuplePreservingReflectionType(type, references, out clrType) {
+            return true
+        }
         return MetadataTypeSymbolQueries.TryGetReflectionType(type, references, out clrType, allowSymbolicErasure)
+    }
+
+    private func TryBuildTuplePreservingReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        if type == nil {
+            return false
+        }
+        let current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && MetadataTypeSymbolQueries.IsValueType(
+            nullableUnderlying
+        ) {
+            if !TryBuildTuplePreservingReflectionType(nullableUnderlying, references, out var innerClr) {
+                return false
+            }
+            let mappedInner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerClr, references)
+            if references != nil && NullableLifting.TryConstructNullable(references, mappedInner, out clrType) {
+                return true
+            }
+            try {
+                clrType = typeof(Nullable[_]).MakeGenericType(mappedInner)
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if current is TupleTypeSymbol tuple {
+            let elemTypes = tuple.ElementTypes
+            let erasedElems = [elemTypes.Length]Type
+            let liftToNullable = [elemTypes.Length]bool
+            for var i = 0; i < elemTypes.Length; i++ {
+                let elem = elemTypes[i]
+                if elem.TryGetStatedNullableUnderlying(out var elemNullInner) && NullableLifting.IsValueTypeNullable(
+                    elem
+                ) {
+                    if !TryResolveTupleComponentReflectionType(elemNullInner, references, out var innerClr) {
+                        return false
+                    }
+                    erasedElems[i] = innerClr
+                    liftToNullable[i] = innerClr.IsValueType && !NullableLifting.IsValueTypeNullableClr(innerClr)
+                    continue
+                }
+                if !TryResolveTupleComponentReflectionType(elem, references, out var elemClr) {
+                    return false
+                }
+                erasedElems[i] = elemClr
+            }
+            if TupleTypeSymbol.BuildClrType(erasedElems, liftToNullable) is {} builtTuple {
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(builtTuple, references)
+                return true
+            }
+            return false
+        }
+        if current is MetadataArrayTypeSymbol metaArr {
+            if !TryResolveTupleComponentReflectionType(metaArr.ElementType, references, out var elemClr) {
+                return false
+            }
+            try {
+                let arrClr = if metaArr.IsVector {
+                    elemClr.MakeArrayType()
+                } else {
+                    elemClr.MakeArrayType(1)
+                }
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(arrClr, references)
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if current is RectangularArrayTypeSymbol rect {
+            if !TryResolveTupleComponentReflectionType(rect.ElementType, references, out var elemClr) {
+                return false
+            }
+            try {
+                let arrClr = elemClr.MakeArrayType(rect.Rank)
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(arrClr, references)
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if current is SliceTypeSymbol slice {
+            if !TryResolveTupleComponentReflectionType(slice.ElementType, references, out var elemClr) {
+                return false
+            }
+            try {
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                    elemClr.MakeArrayType(),
+                    references
+                )
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if current is ArrayTypeSymbol arr {
+            if !TryResolveTupleComponentReflectionType(arr.ElementType, references, out var elemClr) {
+                return false
+            }
+            try {
+                clrType = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(
+                    elemClr.MakeArrayType(),
+                    references
+                )
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if current is ConstructedMetadataTypeSymbol con {
+            if !MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                con.Definition,
+                references,
+                out var openClr
+            ) ||
+                !openClr.IsGenericTypeDefinition {
+                return false
+            }
+            let args = [con.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                if !TryResolveTupleComponentReflectionType(con.TypeArguments[i], references, out var argClr) {
+                    return false
+                }
+                args[i] = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(argClr, references)
+            }
+            try {
+                clrType = openClr.MakeGenericType(args)
+                return true
+            } catch (ArgumentException) {
+                return false
+            }
+        }
+        return false
+    }
+
+    private func TryResolveTupleComponentReflectionType(
+        component TypeSymbol,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out componentClr Type?
+    ) bool {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(component, out componentClr) {
+            return true
+        }
+        if TypeSymbol.ContainsTupleType(component) &&
+            TryBuildTuplePreservingReflectionType(component, references, out componentClr) {
+            return true
+        }
+        if ContainsHandleBackedSymbol(component) && MetadataTypeSymbolQueries.TryGetReflectionType(
+            component,
+            references,
+            out componentClr,
+            allowSymbolicErasure: true
+        ) {
+            return true
+        }
+        if component is StructSymbol{IsClass: true} userClass &&
+            GetReflectionTypeOrNull(
+            TypeMemberModel.GetNearestImportedBase(userClass),
+            references,
+            allowSymbolicErasure: true
+        ) is {} baseClr {
+            componentClr = baseClr
+            return true
+        }
+        if component is EnumSymbol {
+            componentClr = typeof(int32)
+            return true
+        }
+        if TypeSymbol.RequiresSymbolicProjection(component) || component == TypeSymbol.Null {
+            componentClr = typeof(object)
+            return true
+        }
+        componentClr = nil
+        return false
     }
 
     /// Tells whether [`type`](paramref) exposes an imported CLR member surface (handle-backed or legacy).
@@ -137,20 +323,10 @@ internal shared class MemberLookupHandleQueries {
         type TypeSymbol?,
         references ReferenceResolver? = nil,
         allowSymbolicErasure bool = false
-    ) Type? {
-        if type == nil {
-            return nil
-        }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacy) {
-            return legacy
-        }
-        if !ContainsHandleBackedSymbol(type) {
-            return nil
-        }
-        if MetadataTypeSymbolQueries.TryGetReflectionType(type, references, out var bridged, allowSymbolicErasure) {
-            return bridged
-        }
-        return nil
+    ) Type? -> if TryGetReflectionType(type, references, out var resolved, allowSymbolicErasure) {
+        resolved
+    } else {
+        nil
     }
 
     /// Tells whether two types denote the same underlying CLR runtime type across handle-backed
@@ -352,6 +528,19 @@ internal shared class MemberLookupHandleQueries {
         isSzArray = false
         elementType = nil
         return false
+    }
+
+    /// Returns the flattened element types of a `TupleTypeSymbol`, handle-backed `ValueTuple`,
+    /// or legacy `ValueTuple` symbol for nullability-aware constraint comparison.
+    internal func GetValueTupleElementTypes(type TypeSymbol) ImmutableArray[TypeSymbol] {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is TupleTypeSymbol tuple {
+            return tuple.ElementTypes
+        }
+        if bare is ConstructedMetadataTypeSymbol vtCon && TryFlattenMetadataValueTuple(vtCon, out var flat) {
+            return flat
+        }
+        return type.GetElementPositions()
     }
 
     /// Tells whether [`type`](paramref) is a core-library `System.ValueTuple` generic construction.
@@ -2332,9 +2521,13 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         let constraintBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(constraint)
-        if constraintBare is ConstructedMetadataTypeSymbol conConstraint {
-            let targetDef = conConstraint.Definition
-            let expectedArgs = conConstraint.TypeArguments
+        if TryExtractMetadataGenericConstraintTarget(
+            imageSet,
+            constraint,
+            constraintBare,
+            out var targetDef,
+            out var expectedArgs
+        ) {
             let effectiveOriginal = originalTypeArgument ?? candidate
             if !requireBaseOnly &&
                 IsSzArrayType(candidate) &&
@@ -2365,6 +2558,15 @@ internal shared class MemberLookupHandleQueries {
                 )
             ]()
             CollectMetadataHierarchySeeds(bareCandidate, seeds)
+            if seeds.Count == 0 && MetadataTypeSubstitution.TryProjectToMetadataShape(
+                imageSet,
+                bareCandidate,
+                out var projectedCandidate,
+                context
+            ) &&
+                projectedCandidate != nil {
+                CollectMetadataHierarchySeeds(projectedCandidate, seeds)
+            }
             if seeds.Count == 0 && MetadataTypeSubstitution.TryGetMetadataDefinition(
                 imageSet,
                 bareCandidate
@@ -2373,7 +2575,7 @@ internal shared class MemberLookupHandleQueries {
             }
             if seeds.Count == 0 {
                 // Candidate has no inspectable handle-backed hierarchy (e.g. a legacy ImportedTypeSymbol,
-                // tuple, or source aggregate with legacy CLR interfaces); defer to the caller's fallback.
+                // or source aggregate with legacy CLR interfaces); defer to the caller's fallback.
                 return false
             }
             let visitedByDef = Dictionary[
@@ -2405,6 +2607,49 @@ internal shared class MemberLookupHandleQueries {
         }
         result = MetadataAssignability.IsAssignableTo(imageSet, candidate, constraint, context)
         return true
+    }
+
+    private func TryExtractMetadataGenericConstraintTarget(
+        imageSet ReferenceImageSet,
+        originalConstraint TypeSymbol,
+        constraintBare TypeSymbol?,
+        @NotNullWhen(true) out targetDef MetadataTypeSymbol?,
+        out expectedArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        targetDef = nil
+        expectedArgs = ImmutableArray[TypeSymbol].Empty
+        if constraintBare is ConstructedMetadataTypeSymbol conConstraint {
+            targetDef = conConstraint.Definition
+            expectedArgs = conConstraint.TypeArguments
+            return true
+        }
+        // Mixed-representation constraint: reflection-origin constructed generic (e.g. `ImportedTypeSymbol`
+        // or `NullabilityAnnotatedTypeSymbol` over `IList<string>` / `IList<string?>`). Normalize the open
+        // definition into `imageSet` while keeping the original symbol's nested nullability arguments intact.
+        if constraintBare != nil && MetadataTypeSymbolQueries.TryGetLegacyClrType(constraintBare, out var legacyClr) &&
+            legacyClr.IsGenericType &&
+            !legacyClr.IsGenericTypeDefinition {
+            let openReflDef = legacyClr.GetGenericTypeDefinition()
+            if TryFindMetadataTypeByReflection(imageSet, openReflDef, out var resolvedDef) {
+                let annotatedPositions = originalConstraint.GetElementPositions()
+                if !annotatedPositions.IsDefault && annotatedPositions.Length == resolvedDef.GenericParameters.Length {
+                    targetDef = resolvedDef
+                    expectedArgs = annotatedPositions
+                    return true
+                }
+                if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(
+                    originalConstraint,
+                    out _,
+                    out var shapeArgs
+                ) &&
+                    shapeArgs.Length == resolvedDef.GenericParameters.Length {
+                    targetDef = resolvedDef
+                    expectedArgs = shapeArgs
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func TryMatchMetadataGenericConstraintCore(
@@ -2622,10 +2867,19 @@ internal shared class MemberLookupHandleQueries {
         type TypeSymbol,
         openLayout TypeSymbol?,
         names ImmutableArray[string?],
-        context CompilationImportContext
+        context CompilationImportContext,
+        preserveModifiers bool = false
     ) TypeSymbol {
         var position = 0
-        return ApplyMetadataTupleElementNamesCore(imageSet, type, openLayout, names, &position, context)
+        return ApplyMetadataTupleElementNamesCore(
+            imageSet,
+            type,
+            openLayout,
+            names,
+            &position,
+            context,
+            preserveModifiers
+        )
     }
 
     private func ApplyMetadataTupleElementNamesCore(
@@ -2634,7 +2888,8 @@ internal shared class MemberLookupHandleQueries {
         openLayout TypeSymbol?,
         names ImmutableArray[string?],
         ref position int32,
-        context CompilationImportContext
+        context CompilationImportContext,
+        preserveModifiers bool = false
     ) TypeSymbol {
         var current = type
         var layout = openLayout
@@ -2650,7 +2905,7 @@ internal shared class MemberLookupHandleQueries {
             }
             if layout is TypeParameterSymbol {
                 // Do not consume declaration tuple-name entries on an open type parameter slot,
-                // but still normalize any ValueTuple / MetadataFunctionPointer carried from the receiver.
+                // but still normalize any ValueTuple / MetadataFunctionPointer / modifiers carried from the receiver.
                 var unusedPosition = 0
                 return ApplyMetadataTupleElementNamesCore(
                     imageSet,
@@ -2658,7 +2913,8 @@ internal shared class MemberLookupHandleQueries {
                     openLayout: nil,
                     ImmutableArray[string?].Empty,
                     &unusedPosition,
-                    context
+                    context,
+                    preserveModifiers
                 )
             }
         }
@@ -2669,12 +2925,19 @@ internal shared class MemberLookupHandleQueries {
                 layout,
                 names,
                 &position,
-                context
+                context,
+                preserveModifiers
             )
+            if !preserveModifiers {
+                // Adapt modified signatures (`ref readonly` modreq(InAttribute), `volatile` modreq(IsVolatile))
+                // to the binder's semantic types (`ByRefTypeSymbol`, `List<(T X, T Y)>`) while raw metadata
+                // signatures retain the modifiers separately for readonly-ref and ABI checks.
+                return applied
+            }
             return if object.ReferenceEquals(applied, modified.Unmodified) {
                 current
             } else {
-                imageSet.GetModified(applied, modified.Modifiers)
+                context.GetModified(applied, modified.Modifiers)
             }
         }
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
