@@ -4,10 +4,12 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Reflection
 
 /// User-defined conversion resolved to a public static `op_Implicit` or
@@ -478,6 +480,75 @@ class BoundClrConversionCallExpression : BoundExpression {
             return canonicalTarget
         }
 
+        private func TryResolveSymbolicOpenOperator(
+            source TypeSymbol,
+            target TypeSymbol,
+            method MethodInfo,
+            isLifted bool,
+            @NotNullWhen(true) out openDeclaring Type?,
+            @NotNullWhen(true) out openMethod MethodInfo?,
+            @NotNullWhen(true) out openParameter ParameterInfo?,
+            out openOwnerArgs ImmutableArray[TypeSymbol]
+        ) bool {
+            openDeclaring = nil
+            openMethod = nil
+            openParameter = nil
+            openOwnerArgs = ImmutableArray[TypeSymbol].Empty
+            if method.DeclaringType is not{IsGenericType: true} genericDeclaring {
+                return false
+            }
+            var declaringOpen Type
+            var resolvedOpenMethod MethodInfo?
+            if genericDeclaring.IsGenericTypeDefinition {
+                declaringOpen = genericDeclaring
+                resolvedOpenMethod = method
+            } else {
+                // Only bridge a closed generic MethodInfo back to its open definition when
+                // an operand carries symbolic/type-parameter arguments whose legacy CLR type
+                // was erased (e.g. `slice[T]? -> readonly slice[T]?` resolving `Slice<object>.op_Implicit`).
+                if !ConversionClassifier.NeedsSymbolicConversion(UnwrapOperatorOwnerCandidate(source)) &&
+                    !ConversionClassifier.NeedsSymbolicConversion(UnwrapOperatorOwnerCandidate(target)) {
+                    return false
+                }
+                declaringOpen = genericDeclaring.GetGenericTypeDefinition()
+                resolvedOpenMethod = ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(declaringOpen, method)
+            }
+            if resolvedOpenMethod?.GetParameters() is not{Length: 1} openParameters {
+                return false
+            }
+            if !TrySelectMatchingOpenOwnerTypeArguments(
+                source,
+                target,
+                declaringOpen,
+                resolvedOpenMethod,
+                openParameters[0],
+                isLifted,
+                out var ownerArgs
+            ) {
+                return false
+            }
+            if !genericDeclaring.IsGenericTypeDefinition {
+                let closedArgs = genericDeclaring.GetGenericArguments()
+                if closedArgs.Length != ownerArgs.Length {
+                    return false
+                }
+                for var i = 0; i < closedArgs.Length; i++ {
+                    let arg = ownerArgs[i]
+                    if TypeSymbol.ContainsTypeParameter(arg) || TypeSymbol.RequiresSymbolicProjection(arg) {
+                        continue
+                    }
+                    if !ConversionMetadataHelpers.SymbolMatchesReflectionType(arg, closedArgs[i]) {
+                        return false
+                    }
+                }
+            }
+            openDeclaring = declaringOpen
+            openMethod = resolvedOpenMethod
+            openParameter = openParameters[0]
+            openOwnerArgs = ownerArgs
+            return true
+        }
+
         private func AcceptsNullableValueSource(
             source TypeSymbol,
             target TypeSymbol,
@@ -490,20 +561,18 @@ class BoundClrConversionCallExpression : BoundExpression {
             } parameters {
                 return false
             }
-            if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                if !TrySelectMatchingOpenOwnerTypeArguments(
-                    source,
-                    target,
-                    openDeclaring,
-                    method,
-                    parameters[0],
-                    isLifted: false,
-                    out var openOwnerArgs
-                ) {
-                    return false
-                }
+            if TryResolveSymbolicOpenOperator(
+                source,
+                target,
+                method,
+                isLifted: false,
+                out var openDeclaring,
+                out var openMethod,
+                out var openParameter,
+                out var openOwnerArgs
+            ) {
                 let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    parameters[0],
+                    openParameter,
                     openDeclaring,
                     openOwnerArgs
                 )
@@ -511,7 +580,7 @@ class BoundClrConversionCallExpression : BoundExpression {
                 if !Conversion.ClassifyNonStructural(source, mappedParameter).IsIdentity {
                     return false
                 }
-                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
+                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, openDeclaring, openOwnerArgs)
                 return true
             }
             if !ConversionMetadataHelpers.SymbolMatchesReflectionType(source, parameters[0].ParameterType) {
@@ -565,23 +634,27 @@ class BoundClrConversionCallExpression : BoundExpression {
                 method.ReturnType.IsByRef {
                 return false
             }
-            if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring &&
-                TrySelectMatchingOpenOwnerTypeArguments(
+            if TryResolveSymbolicOpenOperator(
                 sourceType,
                 conversionType,
-                openDeclaring,
                 method,
-                parameters[0],
                 isLifted: true,
+                out var openDeclaring,
+                out var openMethod,
+                out var openParameter,
                 out var openOwnerArgs
             ) {
                 let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    parameters[0],
+                    openParameter,
                     openDeclaring,
                     openOwnerArgs
                 )
                     .StripToBareShape()
-                let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, openOwnerArgs)
+                let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                    openMethod,
+                    openDeclaring,
+                    openOwnerArgs
+                )
                     .StripToBareShape()
                 return Conversion.ClassifyNonStructural(sourceUnderlying, mappedParameter).IsIdentity &&
                     (
