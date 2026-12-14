@@ -9542,6 +9542,24 @@ internal partial class StatementBinder {
                 }
                 return true
             }
+            if loc is ConstructedMetadataTypeSymbol mdA &&
+                root is ConstructedMetadataTypeSymbol mdB &&
+                MetadataTypeSymbolQueries.AreSameDefinition(mdA.Definition, mdB.Definition) &&
+                mdA.TypeArguments.Length == mdB.TypeArguments.Length {
+                for var i = 0; i < mdA.TypeArguments.Length; i++ {
+                    if !WrittenLocationMayHoldRoot(
+                        mdA.TypeArguments[i],
+                        mdB.TypeArguments[i],
+                        isElement,
+                        visitedStructs,
+                        visitedClrStructs,
+                        visitedMetadataStructs
+                    ) {
+                        return false
+                    }
+                }
+                return true
+            }
             if loc is ImportedTypeSymbol impA &&
                 root is ImportedTypeSymbol impB &&
                 impA.OpenDefinition != nil &&

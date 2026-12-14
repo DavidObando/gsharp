@@ -11963,14 +11963,42 @@ internal partial class StatementBinder {
             let arguments = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
             let refKinds = ImmutableArray.CreateBuilder[RefKind](parameters.Length)
             let declarations = ImmutableArray.CreateBuilder[BoundStatement](identifiers.Count)
+            var symbolicExtMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
+            var openExtMethod MethodInfo? = nil
             if receiverOffset == 1 {
-                arguments.Add(
-                    conversions.BindConversion(
-                        location,
-                        receiver,
-                        ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
-                    )
+                let hasSymbolicExtArgs = StatementBinderHandleQueries
+                    .TryInferHandleBackedExtensionDeconstructTypeArguments(
+                    receiver.Type,
+                    method,
+                    identifiers.Count,
+                    out openExtMethod,
+                    out symbolicExtMethodTypeArgs
                 )
+                let receiverTargetType = if hasSymbolicExtArgs && openExtMethod != nil {
+                    MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                        openExtMethod.GetParameters()[0],
+                        openDefinition: nil,
+                        typeArguments: ImmutableArray[TypeSymbol].Empty,
+                        openMethod: openExtMethod,
+                        methodTypeArguments: symbolicExtMethodTypeArgs
+                    )
+                        .StripToBareShape()
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
+                }
+                if StatementBinderHandleQueries.AreSameImportedRuntimeType(receiver.Type, receiverTargetType) {
+                    arguments.Add(receiver)
+                } else if hasSymbolicExtArgs && StatementBinderHandleQueries.IsHandleBacked(receiver.Type) {
+                    if MetadataTypeSymbolQueries.IsValueType(receiver.Type) && !MetadataTypeSymbolQueries.IsValueType(
+                        receiverTargetType
+                    ) {
+                        arguments.Add(BoundConversionExpression(nil, receiverTargetType, receiver))
+                    } else {
+                        arguments.Add(receiver)
+                    }
+                } else {
+                    arguments.Add(conversions.BindConversion(location, receiver, receiverTargetType))
+                }
                 refKinds.Add(RefKind.None)
             }
             let bareReceiverType = receiver.Type.StripToBareShape()
@@ -11995,7 +12023,17 @@ internal partial class StatementBinder {
                 // `[Nullable]` metadata dropped — while the instance arm reads it
                 // through MemberLookup. `GetParameterTypeSymbol` peels `ByRef`
                 // itself, so the element type falls out of both arms directly.
-                let parameterType = if StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                let parameterType = if receiverOffset == 1 &&
+                    openExtMethod != nil &&
+                    !symbolicExtMethodTypeArgs.IsDefaultOrEmpty {
+                    MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                        openExtMethod.GetParameters()[i + 1],
+                        openDefinition: nil,
+                        typeArguments: ImmutableArray[TypeSymbol].Empty,
+                        openMethod: openExtMethod,
+                        methodTypeArguments: symbolicExtMethodTypeArgs
+                    )
+                } else if StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
                     receiver.Type,
                     method,
                     receiverOffset,
@@ -12044,15 +12082,29 @@ internal partial class StatementBinder {
                 }
             }
             let call BoundExpression = if receiverOffset == 1 {
-                cast[BoundExpression](
-                    BoundClrStaticCallExpression(
-                        nil,
-                        method,
-                        TypeSymbol.Void,
-                        arguments.MoveToImmutable(),
-                        refKinds.MoveToImmutable()
+                if !symbolicExtMethodTypeArgs.IsDefaultOrEmpty && method.DeclaringType is {} extDeclaringType {
+                    let importedOwner = $scope.CreateImportedClassSymbol(extDeclaringType, declaration: nil)
+                    let importedFn = ImportedFunctionSymbol(method.Name, importedOwner, method, declaration: nil)
+                    cast[BoundExpression](
+                        BoundImportedCallExpression(
+                            nil,
+                            importedFn,
+                            arguments.MoveToImmutable(),
+                            refKinds.MoveToImmutable(),
+                            typeArgumentSymbols: symbolicExtMethodTypeArgs
+                        )
                     )
-                )
+                } else {
+                    cast[BoundExpression](
+                        BoundClrStaticCallExpression(
+                            nil,
+                            method,
+                            TypeSymbol.Void,
+                            arguments.MoveToImmutable(),
+                            refKinds.MoveToImmutable()
+                        )
+                    )
+                }
             } else {
                 cast[BoundExpression](
                     BoundImportedInstanceCallExpression(

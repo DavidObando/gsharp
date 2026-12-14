@@ -358,6 +358,12 @@ internal shared class StatementBinderHandleQueries {
         if leftSpecial != SpecialType.None && leftSpecial == rightSpecial {
             return true
         }
+        if leftHasSet && rightBare is ImportedTypeSymbol rightImp {
+            return HandleBackedMatchesImportedTypeSymbol(leftBare, rightImp)
+        }
+        if rightHasSet && leftBare is ImportedTypeSymbol leftImp {
+            return HandleBackedMatchesImportedTypeSymbol(rightBare, leftImp)
+        }
         if leftHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(rightBare, out var rhsLegacy) {
             return MetadataTypeMatchesReflection(leftBare, rhsLegacy)
         }
@@ -365,6 +371,29 @@ internal shared class StatementBinderHandleQueries {
             return MetadataTypeMatchesReflection(rightBare, lhsLegacy)
         }
         return false
+    }
+
+    private func HandleBackedMatchesImportedTypeSymbol(handleBacked TypeSymbol, imported ImportedTypeSymbol) bool {
+        if handleBacked is ConstructedMetadataTypeSymbol constructed && !imported.TypeArguments.IsDefaultOrEmpty {
+            let openClr = imported.OpenDefinition ?? if imported.Type.IsGenericType {
+                imported.Type.GetGenericTypeDefinition()
+            } else {
+                default(Type?)
+            }
+            if openClr != nil &&
+                constructed.TypeArguments.Length == imported.TypeArguments.Length &&
+                MetadataDefinitionMatchesReflection(constructed.Definition, openClr) {
+                for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                    if !AreSameImportedRuntimeType(constructed.TypeArguments[i], imported.TypeArguments[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            return false
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var impClr) &&
+            MetadataTypeMatchesReflection(handleBacked, impClr)
     }
 
     /// Tells whether [`symbol`](paramref) represents the same runtime type as reflection [`clrType`](paramref).
@@ -1957,6 +1986,225 @@ internal shared class StatementBinderHandleQueries {
         return MemberLookup.TryProjectErasedClrType(type, out clrType) && clrType != nil
     }
 
+    /// Infers the complete symbolic method type-argument vector for a generic extension `Deconstruct`
+    /// method invoked on a handle-backed receiver (`receiverOffset == 1`), recursively unifying nested
+    /// receiver generic arguments (for example `Pair<T, List<U>>`) and rejecting incomplete substitutions.
+    internal func TryInferHandleBackedExtensionDeconstructTypeArguments(
+        receiverType TypeSymbol?,
+        method MethodInfo,
+        outArity int32,
+        @NotNullWhen(true) out openMethod MethodInfo?,
+        out symbolicMethodTypeArguments ImmutableArray[TypeSymbol?]
+    ) bool {
+        openMethod = nil
+        symbolicMethodTypeArguments = default(ImmutableArray[TypeSymbol?])
+        if receiverType == nil || !IsHandleBacked(receiverType) || !method.IsGenericMethod {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        if bare == nil {
+            return false
+        }
+        let openDecl = if method.IsGenericMethodDefinition {
+            method
+        } else {
+            method.GetGenericMethodDefinition()
+        }
+        let openParams = openDecl.GetParameters()
+        if openParams.Length != outArity + 1 {
+            return false
+        }
+        let genArgs = openDecl.GetGenericArguments()
+        if genArgs.Length == 0 {
+            return false
+        }
+        let bound = [genArgs.Length]TypeSymbol?
+        if !TryUnifyClrTypeWithHandleBackedSymbol(openParams[0].ParameterType, bare, bound) {
+            return false
+        }
+        for var i = 0; i < bound.Length; i++ {
+            if bound[i] == nil {
+                return false
+            }
+        }
+        openMethod = openDecl
+        symbolicMethodTypeArguments = ImmutableArray.CreateRange(bound)
+        return true
+    }
+
+    private func TryUnifyClrTypeWithHandleBackedSymbol(
+        openClrType Type,
+        actualType TypeSymbol,
+        bound[]TypeSymbol?
+    ) bool {
+        var pattern = openClrType
+        if pattern.IsByRef {
+            pattern = pattern.GetElementType() ?? pattern
+        }
+        let actual = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actualType)
+        if actual == nil {
+            return false
+        }
+        if pattern.IsGenericParameter && pattern.DeclaringMethod != nil {
+            let pos = pattern.GenericParameterPosition
+            if pos < 0 || pos >= bound.Length {
+                return false
+            }
+            if bound[pos] is {} existing {
+                return object.Equals(existing, actual) || AreSameImportedRuntimeType(existing, actual)
+            }
+            bound[pos] = actual
+            return true
+        }
+        if pattern.IsArray && pattern.GetElementType() is {} patternElem {
+            if TryGetAnyArrayElementType(actual, out var actualElem) && actualElem != nil {
+                return TryUnifyClrTypeWithHandleBackedSymbol(patternElem, actualElem, bound)
+            }
+            return false
+        }
+        if pattern.IsGenericType {
+            let openDef = pattern.GetGenericTypeDefinition()
+            let patternArgs = pattern.GetGenericArguments()
+            if TryGetMatchingGenericArgumentsForClrOpenDef(actual, openDef, out var actualArgs) &&
+                actualArgs.Length == patternArgs.Length {
+                for var i = 0; i < patternArgs.Length; i++ {
+                    if !TryUnifyClrTypeWithHandleBackedSymbol(patternArgs[i], actualArgs[i], bound) {
+                        return false
+                    }
+                }
+                return true
+            }
+            return false
+        }
+        return MatchesReflectionType(actual, pattern)
+    }
+
+    private func TryGetAnyArrayElementType(type TypeSymbol, @NotNullWhen(true) out elementType TypeSymbol?) bool {
+        if type is MetadataArrayTypeSymbol mdArr {
+            elementType = MetadataModifiers.Strip(mdArr.ElementType)
+            return true
+        }
+        if type is ArrayTypeSymbol arr {
+            elementType = arr.ElementType
+            return true
+        }
+        if type is SliceTypeSymbol slice {
+            elementType = slice.ElementType
+            return true
+        }
+        if type is RectangularArrayTypeSymbol rect {
+            elementType = rect.ElementType
+            return true
+        }
+        return TryGetImportedArrayElementType(type, out elementType)
+    }
+
+    private func TryGetMatchingGenericArgumentsForClrOpenDef(
+        actual TypeSymbol,
+        openDef Type,
+        out actualArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        actualArgs = ImmutableArray[TypeSymbol].Empty
+        // 1. Direct handle-backed generic match, or interface/base-class projection.
+        if TryGetMetadataDefinitionAndArgs(actual, out var actualDef, out var directArgs, out var imageSet) {
+            if MetadataDefinitionMatchesReflection(actualDef, openDef) {
+                actualArgs = directArgs
+                return true
+            }
+            let context = CreateImportContext(imageSet, actual)
+            if openDef.IsInterface {
+                for iface in MetadataAssignability.GetAllInterfaces(imageSet, actual, context) {
+                    if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
+                        MetadataDefinitionMatchesReflection(ifaceDef, openDef) {
+                        actualArgs = ifaceArgs
+                        return true
+                    }
+                }
+            } else if openDef.IsClass {
+                let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                var cur TypeSymbol? = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, actual, context)
+                while cur != nil {
+                    let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cur)
+                    if curBare == nil || !visited.Add(curBare) ||
+                        !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                        break
+                    }
+                    if MetadataDefinitionMatchesReflection(curDef, openDef) {
+                        actualArgs = curArgs
+                        return true
+                    }
+                    cur = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+                }
+            }
+            return false
+        }
+        // 2. Vector arrays implementing generic collection interfaces (e.g. IEnumerable<T>).
+        if openDef.IsInterface &&
+            openDef.FullName is GenericIEnumerableFullName or
+            "System.Collections.Generic.IReadOnlyList`1" or
+            "System.Collections.Generic.IReadOnlyCollection`1" or
+            "System.Collections.Generic.IList`1" or
+            "System.Collections.Generic.ICollection`1" {
+            if actual is MetadataArrayTypeSymbol{IsVector: true} mdVec {
+                actualArgs = ImmutableArray.Create(MetadataModifiers.Strip(mdVec.ElementType))
+                return true
+            }
+            if actual is ArrayTypeSymbol arr {
+                actualArgs = ImmutableArray.Create(arr.ElementType)
+                return true
+            }
+            if actual is SliceTypeSymbol slice {
+                actualArgs = ImmutableArray.Create(slice.ElementType)
+                return true
+            }
+        }
+        // 3. Built-in / legacy symbolic generic containers nested inside a handle-backed type.
+        if actual is SequenceTypeSymbol seq && openDef.FullName == GenericIEnumerableFullName {
+            actualArgs = ImmutableArray.Create(seq.ElementType)
+            return true
+        }
+        if actual is AsyncSequenceTypeSymbol aseq && openDef.FullName == GenericIAsyncEnumerableFullName {
+            actualArgs = ImmutableArray.Create(aseq.ElementType)
+            return true
+        }
+        if actual is MapTypeSymbol mapType &&
+            openDef.FullName is GenericDictionaryFullName or
+            GenericIDictionaryFullName or
+            GenericIReadOnlyDictionaryFullName {
+            actualArgs = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
+            return true
+        }
+        if actual is ImportedTypeSymbol imp && imp.OpenDefinition != nil && ClrTypeUtilities.AreSame(
+            imp.OpenDefinition,
+            openDef
+        ) &&
+            !imp.TypeArguments.IsDefaultOrEmpty {
+            actualArgs = imp.TypeArguments
+            return true
+        }
+        return false
+    }
+
+    private func MatchesSelectedMethodAccessibility(flags MethodAttributes, method MethodInfo) bool {
+        let access = flags & MethodAttributes.MemberAccessMask
+        if method.IsPublic {
+            return access == MethodAttributes.Public
+        }
+        if method.IsAssembly {
+            return access == MethodAttributes.Assembly
+        }
+        if method.IsFamilyOrAssembly {
+            return access == MethodAttributes.FamORAssem
+        }
+        if method.IsFamily {
+            return access == MethodAttributes.Family
+        }
+        if method.IsFamilyAndAssembly {
+            return access == MethodAttributes.FamANDAssem
+        }
+        return access == MethodAttributes.Public
+    }
+
     /// Resolves the substituted `out` parameter element type of an imported `Deconstruct` method for a
     /// handle-backed receiver (`MetadataTypeSymbol` or `ConstructedMetadataTypeSymbol`), preserving symbolic
     /// source-type arguments and declaration nullability (`CompilationImportContext` + `MetadataNullability`)
@@ -1974,13 +2222,17 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
-        if !TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out var imageSet) {
+        if bare == nil {
             return false
         }
-        // Instance Deconstruct (receiverOffset == 0): resolve directly on the handle-backed hierarchy,
-        // matching the exact selected void non-generic MethodInfo by MetadataToken + MVID when available,
-        // and apply MetadataNullability with CompilationImportContext.
+        // Instance Deconstruct (receiverOffset == 0): resolve directly across both class bases and
+        // substituted interface bases, matching the selected void non-generic MethodInfo (including
+        // friend-visible internal methods) by MetadataToken + MVID when available, and apply
+        // MetadataNullability with CompilationImportContext.
         if receiverOffset == 0 {
+            if !TryGetMetadataDefinitionAndArgs(bare, out _, out _, out var imageSet) {
+                return false
+            }
             if method.IsGenericMethod || outIndex >= outArity {
                 return false
             }
@@ -1993,13 +2245,33 @@ internal shared class StatementBinderHandleQueries {
             }
             let selectedToken = TryGetMethodMetadataToken(method)
             let selectedMvid = TryReadMethodModuleMvid(method)
+
+            // Collect receiver itself, its substituted base-class chain, and all substituted interfaces.
+            let candidateTypes = List[TypeSymbol]()
             let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
             var current TypeSymbol? = bare
             while current != nil {
                 let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-                if curBare == nil || !visited.Add(curBare) ||
-                    !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                if curBare == nil || !visited.Add(curBare) {
                     break
+                }
+                candidateTypes.Add(curBare)
+                if TryGetMetadataDefinitionAndArgs(curBare, out _, out _, out _) {
+                    current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+                } else {
+                    break
+                }
+            }
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
+                let ifaceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface)
+                if ifaceBare != nil && visited.Add(ifaceBare) {
+                    candidateTypes.Add(ifaceBare)
+                }
+            }
+
+            for curBare in candidateTypes {
+                if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                    continue
                 }
                 if openMethodDecl == nil || MetadataDefinitionMatchesReflection(curDef, openMethodDecl) {
                     let curMvid = TryReadModuleMvid(curDef.Module)
@@ -2011,8 +2283,7 @@ internal shared class StatementBinderHandleQueries {
                     var fallbackAmbiguous = false
                     for candidate in curDef.GetMethods("Deconstruct") {
                         let flags = candidate.Flags
-                        if (flags & MethodAttributes.Static) != 0 ||
-                            (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                        if (flags & MethodAttributes.Static) != 0 {
                             continue
                         }
                         if !candidate.GenericParameters.Parameters.IsEmpty {
@@ -2045,6 +2316,9 @@ internal shared class StatementBinderHandleQueries {
                             }
                             continue
                         }
+                        if !MatchesSelectedMethodAccessibility(flags, method) {
+                            continue
+                        }
                         if fallbackCandidate == nil {
                             fallbackCandidate = candidate
                         } else {
@@ -2056,62 +2330,30 @@ internal shared class StatementBinderHandleQueries {
                         return true
                     }
                 }
-                current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
             }
             return false
         }
-        // Extension Deconstruct (receiverOffset == 1): unify the open generic extension method's receiver
-        // parameter against the handle-backed constructed receiver's symbolic type arguments and project
-        // through MemberLookup.GetClrOpenParameterPointeeTypeSymbol to preserve declared nullability (e.g. out T?).
-        if receiverOffset == 1 && !args.IsDefaultOrEmpty && method.IsGenericMethod {
-            let openMethod = if method.IsGenericMethodDefinition {
-                method
-            } else {
-                method.GetGenericMethodDefinition()
-            }
+        // Extension Deconstruct (receiverOffset == 1): recursively unify the open generic extension
+        // method's receiver parameter against the handle-backed receiver and project through
+        // MemberLookup.GetClrOpenParameterPointeeTypeSymbol to preserve declared nullability (e.g. out T?).
+        if receiverOffset == 1 &&
+            outIndex < outArity &&
+            TryInferHandleBackedExtensionDeconstructTypeArguments(
+            receiverType,
+            method,
+            outArity,
+            out var openMethod,
+            out var methodTypeArgs
+        ) {
             let openParams = openMethod.GetParameters()
-            if openParams.Length != outArity + 1 || outIndex + 1 >= openParams.Length {
-                return false
-            }
-            let genArgs = openMethod.GetGenericArguments()
-            let bound = [genArgs.Length]TypeSymbol?
-            var hasBoundArg = false
-            var recvParamClr = openParams[0].ParameterType
-            if recvParamClr.IsByRef {
-                recvParamClr = recvParamClr.GetElementType() ?? recvParamClr
-            }
-            if recvParamClr.IsGenericParameter &&
-                recvParamClr.DeclaringMethod != nil &&
-                recvParamClr.GenericParameterPosition < bound.Length {
-                bound[recvParamClr.GenericParameterPosition] = bare
-                hasBoundArg = true
-            } else if recvParamClr.IsGenericType {
-                let openRecvDef = recvParamClr.GetGenericTypeDefinition()
-                if MetadataDefinitionMatchesReflection(def, openRecvDef) {
-                    let recvParamArgs = recvParamClr.GetGenericArguments()
-                    if recvParamArgs.Length == args.Length {
-                        for var k = 0; k < recvParamArgs.Length; k++ {
-                            if recvParamArgs[k].IsGenericParameter &&
-                                recvParamArgs[k].DeclaringMethod != nil &&
-                                recvParamArgs[k].GenericParameterPosition < bound.Length {
-                                bound[recvParamArgs[k].GenericParameterPosition] = args[k]
-                                hasBoundArg = true
-                            }
-                        }
-                    }
-                }
-            }
-            if hasBoundArg {
-                let methodTypeArgs = ImmutableArray.CreateRange(bound)
-                elementType = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    openParams[outIndex + 1],
-                    openDefinition: nil,
-                    typeArguments: ImmutableArray[TypeSymbol].Empty,
-                    openMethod: openMethod,
-                    methodTypeArguments: methodTypeArgs
-                )
-                return true
-            }
+            elementType = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                openParams[outIndex + 1],
+                openDefinition: nil,
+                typeArguments: ImmutableArray[TypeSymbol].Empty,
+                openMethod: openMethod,
+                methodTypeArguments: methodTypeArgs
+            )
+            return true
         }
         return false
     }
