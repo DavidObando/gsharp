@@ -1993,6 +1993,78 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.True(round8Errors.Length == 0, string.Join("\n", round8Errors))
     }
 
+    @Fact
+    func Round9_Finding1_NullableMixedImportedDelegateConditionalCall_EmitsNominalMapperInvoke() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace CondDel5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public delegate TOut Mapper<TIn, TOut>(TIn input);\n" +
+                "}\n",
+            assemblyName: "CondDel5144Lib"
+        )
+        let source = "package demo\n" +
+            "import CondDel5144\n" +
+            "public class Local {\n" +
+            "    public var Tag int32\n" +
+            "}\n" +
+            "public func CallMaybe(m Mapper[Widget, Local]?, w Widget) Local? -> m?(w)\n"
+
+        var handlesBytes[]uint8
+        {
+            using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let bound = BindProgram(source, resolver, "Round9CondDel5144")
+            let errors = bound
+                .Diagnostics
+                .Where((d Diagnostic) -> d.IsError)
+                .Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+                .ToArray()
+            Assert.True(errors.Length == 0, string.Join("\n", errors))
+            handlesBytes = EmitDeterministicBytes(source, resolver, "Round9CondDel5144")
+        }
+
+        var mlcBytes[]uint8
+        {
+            using let _ = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, resolver, "Round9CondDel5144")
+        }
+
+        // Byte-identical PE parity between Handles and Mlc.
+        Assert.Equal(mlcBytes, handlesBytes)
+
+        // Inspect emitted PE metadata: must reference `CondDel5144.Mapper`2` + `Invoke` MemberRef
+        // and MUST NOT reference `System.Func`2` (which would indicate a broken BoundIndirectCallExpression).
+        using let peStream = MemoryStream(handlesBytes, writable: false)
+        using let peReader = System.Reflection.PortableExecutable.PEReader(peStream)
+        let mdReader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader)
+        var sawMapperTypeRef = false
+        var sawFunc2TypeRef = false
+        for typeRefHandle in mdReader.TypeReferences {
+            let tr = mdReader.GetTypeReference(typeRefHandle)
+            let ns = mdReader.GetString(tr.Namespace)
+            let name = mdReader.GetString(tr.Name)
+            if ns == "CondDel5144" && name == "Mapper`2" {
+                sawMapperTypeRef = true
+            }
+            if ns == "System" && name == "Func`2" {
+                sawFunc2TypeRef = true
+            }
+        }
+        var sawInvokeMemberRef = false
+        for memberRefHandle in mdReader.MemberReferences {
+            let mr = mdReader.GetMemberReference(memberRefHandle)
+            if mdReader.GetString(mr.Name) == "Invoke" &&
+                mr.Parent.Kind == System.Reflection.Metadata.HandleKind.TypeSpecification {
+                sawInvokeMemberRef = true
+            }
+        }
+        Assert.True(sawMapperTypeRef)
+        Assert.True(sawInvokeMemberRef)
+        Assert.False(sawFunc2TypeRef)
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return

@@ -182,7 +182,8 @@ internal partial class OverloadResolver {
             MemberLookupHandleQueries.TryGetReflectionType(
             nullableUnderlying,
             binderCtx.References,
-            out var delegateClr
+            out var delegateClr,
+            allowSymbolicErasure: true
         ) &&
             ClrTypeUtilities.IsDelegateType(delegateClr) {
             // The callback uses null to mean that no explicit type arguments were supplied.

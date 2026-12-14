@@ -3388,7 +3388,8 @@ internal partial class ExpressionBinder {
         if isStatedNullable && statedNullableUnderlying is StructSymbol{IsClass: true} nullableUserClass {
             return MemberLookupHandleQueries.GetReflectionTypeOrNull(
                 TypeMemberModel.GetNearestImportedBase(nullableUserClass),
-                $scope.References
+                $scope.References,
+                allowSymbolicErasure: true
             ) ??
                 typeof(object)
         }
@@ -3415,7 +3416,8 @@ internal partial class ExpressionBinder {
             // — see TryProjectUserClassArgumentInterfaces.
             return MemberLookupHandleQueries.GetReflectionTypeOrNull(
                 TypeMemberModel.GetNearestImportedBase(ss),
-                $scope.References
+                $scope.References,
+                allowSymbolicErasure: true
             ) ??
                 typeof(object)
         }

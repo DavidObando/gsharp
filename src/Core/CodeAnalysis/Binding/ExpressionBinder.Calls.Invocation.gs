@@ -4076,7 +4076,8 @@ internal partial class ExpressionBinder {
             HasProvenNonNullTypeParameterReceiver(receiver, tpClr) {
             MemberLookupHandleQueries.GetReflectionTypeOrNull(
                 tpClr.ClrInterfaceConstraint ?? tpClr.ClassConstraint,
-                $scope.References
+                $scope.References,
+                allowSymbolicErasure: true
             )
         } else {
             CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
@@ -5281,7 +5282,11 @@ internal partial class ExpressionBinder {
             } else if !TryReportValueNullableByRefArgument(
                 ce,
                 arguments,
-                CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(receiver?.Type, $scope.References),
+                CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                    receiver?.Type,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                ),
                 methodName,
                 effectiveReceiverType,
                 typeArgSymbols

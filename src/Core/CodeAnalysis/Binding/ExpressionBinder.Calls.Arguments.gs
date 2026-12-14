@@ -4005,7 +4005,8 @@ internal partial class ExpressionBinder {
         let clrInterface = if userInterface == nil && MemberLookupHandleQueries.TryGetReflectionType(
             ifaceType,
             $scope.References,
-            out var clrIface
+            out var clrIface,
+            allowSymbolicErasure: true
         ) &&
             clrIface.IsInterface {
             clrIface
@@ -5479,7 +5480,11 @@ internal partial class ExpressionBinder {
             return false
         }
         let constraintType TypeSymbol? = tp.ClrInterfaceConstraint ?? tp.ClassConstraint
-        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(constraintType, $scope.References)
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            constraintType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if constraintType == nil || clrType == nil {
             return false
         }
@@ -6401,7 +6406,11 @@ internal partial class ExpressionBinder {
             var firstInterface Type? = nil
             var bestEnumerable Type? = nil
             for implemented in userClass.ImplementedClrInterfaces {
-                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(implemented, references)
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    implemented,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr == nil || !clr.IsInterface {
                     continue
                 }
@@ -6562,7 +6571,11 @@ internal partial class ExpressionBinder {
             references ReferenceResolver? = nil
         ) bool {
             let targetIsSymbolic = MemberLookup.TryGetSymbolicClrGenericInterface(target, out _, out _)
-            let targetClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(target, references)
+            let targetClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                target,
+                references,
+                allowSymbolicErasure: true
+            )
             for t in enclosingType.GetHierarchy() {
                 for (symbolic, concrete) in DeclarationBinder.EnumerateClrInterfaceClosure(t) {
                     if symbolic != nil && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -6642,7 +6655,11 @@ internal partial class ExpressionBinder {
         /// @returns The CLR base type for inherited-member lookup.
         private func ResolveClrBaseSearchType(from StructSymbol, references ReferenceResolver? = nil) Type {
             for current in from.GetHierarchy() {
-                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(current.ImportedBaseType, references)
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    current.ImportedBaseType,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr != nil {
                     return clr
                 }

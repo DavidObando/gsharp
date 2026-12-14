@@ -4577,7 +4577,8 @@ internal partial class ExpressionBinder {
                 MemberLookupHandleQueries.TryGetReflectionType(
                 clrInterfaceConstraint,
                 $scope.References,
-                out var clrInterface
+                out var clrInterface,
+                allowSymbolicErasure: true
             ) &&
                 clrInterface.IsInterface {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(

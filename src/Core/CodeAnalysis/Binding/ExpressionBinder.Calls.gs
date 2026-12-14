@@ -491,7 +491,8 @@ internal partial class ExpressionBinder {
         if target is BoundDefaultExpression && MemberLookupHandleQueries.TryGetReflectionType(
             resultType,
             $scope.References,
-            out var clrType
+            out var clrType,
+            allowSymbolicErasure: true
         ) &&
             clrType.IsValueType {
             AppendImportedStructZeroInitializers(syntax, clrType, tempVar, excludedMembers: nil, statements)
