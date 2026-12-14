@@ -1281,6 +1281,128 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
     }
 
+    // -------------------------------------------------------------------------
+    // 8. Round-4 Copilot review regression tests (wrapper around symbolic
+    //    ImportedTypeSymbol with erased backing + named-tuple awaiter result)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round4_Finding1_SliceWrappingSymbolicImportedGenericWithErasedBacking_ProjectsExactNestedType() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace SymWrap5144 {\n" + "    public class Widget {}\n" + "}\n",
+            assemblyName: "SymWrap5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("SymWrap5144Lib")!!
+        let widgetSym = RequireType(mod_, "SymWrap5144.Widget")
+        let nullableWidget = NullableTypeSymbol.Get(widgetSym)
+        Assert.Null(widgetSym.ClrType)
+
+        // Construct a symbolic ImportedTypeSymbol for `List[Widget?]` whose cached ClrType is erased `List<object>`
+        // and wrap it in `SliceTypeSymbol` (whose cached ClrType becomes `List<object>[]`).
+        let openListClr = ResolveRefl(resolver, "System.Collections.Generic.List`1")
+        let objClr = ResolveRefl(resolver, "System.Object")
+        let erasedListClr = openListClr.MakeGenericType(objClr)
+        let symbolicListOfWidget = ImportedTypeSymbol.GetConstructed(
+            erasedListClr,
+            openListClr,
+            ImmutableArray.Create[TypeSymbol](nullableWidget)
+        )
+        let sliceOfSymbolicList = SliceTypeSymbol.Get(symbolicListOfWidget)
+        Assert.NotNull(sliceOfSymbolicList.ClrType)
+
+        // Exact projection must recursively reconstruct `List<Widget>[]`, NEVER return cached `List<object>[]`.
+        Assert.True(
+            MetadataTypeSymbolQueries.TryGetExactReflectionType(sliceOfSymbolicList, resolver, out var exactClr)
+        )
+        Assert.True(exactClr.IsSZArray)
+        let elemClr = exactClr.GetElementType()!!
+        Assert.True(elemClr.IsGenericType)
+        Assert.Equal("System.Collections.Generic.List`1", elemClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("SymWrap5144.Widget", elemClr.GetGenericArguments()[0].FullName)
+
+        // And when the symbolic ImportedTypeSymbol holds an unprojectable type parameter, exact projection MUST fail
+        // rather than returning cached `List<object>[]`.
+        let openTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let symbolicListOfOpenTp = ImportedTypeSymbol.GetConstructed(
+            erasedListClr,
+            openListClr,
+            ImmutableArray.Create[TypeSymbol](openTp)
+        )
+        let sliceOfOpenList = SliceTypeSymbol.Get(symbolicListOfOpenTp)
+        Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(sliceOfOpenList, resolver, out _))
+    }
+
+    @Fact
+    func Round4_Finding2_CustomAwaiterReturningNamedTuple_PreservesElementNamesWithMlcParity() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace TupleAwait5144 {\n" +
+                "    public class NamedTupleAwaiter : INotifyCompletion {\n" +
+                "        public bool IsCompleted => true;\n" +
+                "        public void OnCompleted(Action continuation) {}\n" +
+                "        public (int Count, string Name) GetResult() => (3, \"ok\");\n" +
+                "    }\n" +
+                "    public class NamedTupleAwaitable {\n" +
+                "        public NamedTupleAwaiter GetAwaiter() => new();\n" +
+                "    }\n" +
+                "    public class GenericTupleAwaiter<T> : INotifyCompletion {\n" +
+                "        public bool IsCompleted => true;\n" +
+                "        public void OnCompleted(Action continuation) {}\n" +
+                "        public T GetResult() => default!;\n" +
+                "    }\n" +
+                "    public class IndirectNamedTupleAwaitable {\n" +
+                "        public GenericTupleAwaiter<(int Rows, string Label)> GetAwaiter() => new();\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "TupleAwait5144Lib"
+        )
+
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let mod_ = resolver.ImageSet!!.FindModule("TupleAwait5144Lib")!!
+            let directAwaitable = RequireType(mod_, "TupleAwait5144.NamedTupleAwaitable")
+            let indirectAwaitable = RequireType(mod_, "TupleAwait5144.IndirectNamedTupleAwaitable")
+            Assert.Null(directAwaitable.ClrType)
+            Assert.Null(indirectAwaitable.ClrType)
+
+            Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(directAwaitable, out var directResult))
+            let directTuple = Assert.IsType[TupleTypeSymbol](directResult)
+            Assert.Equal([]string? {"Count", "Name"}, directTuple.ElementNames)
+
+            Assert.True(CallBindingHandleQueries.TryGetAwaitableResultType(indirectAwaitable, out var indirectResult))
+            let indirectTuple = Assert.IsType[TupleTypeSymbol](indirectResult)
+            Assert.Equal([]string? {"Rows", "Label"}, indirectTuple.ElementNames)
+        }
+
+        let paritySource = "package TupleAwaitConsumer5144\n" +
+            "import System.Threading.Tasks\n" +
+            "import TupleAwait5144\n" +
+            "public async func ReadNamed(a NamedTupleAwaitable) Task[int32] {\n" +
+            "    let r1 = await a\n" +
+            "    return r1.Count + r1.Name.Length\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let mlcResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(paritySource, mlcResolver, assemblyName: "TupleAwaitConsumer5144")
+        }
+        {
+            using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let handlesResolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(paritySource, handlesResolver, assemblyName: "TupleAwaitConsumer5144")
+        }
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return

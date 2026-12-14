@@ -3836,7 +3836,7 @@ internal shared class MemberLookupHandleQueries {
     // Metadata `[TupleElementNames]` decoding & application (ADR-0172 / ADR-0209)
     // -------------------------------------------------------------------------
 
-    private func ReadMetadataTupleElementNames(module MetadataModule, handle EntityHandle) ImmutableArray[string?] {
+    internal func ReadMetadataTupleElementNames(module MetadataModule, handle EntityHandle) ImmutableArray[string?] {
         if handle.IsNil {
             return ImmutableArray[string?].Empty
         }

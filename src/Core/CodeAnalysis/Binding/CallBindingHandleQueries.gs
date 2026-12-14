@@ -1577,9 +1577,15 @@ internal shared class CallBindingHandleQueries {
             return true
         }
         var resultOwnerArgs = shape.GetResult.DeclaringTypeArguments
-        let annotatedAwaiter = MetadataNullability.ApplyMethodReturnType(
+        let rawAnnotatedAwaiter = MetadataNullability.ApplyMethodReturnType(
             shape.GetAwaiter.Method,
             shape.GetAwaiter.DeclaringTypeArguments,
+            ctx
+        )
+        let annotatedAwaiter = ApplyMetadataMethodReturnTupleNames(
+            imageSet,
+            shape.GetAwaiter.Method,
+            rawAnnotatedAwaiter,
             ctx
         )
         if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
@@ -1602,8 +1608,35 @@ internal shared class CallBindingHandleQueries {
                 }
             }
         }
-        element = MetadataNullability.ApplyMethodReturnType(getResultMethod, resultOwnerArgs, ctx)
+        let rawResult = MetadataNullability.ApplyMethodReturnType(getResultMethod, resultOwnerArgs, ctx)
+        element = ApplyMetadataMethodReturnTupleNames(imageSet, getResultMethod, rawResult, ctx)
         return true
+    }
+
+    private func ApplyMetadataMethodReturnTupleNames(
+        imageSet ReferenceImageSet,
+        method MetadataMethodSymbol,
+        appliedReturnType TypeSymbol,
+        ctx CompilationImportContext
+    ) TypeSymbol {
+        let module = method.Owner.Module
+        let reader = module.Reader
+        let methodDef = reader.GetMethodDefinition(method.Handle)
+        var returnRow = default(EntityHandle)
+        for handle in methodDef.GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == 0 {
+                returnRow = handle
+                break
+            }
+        }
+        let tupleNames = MemberLookupHandleQueries.ReadMetadataTupleElementNames(module, returnRow)
+        return MemberLookupHandleQueries.ApplyMetadataTupleElementNames(
+            imageSet,
+            appliedReturnType,
+            method.Signature.ReturnType,
+            tupleNames,
+            ctx
+        )
     }
 
     /// Tells whether a handle-backed or legacy imported [`receiverType`](paramref) exposes a public

@@ -499,13 +499,6 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
         }
-        if current.ClrType is {} existing {
-            if TypeSymbol.ContainsTypeParameter(current) || TypeSymbol.ContainsSameCompilationUserType(current) {
-                return false
-            }
-            clrType = MapToReferencesPreservingArrayShape(existing, references)
-            return true
-        }
         if current is MetadataTypeSymbol metadataType {
             return TryResolveMetadataDefinitionReflectionType(metadataType, references, out clrType)
         }
@@ -677,6 +670,14 @@ internal shared class MetadataTypeSymbolQueries {
                 clrType = nil
                 return false
             }
+        }
+        // Only trust cached reflection backing for leaf symbols after all composite/symbolic arms above.
+        if current.ClrType is {} existing {
+            if TypeSymbol.ContainsTypeParameter(current) || TypeSymbol.ContainsSameCompilationUserType(current) {
+                return false
+            }
+            clrType = MapToReferencesPreservingArrayShape(existing, references)
+            return true
         }
         return false
     }
