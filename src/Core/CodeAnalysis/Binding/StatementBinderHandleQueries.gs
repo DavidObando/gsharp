@@ -2636,6 +2636,8 @@ internal shared class StatementBinderHandleQueries {
         let bound = [genArgs.Length]TypeSymbol?
         for var i = 0; i < genArgs.Length; i++ {
             if !TryResolveInferredMethodTypeArgument(
+                openDecl,
+                genArgs,
                 genArgs[i],
                 exactBounds[i],
                 lowerBounds[i],
@@ -3337,15 +3339,16 @@ internal shared class StatementBinderHandleQueries {
         if left is ConstructedMetadataTypeSymbol lCon && right is ConstructedMetadataTypeSymbol rCon {
             return MetadataTypeSymbolQueries.AreSameDefinition(lCon.Definition, rCon.Definition)
         }
-        if left is ConstructedMetadataTypeSymbol lMd && right is ImportedTypeSymbol{OpenDefinition: {} rOpen} {
-            return MetadataDefinitionMatchesReflection(lMd.Definition, rOpen)
+        let leftImpOpen = TryGetImportedOpenDefinition(left)
+        let rightImpOpen = TryGetImportedOpenDefinition(right)
+        if left is ConstructedMetadataTypeSymbol lMd && rightImpOpen != nil {
+            return MetadataDefinitionMatchesReflection(lMd.Definition, rightImpOpen)
         }
-        if right is ConstructedMetadataTypeSymbol rMd && left is ImportedTypeSymbol{OpenDefinition: {} lOpen} {
-            return MetadataDefinitionMatchesReflection(rMd.Definition, lOpen)
+        if right is ConstructedMetadataTypeSymbol rMd && leftImpOpen != nil {
+            return MetadataDefinitionMatchesReflection(rMd.Definition, leftImpOpen)
         }
-        if left is ImportedTypeSymbol{OpenDefinition: not nil} lO &&
-            right is ImportedTypeSymbol{OpenDefinition: not nil} rO {
-            return ClrTypeUtilities.AreSame(lO.OpenDefinition, rO.OpenDefinition)
+        if leftImpOpen != nil && rightImpOpen != nil {
+            return ClrTypeUtilities.AreSame(leftImpOpen, rightImpOpen)
         }
         if left is StructSymbol lS && right is StructSymbol rS {
             return object.ReferenceEquals(lS.Definition ?? lS, rS.Definition ?? rS)
@@ -3354,6 +3357,18 @@ internal shared class StatementBinderHandleQueries {
             return object.ReferenceEquals(lI.Definition ?? lI, rI.Definition ?? rI)
         }
         return AreSameImportedRuntimeType(left, right)
+    }
+
+    private func TryGetImportedOpenDefinition(type TypeSymbol) Type? {
+        if type is ImportedTypeSymbol imp {
+            if imp.OpenDefinition != nil {
+                return imp.OpenDefinition
+            }
+            if imp.Type.IsGenericType {
+                return imp.Type.GetGenericTypeDefinition()
+            }
+        }
+        return nil
     }
 
     private func IsCovariantNullabilityCompatible(
@@ -3705,7 +3720,8 @@ internal shared class StatementBinderHandleQueries {
         param Type,
         typeParams[]Type,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
-        argSymbol TypeSymbol
+        argSymbol TypeSymbol,
+        skipDependentTypeConstraints bool = false
     ) bool {
         var attrs GenericParameterAttributes
         try {
@@ -3763,6 +3779,24 @@ internal shared class StatementBinderHandleQueries {
             let rawConstraint = typeConstraints[c]
             if rawConstraint == nil {
                 continue
+            }
+            if skipDependentTypeConstraints {
+                if rawConstraint.IsGenericParameter {
+                    continue
+                }
+                if rawConstraint.ContainsGenericParameters {
+                    if rawConstraint.IsGenericType &&
+                        !TryGetMatchingGenericArgumentsForClrOpenDef(
+                        argBare,
+                        argSymbol,
+                        rawConstraint.GetGenericTypeDefinition(),
+                        imageSet,
+                        out _
+                    ) {
+                        return false
+                    }
+                    continue
+                }
             }
             if !SatisfiesProjectedConstraintRow(
                 imageSet,
@@ -4427,7 +4461,13 @@ internal shared class StatementBinderHandleQueries {
             let openDef = pattern.GetGenericTypeDefinition()
             let patternArgs = pattern.GetGenericArguments()
             let openDefParams = openDef.GetGenericArguments()
-            if TryGetMatchingGenericArgumentsForClrOpenDef(actual, openDef, receiverImageSet, out var actualArgs) &&
+            if TryGetMatchingGenericArgumentsForClrOpenDef(
+                actual,
+                actualType,
+                openDef,
+                receiverImageSet,
+                out var actualArgs
+            ) &&
                 actualArgs.Length == patternArgs.Length {
                 for var i = 0; i < patternArgs.Length; i++ {
                     let paramVar = if i < openDefParams.Length {
@@ -4582,6 +4622,8 @@ internal shared class StatementBinderHandleQueries {
     /// `#4321` / ADR-0186 nullability contracts while supporting mixed-variance receivers such as
     /// `IGrouping<Action<object>, List<string>>` (`T = string`) and `IGrouping<string, object>` (`T = object`).
     private func TryResolveInferredMethodTypeArgument(
+        openMethod MethodInfo,
+        typeParams[]Type,
         genericParam Type,
         exactBounds List[TypeSymbol],
         lowerBounds List[TypeSymbol],
@@ -4675,14 +4717,18 @@ internal shared class StatementBinderHandleQueries {
             if object.Equals(currentBest, proposed) {
                 continue
             }
-            // Prefer constraint-satisfying candidates before widening (mirroring `ClrOverloadResolution.TryFixClrInferenceBound`
-            // so `IGrouping<Action<object>, MemoryStream>` with `where T : IDisposable` fixes `T = MemoryStream`).
+            // Prefer constraint-satisfying candidates before widening using the same annotation-aware constraint
+            // validator as final validation so candidate ranking and final checking never disagree.
             let bestSatisfies = SymbolicCandidateMaySatisfyParameterConstraints(
+                openMethod,
+                typeParams,
                 genericParam,
                 currentBest,
                 receiverImageSet
             )
             let proposedSatisfies = SymbolicCandidateMaySatisfyParameterConstraints(
+                openMethod,
+                typeParams,
                 genericParam,
                 proposed,
                 receiverImageSet
@@ -4823,6 +4869,8 @@ internal shared class StatementBinderHandleQueries {
     }
 
     private func SymbolicCandidateMaySatisfyParameterConstraints(
+        openMethod MethodInfo,
+        typeParams[]Type,
         parameterType Type,
         candidate TypeSymbol,
         receiverImageSet ReferenceImageSet?
@@ -4838,92 +4886,18 @@ internal shared class StatementBinderHandleQueries {
         if effectiveSet == nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var ownSet) {
             effectiveSet = ownSet
         }
-        let attrs = parameterType.GenericParameterAttributes
-        if effectiveSet != nil && MetadataAssignability.IsByRefLike(effectiveSet, candidate) &&
-            !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
-            return false
-        }
-        if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
-            let isVal = if effectiveSet != nil {
-                MetadataAssignability.IsValueType(effectiveSet, bare)
-            } else {
-                MetadataTypeSymbolQueries.IsValueType(bare)
-            }
-            if !isVal || candidate.IsValueTypeNullable {
-                return false
-            }
-            if HasDeclaredUnmanagedConstraint(parameterType) && !Binder.IsUnmanagedTypeForConstraint(candidate) {
-                return false
-            }
-        }
-        if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
-            if effectiveSet != nil {
-                if !MetadataAssignability.IsReferenceTypeForVariance(
-                    effectiveSet,
-                    bare,
-                    CreateImportContext(effectiveSet, bare)
-                ) {
-                    return false
-                }
-            } else if MetadataTypeSymbolQueries.IsValueType(bare) {
-                return false
-            }
-            if GetDeclaredGenericParameterNullability(parameterType) == ReferenceNullabilityKind.NotNull &&
-                !Binder.SatisfiesNotNullConstraint(candidate) {
-                return false
-            }
-        } else if HasDeclaredNotNullConstraint(parameterType) {
-            if (
-                effectiveSet != nil && MetadataAssignability.TryGetValueNullableUnderlying(
-                    effectiveSet,
-                    candidate,
-                    out _
-                )
-            ) ||
-                candidate.IsValueTypeNullable ||
-                !Binder.SatisfiesNotNullConstraint(candidate) {
-                return false
-            }
-        }
-        if (attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 && effectiveSet != nil {
-            if !HandleBackedSatisfiesDefaultConstructorConstraint(effectiveSet, candidate, bare) {
-                return false
-            }
-        }
         if effectiveSet == nil {
             return true
         }
-        let ctx = CreateImportContext(effectiveSet, bare)
-        for constraint in parameterType.GetGenericParameterConstraints() {
-            if constraint.IsGenericParameter {
-                continue
-            }
-            if constraint.ContainsGenericParameters {
-                if constraint.IsGenericType &&
-                    !TryGetMatchingGenericArgumentsForClrOpenDef(
-                    bare,
-                    constraint.GetGenericTypeDefinition(),
-                    effectiveSet,
-                    out _
-                ) {
-                    return false
-                }
-                continue
-            }
-            if TryResolveConcreteReflectionTypeInImageSet(effectiveSet, constraint, out var constraintSym) &&
-                constraintSym != nil {
-                if !MetadataAssignability.IsAssignableTo(
-                    effectiveSet,
-                    bare,
-                    constraintSym,
-                    ctx,
-                    allowNullableLift: false
-                ) {
-                    return false
-                }
-            }
-        }
-        return true
+        return SatisfiesHandleBackedTypeParameterConstraints(
+            effectiveSet,
+            openMethod,
+            parameterType,
+            typeParams,
+            ImmutableArray[TypeSymbol?].Empty,
+            candidate,
+            skipDependentTypeConstraints: true
+        )
     }
 
     private func TryJoinSameRuntimeBound(
@@ -5046,6 +5020,7 @@ internal shared class StatementBinderHandleQueries {
 
     private func TryGetMatchingGenericArgumentsForClrOpenDef(
         actual TypeSymbol,
+        annotatedActual TypeSymbol,
         openDef Type,
         receiverImageSet ReferenceImageSet?,
         out actualArgs ImmutableArray[TypeSymbol]
@@ -5077,6 +5052,54 @@ internal shared class StatementBinderHandleQueries {
             ) &&
                 projected != nil {
                 candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projected) ?? projected
+            }
+        }
+        // Normalize legacy `ImportedTypeSymbol` (both plain closed `ImportedTypeSymbol.Get(typeof(List<string>))`
+        // and annotated/symbolic legacy constructions) into `receiverImageSet` before walking metadata definitions
+        // and interfaces, preserving any outer/inner nullability annotations or symbolic type arguments.
+        if receiverImageSet != nil && candidate is ImportedTypeSymbol impCand {
+            if impCand.OpenDefinition != nil && !impCand.TypeArguments.IsDefaultOrEmpty {
+                if TryResolveOpenMetadataDefInImageSet(receiverImageSet, impCand.OpenDefinition, out var impMdDef) &&
+                    impMdDef != nil {
+                    let impCtx = CreateImportContext(receiverImageSet, impCand)
+                    if MetadataTypeSubstitution.TryConstruct(
+                        receiverImageSet,
+                        impMdDef,
+                        impCand.TypeArguments,
+                        out var impConstructed,
+                        impCtx
+                    ) &&
+                        impConstructed != nil {
+                        candidate = impConstructed
+                    }
+                }
+            } else if impCand.Type.IsGenericType && annotatedActual.TryGetAnnotatedElementPositions(
+                out var annotatedElems
+            ) &&
+                !annotatedElems.IsDefaultOrEmpty {
+                let clrOpen = impCand.Type.GetGenericTypeDefinition()
+                if TryResolveOpenMetadataDefInImageSet(receiverImageSet, clrOpen, out var impMdDef) &&
+                    impMdDef != nil &&
+                    impMdDef.GenericParameters.Length == annotatedElems.Length {
+                    let impCtx = CreateImportContext(receiverImageSet, annotatedActual)
+                    if MetadataTypeSubstitution.TryConstruct(
+                        receiverImageSet,
+                        impMdDef,
+                        annotatedElems,
+                        out var impAnnotatedConstructed,
+                        impCtx
+                    ) &&
+                        impAnnotatedConstructed != nil {
+                        candidate = impAnnotatedConstructed
+                    }
+                }
+            } else if TryResolveConcreteReflectionTypeInImageSet(
+                receiverImageSet,
+                impCand.Type,
+                out var resolvedLegacy
+            ) &&
+                resolvedLegacy != nil {
+                candidate = resolvedLegacy
             }
         }
         // Resolve built-in special types (e.g. `TypeSymbol.String` -> `System.String` implementing
