@@ -207,13 +207,22 @@ internal shared class UnionTypeOperations {
         if TryGetMetadataUnionInfo(unionType, out var metaInfo, out var unionTypeArgs) && metaInfo.IsUnion {
             let set = metaInfo.UnionDefinition.Module.Set
             let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, unionType)
+            let definingDef = metaInfo.MemberProviderDefinition ?? metaInfo.UnionDefinition
+            let definingType TypeSymbol = if unionTypeArgs.IsDefaultOrEmpty {
+                cast[TypeSymbol](definingDef)
+            } else {
+                cast[TypeSymbol](ConstructedMetadataTypeSymbol(definingDef, unionTypeArgs))
+            }
             let builder = ImmutableArray.CreateBuilder[UnionCaseInfo](metaInfo.CreationMembers.Length)
             for creation in metaInfo.CreationMembers {
-                let ownerArgs = if creation.Method.Owner.GenericParameters.Length == unionTypeArgs.Length {
-                    unionTypeArgs
-                } else {
-                    ImmutableArray[TypeSymbol].Empty
-                }
+                let ownerArgs = ResolveMetadataCreationOwnerTypeArguments(
+                    set,
+                    definingDef,
+                    definingType,
+                    unionTypeArgs,
+                    creation,
+                    context
+                )
                 let (_, appliedParams) = MetadataNullability.ApplyMethodSignature(creation.Method, ownerArgs, context)
                 if appliedParams.Length != 1 {
                     continue
@@ -231,6 +240,59 @@ internal shared class UnionTypeOperations {
             return builder.MoveToImmutable()
         }
         return ImmutableArray[UnionCaseInfo].Empty
+    }
+
+    private func ResolveMetadataCreationOwnerTypeArguments(
+        set ReferenceImageSet,
+        definingDef MetadataTypeSymbol,
+        definingType TypeSymbol,
+        unionTypeArgs ImmutableArray[TypeSymbol],
+        creation UnionTypeMetadata.MetadataUnionCreationMember,
+        context CompilationImportContext
+    ) ImmutableArray[TypeSymbol] {
+        let ownerDef = creation.Method.Owner
+        if ownerDef.GenericParameters.Length == 0 {
+            return ImmutableArray[TypeSymbol].Empty
+        }
+        if MetadataTypeSymbolQueries.AreSameDefinition(ownerDef, definingDef) {
+            return unionTypeArgs
+        }
+        let candidates = ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(definingType, ownerDef)
+        if candidates.Count == 1 {
+            return candidates[0]
+        }
+        if candidates.Count > 1 && creation.Method.Signature.Parameters.Length == 1 {
+            let rawParam = creation.Method.Signature.Parameters[0].Type
+            let openCandidates = if unionTypeArgs.IsDefaultOrEmpty {
+                candidates
+            } else {
+                ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(definingDef, ownerDef)
+            }
+            for openArgs in openCandidates {
+                let ownerMap = MetadataTypeMap.ForType(ownerDef, openArgs)
+                let substituted = MetadataTypeSubstitution.Substitute(set, rawParam, ownerMap, context)
+                let stripped = ConversionMetadataHelpers.StripModifiers(substituted) ?? substituted
+                let pointee = if stripped is ByRefTypeSymbol byRef {
+                    ConversionMetadataHelpers.StripModifiers(byRef.PointeeType) ?? byRef.PointeeType
+                } else {
+                    stripped
+                }
+                let key = MetadataTypeKeys.Of(pointee.StripReferenceNullability(deep: true))
+                if string.Equals(key, creation.ParameterTypeKey, StringComparison.Ordinal) {
+                    if unionTypeArgs.IsDefaultOrEmpty {
+                        return openArgs
+                    }
+                    let unionMap = MetadataTypeMap.ForType(definingDef, unionTypeArgs)
+                    let closed = ImmutableArray.CreateBuilder[TypeSymbol](openArgs.Length)
+                    for openArg in openArgs {
+                        closed.Add(MetadataTypeSubstitution.Substitute(set, openArg, unionMap, context))
+                    }
+                    return closed.MoveToImmutable()
+                }
+            }
+            return candidates[0]
+        }
+        return ImmutableArray[TypeSymbol].Empty
     }
 
     /// Checks whether any case type or the discriminant itself requires `nil` coverage in an exhaustive switch.

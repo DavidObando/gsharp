@@ -3138,6 +3138,12 @@ open class Issue5144ConversionHandleBackedTests {
                 "        public static implicit operator TargetVal(SourceVal s) => new TargetVal(s.Value);\n" +
                 "        public static explicit operator TargetVal?(SourceVal? s) => new TargetVal(s?.Value ?? -1);\n" +
                 "    }\n" +
+                "    public readonly struct DirectReturnSource {\n" +
+                "        public readonly int Value;\n" +
+                "        public DirectReturnSource(int v) { Value = v; }\n" +
+                "        public static implicit operator TargetVal(DirectReturnSource s) => new TargetVal(s.Value);\n" +
+                "        public static explicit operator TargetVal?(DirectReturnSource s) => s.Value < 0 ? null : new TargetVal(s.Value);\n" +
+                "    }\n" +
                 "}\n",
             assemblyName: "R15Asm"
         )
@@ -3146,6 +3152,7 @@ open class Issue5144ConversionHandleBackedTests {
         let set = resolver.ImageSet!!
         let mod = set.FindModule("R15Asm")!!
         let sourceVal = RequireType(mod, "R15Lib.SourceVal")
+        let directReturnSource = RequireType(mod, "R15Lib.DirectReturnSource")
         let targetVal = RequireType(mod, "R15Lib.TargetVal")
         let nullableSource = NullableTypeSymbol.Get(sourceVal)
         let nullableTarget = NullableTypeSymbol.Get(targetVal)
@@ -3175,6 +3182,93 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.False(implicitRes.IsExplicit)
         Assert.True(implicitRes.IsLifted)
         Assert.Equal("op_Implicit", implicitRes.Method.Name)
+
+        // Explicit `S -> T?` MUST select exact-return `op_Explicit(S) -> T?` ahead of wrapped `op_Implicit(S) -> T`.
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                directReturnSource,
+                nullableTarget,
+                allowExplicit: true,
+                out var directExplicitRes
+            )
+        )
+        Assert.True(directExplicitRes.IsExplicit)
+        Assert.False(directExplicitRes.IsLifted)
+        Assert.Equal("op_Explicit", directExplicitRes.Method.Name)
+
+        // Implicit `S -> T?` MUST still select wrapped `op_Implicit(S) -> T`.
+        Assert.True(
+            ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                directReturnSource,
+                nullableTarget,
+                allowExplicit: false,
+                out var directImplicitRes
+            )
+        )
+        Assert.False(directImplicitRes.IsExplicit)
+        Assert.False(directImplicitRes.IsLifted)
+        Assert.Equal("op_Implicit", directImplicitRes.Method.Name)
+    }
+
+    // -------------------------------------------------------------------------
+    // 24. Round-16 regression: resolver-free UnionTypeOperations.GetUnionCases
+    //     substitutes inherited generic member-provider factory owner arguments
+    //     (e.g. `IUnionMembers : IFactoryBase<InheritedProviderUnion, int>` -> `int32`, not `TCase`).
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round16Regression_InheritedProviderUnion_ResolverFreeGetUnionCases_SubstitutesFactoryOwner() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "namespace System.Runtime.CompilerServices {\n" +
+                "    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = false)]\n" +
+                "    public sealed class UnionAttribute : Attribute { }\n" +
+                "    public interface IUnion { object? Value { get; } }\n" +
+                "}\n" +
+                "namespace R16UnionLib {\n" +
+                "    public interface IFactoryBase<TUnion, TCase> : IUnion {\n" +
+                "        public static TUnion Create(TCase value) => default!;\n" +
+                "    }\n" +
+                "    [Union]\n" +
+                "    public class InheritedProviderUnion : InheritedProviderUnion.IUnionMembers {\n" +
+                "        private readonly object? _value;\n" +
+                "        private InheritedProviderUnion(object? value) => _value = value;\n" +
+                "        public interface IUnionMembers : IFactoryBase<InheritedProviderUnion, int> {\n" +
+                "            public static InheritedProviderUnion Create(string value) => new InheritedProviderUnion(value);\n" +
+                "        }\n" +
+                "        object? IUnion.Value => _value;\n" +
+                "    }\n" +
+                "    [Union]\n" +
+                "    public class DualInheritedUnion : DualInheritedUnion.IUnionMembers {\n" +
+                "        private readonly object? _value;\n" +
+                "        private DualInheritedUnion(object? value) => _value = value;\n" +
+                "        public interface IUnionMembers : IFactoryBase<DualInheritedUnion, int>, IFactoryBase<DualInheritedUnion, string?> { }\n" +
+                "        object? IUnion.Value => _value;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R16UnionAsm"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.FindModule("R16UnionAsm")!!
+        let inheritedUnion = RequireType(mod, "R16UnionLib.InheritedProviderUnion")
+        let dualUnion = RequireType(mod, "R16UnionLib.DualInheritedUnion")
+
+        // Resolver-free query (references == nil, info == nil): must substitute `TCase` -> `int32` (not `TypeParameterSymbol`).
+        let cases = UnionTypeOperations.GetUnionCases(inheritedUnion, info: nil, references: nil)
+        Assert.Equal(2, cases.Length)
+        Assert.Contains(cases, (c UnionCaseInfo) -> c.UnderlyingCaseType == TypeSymbol.Int32)
+        Assert.Contains(cases, (c UnionCaseInfo) -> c.UnderlyingCaseType == TypeSymbol.String)
+        Assert.DoesNotContain(cases, (c UnionCaseInfo) -> c.UnderlyingCaseType is TypeParameterSymbol)
+
+        // Dual inherited specialization of the same generic factory interface: preserves both `int32` and nullable `string?`.
+        let dualCases = UnionTypeOperations.GetUnionCases(dualUnion, info: nil, references: nil)
+        Assert.Equal(2, dualCases.Length)
+        Assert.Contains(dualCases, (c UnionCaseInfo) -> c.UnderlyingCaseType == TypeSymbol.Int32)
+        Assert.Contains(dualCases, (c UnionCaseInfo) -> c.UnderlyingCaseType == TypeSymbol.String && c.CanBeNull)
     }
 
     // -------------------------------------------------------------------------

@@ -2846,6 +2846,44 @@ internal shared class ConversionMetadataHelpers {
         allowLift bool,
         @NotNullWhen(true) out resolution MetadataConversionOperatorResolution?
     ) bool {
+        if TryFindBestMetadataOperatorInSubTier(
+            set,
+            context,
+            source,
+            target,
+            allowExplicit,
+            allowOperandWrap,
+            allowReturnWrap: false,
+            allowLift,
+            out resolution
+        ) {
+            return true
+        }
+        return IsValueTypeNullable(target) &&
+            TryFindBestMetadataOperatorInSubTier(
+            set,
+            context,
+            source,
+            target,
+            allowExplicit,
+            allowOperandWrap,
+            allowReturnWrap: true,
+            allowLift,
+            out resolution
+        )
+    }
+
+    private func TryFindBestMetadataOperatorInSubTier(
+        set ReferenceImageSet,
+        context CompilationImportContext,
+        source TypeSymbol,
+        target TypeSymbol,
+        allowExplicit bool,
+        allowOperandWrap bool,
+        allowReturnWrap bool,
+        allowLift bool,
+        @NotNullWhen(true) out resolution MetadataConversionOperatorResolution?
+    ) bool {
         if TryFindBestMetadataOperator(
             set,
             context,
@@ -2854,6 +2892,7 @@ internal shared class ConversionMetadataHelpers {
             "op_Implicit",
             isExplicit: false,
             allowOperandWrap,
+            allowReturnWrap,
             allowLift,
             out resolution
         ) {
@@ -2868,6 +2907,7 @@ internal shared class ConversionMetadataHelpers {
             "op_Explicit",
             isExplicit: true,
             allowOperandWrap,
+            allowReturnWrap,
             allowLift,
             out resolution
         )
@@ -2966,6 +3006,7 @@ internal shared class ConversionMetadataHelpers {
         operatorName string,
         isExplicit bool,
         allowOperandWrap bool,
+        allowReturnWrap bool,
         allowLift bool,
         @NotNullWhen(true) out best MetadataConversionOperatorResolution?
     ) bool {
@@ -3044,6 +3085,7 @@ internal shared class ConversionMetadataHelpers {
                         declaredReturn,
                         isExplicit,
                         allowOperandWrap,
+                        allowReturnWrap,
                         isLifted: false,
                         out var directFailsNullability
                     ) {
@@ -3072,41 +3114,19 @@ internal shared class ConversionMetadataHelpers {
                     !TypeSymbol.IsByRefLike(declaredReturn) &&
                     IsValueType(declaredParam) &&
                     !IsValueTypeNullable(declaredParam) {
-                    let liftedTargetUnderlying = if TryGetValueNullableUnderlying(target, out var valTarget) {
-                        valTarget
-                    } else if target.TryGetReferenceNullableUnderlying(out var refTarget) {
-                        refTarget
-                    } else {
-                        target
-                    }
                     if TryMatchOperatorSignature(
                         set,
                         context,
                         candidate,
                         liftedSourceUnderlying!!,
-                        liftedTargetUnderlying,
+                        target,
                         declaredParam,
                         declaredReturn,
                         isExplicit,
                         allowOperandWrap: false,
+                        allowReturnWrap,
                         isLifted: true,
                         out var liftedFailsNullability
-                    ) ||
-                        (
-                        !object.ReferenceEquals(liftedTargetUnderlying, target) &&
-                            TryMatchOperatorSignature(
-                            set,
-                            context,
-                            candidate,
-                            liftedSourceUnderlying!!,
-                            target,
-                            declaredParam,
-                            declaredReturn,
-                            isExplicit,
-                            allowOperandWrap: false,
-                            isLifted: true,
-                            out liftedFailsNullability
-                        )
                     ) {
                         matches.Add(
                             MetadataConversionOperatorResolution(
@@ -3160,6 +3180,7 @@ internal shared class ConversionMetadataHelpers {
         declaredReturn TypeSymbol,
         isExplicit bool,
         allowOperandWrap bool,
+        allowReturnWrap bool,
         isLifted bool,
         out failsNullabilityContract bool
     ) bool {
@@ -3182,10 +3203,11 @@ internal shared class ConversionMetadataHelpers {
             return false
         }
 
-        // Return must match target runtime shape exactly, or lift non-nullable value V into Nullable<V>
-        // (handled by EmitClrConversionCall).
+        // Return must match target runtime shape exactly in the exact-return sub-tier, or wrap
+        // non-nullable value V into Nullable<V> in the return-wrapping sub-tier (handled by EmitClrConversionCall).
         let returnExact = AreOperatorSlotRuntimeEquivalent(set, context, bareReturn, bareTarget)
-        let returnLiftsToNullable = !IsValueTypeNullable(bareReturn) &&
+        let returnLiftsToNullable = allowReturnWrap &&
+            !IsValueTypeNullable(bareReturn) &&
             TryGetValueNullableUnderlying(bareTarget, out var targetValueUnderlying) &&
             AreOperatorSlotRuntimeEquivalent(set, context, bareReturn, targetValueUnderlying)
         if !returnExact && !returnLiftsToNullable {
