@@ -1,0 +1,35 @@
+changelog:
+  exclude:
+    labels:
+      - internal
+      - ci
+      - skip-changelog
+    authors:
+      - dependabot
+      - dependabot[bot]
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+        - breaking
+    - title: Language & Compiler
+      labels:
+        - compiler
+        - language
+    - title: Tooling & IDE
+      labels:
+        - tooling
+        - lsp
+        - vscode
+        - vs
+    - title: C# & Go Migration
+      labels:
+        - cs2gs
+        - go2gs
+    - title: Website & Documentation
+      labels:
+        - docs
+        - website
+    - title: Other Changes
+      labels:
+        - "*"

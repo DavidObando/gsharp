@@ -106,6 +106,34 @@ ADRs, and `docs/vs-gsharp-compatibility.md` (a dated compatibility record).
 | Visual Studio VSIX | `FileVersion` | `GetVsixVersion` in `VsGsharp.csproj`. |
 | Visual Studio project templates | `Gsharp.NET.Sdk/$(NuGetPackageVersion)` | `BuildGSharpTemplates` in `VsGsharp.csproj`. |
 
+## Automated post-release website sync
+
+Stable `v*` tag pushes run `publish-finalize` inside `build.yml`; once `build`
+completes, [`.github/workflows/release-website-sync.yml`](../../.github/workflows/release-website-sync.yml)
+runs automatically via `workflow_run`:
+
+1. [`build/generate-release-highlights.py`](../../build/generate-release-highlights.py)
+   reads GitHub's categorized release notes (configured by `.github/release.yml`),
+   generates human-readable editorial highlights via GitHub Models (falling back
+   to categorized notes if the API is unavailable), and prepends them to the
+   GitHub Release body.
+2. [`build/bump-website-release.py`](../../build/bump-website-release.py)
+   updates `website/src/data/release.json`, tracked version references,
+   historical archive hashes, docs snapshots (including cutting a new
+   `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
+   entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
+   verification evidence (`verify-concurrency-patterns.py --race`).
+3. The workflow opens a PR (`chore/website-release-<tag>`) and enables
+   squash auto-merge (`gh pr merge --auto --squash`).
+
+Set a repository secret `WEBSITE_SYNC_TOKEN` (fine-grained PAT or GitHub App
+token with `Contents: write` and `Pull requests: write`) so PRs opened by the
+workflow trigger required `ci`/`docs-ci` checks and complete auto-merge
+automatically. Without that secret, the workflow falls back to `GITHUB_TOKEN`
+and opens the PR for manual check trigger or merge. You can also run the
+workflow manually via **Actions → Sync website for release** (`workflow_dispatch`)
+for any already-published tag.
+
 ## Patch release in the same line (0.4.N to 0.4.M)
 
 Order matters: publish first, then point the website at the published package.

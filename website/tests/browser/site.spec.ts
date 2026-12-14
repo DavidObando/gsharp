@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import rawBenchmark from '../../static/data/concurrency-bench.json';
 import type {Snapshot} from '../../src/components/ConcurrencyBenchmarks';
 import release from '../../src/data/release.json';
+import versions from '../../versions.json';
 import {expectHydrated} from './hydration';
 
 const benchmark: Snapshot = rawBenchmark;
@@ -234,10 +235,10 @@ test('released, archived, and Next routes retain their own installation guidance
   }
   await page.goto('trail');
   await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
-    `gsharplang.vscode-gsharp ${release.version}`,
+    'gsharplang.vscode-gsharp 0.5.767',
   );
   await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
-    `G# SDK ${release.version}`,
+    'G# SDK 0.5.767',
   );
 });
 
@@ -263,7 +264,7 @@ test('local search is lazy, version-aware, and keyboard accessible', async ({pag
       '.gs-search-result > a:not(.gs-search-section)[href*="/docs/next/ref/diagnostics"]',
     ),
   ).toBeAttached();
-  for (const version of ['0.5', '0.4', '0.3']) {
+  for (const version of versions) {
     await dialog.getByRole('combobox').selectOption(version);
     await expect(dialog.getByRole('searchbox')).toHaveValue('GS0154');
     await expect(dialog.locator('.gs-search-result')).not.toHaveCount(0);
