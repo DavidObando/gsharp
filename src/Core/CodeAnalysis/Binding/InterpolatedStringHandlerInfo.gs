@@ -882,7 +882,7 @@ class InterpolatedStringHandlerInfo {
                             ok = false
                             break
                         }
-                    } else if argSymbol != nil && ConversionMetadataHelpers.IsHandleBackedType(argSymbol) &&
+                    } else if argSymbol != nil && MemberLookupHandleQueries.ContainsHandleBackedSymbol(argSymbol) &&
                         !BindingAuxHandleQueries.IsHandleBackedForwardedArgumentCompatible(
                         argSymbol,
                         parameter,

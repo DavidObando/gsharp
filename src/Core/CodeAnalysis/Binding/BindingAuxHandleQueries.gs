@@ -1518,22 +1518,88 @@ internal shared class BindingAuxHandleQueries {
         return -1
     }
 
-    private func ContainsUncertainClosedType(type TypeSymbol) bool -> ContainsUncertainClosedTypeCore(type, depth: 0)
+    private const MaxTypeWalkDepth int32 = 32
+    private const MemoAllocateThreshold int32 = 16
+    private const WalkMatchFound int32 = -1
+    private const WalkVisiting int32 = -2
+    private const WalkDepthExceeded int32 = -3
+    private const WalkDepthExceededBias int32 = 100
 
-    private func ContainsUncertainClosedTypeCore(type TypeSymbol, depth int32) bool {
-        if depth > 32 {
-            return true
+    private func ContainsUncertainClosedType(type TypeSymbol) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, int32]? = nil
+        return MeasureUncertainClosedTypeHeight(type, depth: 0, ref visits, ref memo) < 0
+    }
+
+    private func MeasureUncertainClosedTypeHeight(
+        type TypeSymbol,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, int32]?
+    ) int32 {
+        if depth > MaxTypeWalkDepth {
+            return WalkDepthExceeded
         }
         let bare = DeclarationBinderHandleQueries.UnwrapModifiersAndPlatformKeepingStatedNullable(type) ?? type
-        if bare is TypeParameterSymbol {
-            return true
-        }
-        for elem in bare.GetElementPositions() {
-            if ContainsUncertainClosedTypeCore(elem, depth + 1) {
-                return true
+        if memo != nil && memo.TryGetValue(bare, out var cached) {
+            if cached == WalkVisiting || cached == WalkMatchFound {
+                return WalkMatchFound
+            }
+            if cached <= -WalkDepthExceededBias {
+                let minExceedDepth = -(cached + WalkDepthExceededBias)
+                if depth >= minExceedDepth {
+                    return WalkDepthExceeded
+                }
+            } else {
+                return if depth + cached > MaxTypeWalkDepth {
+                    WalkDepthExceeded
+                } else {
+                    cached
+                }
             }
         }
-        return false
+        if bare is TypeParameterSymbol {
+            if memo != nil {
+                memo[bare] = WalkMatchFound
+            }
+            return WalkMatchFound
+        }
+        visits++
+        if memo == nil && visits >= MemoAllocateThreshold {
+            memo = Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+        }
+        if memo != nil {
+            memo[bare] = WalkVisiting
+        }
+        var maxChildHeight = -1
+        let children = if bare is ConstructedMetadataTypeSymbol constructed {
+            constructed.TypeArguments
+        } else {
+            bare.GetElementPositions()
+        }
+        for elem in children {
+            let childHeight = MeasureUncertainClosedTypeHeight(elem, depth + 1, ref visits, ref memo)
+            if childHeight == WalkMatchFound {
+                if memo != nil {
+                    memo[bare] = WalkMatchFound
+                }
+                return WalkMatchFound
+            }
+            if childHeight == WalkDepthExceeded {
+                if memo != nil {
+                    memo[bare] = -(WalkDepthExceededBias + depth)
+                }
+                return WalkDepthExceeded
+            }
+            if childHeight > maxChildHeight {
+                maxChildHeight = childHeight
+            }
+        }
+        let height = maxChildHeight + 1
+        if memo != nil {
+            memo[bare] = height
+        }
+        return height
     }
 
     private func IsMetadataTypeAccessible(
@@ -1626,44 +1692,218 @@ internal shared class BindingAuxHandleQueries {
 
     /// Tells whether [`type`](paramref) contains a source-defined type, type parameter, fixed-length array,
     /// or structural function argument that would be erased to `System.Object` if closed as a reflection `Type`.
-    internal func HasSubstitutableOrFixedArrayArgument(type TypeSymbol?) bool ->
-    HasSubstitutableOrFixedArrayArgumentCore(type, depth: 0)
+    internal func HasSubstitutableOrFixedArrayArgument(type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        var visits = 0
+        var memo Dictionary[TypeSymbol, int32]? = nil
+        return MeasureSubstitutableOrFixedArrayHeight(type, depth: 0, ref visits, ref memo) < 0
+    }
 
-    private func HasSubstitutableOrFixedArrayArgumentCore(type TypeSymbol?, depth int32) bool {
-        if type == nil || depth > 32 {
-            return depth > 32
+    private func MeasureSubstitutableOrFixedArrayHeight(
+        type TypeSymbol?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, int32]?
+    ) int32 {
+        if type == nil {
+            return 0
+        }
+        if depth > MaxTypeWalkDepth {
+            return WalkDepthExceeded
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare == nil {
-            return false
+            return 0
         }
-        if bare is ArrayTypeSymbol || bare is TypeParameterSymbol || bare is FunctionTypeSymbol {
-            return true
-        }
-        if bare is StructSymbol structSym && !MetadataTypeSymbolQueries.IsImportedAggregate(structSym) {
-            return true
-        }
-        if bare is InterfaceSymbol || bare is EnumSymbol || bare is DelegateTypeSymbol {
-            return true
-        }
-        if bare is ImportedTypeSymbol imported &&
-            (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
-            return true
-        }
-        if bare is ConstructedMetadataTypeSymbol constructed {
-            for arg in constructed.TypeArguments {
-                if HasSubstitutableOrFixedArrayArgumentCore(arg, depth + 1) {
-                    return true
+        if memo != nil && memo.TryGetValue(bare, out var cached) {
+            if cached == WalkVisiting || cached == WalkMatchFound {
+                return WalkMatchFound
+            }
+            if cached <= -WalkDepthExceededBias {
+                let minExceedDepth = -(cached + WalkDepthExceededBias)
+                if depth >= minExceedDepth {
+                    return WalkDepthExceeded
+                }
+            } else {
+                return if depth + cached > MaxTypeWalkDepth {
+                    WalkDepthExceeded
+                } else {
+                    cached
                 }
             }
+        }
+        if bare is ArrayTypeSymbol ||
+            bare is TypeParameterSymbol ||
+            bare is FunctionTypeSymbol ||
+            (bare is StructSymbol structSym && !MetadataTypeSymbolQueries.IsImportedAggregate(structSym)) ||
+            bare is InterfaceSymbol ||
+            bare is EnumSymbol ||
+            bare is DelegateTypeSymbol ||
+            (
+            bare is ImportedTypeSymbol imported &&
+                (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported))
+        ) {
+            if memo != nil {
+                memo[bare] = WalkMatchFound
+            }
+            return WalkMatchFound
+        }
+        visits++
+        if memo == nil && visits >= MemoAllocateThreshold {
+            memo = Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+        }
+        if memo != nil {
+            memo[bare] = WalkVisiting
+        }
+        var maxChildHeight = -1
+        let children = if bare is ConstructedMetadataTypeSymbol constructed {
+            constructed.TypeArguments
+        } else {
+            bare.GetElementPositions()
+        }
+        for child in children {
+            let childHeight = MeasureSubstitutableOrFixedArrayHeight(child, depth + 1, ref visits, ref memo)
+            if childHeight == WalkMatchFound {
+                if memo != nil {
+                    memo[bare] = WalkMatchFound
+                }
+                return WalkMatchFound
+            }
+            if childHeight == WalkDepthExceeded {
+                if memo != nil {
+                    memo[bare] = -(WalkDepthExceededBias + depth)
+                }
+                return WalkDepthExceeded
+            }
+            if childHeight > maxChildHeight {
+                maxChildHeight = childHeight
+            }
+        }
+        let height = maxChildHeight + 1
+        if memo != nil {
+            memo[bare] = height
+        }
+        return height
+    }
+
+    /// Tells whether imported base class [`importedBase`](paramref) is nominally assignable to the
+    /// complete constructed reflection type [`targetReflectionType`](paramref) (including exact generic
+    /// type arguments and covariant interface positions), for covariant return override validation.
+    internal func IsImportedBaseAssignableToReflectionType(
+        importedBase TypeSymbol,
+        targetReflectionType Type,
+        depth int32 = 0
+    ) bool {
+        if depth > 16 || targetReflectionType.IsValueType {
             return false
         }
-        for elem in bare.GetElementPositions() {
-            if HasSubstitutableOrFixedArrayArgumentCore(elem, depth + 1) {
+        if !ConversionMetadataHelpers.IsHandleBackedType(importedBase) {
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var importedClr) &&
+                !importedClr.IsValueType &&
+                ClrTypeUtilities.IsAssignableByName(targetReflectionType, importedClr)
+        }
+        if !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            importedBase,
+            out var startDef,
+            out var startArgs,
+            out var imageSet
+        ) ||
+            startDef.Kinds.IsValueType {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        let targetIsInterface = targetReflectionType.IsInterface
+        let targetOpenDef Type? = if targetReflectionType.IsGenericType {
+            SafeGetGenericDefinition(targetReflectionType)
+        } else {
+            nil
+        }
+        let targetClrArgs = if targetReflectionType.IsGenericType && !targetReflectionType.IsGenericTypeDefinition {
+            targetReflectionType.GetGenericArguments()
+        } else {
+            Array.Empty[Type]()
+        }
+        let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
+        let visited = HashSet[string](StringComparer.Ordinal)
+        queue.Enqueue((startDef, startArgs))
+        while queue.Count > 0 && visited.Count < 256 {
+            let (curDef, curArgs) = queue.Dequeue()
+            let curSymbol TypeSymbol = if curArgs.IsDefaultOrEmpty {
+                curDef
+            } else if MetadataTypeSubstitution.TryConstruct(imageSet, curDef, curArgs, out var conSym, context) &&
+                conSym != nil {
+                conSym
+            } else {
+                curDef
+            }
+            if !visited.Add(MetadataTypeKeys.Of(curSymbol)) {
+                continue
+            }
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(curSymbol, targetReflectionType) {
                 return true
+            }
+            if targetIsInterface &&
+                curDef.IsInterface &&
+                targetOpenDef != nil &&
+                curArgs.Length == targetClrArgs.Length &&
+                curArgs.Length > 0 &&
+                ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(curDef, targetOpenDef) &&
+                AreMetadataInterfaceArgsCompatibleWithReflection(curDef, curArgs, targetClrArgs, depth) {
+                return true
+            }
+            let typeMap = MetadataTypeMap.ForType(curDef, curArgs)
+            if curDef.BaseType is {} baseType {
+                let substitutedBase = MetadataTypeSubstitution.Substitute(imageSet, baseType, typeMap, context)
+                if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    substitutedBase,
+                    out var bDef,
+                    out var bArgs,
+                    out _
+                ) {
+                    queue.Enqueue((bDef, bArgs))
+                }
+            }
+            if targetIsInterface {
+                for iface in curDef.Interfaces {
+                    let substitutedIface = MetadataTypeSubstitution.Substitute(imageSet, iface, typeMap, context)
+                    if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                        substitutedIface,
+                        out var iDef,
+                        out var iArgs,
+                        out _
+                    ) {
+                        queue.Enqueue((iDef, iArgs))
+                    }
+                }
             }
         }
         return false
+    }
+
+    private func AreMetadataInterfaceArgsCompatibleWithReflection(
+        ifaceDef MetadataTypeSymbol,
+        sourceArgs ImmutableArray[TypeSymbol],
+        targetClrArgs[]Type,
+        depth int32
+    ) bool {
+        for var i = 0; i < sourceArgs.Length; i++ {
+            let srcArg = sourceArgs[i]
+            let tgtArg = targetClrArgs[i]
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(srcArg, tgtArg) {
+                continue
+            }
+            let variance = ConversionMetadataHelpers.GetMetadataTypeParameterVariance(ifaceDef, i)
+            if variance == TypeParameterVariance.Out && !tgtArg.IsValueType && !MetadataTypeSymbolQueries.IsValueType(
+                srcArg
+            ) &&
+                IsImportedBaseAssignableToReflectionType(srcArg, tgtArg, depth + 1) {
+                continue
+            }
+            return false
+        }
+        return true
     }
 
     /// Validates a handle-backed forwarded argument type symbol against a handler constructor parameter
@@ -1928,15 +2168,77 @@ internal shared class BindingAuxHandleQueries {
     }
 
     private func HasErasedLegacyTypeArgument(type TypeSymbol) bool {
-        if type is not ImportedTypeSymbol imported || imported.TypeArguments.IsDefaultOrEmpty {
-            return false
+        var visits = 0
+        var memo Dictionary[TypeSymbol, int32]? = nil
+        return MeasureErasedLegacyTypeArgumentHeight(type, depth: 0, ref visits, ref memo) < 0
+    }
+
+    private func MeasureErasedLegacyTypeArgumentHeight(
+        type TypeSymbol,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, int32]?
+    ) int32 {
+        if depth > MaxTypeWalkDepth {
+            return WalkDepthExceeded
         }
-        for argument in imported.TypeArguments {
-            if !MetadataTypeSymbolQueries.HasLegacyClrType(argument) || HasErasedLegacyTypeArgument(argument) {
-                return true
+        if type is not ImportedTypeSymbol imported || imported.TypeArguments.IsDefaultOrEmpty {
+            return 0
+        }
+        if memo != nil && memo.TryGetValue(imported, out var cached) {
+            if cached == WalkVisiting || cached == WalkMatchFound {
+                return WalkMatchFound
+            }
+            if cached <= -WalkDepthExceededBias {
+                let minExceedDepth = -(cached + WalkDepthExceededBias)
+                if depth >= minExceedDepth {
+                    return WalkDepthExceeded
+                }
+            } else {
+                return if depth + cached > MaxTypeWalkDepth {
+                    WalkDepthExceeded
+                } else {
+                    cached
+                }
             }
         }
-        return false
+        visits++
+        if memo == nil && visits >= MemoAllocateThreshold {
+            memo = Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+        }
+        if memo != nil {
+            memo[imported] = WalkVisiting
+        }
+        var maxChildHeight = -1
+        for argument in imported.TypeArguments {
+            if !MetadataTypeSymbolQueries.HasLegacyClrType(argument) {
+                if memo != nil {
+                    memo[imported] = WalkMatchFound
+                }
+                return WalkMatchFound
+            }
+            let childHeight = MeasureErasedLegacyTypeArgumentHeight(argument, depth + 1, ref visits, ref memo)
+            if childHeight == WalkMatchFound {
+                if memo != nil {
+                    memo[imported] = WalkMatchFound
+                }
+                return WalkMatchFound
+            }
+            if childHeight == WalkDepthExceeded {
+                if memo != nil {
+                    memo[imported] = -(WalkDepthExceededBias + depth)
+                }
+                return WalkDepthExceeded
+            }
+            if childHeight > maxChildHeight {
+                maxChildHeight = childHeight
+            }
+        }
+        let height = maxChildHeight + 1
+        if memo != nil {
+            memo[imported] = height
+        }
+        return height
     }
 
     private func SafeGetGenericDefinition(type Type) Type? {

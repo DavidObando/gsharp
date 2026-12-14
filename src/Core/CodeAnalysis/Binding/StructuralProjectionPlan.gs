@@ -906,9 +906,11 @@ internal shared class StructuralProjectionPlanner {
             }
         }
         var selectedCtor MetadataMethodSymbol? = parameterlessCtor
+        var selectedCtorParams ImmutableArray[MetadataParameter] = ImmutableArray[MetadataParameter].Empty
         if selectedCtor == nil {
             for candidate in publicCtors {
-                if !MetadataParametersCanBeSupplied(candidate.Signature.Parameters, sourceMembers, explicitNames) {
+                let (_, candidateParams) = MetadataNullability.ApplyMethodSignature(candidate, tgtArgs, context)
+                if !MetadataParametersCanBeSupplied(candidateParams, sourceMembers, explicitNames) {
                     continue
                 }
                 if selectedCtor != nil {
@@ -916,6 +918,7 @@ internal shared class StructuralProjectionPlanner {
                     return false
                 }
                 selectedCtor = candidate
+                selectedCtorParams = candidateParams
             }
         }
         if !tgtDef.Kinds.IsValueType && selectedCtor == nil {
@@ -925,7 +928,11 @@ internal shared class StructuralProjectionPlanner {
         let constructorSlots = ImmutableArray.CreateBuilder[StructuralProjectionSlot]()
         let targetNames = HashSet[string](StringComparer.Ordinal)
         if selectedCtor != nil {
-            let (_, ctorParams) = MetadataNullability.ApplyMethodSignature(selectedCtor, tgtArgs, context)
+            let ctorParams = if selectedCtorParams.IsEmpty && !selectedCtor.Signature.Parameters.IsEmpty {
+                MetadataNullability.ApplyMethodSignature(selectedCtor, tgtArgs, context).Parameters
+            } else {
+                selectedCtorParams
+            }
             for var paramIndex = 0; paramIndex < ctorParams.Length; paramIndex++ {
                 let param = ctorParams[paramIndex]
                 if string.IsNullOrEmpty(param.Name) {
@@ -1064,11 +1071,15 @@ internal shared class StructuralProjectionPlanner {
             if string.IsNullOrEmpty(parameter.Name) {
                 return false
             }
-            if explicitNames?.Contains(parameter.Name) == true || sourceMembers.ContainsKey(parameter.Name) ||
-                parameter.IsOptional {
+            if explicitNames?.Contains(parameter.Name) == true {
                 continue
             }
-            return false
+            if !sourceMembers.TryGetValue(parameter.Name, out var source) ||
+                !HasImplicitMemberConversion(source.Type, parameter.Type) {
+                if !parameter.IsOptional {
+                    return false
+                }
+            }
         }
         return true
     }

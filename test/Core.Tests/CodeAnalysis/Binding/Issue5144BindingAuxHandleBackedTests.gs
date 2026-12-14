@@ -1121,6 +1121,280 @@ open class Issue5144BindingAuxHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 7. Round-2 Copilot review regression tests (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_And_Finding2_ThirtyLevel_SharedDag_Completes_In_LinearTime() {
+        using let fixture = CSharpFixture(`
+            namespace System.Runtime.CompilerServices {
+                [System.AttributeUsage(System.AttributeTargets.Class, Inherited = false)]
+                public sealed class IsClosedTypeAttribute : System.Attribute { }
+            }
+
+            namespace DagClosed5144 {
+                [System.Runtime.CompilerServices.IsClosedType]
+                public abstract class ClosedPair<A, B> { }
+
+                public sealed class SamePairLeaf<T> : ClosedPair<T, T> { }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        let kvpDef = RequireType(coreLib, "System.Collections.Generic.KeyValuePair`2")
+        let samePairLeaf = RequireType(mod, "DagClosed5144.SamePairLeaf`1")
+
+        // Construct a 30-level shared binary DAG (31 distinct symbols, 2^30 > 1e9 unmemoized paths).
+        var closedDag TypeSymbol = TypeSymbol.Int32
+        var uncertainDag TypeSymbol = TypeParameterSymbol(
+            "U",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        for var level = 0; level < 30; level++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    kvpDef,
+                    ImmutableArray.Create[TypeSymbol](closedDag, closedDag),
+                    out var nextClosed,
+                    ctx
+                )
+            )
+            closedDag = nextClosed
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    kvpDef,
+                    ImmutableArray.Create[TypeSymbol](uncertainDag, uncertainDag),
+                    out var nextUncertain,
+                    ctx
+                )
+            )
+            uncertainDag = nextUncertain
+        }
+
+        // Finding 2: HasSubstitutableOrFixedArrayArgument must finish in O(N) on 30-level shared DAG.
+        Assert.False(BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(closedDag))
+        Assert.True(BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(uncertainDag))
+
+        // Finding 1: unifying SamePairLeaf<T> : ClosedPair<T, T> against ClosedPair<D_30, string>
+        // triggers ContainsUncertainClosedType(D_30) and must finish in O(N) returning Impossible / Unspeakable.
+        Assert.Equal(
+            BindingAuxHandleQueries.MetadataClosedUnifyStatus.Impossible,
+            BindingAuxHandleQueries.TryInstantiateMetadataDerivedForBase(
+                samePairLeaf,
+                ImmutableArray.Create[TypeSymbol](closedDag, TypeSymbol.String),
+                out _
+            )
+        )
+        Assert.Equal(
+            BindingAuxHandleQueries.MetadataClosedUnifyStatus.Unspeakable,
+            BindingAuxHandleQueries.TryInstantiateMetadataDerivedForBase(
+                samePairLeaf,
+                ImmutableArray.Create[TypeSymbol](uncertainDag, TypeSymbol.String),
+                out _
+            )
+        )
+    }
+
+    @Fact
+    func Round2_Finding3_CovariantReturnOverride_Rejects_Mismatched_GenericBase_In_Mlc_And_Handles() {
+        using let fixture = CSharpFixture(`
+            using System.Collections.Generic;
+
+            namespace CovariantOverride5144 {
+                public abstract class CovariantPropBase {
+                    public abstract List<int> Items { get; }
+                }
+            }
+        `)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            var baseType TypeSymbol
+            var listOfInt TypeSymbol
+            var listOfStr TypeSymbol
+            if mode == MetadataModelMode.Handles {
+                let set = resolver.ImageSet!!
+                let coreLib = set.FindModule("System.Private.CoreLib")!!
+                let mod = set.Modules.Single(
+                    (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+                )
+                baseType = RequireType(mod, "CovariantOverride5144.CovariantPropBase")
+                let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+                Assert.True(
+                    MetadataTypeSubstitution.TryConstruct(
+                        set,
+                        listDef,
+                        ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                        out listOfInt
+                    )
+                )
+                Assert.True(
+                    MetadataTypeSubstitution.TryConstruct(
+                        set,
+                        listDef,
+                        ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                        out listOfStr
+                    )
+                )
+            } else {
+                Assert.True(resolver.TryResolveType("CovariantOverride5144.CovariantPropBase", out var baseClr))
+                Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var listClr))
+                baseType = ImportedTypeSymbol.Get(baseClr)
+                listOfInt = ImportedTypeSymbol.GetConstructed(
+                    listClr.MakeGenericType(resolver.GetCoreType("System.Int32")),
+                    listClr,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+                )
+                listOfStr = ImportedTypeSymbol.GetConstructed(
+                    listClr.MakeGenericType(resolver.GetCoreType("System.String")),
+                    listClr,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+                )
+            }
+
+            let derivedHolder = MakeSourceClass("Holder5144", importedBase: baseType)
+            let wrongListSubclass = MakeSourceClass("StringListSubclass5144", importedBase: listOfStr)
+            let rightListSubclass = MakeSourceClass("IntListSubclass5144", importedBase: listOfInt)
+
+            let badMatch = ExternalClrOverrideResolver.FindProperty(
+                derivedHolder,
+                "Items",
+                ImmutableArray[ParameterSymbol].Empty,
+                wrongListSubclass,
+                hasGetter: true,
+                hasSetter: false,
+                isInitOnly: false,
+                Accessibility.Public,
+                Accessibility.Public,
+                resolver
+            )
+            Assert.Null(badMatch.Member)
+
+            let goodMatch = ExternalClrOverrideResolver.FindProperty(
+                derivedHolder,
+                "Items",
+                ImmutableArray[ParameterSymbol].Empty,
+                rightListSubclass,
+                hasGetter: true,
+                hasSetter: false,
+                isInitOnly: false,
+                Accessibility.Public,
+                Accessibility.Public,
+                resolver
+            )
+            Assert.NotNull(goodMatch.Member)
+            Assert.Equal("Items", goodMatch.Member!!.Name)
+        }
+    }
+
+    @Fact
+    func Round2_Finding4_InterpolatedStringHandler_Rejects_Ref_RemoteTag_For_Ref_Int() {
+        using let refOnlyTagFixture = CSharpFixture(`
+            namespace RefOnlyByRefTag5144 {
+                public sealed class RemoteTag { }
+            }
+        `)
+        using let handlerFixture = CSharpFixture(`
+            using System.Runtime.CompilerServices;
+
+            namespace ByRefHandlerHost5144 {
+                [InterpolatedStringHandler]
+                public ref struct RefIntHandler {
+                    public RefIntHandler(int literalLength, int formattedCount, ref int count) { }
+                    public void AppendLiteral(string s) { }
+                }
+
+                public static class Logger {
+                    public static void LogRef(ref int count, [InterpolatedStringHandlerArgument("count")] RefIntHandler h) { }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{refOnlyTagFixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let tagMod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(refOnlyTagFixture.AssemblyPath)
+        )
+        let remoteTag = RequireType(tagMod, "RefOnlyByRefTag5144.RemoteTag")
+        Assert.Null(remoteTag.ClrType)
+
+        let handlerAsm = Assembly.LoadFrom(handlerFixture.AssemblyPath)
+        let loggerType = handlerAsm.GetType("ByRefHandlerHost5144.Logger", throwOnError: true)!!
+        let refMethod = loggerType.GetMethod("LogRef")!!
+        let refParams = refMethod.GetParameters()
+
+        let tagVar = LocalVariableSymbol("tag", isReadOnly: false, remoteTag)
+        let tagAddr = BoundAddressOfExpression(nil, BoundVariableExpression(nil, tagVar))
+        Assert.IsType[ByRefTypeSymbol](tagAddr.Type)
+
+        // ref RemoteTag (ByRefTypeSymbol wrapping handle-backed reference-only type) MUST be rejected for ref int!
+        let rejected = InterpolatedStringHandlerInfo.TryCreate(
+            refParams[1].ParameterType,
+            refParams[1],
+            refParams,
+            ImmutableArray.Create[BoundExpression](tagAddr, BoundErrorExpression(nil)),
+            receiver: nil,
+            out _
+        )
+        Assert.Null(rejected)
+    }
+
+    @Fact
+    func Round2_Finding5_StructuralProjection_OverloadedMetadataConstructors_Selects_Convertible_Ctor() {
+        using let fixture = CSharpFixture(`
+            namespace RefOnlyCtorOverload5144 {
+                public sealed class IntSource {
+                    public int value;
+                }
+
+                public sealed class OverloadedTarget {
+                    public OverloadedTarget(int value) { }
+                    public OverloadedTarget(string value) { }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let intSource = RequireType(mod, "RefOnlyCtorOverload5144.IntSource")
+        let overloadedTarget = RequireType(mod, "RefOnlyCtorOverload5144.OverloadedTarget")
+        Assert.Null(intSource.ClrType)
+        Assert.Null(overloadedTarget.ClrType)
+
+        // Resolver-free metadata path must check conversions and select OverloadedTarget(int value) unambiguously.
+        Assert.True(StructuralProjectionPlanner.CanProject(intSource, overloadedTarget))
+        Assert.True(
+            StructuralProjectionPlanner.TryCreate(
+                intSource,
+                overloadedTarget,
+                strict: true,
+                explicitMemberNames: nil,
+                out var plan,
+                out var failure
+            )
+        )
+        Assert.Null(failure)
+        Assert.NotNull(plan)
+        Assert.Single(plan.ConstructorSlots)
+        Assert.Equal("value", plan.ConstructorSlots[0].Name)
+        Assert.Equal(TypeSymbol.Int32, plan.ConstructorSlots[0].TargetType)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

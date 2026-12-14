@@ -1499,18 +1499,9 @@ internal shared class ExternalClrOverrideResolver {
             )
         }
         if derivedReturnType is StructSymbol derivedStruct && derivedStruct.IsClass {
-            let baseReturnDefinition = if baseReturnType.IsGenericType {
-                baseReturnType.GetGenericTypeDefinition()
-            } else {
-                baseReturnType
-            }
             for current in GetStructHierarchy(derivedStruct) {
                 if current.ImportedBaseType is {} importedBase &&
-                    MemberLookupHandleQueries.IsImportedBaseDerivedFromReflectionType(
-                    importedBase,
-                    baseReturnType,
-                    baseReturnDefinition
-                ) {
+                    BindingAuxHandleQueries.IsImportedBaseAssignableToReflectionType(importedBase, baseReturnType) {
                     return true
                 }
             }
