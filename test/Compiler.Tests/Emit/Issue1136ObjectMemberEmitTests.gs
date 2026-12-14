@@ -124,7 +124,7 @@ Console.WriteLine(a.Equals(a))`
     func MethodGroup_InheritedToString_ConvertsToDelegateAndRuns() {
         // A bare `obj.ToString` (method-group position) on a user class with no
         // explicit imported base resolves the inherited System.Object.ToString
-        // and converts to a delegate. The user override still takes precedence.
+        // (`string?`) and converts to a delegate. The user override still takes precedence.
         let source = `package P
 import System
 
@@ -132,13 +132,14 @@ class C { func ToString() string { return "custom-C" } }
 class D { }
 
 func Use(f () -> string) string { return f() }
+func UseNullable(f () -> string?) string { return f() ?? "<nil>" }
 
 let c = C{ }
 let d = D{ }
 let f () -> string = c.ToString
-let g () -> string = d.ToString
+let g () -> string? = d.ToString
 Console.WriteLine(Use(f))
-Console.WriteLine(Use(g))`
+Console.WriteLine(UseNullable(g))`
         Assert.Equal("custom-C${Environment.NewLine}P.D${Environment.NewLine}", CompileAndRun(source))
     }
 

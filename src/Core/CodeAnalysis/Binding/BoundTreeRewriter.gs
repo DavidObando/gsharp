@@ -291,7 +291,9 @@ abstract class BoundTreeRewriter {
         if tryBlock == node.TryBlock && !clausesChanged && finallyBlock == node.FinallyBlock {
             return node
         }
-        return BoundTryStatement(node.Syntax, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock)
+        return BoundTryStatement(node.Syntax, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock){
+            FailedCatchFilters = node.FailedCatchFilters
+        }
     }
 
     /// Rewrites a rethrow statement (ADR-0176).
@@ -318,6 +320,17 @@ abstract class BoundTreeRewriter {
     /// @param node The expression to rewrite.
     /// @returns The rewritten expression.
     protected open func RewriteExpression(node BoundExpression) BoundExpression {
+        let rewritten = RewriteExpressionByKind(node)
+        // A replacement of a member function value's load keeps the identifier of the call that
+        // invokes it, for the semantic model (#6189).
+        return if node.CalleeIdentifier != nil && !object.ReferenceEquals(rewritten, node) {
+            node.CopyCalleeIdentifierTo(rewritten)
+        } else {
+            rewritten
+        }
+    }
+
+    private func RewriteExpressionByKind(node BoundExpression) BoundExpression {
         if sharedReceiverTarget != nil && object.ReferenceEquals(node, sharedReceiverTarget) {
             return sharedReceiverReplacement!!
         }
@@ -650,6 +663,9 @@ abstract class BoundTreeRewriter {
     /// @param node The call expression to rewrite.
     /// @returns The rewritten call expression.
     protected open func RewriteCallExpression(node BoundCallExpression) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
             let oldArgument = node.Arguments[i]
@@ -726,6 +742,9 @@ abstract class BoundTreeRewriter {
     protected open func RewriteConstrainedStaticCallExpression(
         node BoundConstrainedStaticCallExpression
     ) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
             let oldArgument = node.Arguments[i]
@@ -893,7 +912,9 @@ abstract class BoundTreeRewriter {
                 return if value == constant.Value {
                     node
                 } else {
-                    cast[BoundPattern](BoundConstantPattern(node.Syntax, node.Type, value))
+                    cast[BoundPattern](
+                        BoundConstantPattern(node.Syntax, node.Type, value){UnionUnwrap = constant.UnionUnwrap}
+                    )
                 }
             }
             case BoundNodeKind.DiscardPattern {
@@ -910,7 +931,9 @@ abstract class BoundTreeRewriter {
                     node
                 } else {
                     cast[BoundPattern](
-                        BoundTypePattern(nil, node.Type, type.TargetType, type.Variable, type.HasBinding, typeProperty)
+                        BoundTypePattern(nil, node.Type, type.TargetType, type.Variable, type.HasBinding, typeProperty){
+                            UnionUnwrap = type.UnionUnwrap
+                        }
                     )
                 }
             }
@@ -930,7 +953,7 @@ abstract class BoundTreeRewriter {
                                 relational.Value,
                                 relational.InputVariable!!,
                                 relTest
-                            )
+                            ){UnionUnwrap = relational.UnionUnwrap}
                         )
                     }
                 }
@@ -938,7 +961,11 @@ abstract class BoundTreeRewriter {
                 return if relValue == relational.Value {
                     node
                 } else {
-                    cast[BoundPattern](BoundRelationalPattern(node.Syntax, node.Type, relational.Op, relValue))
+                    cast[BoundPattern](
+                        BoundRelationalPattern(node.Syntax, node.Type, relational.Op, relValue){
+                            UnionUnwrap = relational.UnionUnwrap
+                        }
+                    )
                 }
             }
             case BoundNodeKind.PropertyPattern {
@@ -1183,7 +1210,14 @@ abstract class BoundTreeRewriter {
         if condition == node.Condition && whenTrue == node.WhenTrueOperand && whenFalse == node.WhenFalseOperand {
             return node
         }
-        return BoundConditionalAddressExpression(node.Syntax, condition, whenTrue, whenFalse, node.PointeeType)
+        return BoundConditionalAddressExpression(
+            node.Syntax,
+            condition,
+            whenTrue,
+            whenFalse,
+            node.PointeeType,
+            node.IsReadOnly
+        )
     }
 
     /// ADR-0062: Rewrites a general two-arm conditional (ternary) expression.
@@ -1281,6 +1315,9 @@ abstract class BoundTreeRewriter {
     /// @param node The imported call expression to rewrite.
     /// @returns The rewritten imported call expression.
     protected open func RewriteImportedCallExpression(node BoundImportedCallExpression) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
             let oldArgument = node.Arguments[i]
@@ -1319,6 +1356,9 @@ abstract class BoundTreeRewriter {
     protected open func RewriteImportedInstanceCallExpression(
         node BoundImportedInstanceCallExpression
     ) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         let newReceiver = RewriteExpression(node.Receiver)
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
@@ -1351,7 +1391,7 @@ abstract class BoundTreeRewriter {
             node.ConstrainedReceiverTypeParameter,
             node.ConstrainedInterfaceType,
             node.IsNonVirtualBaseCall
-        )
+        ){NonVirtualBaseTargetType = node.NonVirtualBaseTargetType, AssociatedProperty = node.AssociatedProperty}
         node.CopySignatureReturnTypeTo(copy)
         node.CopyMemberGroupTo(copy)
         return copy
@@ -1576,9 +1616,7 @@ abstract class BoundTreeRewriter {
 
             let constructorOwnsValue = !ForceClone &&
                 init.IsDeclarationInitializer &&
-                node
-                .StructType
-                .NeedsSynthesizedValueStructDefaultCtor
+                node.StructType.NeedsSynthesizedValueStructDefaultCtor
             let newValue = if constructorOwnsValue {
                 init.Value
             } else {
@@ -1636,7 +1674,10 @@ abstract class BoundTreeRewriter {
         if statementBuilder == nil && expression == node.Expression {
             return node
         }
-        return BoundBlockExpression(node.Syntax, statementBuilder?.ToImmutable() ?? node.Statements, expression)
+        return BoundBlockExpression(node.Syntax, statementBuilder?.ToImmutable() ?? node.Statements, expression){
+            CapturedIndexExpression = node.CapturedIndexExpression,
+            IsSyntheticCapture = node.IsSyntheticCapture
+        }
     }
 
     /// Rewrites a class primary-constructor call.
@@ -1729,6 +1770,9 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteClrStaticCallExpression(node BoundClrStaticCallExpression) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
             let oldArg = node.Arguments[i]
@@ -1917,20 +1961,7 @@ abstract class BoundTreeRewriter {
         if source == node.Source {
             return node
         }
-        return if node.Function != nil {
-            BoundClrConversionCallExpression(nil, source, node.Function, node.FunctionOwnerType, node.Type)
-        } else {
-            BoundClrConversionCallExpression(
-                nil,
-                source,
-                Invariant.Required(
-                    node.Method,
-                    "an imported conversion carries a CLR method",
-                    expression: "node.Method"
-                ),
-                node.Type
-            )
-        }
+        return node.WithSource(source)
     }
 
     /// Rewrites a CLR indexer read.
@@ -2027,6 +2058,9 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteUserInstanceCallExpression(node BoundUserInstanceCallExpression) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         let receiver = RewriteExpression(node.Receiver)
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
@@ -2070,6 +2104,9 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteBaseInterfaceCallExpression(node BoundBaseInterfaceCallExpression) BoundExpression {
+        if node.IsElidedConditionalCall {
+            return node
+        }
         let receiver = RewriteExpression(node.Receiver)
         var builder ImmutableArray[BoundExpression].Builder? = nil
         for var i = 0; i < node.Arguments.Length; i++ {
@@ -2093,8 +2130,11 @@ abstract class BoundTreeRewriter {
             receiver,
             node.Interface,
             node.Method,
-            builder?.ToImmutable() ?? node.Arguments
-        )
+            builder?.ToImmutable() ?? node.Arguments,
+            node.Type,
+            node.Property,
+            node.IsSetterAccessor
+        ){MethodTypeArguments = node.MethodTypeArguments}
         node.CopyMemberGroupTo(copy)
         return copy
     }
@@ -2348,7 +2388,11 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-        return node
+        if node.ClosedFirstArgument == nil {
+            return node
+        }
+        let closedArg = RewriteExpression(node.ClosedFirstArgument)
+        return node.WithRewritten(node.Body, node.CapturedVariables, closedArg)
     }
 
     /// Rewrites a method-group expression (issue #324).
@@ -2410,10 +2454,13 @@ abstract class BoundTreeRewriter {
                     node.DelegateType,
                     "a resolved CLR method group has a delegate type",
                     expression: "node.DelegateType"
-                )
-            )
+                ),
+                node.SymbolicMethodTypeArguments
+            ){DeclaringTypeSymbol = node.DeclaringTypeSymbol}
         } else {
-            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates)
+            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates){
+                DeclaringTypeSymbol = node.DeclaringTypeSymbol
+            }
         }
     }
 

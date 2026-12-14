@@ -1,4 +1,43 @@
-# IL byte-identical baseline (PR-0 gate)
+The #6423 `using`/`await using` interface-dispatch fix changes only
+`samples/Defer.gs` out of the 163-entry sample inventory. Its
+`using let writer = StringWriter()` cleanup now dispatches through
+`System.IDisposable::Dispose()` instead of `System.IO.TextWriter::Dispose()`
+(matching C# / `csc`). That adds one `TypeRef` row (`System.IDisposable`,
+`rows=8` to `rows=9`), retargets the `Dispose` `MemberRef` row (`rows=9`), and
+reindexes `CustomAttribute` parent tokens (`rows=3`) while keeping
+`MethodBodies` (`rows=3`), all other tables, and runtime output identical. The
+other 162 entries, five known-null entries, inventory, and hashing policy are
+unchanged.
+
+The #6361 C# 15 closed-hierarchy emit interop changes only
+`samples/DiscriminatedUnion.gs` out of the 163-entry sample inventory. Its
+desugared payload-enum base class `Shape` is now emitted `abstract` with a
+`family` constructor and, when targeting `net11.0` where
+`System.Runtime.CompilerServices.IsClosedTypeAttribute` exists in the target
+reference pack, carries `[IsClosedType(DerivedTypes = [Circle, Empty, Square])]`
+on `Shape` and `[CompilerFeatureRequired("ClosedClasses")]` on `Shape..ctor()`.
+That adds two `TypeRef` rows, two `MemberRef` rows, and two `CustomAttribute`
+rows, relocating method-body member tokens with identical runtime output. The
+other 162 entries, five known-null entries, inventory, and hashing policy are
+unchanged.
+
+The #5765 move of default CI to .NET 11 and version-base bump to `0.6` updates
+all 158 compiled sample hashes and their `AssemblyRef` digests: BCL references
+move from `10.0.0.0` to `11.0.0.0` because `SampleReferences.CreateResolver()`
+binds against the host runtime's `Microsoft.NETCore.App.Ref` pack (`net11.0`),
+and `Gsharp.Runtime.Channels` and `Gsharp.Runtime.Values` move from `0.5.0.0`
+to `0.6.0.0`. All other metadata table digests (`TypeRef`, `TypeDef`,
+`MemberRef`, `MethodDef`, `FieldDef`) and all `MethodBodies` digests remain
+byte-identical. The complete 163-entry sample inventory, five known-null
+entries, hashing policy, and reference-selection policy remain unchanged.
+
+The 0.6.73 bootstrap SDK update changes only the
+`samples/WebsiteReleaseContracts.gs` hash and its `AssemblyRef` digest.
+The bundled `Gsharp.Extensions` reference changes from `0.5.803.0` to
+`0.6.73.0`. The test's extension DLL is byte-identical to the published SDK
+package copy. All other reference rows and table digests, including complete
+method bodies, are unchanged. The complete sample inventory, null entries,
+hashing policy, and reference-selection policy remain unchanged.
 
 This directory holds `refactoring-baseline.json`, the committed SHA-256 digest
 for every fixture compiled by

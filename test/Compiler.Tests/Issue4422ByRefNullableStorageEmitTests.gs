@@ -179,8 +179,8 @@ import System
 
 func P(ref x int32) { x = x + 1 }
 func P(ref x int32?) { x = 10 }
-func Q(ref s string) { s = "q" }
-func Q(ref s string?) { s = "q?" }
+func Q(ref s string, tag int32 = 0) { s = "q" }
+func Q(ref s string?, tag string = "") { s = "q?" }
 
 class K {
     var v int32 = 0

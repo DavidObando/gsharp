@@ -54,7 +54,7 @@ internal shared class SymbolDocumentationIdProvider {
             return nil
         }
         let builder = StringBuilder("M:")
-        let candidateOwner TypeSymbol? = function.ReceiverType ?? function.StaticOwnerType
+        let candidateOwner TypeSymbol? = function.ReceiverType ?? function.StaticOwnerType ?? function.ContainingType
         let ownerType TypeSymbol? = if candidateOwner != nil && IsSourceNamedType(candidateOwner) {
             candidateOwner
         } else {
@@ -215,6 +215,16 @@ internal shared class SymbolDocumentationIdProvider {
         ownerType TypeSymbol?,
         function FunctionSymbol?
     ) {
+        if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            builder.Append("System.Nullable{")
+            AppendTypeReference(builder, valueUnderlying, ownerType, function)
+            builder.Append('}')
+            return
+        }
+        if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            AppendTypeReference(builder, referenceUnderlying, ownerType, function)
+            return
+        }
         switch type {
             case nil {
                 builder.Append("System.Void")
@@ -257,16 +267,6 @@ internal shared class SymbolDocumentationIdProvider {
                 builder.Append('@')
                 return
             }
-            case nullableType is NullableTypeSymbol {
-                if NullableLifting.IsAnyValueTypeNullable(nullableType) {
-                    builder.Append("System.Nullable{")
-                    AppendTypeReference(builder, nullableType.UnderlyingType, ownerType, function)
-                    builder.Append('}')
-                } else {
-                    AppendTypeReference(builder, nullableType.UnderlyingType, ownerType, function)
-                }
-                return
-            }
             case pointerType is PointerTypeSymbol {
                 AppendTypeReference(builder, pointerType.PointeeType, ownerType, function)
                 builder.Append('*')
@@ -297,12 +297,10 @@ internal shared class SymbolDocumentationIdProvider {
                 return
             }
             case importedType is ImportedTypeSymbol when importedType.OpenDefinition != nil &&
-                !importedType
-                .TypeArguments
-                .IsDefaultOrEmpty {
+                !importedType.TypeArguments.IsDefaultOrEmpty {
                 AppendClrConstructedTypeReference(
                     builder,
-                    importedType.OpenDefinition!!,
+                    importedType.OpenDefinition,
                     importedType.TypeArguments,
                     ownerType,
                     function
@@ -363,9 +361,7 @@ internal shared class SymbolDocumentationIdProvider {
                 "System.Func"
             }
         )
-        let argumentCount = type
-            .ParameterTypes
-            .Length +
+        let argumentCount = type.ParameterTypes.Length +
             (
             if returnsVoid {
                 0

@@ -501,7 +501,7 @@ open class IlVerifierTests {
                 let method = program.GetMethod("Apply") ?? throw XunitException("Apply not emitted")
                 Assert.Equal(
                     7,
-                    method.MakeGenericMethod(plus).Invoke(nil, []object{Activator.CreateInstance(plus)!!, 3, 4})
+                    method.MakeGenericMethod(plus).Invoke(nil, []object? {Activator.CreateInstance(plus)!!, 3, 4})
                 )
             } finally {
                 context.Unload()

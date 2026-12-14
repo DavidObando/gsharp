@@ -119,7 +119,7 @@ internal shared class FrozenCompilerSnapshots {
                 "The first line of the region snapshot is not in the live file: '${snapshotLines[0]}'. Re-point the snapshot at the moved or edited region by hand."
             )
         }
-        return string.Join("\n", liveLines, start, liveLines.Length - start) + "\n"
+        return string.Join("\n", System.Linq.Enumerable.Skip(liveLines, start)) + "\n"
     }
 
     private func Normalize(text string) string -> text.ReplaceLineEndings("\n")

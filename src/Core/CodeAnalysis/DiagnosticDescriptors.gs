@@ -344,12 +344,12 @@ internal shared class DiagnosticDescriptors {
     internal let WrongArgumentType DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0154",
         DiagnosticSeverity.Error,
-        "Parameter '{0}' requires a value of type '{1}' but was given a value of type '{2}'."
+        "Parameter '{0}' requires a value of type '{1}' but was given a value of type '{2}'.{3}"
     )
     internal let CannotConvert DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0155",
         DiagnosticSeverity.Error,
-        "Cannot convert type '{0}' to '{1}'."
+        "Cannot convert type '{0}' to '{1}'.{2}"
     )
     internal let CannotConvertImplicitly DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0156",
@@ -1222,7 +1222,7 @@ internal shared class DiagnosticDescriptors {
     internal let InterfaceSharedMemberMustBeFunc DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0330",
         DiagnosticSeverity.Error,
-        "Only 'func' members are allowed inside the 'shared' block of interface '{0}'; interface static state is not supported in this release."
+        "Only 'func', 'prop', 'var', 'let', and 'const' members are allowed inside the 'shared' block of interface '{0}'; 'init' blocks and other members are not supported."
     )
     internal let StaticVirtualInterfaceMethodNotImplemented DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0331",
@@ -2553,6 +2553,31 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'{0}' {1}."
     )
+    internal let CodeFixProviderFailure DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9308",
+        DiagnosticSeverity.Warning,
+        "Code-fix provider '{0}' failed on diagnostic {1} and gives no fix: {2}"
+    )
+    internal let ScopedSymbolInvalid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9309",
+        DiagnosticSeverity.Error,
+        "Invalid scoped symbol annotation: {0}."
+    )
+    internal let ConditionalInclusionInvalid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9310",
+        DiagnosticSeverity.Error,
+        "Invalid conditional inclusion: {0}."
+    )
+    internal let DefinedExpressionInvalid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9311",
+        DiagnosticSeverity.Error,
+        "'@defined' requires exactly one literal string containing a valid symbol name."
+    )
+    internal let InvalidConditionalSymbolName DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS9312",
+        DiagnosticSeverity.Error,
+        "Invalid conditional symbol name '{0}'."
+    )
     internal let SourceGeneratorExecutionFailure DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9996",
         DiagnosticSeverity.Error,
@@ -2637,6 +2662,31 @@ internal shared class DiagnosticDescriptors {
         "GS0642",
         DiagnosticSeverity.Error,
         "Only 'base' is valid after ':' in a constructor initializer. For same-class chaining, use 'convenience init() {{ init(args) }}'."
+    )
+    internal let TypeArgumentsOnNonGeneric DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0643",
+        DiagnosticSeverity.Error,
+        "'{0}' is not generic and cannot be used with type arguments."
+    )
+    internal let UnsupportedCompilerFeatureRequired DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0644",
+        DiagnosticSeverity.Error,
+        "'{0}' is not supported by the language because it requires compiler feature '{1}'."
+    )
+    internal let RuntimeAsyncUnsupportedByTargetFramework DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0645",
+        DiagnosticSeverity.Error,
+        "Runtime Async emission ('/runtime-async+') is not supported by the target framework because its core libraries do not provide 'System.Runtime.CompilerServices.AsyncHelpers' and 'MethodImplOptions.Async' (0x2000). Target '.NET 11' or newer, or disable '/runtime-async+'."
+    )
+    internal let MethodImplAsyncNotAllowed DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0646",
+        DiagnosticSeverity.Error,
+        "'MethodImplOptions.Async' (0x2000) cannot be applied manually with '@MethodImpl'; only the compiler's Runtime Async emitter may set this flag."
+    )
+    internal let MissingAssemblyReference DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0647",
+        DiagnosticSeverity.Error,
+        "The type '{0}' is defined in an assembly that is not referenced. You must add a reference to assembly '{1}'."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",

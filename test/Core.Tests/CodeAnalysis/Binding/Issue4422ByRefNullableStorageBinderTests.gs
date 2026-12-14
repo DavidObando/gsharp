@@ -87,11 +87,11 @@ Console.WriteLine(Run("before"))
     @Fact
     func OutOverload_PrefersTheDeclaredNullableStorage() {
         let result = EmittedOracle.Evaluate(`
-func Pick(out target string) string {
+func Pick(out target string, tag int32 = 0) string {
     target = "non-null"
     return "non-null"
 }
-func Pick(out target string?) string {
+func Pick(out target string?, tag string = "") string {
     target = nil
     return "nullable"
 }
@@ -344,8 +344,8 @@ func P(ref x int32) { Console.WriteLine("p int32") }
 func P(ref x int32?) { Console.WriteLine("p int32?") }
 func R(ref x int32?) { Console.WriteLine("r int32?") }
 func R(ref x int32) { Console.WriteLine("r int32") }
-func Q(ref s string) { Console.WriteLine("q string") }
-func Q(ref s string?) { Console.WriteLine("q string?") }
+func Q(ref s string, tag int32 = 0) { Console.WriteLine("q string") }
+func Q(ref s string?, tag string = "") { Console.WriteLine("q string?") }
 
 class K {
     init() {}
@@ -353,8 +353,8 @@ class K {
     init(ref x int32?) { Console.WriteLine("ctor int32?") }
     func M(ref x int32?) { Console.WriteLine("m int32?") }
     func M(ref x int32) { Console.WriteLine("m int32") }
-    func N(ref s string) { Console.WriteLine("n string") }
-    func N(ref s string?) { Console.WriteLine("n string?") }
+    func N(ref s string, tag int32 = 0) { Console.WriteLine("n string") }
+    func N(ref s string?, tag string = "") { Console.WriteLine("n string?") }
 }
 
 var a int32? = 1

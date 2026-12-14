@@ -60,6 +60,8 @@ internal class CustomAttributeEncoder {
     private let resolvePrimaryCtorToken((StructSymbol) -> EntityHandle)?
     private let resolveDefaultCtorToken((StructSymbol) -> EntityHandle)?
     private let resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)?
+    private let getSymbolEmitter(() -> MetadataSymbolEmitter?)?
+    private var metadataEncoder MetadataCustomAttributeEncoder?
 
     init(
         emitCtx EmitContext,
@@ -67,7 +69,8 @@ internal class CustomAttributeEncoder {
         getTypeReference(Type) -> TypeReferenceHandle,
         resolvePrimaryCtorToken((StructSymbol) -> EntityHandle)? = nil,
         resolveDefaultCtorToken((StructSymbol) -> EntityHandle)? = nil,
-        resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)? = nil
+        resolveExplicitCtorToken((StructSymbol, ConstructorSymbol) -> EntityHandle)? = nil,
+        getSymbolEmitter(() -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.wellKnown = wellKnown ?? throw ArgumentNullException("wellKnown")
@@ -75,6 +78,73 @@ internal class CustomAttributeEncoder {
         this.resolvePrimaryCtorToken = resolvePrimaryCtorToken
         this.resolveDefaultCtorToken = resolveDefaultCtorToken
         this.resolveExplicitCtorToken = resolveExplicitCtorToken
+        this.getSymbolEmitter = getSymbolEmitter
+    }
+
+    /// Returns the lazily initialized handle-backed custom-attribute encoder when a
+    /// (cref:MetadataSymbolEmitter) is available, or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetMetadataAttributeEncoder() MetadataCustomAttributeEncoder? {
+        if this.metadataEncoder != nil {
+            return this.metadataEncoder
+        }
+        if this.getSymbolEmitter?.Invoke() is not{} symbolEmitter {
+            return nil
+        }
+        let created = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            symbolEmitter,
+            this.CompilationAssemblyName(),
+            legacyParity: true,
+            importContext: this.emitCtx.ImportContext
+        )
+        this.metadataEncoder = created
+        return created
+    }
+
+    /// Emits a parameterless custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitParameterlessAttributeFromSymbols(parent EntityHandle, attributeFullName string) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitParameterlessAttribute(parent, attributeFullName)
+            return true
+        }
+        return false
+    }
+
+    /// Emits a single-string custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitStringAttributeFromSymbols(parent EntityHandle, attributeFullName string, value string) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitStringAttribute(parent, attributeFullName, value)
+            return true
+        }
+        return false
+    }
+
+    /// Emits a two-string custom attribute directly via handle-backed symbols without
+    /// `System.Type` or `ConstructorInfo` (ADR-0209 PR 5).
+    internal func TryEmitStringPairAttributeFromSymbols(
+        parent EntityHandle,
+        attributeFullName string,
+        firstValue string,
+        secondValue string
+    ) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitStringPairAttribute(parent, attributeFullName, firstValue, secondValue)
+            return true
+        }
+        return false
+    }
+
+    /// Emits `System.Diagnostics.DebuggableAttribute(DebuggingModes)` directly via handle-backed
+    /// symbols without `System.Type` or `GetNestedType` (ADR-0209 PR 5).
+    internal func TryEmitDebuggableAttributeFromSymbols(parent EntityHandle, optimize bool) bool {
+        if this.TryGetMetadataAttributeEncoder() is {} encoder {
+            let _ = encoder.EmitDebuggableAttribute(parent, optimize)
+            return true
+        }
+        return false
     }
 
     private enum AttributeConstructorArgumentForm {
@@ -109,14 +179,19 @@ internal class CustomAttributeEncoder {
         Conversions[]AttributeArgumentConversionKind
     )
 
+    private data class MetadataAttributeConstructorCandidate(
+        Constructor MetadataMethodSymbol,
+        Form AttributeConstructorArgumentForm,
+        EffectiveArguments[]object?,
+        Conversions[]AttributeArgumentConversionKind,
+        Parameters ImmutableArray[MetadataParameter]
+    )
+
     /// Emits a fixed-shape custom attribute whose constructor takes a single
     /// (cref:string) argument, used by assembly-level helpers such as
     /// `EmitReferenceAssemblyAttribute` and the AssemblyInfo emitters.
     func EmitStringAttribute(parent EntityHandle, typeName string, fallbackType Type, value string) {
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(typeName, requireExternalVisibility: false, out var resolved) {
+        let attrType = if this.emitCtx.TryResolveType(typeName, requireExternalVisibility: false, out var resolved) {
             resolved
         } else {
             fallbackType
@@ -157,10 +232,7 @@ internal class CustomAttributeEncoder {
         firstValue string,
         secondValue string
     ) {
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(typeName, requireExternalVisibility: false, out var resolved) {
+        let attrType = if this.emitCtx.TryResolveType(typeName, requireExternalVisibility: false, out var resolved) {
             resolved
         } else {
             fallbackType
@@ -642,6 +714,14 @@ internal class CustomAttributeEncoder {
             this.EmitUserBoundAttribute(parent, userAttrType, attr)
             return
         }
+        if attr.AttributeType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+            attr.AttributeType,
+            out var attrDef,
+            out var attrTypeArgs
+        ) {
+            this.EmitMetadataBoundAttribute(parent, attrDef, attrTypeArgs, attr)
+            return
+        }
         let clrType Type? = attr.AttributeType.ClrType
         if clrType == nil {
             return
@@ -654,12 +734,16 @@ internal class CustomAttributeEncoder {
         // IsNullOrEmpty check) and the emit continued against the raw CLR type.
         // Returning here instead silently dropped the CustomAttribute row.
         let fullName string? = clrType.FullName
-        if fullName == nil ||
-            !this
-            .emitCtx
-            .References
-            .TryResolveType(fullName, requireExternalVisibility: false, out var resolved) {
-            resolved = clrType
+        let resolved = if this.emitCtx.References.OwnsType(clrType) {
+            clrType
+        } else if fullName != nil && this.emitCtx.TryResolveType(
+            fullName,
+            requireExternalVisibility: false,
+            out var mapped
+        ) {
+            mapped
+        } else {
+            clrType
         }
         let ctor ConstructorInfo? = ResolveAttributeConstructor(
             resolved,
@@ -720,6 +804,992 @@ internal class CustomAttributeEncoder {
             constructor: ctorRef,
             value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
         )
+    }
+
+    private func EmitMetadataBoundAttribute(
+        parent EntityHandle,
+        attributeDef MetadataTypeSymbol,
+        attributeTypeArgs ImmutableArray[TypeSymbol],
+        attr BoundAttribute
+    ) {
+        let encoder = this.GetOrCreateMetadataAttributeEncoder(attributeDef.Module.Set)
+        let imageSet = attributeDef.Module.Set
+        let importContext = this.emitCtx.ImportContext ??
+            CompilationImportContext(imageSet, this.CompilationAssemblyName())
+        ValidateUniqueNamedConstructorArguments(attr)
+        let resolvedNamed = ValidateAndResolveMetadataNamedArguments(encoder, imageSet, importContext, attr)
+        let ctor = TryResolveMetadataAttributeConstructor(
+            encoder,
+            imageSet,
+            importContext,
+            attributeDef,
+            attributeTypeArgs,
+            attr,
+            out var effectiveArgs,
+            out var duplicateNamedArgument,
+            out var positionalConflict,
+            out var isAmbiguous,
+            out var unsupportedParameter
+        )
+        if ctor == nil {
+            if isAmbiguous {
+                EmitDiagnosticException.Throw(
+                    attr.Syntax,
+                    "Ambiguous constructor for attribute '${attr.AttributeType.Name}': more than one 'init(...)' overload accepts the given arguments. Add an explicit conversion or change the argument types to disambiguate."
+                )
+            }
+            if duplicateNamedArgument != nil {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    duplicateNamedArgument.Syntax ?? attr.Syntax,
+                    DiagnosticDescriptors.DuplicateNamedArgument,
+                    duplicateNamedArgument.Name
+                )
+            }
+            if positionalConflict != nil {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    positionalConflict.Syntax ?? attr.Syntax,
+                    DiagnosticDescriptors.NamedArgumentAlsoSpecifiedPositionally,
+                    positionalConflict.Name,
+                    positionalConflict.Name
+                )
+            }
+            if unsupportedParameter is {} offendingParameter {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    attr.Syntax,
+                    DiagnosticDescriptors.AttributeConstructorParameterInvalidType,
+                    offendingParameter.Name,
+                    offendingParameter.Type.Name
+                )
+            }
+            EmitDiagnosticException.ThrowAttributeConstructorNotFound(
+                attr.Syntax,
+                attr.AttributeType.Name,
+                DescribeArgumentList(attr.PositionalArguments)
+            )
+        }
+        let normalizedFixed = [effectiveArgs.Length]object?
+        for var i = 0; i < effectiveArgs.Length; i++ {
+            normalizedFixed[i] = NormalizeMetadataAttributeArgumentValue(imageSet, importContext, effectiveArgs[i])
+        }
+        let _ = encoder.EmitCustomAttribute(parent, ctor!!, attr.AttributeType, normalizedFixed, resolvedNamed)
+    }
+
+    private func NormalizeMetadataAttributeArgumentValue(
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        value object?
+    ) object? {
+        if value is BoundAttributeArgument arg {
+            let normalizedType = NormalizeLegacyEnumTypeForMetadata(imageSet, importContext, arg.Type)
+            let normalizedValue = NormalizeMetadataAttributeArgumentValue(imageSet, importContext, arg.Value)
+            if object.ReferenceEquals(normalizedType, arg.Type) && object.ReferenceEquals(normalizedValue, arg.Value) {
+                return arg
+            }
+            return BoundAttributeArgument(arg.Name, normalizedValue, normalizedType, arg.Syntax, arg.IsMemberAssignment)
+        }
+        if value is []object? objArray {
+            var changed = false
+            let copy = [objArray.Length]object?
+            for var i = 0; i < objArray.Length; i++ {
+                let normalizedItem = NormalizeMetadataAttributeArgumentValue(imageSet, importContext, objArray[i])
+                copy[i] = normalizedItem
+                if !object.ReferenceEquals(normalizedItem, objArray[i]) {
+                    changed = true
+                }
+            }
+            return if changed {
+                copy
+            } else {
+                objArray
+            }
+        }
+        return value
+    }
+
+    private func NormalizeLegacyEnumTypeForMetadata(
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        type TypeSymbol
+    ) TypeSymbol {
+        let core = MetadataModifiers.Strip(type.UnwrapAnyNullability())
+        if core is ImportedTypeSymbol imp && imp.ClrType is {} clrEnum && clrEnum.IsEnumSafe() {
+            if TryResolveMetadataTypeFromClr(imageSet, clrEnum) is {} mdEnum {
+                return mdEnum
+            }
+        }
+        if TryGetMetadataArrayElementType(core, out var elemType) {
+            let normalizedElem = NormalizeLegacyEnumTypeForMetadata(imageSet, importContext, elemType!!)
+            if !object.ReferenceEquals(normalizedElem, elemType) {
+                return importContext.GetArray(normalizedElem)
+            }
+        }
+        return type
+    }
+
+    private func TryResolveMetadataTypeFromClr(imageSet ReferenceImageSet, clrType Type) MetadataTypeSymbol? {
+        let fullName = clrType.FullName
+        if string.IsNullOrEmpty(fullName) {
+            return nil
+        }
+        let asmName = clrType.Assembly.GetName().Name
+        if !string.IsNullOrEmpty(asmName) && imageSet.TryResolveNameInAssembly(asmName, fullName) is {} byAsm &&
+            imageSet.GetTypeSymbol(byAsm) is {} mdByAsm &&
+            ReflectionMetadataEmitter.MetadataDefinitionMatchesReflectionDefinition(mdByAsm, clrType) {
+            return mdByAsm
+        }
+        if imageSet.TryResolveName(fullName) is {} byName && imageSet.GetTypeSymbol(byName) is {} mdByName &&
+            ReflectionMetadataEmitter.MetadataDefinitionMatchesReflectionDefinition(mdByName, clrType) {
+            return mdByName
+        }
+        return nil
+    }
+
+    private func GetOrCreateMetadataAttributeEncoder(fallbackSet ReferenceImageSet) MetadataCustomAttributeEncoder {
+        if this.TryGetMetadataAttributeEncoder() is {} existing {
+            return existing
+        }
+        let fallbackEmitter = MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            MetadataTokenCache(),
+            fallbackSet,
+            legacyModifierParity: true
+        )
+        let created = MetadataCustomAttributeEncoder(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            fallbackEmitter,
+            this.CompilationAssemblyName(),
+            legacyParity: true,
+            importContext: this.emitCtx.ImportContext
+        )
+        this.metadataEncoder = created
+        return created
+    }
+
+    private func ValidateAndResolveMetadataNamedArguments(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        attribute BoundAttribute
+    ) ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)] {
+        if attribute.NamedArguments.IsDefaultOrEmpty {
+            return ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)].Empty
+        }
+        let seenMemberNames = HashSet[string](StringComparer.Ordinal)
+        let builder = ImmutableArray.CreateBuilder[(IsProperty bool, Name string, Type TypeSymbol, Value object?)](
+            attribute.NamedArguments.Length
+        )
+        for memberArgument in attribute.NamedArguments {
+            let memberName = Invariant.Required(
+                memberArgument.Name,
+                "a named attribute member argument has a name",
+                expression: "memberArgument.Name"
+            )
+            if !encoder.TryResolveImportedNamedMember(
+                attribute.AttributeType,
+                memberName,
+                out var memberType,
+                out var isProperty,
+                out var metadataName
+            ) {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    memberArgument.Syntax ?? attribute.Syntax,
+                    DiagnosticDescriptors.AttributeNamedArgumentNotFound,
+                    memberArgument.Name,
+                    attribute.AttributeType.Name
+                )
+            }
+            if !seenMemberNames.Add(metadataName!!) {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    memberArgument.Syntax ?? attribute.Syntax,
+                    DiagnosticDescriptors.DuplicateNamedArgument,
+                    memberName
+                )
+            }
+            if !encoder.IsValidAttributeMemberType(memberType) {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    memberArgument.Syntax ?? attribute.Syntax,
+                    DiagnosticDescriptors.AttributeNamedMemberInvalidType,
+                    memberArgument.Name,
+                    memberType!!.Name
+                )
+            }
+            if !IsMetadataNamedMemberArgumentAssignable(
+                encoder,
+                imageSet,
+                importContext,
+                memberArgument,
+                memberType!!,
+                out var normalizedMemberValue
+            ) {
+                EmitDiagnosticException.ThrowDiagnostic(
+                    memberArgument.Syntax ?? attribute.Syntax,
+                    DiagnosticDescriptors.AttributeNamedArgumentTypeMismatch,
+                    memberArgument.Name,
+                    memberArgument.Type.Name,
+                    memberType!!.Name
+                )
+            }
+            builder.Add(
+                (
+                    isProperty,
+                    metadataName!!,
+                    memberType!!,
+                    NormalizeMetadataAttributeArgumentValue(imageSet, importContext, normalizedMemberValue)
+                )
+            )
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private func IsMetadataNamedMemberArgumentAssignable(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        memberArgument BoundAttributeArgument,
+        memberType TypeSymbol,
+        out effectiveValue object?
+    ) bool {
+        effectiveValue = memberArgument
+        if ClassifyMetadataAttributeArgumentConversion(
+            encoder,
+            imageSet,
+            importContext,
+            memberArgument.Value,
+            memberType,
+            memberArgument.Type
+        ) != AttributeArgumentConversionKind.NotApplicable {
+            return true
+        }
+        if memberArgument.Value is not{} value {
+            return false
+        }
+        let unwrappedArg = MetadataModifiers.Strip(memberArgument.Type.UnwrapAnyNullability())
+        let unwrappedTarget = MetadataModifiers.Strip(memberType.UnwrapAnyNullability())
+        if encoder.IsEnumType(unwrappedArg) || unwrappedArg.ClrType?.IsEnumSafe() == true || encoder.IsEnumType(
+            unwrappedTarget
+        ) ||
+            unwrappedTarget.ClrType?.IsEnumSafe() == true {
+            return false
+        }
+        let argSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArg)
+        let targetSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedTarget)
+        if !MetadataSymbolEmitter.TryGetSpecialTypeFullName(argSpecial, out var sourceFullName) ||
+            !MetadataSymbolEmitter.TryGetSpecialTypeFullName(targetSpecial, out var targetFullName) ||
+            !NumericWideningLattice.IsNumericPrimitive(sourceFullName) || !NumericWideningLattice.IsNumericPrimitive(
+            targetFullName
+        ) {
+            return false
+        }
+        if NumericWideningLattice.IsWidening(sourceFullName, targetFullName) {
+            return true
+        }
+        if TryGetBuiltInNumericTypeSymbol(targetSpecial) is {} targetSymbol && ExpressionBinder.TryAdaptIntegerLiteral(
+            value,
+            targetSymbol,
+            out var adapted
+        ) {
+            effectiveValue = adapted
+            return true
+        }
+        return false
+    }
+
+    private func TryGetBuiltInNumericTypeSymbol(special SpecialType) TypeSymbol? -> switch special {
+        case SpecialType.SByte: TypeSymbol.Int8
+        case SpecialType.Byte: TypeSymbol.UInt8
+        case SpecialType.Int16: TypeSymbol.Int16
+        case SpecialType.UInt16: TypeSymbol.UInt16
+        case SpecialType.Int32: TypeSymbol.Int32
+        case SpecialType.UInt32: TypeSymbol.UInt32
+        case SpecialType.Int64: TypeSymbol.Int64
+        case SpecialType.UInt64: TypeSymbol.UInt64
+        case SpecialType.Single: TypeSymbol.Float32
+        case SpecialType.Double: TypeSymbol.Float64
+        case SpecialType.Char: TypeSymbol.Char
+        default: default(TypeSymbol?)
+    }
+
+    private func TryResolveMetadataAttributeConstructor(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        attributeDef MetadataTypeSymbol,
+        attributeTypeArgs ImmutableArray[TypeSymbol],
+        attribute BoundAttribute,
+        out effectiveArguments[]object?,
+        out duplicateNamedArgument BoundAttributeArgument?,
+        out positionalConflict BoundAttributeArgument?,
+        out isAmbiguous bool,
+        out unsupportedParameter MetadataParameter?
+    ) MetadataMethodSymbol? {
+        effectiveArguments = Array.Empty[object?]()
+        duplicateNamedArgument = nil
+        positionalConflict = nil
+        isAmbiguous = false
+        unsupportedParameter = nil
+        var sawProjectableCandidate = false
+        let candidates = List[MetadataAttributeConstructorCandidate]()
+        for method in attributeDef.Methods {
+            if method.Name != ".ctor" ||
+                (method.Flags & MethodAttributes.Static) != 0 ||
+                (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            let signature = if !attributeTypeArgs.IsDefaultOrEmpty {
+                MetadataTypeSubstitution.SubstituteMethodSignature(
+                    imageSet,
+                    method,
+                    attributeTypeArgs,
+                    context: importContext
+                )
+            } else {
+                method.Signature
+            }
+            let parameters = signature.Parameters
+            var invalidParameter MetadataParameter? = nil
+            for p in parameters {
+                if !encoder.IsValidAttributeMemberType(p.Type) {
+                    invalidParameter = p
+                    break
+                }
+            }
+            for desiredForm in Enum.GetValues[AttributeConstructorArgumentForm]() {
+                if !TryMapMetadataAttributeConstructorArguments(
+                    encoder,
+                    imageSet,
+                    importContext,
+                    parameters,
+                    attribute.PositionalArguments,
+                    desiredForm,
+                    out var candidateArguments,
+                    out var candidateConversions,
+                    out var duplicate,
+                    out var conflict,
+                    out var isSlotMatch
+                ) {
+                    duplicateNamedArgument ??= duplicate
+                    positionalConflict ??= conflict
+                    if isSlotMatch {
+                        if invalidParameter == nil {
+                            sawProjectableCandidate = true
+                        } else {
+                            unsupportedParameter ??= invalidParameter
+                        }
+                    }
+                    continue
+                }
+                if invalidParameter == nil {
+                    sawProjectableCandidate = true
+                }
+                candidates.Add(
+                    MetadataAttributeConstructorCandidate(
+                        method,
+                        desiredForm,
+                        candidateArguments,
+                        candidateConversions,
+                        parameters
+                    )
+                )
+                break
+            }
+        }
+        if candidates.Count == 0 {
+            if sawProjectableCandidate {
+                unsupportedParameter = nil
+            }
+            return nil
+        }
+        unsupportedParameter = nil
+        var bestIndex = -1
+        for var i = 0; i < candidates.Count; i++ {
+            var beatsAll = true
+            for var j = 0; j < candidates.Count; j++ {
+                if i == j {
+                    continue
+                }
+                if !IsBetterAttributeConstructorCandidate(
+                    candidates[i].Conversions,
+                    candidates[i].Form,
+                    candidates[i].EffectiveArguments.Length,
+                    candidates[j].Conversions,
+                    candidates[j].Form,
+                    candidates[j].EffectiveArguments.Length
+                ) {
+                    beatsAll = false
+                    break
+                }
+            }
+            if beatsAll {
+                bestIndex = i
+                break
+            }
+        }
+        if bestIndex < 0 {
+            isAmbiguous = true
+            return nil
+        }
+        let winner = candidates[bestIndex]
+        for p in winner.Parameters {
+            if !encoder.IsValidAttributeMemberType(p.Type) {
+                unsupportedParameter = p
+                return nil
+            }
+        }
+        effectiveArguments = winner.EffectiveArguments
+        return winner.Constructor
+    }
+
+    private func TryMapMetadataAttributeConstructorArguments(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        parameters ImmutableArray[MetadataParameter],
+        arguments ImmutableArray[BoundAttributeArgument],
+        desiredForm AttributeConstructorArgumentForm,
+        out effective[]object?,
+        out conversions[]AttributeArgumentConversionKind,
+        out duplicateNamedArgument BoundAttributeArgument?,
+        out positionalConflict BoundAttributeArgument?,
+        out isSlotMatch bool
+    ) bool {
+        effective = Array.Empty[object?]()
+        conversions = Array.Empty[AttributeArgumentConversionKind]()
+        duplicateNamedArgument = nil
+        positionalConflict = nil
+        isSlotMatch = false
+        let expanded = desiredForm == AttributeConstructorArgumentForm.ParamsExpanded
+        let hasParams = !parameters.IsEmpty &&
+            parameters[parameters.Length - 1].IsParams &&
+            TryGetMetadataArrayElementType(parameters[parameters.Length - 1].Type, out _)
+        let fixedCount = if expanded && hasParams {
+            parameters.Length - 1
+        } else {
+            parameters.Length
+        }
+        if expanded && !hasParams {
+            return false
+        }
+        if !expanded && arguments.Length > parameters.Length {
+            return false
+        }
+        let slots = [parameters.Length]object?
+        let filled = [parameters.Length]bool
+        let expandedTail = List[BoundAttributeArgument]()
+        let slotIndices = [arguments.Length]int32
+        let parameterNames = [parameters.Length]string
+        let parameterIndexes = Dictionary[string, int32](StringComparer.Ordinal)
+        for var i = 0; i < parameters.Length; i++ {
+            parameterNames[i] = parameters[i].Name
+            parameterIndexes[parameters[i].Name] = i
+        }
+        for var i = 0; i < parameters.Length; i++ {
+            parameterIndexes.TryAdd(
+                SyntaxFacts.GetEmittedIdentifier(parameters[i].Name, IdentifierNameContext.Parameter, parameterNames),
+                i
+            )
+        }
+        var sawOutOfPositionName = false
+        for var sourceIndex = 0; sourceIndex < arguments.Length; sourceIndex++ {
+            let argument = arguments[sourceIndex]
+            var parameterIndex = sourceIndex
+            if argument.Name is {} sourceName {
+                parameterIndex = if parameterIndexes.TryGetValue(sourceName, out var matchedIndex) {
+                    matchedIndex
+                } else {
+                    -1
+                }
+                sawOutOfPositionName |= parameterIndex != sourceIndex
+            } else {
+                if sawOutOfPositionName {
+                    return false
+                }
+                if expanded && sourceIndex >= fixedCount {
+                    slotIndices[sourceIndex] = -1 - expandedTail.Count
+                    expandedTail.Add(argument)
+                    continue
+                }
+            }
+            if parameterIndex < 0 || (expanded && parameterIndex == parameters.Length - 1) {
+                return false
+            }
+            if parameterIndex >= parameters.Length {
+                positionalConflict = argument
+                return false
+            }
+            if filled[parameterIndex] {
+                if argument.Name != nil && (slots[parameterIndex] is BoundAttributeArgument and {Name: not nil}) {
+                    duplicateNamedArgument = argument
+                } else {
+                    positionalConflict = argument
+                }
+                return false
+            }
+            slots[parameterIndex] = argument
+            filled[parameterIndex] = true
+            slotIndices[sourceIndex] = parameterIndex
+        }
+        var usedDefault = false
+        for var i = 0; i < fixedCount; i++ {
+            if !filled[i] {
+                if !TryGetMetadataOptionalDefault(parameters[i], out var fallback) {
+                    return false
+                }
+                usedDefault = true
+                slots[i] = fallback
+                filled[i] = true
+            }
+        }
+        if !expanded {
+            for var i = fixedCount; i < parameters.Length; i++ {
+                if !filled[i] {
+                    return false
+                }
+            }
+            if (desiredForm == AttributeConstructorArgumentForm.Normal && usedDefault) ||
+                (desiredForm == AttributeConstructorArgumentForm.Defaulted && !usedDefault) {
+                return false
+            }
+        }
+        isSlotMatch = true
+        let slotConversions = [parameters.Length]AttributeArgumentConversionKind
+        for var i = 0; i < fixedCount; i++ {
+            if slots[i] is not BoundAttributeArgument supplied {
+                continue
+            }
+            let conversion = ClassifyMetadataAttributeArgumentConversion(
+                encoder,
+                imageSet,
+                importContext,
+                supplied.Value,
+                parameters[i].Type,
+                supplied.Type
+            )
+            if conversion == AttributeArgumentConversionKind.NotApplicable {
+                return false
+            }
+            slotConversions[i] = conversion
+        }
+        let argumentConversions = [arguments.Length]AttributeArgumentConversionKind
+        if !expanded {
+            for var sourceIndex = 0; sourceIndex < arguments.Length; sourceIndex++ {
+                argumentConversions[sourceIndex] = slotConversions[slotIndices[sourceIndex]]
+            }
+            effective = slots
+            conversions = argumentConversions
+            return true
+        }
+        if !TryGetMetadataArrayElementType(parameters[parameters.Length - 1].Type, out var elementType) {
+            return false
+        }
+        let tail = [expandedTail.Count]object?
+        let tailConversions = [expandedTail.Count]AttributeArgumentConversionKind
+        for var i = 0; i < expandedTail.Count; i++ {
+            let argument = expandedTail[i]
+            let conversion = ClassifyMetadataAttributeArgumentConversion(
+                encoder,
+                imageSet,
+                importContext,
+                argument.Value,
+                elementType!!,
+                argument.Type
+            )
+            if conversion == AttributeArgumentConversionKind.NotApplicable {
+                return false
+            }
+            tail[i] = argument
+            tailConversions[i] = conversion
+        }
+        for var sourceIndex = 0; sourceIndex < arguments.Length; sourceIndex++ {
+            let slotIndex = slotIndices[sourceIndex]
+            argumentConversions[sourceIndex] = if slotIndex >= 0 {
+                slotConversions[slotIndex]
+            } else {
+                tailConversions[-1 - slotIndex]
+            }
+        }
+        let result = [parameters.Length]object?
+        for var i = 0; i < fixedCount; i++ {
+            result[i] = slots[i]
+        }
+        result[parameters.Length - 1] = tail
+        effective = result
+        conversions = argumentConversions
+        return true
+    }
+
+    private func TryGetMetadataOptionalDefault(parameter MetadataParameter, out value object?) bool {
+        value = nil
+        if !parameter.IsOptional {
+            return false
+        }
+        if parameter.IsNullDefault {
+            value = nil
+            return true
+        }
+        if !parameter.HasDefaultValue {
+            return false
+        }
+        let raw = parameter.RawDefaultValue
+        if raw == DBNull.Value || raw == Missing.Value {
+            return false
+        }
+        value = raw
+        return true
+    }
+
+    private func TryGetMetadataArrayElementType(type TypeSymbol?, out elementType TypeSymbol?) bool {
+        elementType = nil
+        if type == nil {
+            return false
+        }
+        let core = MetadataModifiers.Strip(type.UnwrapAnyNullability())
+        switch core {
+            case mdArr is MetadataArrayTypeSymbol when mdArr.IsVector {
+                elementType = mdArr.ElementType
+                return true
+            }
+            case slice is SliceTypeSymbol {
+                elementType = slice.ElementType
+                return true
+            }
+            case arr is ArrayTypeSymbol {
+                elementType = arr.ElementType
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func ClassifyMetadataAttributeArgumentConversion(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        value object?,
+        paramType TypeSymbol,
+        argumentType TypeSymbol?
+    ) AttributeArgumentConversionKind {
+        let unwrappedParam = MetadataModifiers.Strip(paramType.UnwrapAnyNullability())
+        let paramSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedParam)
+        let unwrappedArg = if argumentType != nil {
+            MetadataModifiers.Strip(argumentType.UnwrapAnyNullability())
+        } else {
+            default(TypeSymbol?)
+        }
+        let argIsTyped = unwrappedArg != nil && unwrappedArg != TypeSymbol.Null
+        let argIsObject = argIsTyped && MetadataTypeSubstitution.TryGetSpecialType(
+            imageSet,
+            unwrappedArg!!
+        ) == SpecialType.Object
+
+        // 1. Target is System.Object: prefer Exact when argument is declared object, else ObjectFallback.
+        if paramSpecial == SpecialType.Object {
+            if !IsValidMetadataBoxedAttributeValue(encoder, imageSet, value, argumentType) {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if value == nil && !argIsTyped {
+                return AttributeArgumentConversionKind.UntypedNullToOtherReference
+            }
+            return if argIsObject {
+                AttributeArgumentConversionKind.Exact
+            } else {
+                AttributeArgumentConversionKind.ObjectFallback
+            }
+        }
+
+        // Declared object (`cast[object]("x")`) must never match a narrower parameter type.
+        if argIsObject {
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+        let paramIsValueType = IsMetadataValueTypeForAttribute(imageSet, unwrappedParam)
+        if argumentType?.IsStatedNullable == true && paramIsValueType {
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+
+        // 2. Null arguments: distinguish typed nil (`cast[string?](nil)`) from untyped `nil`.
+        if value == nil {
+            if paramIsValueType {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if argIsTyped {
+                if MetadataTypesMatchForAttribute(imageSet, importContext, unwrappedParam, unwrappedArg!!) {
+                    return AttributeArgumentConversionKind.Exact
+                }
+                if TryGetMetadataArrayElementType(unwrappedParam, out var nullParamElem) &&
+                    MetadataTypeSubstitution.TryGetSpecialType(imageSet, nullParamElem!!) == SpecialType.Object &&
+                    TryGetMetadataArrayElementType(unwrappedArg!!, out var nullArgElem) &&
+                    !IsMetadataValueTypeForAttribute(imageSet, nullArgElem!!) {
+                    return AttributeArgumentConversionKind.CovariantArray
+                }
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if TryGetMetadataArrayElementType(unwrappedParam, out var untypedNullElem) {
+                let elemSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, untypedNullElem!!)
+                return if elemSpecial == SpecialType.Object {
+                    AttributeArgumentConversionKind.UntypedNullToObjectArray
+                } else {
+                    AttributeArgumentConversionKind.UntypedNullToReferenceArray
+                }
+            }
+            if paramSpecial == SpecialType.String || IsMetadataSystemType(unwrappedParam) {
+                return AttributeArgumentConversionKind.UntypedNullToOtherReference
+            }
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+
+        // 3. Enum identity (validate declared enum type before inspecting boxed numeric values).
+        let paramIsEnum = encoder.TryGetEnumUnderlyingType(unwrappedParam, out var enumUnderlying)
+        let argIsEnum = argIsTyped &&
+            (encoder.IsEnumType(unwrappedArg!!) || unwrappedArg?.ClrType?.IsEnumSafe() == true)
+        if argIsTyped {
+            if paramIsEnum != argIsEnum {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            if paramIsEnum {
+                return if MetadataTypesMatchForAttribute(imageSet, importContext, unwrappedParam, unwrappedArg!!) {
+                    AttributeArgumentConversionKind.Exact
+                } else {
+                    AttributeArgumentConversionKind.NotApplicable
+                }
+            }
+        } else if paramIsEnum {
+            return if IsExactPrimitiveMatch(
+                MetadataTypeSubstitution.TryGetSpecialType(imageSet, enumUnderlying!!),
+                value
+            ) {
+                AttributeArgumentConversionKind.Exact
+            } else {
+                AttributeArgumentConversionKind.NotApplicable
+            }
+        }
+
+        // 4. Array parameters: validate declared array element type (including covariance to object[])
+        //    and read elements via System.Array so typed value-type arrays (`int32[]`) work.
+        if TryGetMetadataArrayElementType(unwrappedParam, out var paramElem) {
+            if value is not System.Array rawArray {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            let unwrappedParamElem = MetadataModifiers.Strip(paramElem!!.UnwrapAnyNullability())
+            let paramElemIsObject = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedParamElem) ==
+            SpecialType.Object
+            var arrayConversion = AttributeArgumentConversionKind.Exact
+            if argIsTyped {
+                if !TryGetMetadataArrayElementType(unwrappedArg!!, out var argElem) {
+                    return AttributeArgumentConversionKind.NotApplicable
+                }
+                let unwrappedArgElem = MetadataModifiers.Strip(argElem!!.UnwrapAnyNullability())
+                if paramElemIsObject {
+                    if MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArgElem) == SpecialType.Object {
+                        arrayConversion = AttributeArgumentConversionKind.Exact
+                    } else if !IsMetadataValueTypeForAttribute(imageSet, unwrappedArgElem) {
+                        arrayConversion = AttributeArgumentConversionKind.CovariantArray
+                    } else {
+                        return AttributeArgumentConversionKind.NotApplicable
+                    }
+                } else if !MetadataTypesMatchForAttribute(
+                    imageSet,
+                    importContext,
+                    unwrappedParamElem,
+                    unwrappedArgElem
+                ) {
+                    return AttributeArgumentConversionKind.NotApplicable
+                }
+            } else if paramElemIsObject {
+                let runtimeElem = rawArray.GetType().GetElementType()
+                if runtimeElem != nil && !runtimeElem.IsSameAs(typeof(object)) {
+                    if runtimeElem.IsValueType {
+                        return AttributeArgumentConversionKind.NotApplicable
+                    }
+                    arrayConversion = AttributeArgumentConversionKind.CovariantArray
+                }
+            }
+            for var i = 0; i < rawArray.Length; i++ {
+                let item = rawArray.GetValue(i)
+                let inner = if item is BoundAttributeArgument argItem {
+                    ClassifyMetadataAttributeArgumentConversion(
+                        encoder,
+                        imageSet,
+                        importContext,
+                        argItem.Value,
+                        unwrappedParamElem,
+                        argItem.Type
+                    )
+                } else {
+                    ClassifyMetadataAttributeArgumentConversion(
+                        encoder,
+                        imageSet,
+                        importContext,
+                        item,
+                        unwrappedParamElem,
+                        nil
+                    )
+                }
+                if inner == AttributeArgumentConversionKind.NotApplicable {
+                    return AttributeArgumentConversionKind.NotApplicable
+                }
+            }
+            return arrayConversion
+        }
+
+        // 5. System.Type parameter.
+        if IsMetadataSystemType(unwrappedParam) {
+            if argIsTyped && !IsMetadataSystemType(unwrappedArg!!) && unwrappedArg?.ClrType?.IsSameAs(typeof(Type)) !=
+            true {
+                return AttributeArgumentConversionKind.NotApplicable
+            }
+            return if value is TypeSymbol || value is Type {
+                AttributeArgumentConversionKind.Exact
+            } else {
+                AttributeArgumentConversionKind.NotApplicable
+            }
+        }
+
+        // 6. Primitive & string parameters: declared type must match when present.
+        if argIsTyped && MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArg!!) != paramSpecial {
+            return AttributeArgumentConversionKind.NotApplicable
+        }
+        return if IsExactPrimitiveMatch(paramSpecial, value) {
+            AttributeArgumentConversionKind.Exact
+        } else {
+            AttributeArgumentConversionKind.NotApplicable
+        }
+    }
+
+    private func IsValidMetadataBoxedAttributeValue(
+        encoder MetadataCustomAttributeEncoder,
+        imageSet ReferenceImageSet,
+        value object?,
+        argumentType TypeSymbol?
+    ) bool {
+        if value is BoundAttributeArgument nestedArg {
+            return IsValidMetadataBoxedAttributeValue(encoder, imageSet, nestedArg.Value, nestedArg.Type)
+        }
+        if value == nil {
+            return true
+        }
+        if value is bool or
+            char or
+            int8 or
+            uint8 or
+            int16 or
+            uint16 or
+            int32 or
+            uint32 or
+            int64 or
+            uint64 or
+            float32 or
+            float64 or
+            string or
+            TypeSymbol or
+            Type or
+            Enum {
+            return true
+        }
+        if value is System.Array rawArray {
+            if argumentType != nil {
+                let unwrappedArg = MetadataModifiers.Strip(argumentType.UnwrapAnyNullability())
+                if TryGetMetadataArrayElementType(unwrappedArg, out var elemType) &&
+                    !encoder.IsValidAttributeMemberScalarType(elemType) {
+                    return false
+                }
+            }
+            for var i = 0; i < rawArray.Length; i++ {
+                let item = rawArray.GetValue(i)
+                let itemOk = if item is BoundAttributeArgument argItem {
+                    IsValidMetadataBoxedAttributeValue(encoder, imageSet, argItem.Value, argItem.Type)
+                } else {
+                    IsValidMetadataBoxedAttributeValue(encoder, imageSet, item, nil)
+                }
+                if !itemOk {
+                    return false
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private func IsMetadataValueTypeForAttribute(imageSet ReferenceImageSet, type TypeSymbol) bool {
+        let stripped = MetadataModifiers.Strip(type)
+        if MetadataSymbolEmitter.IsHandleBackedValueType(stripped) {
+            return true
+        }
+        if stripped is EnumSymbol || (stripped is StructSymbol s && !s.IsClass) {
+            return true
+        }
+        let special = MetadataTypeSubstitution.TryGetSpecialType(imageSet, stripped)
+        return switch special {
+            case SpecialType.Boolean or
+                SpecialType.Char or
+                SpecialType.SByte or
+                SpecialType.Byte or
+                SpecialType.Int16 or
+                SpecialType.UInt16 or
+                SpecialType.Int32 or
+                SpecialType.UInt32 or
+                SpecialType.Int64 or
+                SpecialType.UInt64 or
+                SpecialType.Single or
+                SpecialType.Double or
+                SpecialType.IntPtr or
+                SpecialType.UIntPtr or
+                SpecialType.Decimal: true
+            default: stripped.ClrType?.IsValueType == true
+        }
+    }
+
+    private func MetadataTypesMatchForAttribute(
+        imageSet ReferenceImageSet,
+        importContext CompilationImportContext,
+        expected TypeSymbol,
+        actual TypeSymbol
+    ) bool {
+        let a = MetadataModifiers.Strip(expected.UnwrapAnyNullability())
+        let b = MetadataModifiers.Strip(actual.UnwrapAnyNullability())
+        if object.ReferenceEquals(a, b) {
+            return true
+        }
+        let specialA = MetadataTypeSubstitution.TryGetSpecialType(imageSet, a)
+        let specialB = MetadataTypeSubstitution.TryGetSpecialType(imageSet, b)
+        if specialA != SpecialType.None && specialA == specialB {
+            return true
+        }
+        if IsMetadataSystemType(a) && (IsMetadataSystemType(b) || b.ClrType?.IsSameAs(typeof(Type)) == true) {
+            return true
+        }
+        if TryGetMetadataArrayElementType(a, out var elemA) && TryGetMetadataArrayElementType(b, out var elemB) {
+            return MetadataTypesMatchForAttribute(imageSet, importContext, elemA!!, elemB!!)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+            return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
+        }
+        return MetadataAssignability.AreStructurallyEqual(imageSet, a, b, importContext)
+    }
+
+    private func IsMetadataSystemType(type TypeSymbol) bool -> type is MetadataTypeSymbol md &&
+        md.FullName == "System.Type"
+
+    private func IsExactPrimitiveMatch(special SpecialType, value object?) bool -> switch special {
+        case SpecialType.Boolean: value is bool
+        case SpecialType.Char: value is char
+        case SpecialType.SByte: value is int8
+        case SpecialType.Byte: value is uint8
+        case SpecialType.Int16: value is int16
+        case SpecialType.UInt16: value is uint16
+        case SpecialType.Int32: value is int32
+        case SpecialType.UInt32: value is uint32
+        case SpecialType.Int64: value is int64
+        case SpecialType.UInt64: value is uint64
+        case SpecialType.Single: value is float32
+        case SpecialType.Double: value is float64
+        case SpecialType.String: value is string
+        default: false
     }
 
     /// Issue #1921: emits a `CustomAttribute` row for an attribute whose
@@ -828,9 +1898,9 @@ internal class CustomAttributeEncoder {
         let constructorCandidates = List[(Constructor ConstructorSymbol?, Parameters ImmutableArray[ParameterSymbol])]()
         if attributeType.HasPrimaryConstructor &&
             this.resolvePrimaryCtorToken != nil &&
-            !attributeType
-            .EffectiveExplicitConstructors
-            .Any((ctor ConstructorSymbol) -> ctor.IsSynthesizedFromPrimaryConstructor) {
+            !attributeType.EffectiveExplicitConstructors.Any(
+            (ctor ConstructorSymbol) -> ctor.IsSynthesizedFromPrimaryConstructor
+        ) {
             constructorCandidates.Add((nil, attributeType.PrimaryConstructorParameters))
         }
         if this.resolveExplicitCtorToken != nil {
@@ -1059,8 +2129,7 @@ internal class CustomAttributeEncoder {
                 argument.Value == nil &&
                 unwrappedArgumentType.ClrType is {} scalarNullClr &&
                 NormalizeWellKnownType(scalarNullClr) is {} normalizedScalarNull &&
-                normalizedScalarNull
-                .IsSameAs(typeof(Type)) {
+                normalizedScalarNull.IsSameAs(typeof(Type)) {
                 WriteCustomAttributeFieldOrPropertyType(bb, typeof(Type))
                 this.WriteCustomAttributeFixedArg(bb, typeof(Type), nil)
                 return
@@ -1188,7 +2257,7 @@ internal class CustomAttributeEncoder {
     /// the wrapped part's (respectively the core library's).
     /// @param type The symbolic type to serialise.
     /// @returns The assembly-qualified name.
-    private func GetSerializedTypeName(type TypeSymbol) string {
+    internal func GetSerializedTypeName(type TypeSymbol) string {
         let (name, assembly) = this.GetSerializedTypeParts(type)
         return name + ", " + assembly
     }
@@ -1200,18 +2269,13 @@ internal class CustomAttributeEncoder {
     /// @param type The symbolic type.
     /// @returns The name part and the assembly part.
     private func GetSerializedTypeParts(type TypeSymbol)(Name string, Assembly string) {
+        if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            return this.BuildNullableParts(valueUnderlying)
+        }
+        if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            return this.GetSerializedTypeParts(referenceUnderlying)
+        }
         switch type {
-            case nullable is NullableTypeSymbol when nullable.UnderlyingType is {} underlying {
-                // A nullable REFERENCE has no distinct runtime type (ADR: the
-                // annotation is metadata over the same CLR shape), so it
-                // serialises as its underlying type. A nullable VALUE type is a
-                // real `System.Nullable<T>` instantiation.
-                return if NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    this.BuildNullableParts(underlying)
-                } else {
-                    this.GetSerializedTypeParts(underlying)
-                }
-            }
             case _ is MapTypeSymbol or
                 _ is TupleTypeSymbol or
                 _ is FunctionTypeSymbol or
@@ -1232,27 +2296,43 @@ internal class CustomAttributeEncoder {
                     "[" + String(',', Math.Max(rectangular.Rank - 1, 0)) + "]"
                 )
             }
+            case modified is MetadataModifiedTypeSymbol {
+                return this.GetSerializedTypeParts(modified.Unmodified)
+            }
+            case mdArray is MetadataArrayTypeSymbol {
+                return AppendNameSuffix(
+                    this.GetSerializedTypeParts(mdArray.ElementType),
+                    if mdArray.IsVector {
+                        "[]"
+                    } else {
+                        "[*]"
+                    }
+                )
+            }
+            case ptr is PointerTypeSymbol {
+                return AppendNameSuffix(this.GetSerializedTypeParts(ptr.PointeeType), "*")
+            }
+            case mdType is MetadataTypeSymbol {
+                return (mdType.FullName, mdType.Module.Identity.ToString())
+            }
+            case constructedMeta is ConstructedMetadataTypeSymbol {
+                return (
+                    constructedMeta.Definition.FullName + this.BuildArgumentList(constructedMeta.TypeArguments),
+                    constructedMeta.Definition.Module.Identity.ToString()
+                )
+            }
             case ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported when !imported
                 .TypeArguments
                 .IsDefaultOrEmpty {
                 return (
                     (openDefinition.FullName ?? openDefinition.Name) + this.BuildArgumentList(imported.TypeArguments),
-                    openDefinition
-                        .Assembly
-                        .FullName ??
-                        openDefinition
-                        .Assembly
-                        .GetName()
-                        .Name ??
+                    openDefinition.Assembly.FullName ??
+                        openDefinition.Assembly.GetName().Name ??
                         this.CompilationAssemblyName()
                 )
             }
-            case StructSymbol{ClrType: nil} structType when !structType
-                .EnclosingTypeArguments
-                .IsDefaultOrEmpty ||
-                !structType
-                .TypeArguments
-                .IsDefaultOrEmpty {
+            case StructSymbol{ClrType: nil} structType when !structType.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                !structType.TypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(structType.Definition!!) + this.BuildArgumentList(
                         Flatten(structType.EnclosingTypeArguments, structType.TypeArguments)
@@ -1263,9 +2343,7 @@ internal class CustomAttributeEncoder {
             case InterfaceSymbol{ClrType: nil} interfaceType when !interfaceType
                 .EnclosingTypeArguments
                 .IsDefaultOrEmpty ||
-                !interfaceType
-                .TypeArguments
-                .IsDefaultOrEmpty {
+                !interfaceType.TypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(interfaceType.Definition ?? interfaceType) + this.BuildArgumentList(
                         Flatten(interfaceType.EnclosingTypeArguments, interfaceType.TypeArguments)
@@ -1336,10 +2414,7 @@ internal class CustomAttributeEncoder {
     private func BuildNullableParts(underlying TypeSymbol)(Name string, Assembly string) {
         let (innerName, innerAssembly) = this.GetSerializedTypeParts(underlying)
         let suffix = "[[" + innerName + ", " + innerAssembly + "]]"
-        if this
-            .emitCtx
-            .References
-            .TryResolveType("System.Nullable`1", requireExternalVisibility: false, out var nullableOpen) &&
+        if this.emitCtx.TryResolveType("System.Nullable`1", requireExternalVisibility: false, out var nullableOpen) &&
             nullableOpen != nil {
             return (
                 (nullableOpen.FullName ?? "System.Nullable`1") + suffix,
@@ -1520,10 +2595,7 @@ internal class CustomAttributeEncoder {
         argumentParts IReadOnlyCollection[(Name string, Assembly string)],
         out parts(Name string, Assembly string)
     ) bool {
-        if !this
-            .emitCtx
-            .References
-            .TryResolveType(openDefinitionName, requireExternalVisibility: false, out var open_) ||
+        if !this.emitCtx.TryResolveType(openDefinitionName, requireExternalVisibility: false, out var open_) ||
             open_ == nil {
             parts = default((Name string, Assembly string))
             return false
@@ -1548,13 +2620,8 @@ internal class CustomAttributeEncoder {
 
     /// Gets the identity of the assembly being emitted.
     /// @returns The assembly's simple name.
-    private func CompilationAssemblyName() string -> this
-        .emitCtx
-        .AssemblyNameOverride ??
-        this
-        .emitCtx
-        .Program
-        .PackageName ??
+    private func CompilationAssemblyName() string -> this.emitCtx.AssemblyNameOverride ??
+        this.emitCtx.Program.PackageName ??
         "Default"
 
     private func WriteCustomAttributeNamedArg(bb BlobBuilder, attributeType Type, arg BoundAttributeArgument) {
@@ -1651,7 +2718,7 @@ internal class CustomAttributeEncoder {
             if type == nil {
                 return false
             }
-            if type is PlatformTypeSymbol {
+            if type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             for element in type.GetElementPositions() {
@@ -1945,9 +3012,7 @@ internal class CustomAttributeEncoder {
         private func DescribeArgumentList(positional ImmutableArray[BoundAttributeArgument]) string -> string.Join(
             ", ",
             positional.Select(
-                (argument BoundAttributeArgument) -> argument
-                    .Type
-                    ?.Name ??
+                (argument BoundAttributeArgument) -> argument.Type?.Name ??
                     (
                     if argument.Value is {} value {
                         value.GetType().Name
@@ -2166,9 +3231,7 @@ internal class CustomAttributeEncoder {
             for current in attributeType.GetHierarchy() {
                 for staticProperty in current.StaticProperties {
                     if !staticProperty.IsIndexer &&
-                        staticProperty
-                        .Parameters
-                        .Length == 0 &&
+                        staticProperty.Parameters.Length == 0 &&
                         staticProperty.Name == emittedName {
                         return false
                     }
@@ -2656,17 +3719,19 @@ internal class CustomAttributeEncoder {
             let unwrappedSupplied = UnwrapAttributeReferenceNullability(suppliedType)
             let unwrappedDeclared = UnwrapAttributeReferenceNullability(declaredParamType)
             if NullableLifting.GetValueTypeNullableUnderlyingClr(paramType) is {} nullableUnderlying {
-                if unwrappedSupplied is NullableTypeSymbol suppliedNullable {
+                if unwrappedSupplied != nil && unwrappedSupplied.TryGetStatedNullableUnderlying(
+                    out var suppliedUnderlying
+                ) {
                     return if supplied == nil {
                         ClassifyTypedNullAttributeArgumentConversion(
                             NormalizeWellKnownType(nullableUnderlying)!!,
-                            suppliedNullable.UnderlyingType,
+                            suppliedUnderlying,
                             unwrappedDeclared
                         )
                     } else if ClassifyAttributeArgumentConversion(
                         supplied,
                         nullableUnderlying,
-                        suppliedNullable.UnderlyingType,
+                        suppliedUnderlying,
                         declaredParamType
                     ) !=
                     AttributeArgumentConversionKind.NotApplicable {
@@ -2700,9 +3765,7 @@ internal class CustomAttributeEncoder {
             paramType = NormalizeWellKnownType(paramType)!!
             let suppliedIsObject = unwrappedSupplied != nil &&
                 unwrappedSupplied != TypeSymbol.Null &&
-                unwrappedSupplied
-                .ClrType
-                ?.FullName == "System.Object"
+                unwrappedSupplied.ClrType?.FullName == "System.Object"
             // Everything is assignable to System.Object. Compared by name so the
             // check holds for attribute types resolved through a MetadataLoadContext.
             if paramType.FullName == "System.Object" {
@@ -2715,7 +3778,7 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.ObjectFallback
                 }
             }
-            if suppliedIsObject || (unwrappedSupplied is NullableTypeSymbol && paramType.IsValueType) {
+            if suppliedIsObject || (unwrappedSupplied?.IsStatedNullable == true && paramType.IsValueType) {
                 return AttributeArgumentConversionKind.NotApplicable
             }
             if supplied == nil {
@@ -2849,8 +3912,7 @@ internal class CustomAttributeEncoder {
                 supplied is []object? widenedElements &&
                 GetOneDimensionalArrayElementType(unwrappedSupplied)?.ClrType is {} declaredElementType &&
                 NormalizeWellKnownType(declaredElementType) is {} normalizedElementType &&
-                string
-                .Equals(normalizedElementType.FullName, parameterElementType.FullName, StringComparison.Ordinal) {
+                string.Equals(normalizedElementType.FullName, parameterElementType.FullName, StringComparison.Ordinal) {
                 for element in widenedElements {
                     if !ArgAssignable(element, parameterElementType) {
                         return AttributeArgumentConversionKind.NotApplicable
@@ -2900,8 +3962,7 @@ internal class CustomAttributeEncoder {
                 let suppliedElementClr = GetOneDimensionalArrayElementType(unwrappedSupplied)?.ClrType
                 return if suppliedElementClr != nil &&
                     NormalizeWellKnownType(suppliedElementClr) is {} normalizedSuppliedElement &&
-                    string
-                    .Equals(normalizedSuppliedElement.FullName, paramElement.FullName, StringComparison.Ordinal) {
+                    string.Equals(normalizedSuppliedElement.FullName, paramElement.FullName, StringComparison.Ordinal) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -2910,8 +3971,7 @@ internal class CustomAttributeEncoder {
             return if GetOneDimensionalArrayElementType(unwrappedSupplied) == nil &&
                 unwrappedSupplied.ClrType is {} suppliedClr &&
                 NormalizeWellKnownType(suppliedClr) is {} normalizedSupplied &&
-                string
-                .Equals(normalizedSupplied.FullName, paramType.FullName, StringComparison.Ordinal) {
+                string.Equals(normalizedSupplied.FullName, paramType.FullName, StringComparison.Ordinal) {
                 AttributeArgumentConversionKind.Exact
             } else {
                 AttributeArgumentConversionKind.NotApplicable
@@ -3001,23 +4061,11 @@ internal class CustomAttributeEncoder {
         }
 
         private func IsObjectArrayType(type Type) bool -> type.IsArray && type.GetArrayRank() == 1 &&
-            type
-            .GetElementType()?.FullName == "System.Object"
+            type.GetElementType()?.FullName == "System.Object"
 
-        private func UnwrapAttributeReferenceNullability(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                return current
-            }
-        }
+        private func UnwrapAttributeReferenceNullability(
+            type TypeSymbol?
+        ) TypeSymbol? -> type?.StripTopLevelReferenceNullability()
 
         private func GetOneDimensionalArrayElementType(
             type TypeSymbol?
@@ -3195,11 +4243,8 @@ internal class CustomAttributeEncoder {
                 .Where(
                 (candidate MemberInfo) -> (
                     candidate is PropertyInfo property &&
-                        property
-                        .SetMethod
-                        ?.IsPublic == true &&
-                        property
-                        .GetIndexParameters().Length == 0
+                        property.SetMethod?.IsPublic == true &&
+                        property.GetIndexParameters().Length == 0
                 ) ||
                     candidate is FieldInfo &&
                     candidate.IsInitOnly == false &&
@@ -3211,8 +4256,7 @@ internal class CustomAttributeEncoder {
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
             member = members.FirstOrDefault((candidate MemberInfo) -> candidate.Name == emittedName) ??
-                members
-                .FirstOrDefault(
+                members.FirstOrDefault(
                 (candidate MemberInfo) -> SyntaxFacts.GetEmittedIdentifier(
                     candidate.Name,
                     IdentifierNameContext.General,

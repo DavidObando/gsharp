@@ -319,9 +319,11 @@ internal class PatternBinder {
     ) BoundPattern {
         // Non-nullable CLR values cannot match nil, so `not nil` is a total
         // boolean pattern. Keep switch diagnostics unchanged.
+        // Imported C# 15 struct unions can contain a null `Value`, so `not nil` is not total (#6366).
         if bindingContext == PatternBindingContext.IsExpression && Binder.IsNonNullableValueTypeForConstraint(
             discriminantType
         ) &&
+            !UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) &&
             IsNilPattern(syntax.Pattern) {
             return BoundDiscardPattern(syntax, discriminantType)
         }
@@ -349,7 +351,9 @@ internal class PatternBinder {
         expressionResolved = !(expression is BoundErrorExpression) && expression.Type != TypeSymbol.Error
         if ByteStringTypes.IsDefinition(expression.Type.ClrType) {
             Diagnostics.ReportSwitchCaseValueNotConstant(syntax.Expression.Location)
-            return BoundConstantPattern(syntax, discriminantType, BoundErrorExpression(syntax))
+            let error = BoundErrorExpression(syntax)
+            error.KeepOperands(expression)
+            return BoundConstantPattern(syntax, discriminantType, error)
         }
         // Issue #1157: adapt a constant integer LITERAL case label that fits the
         // discriminant's integer type to that type, mirroring the constant
@@ -358,17 +362,62 @@ internal class PatternBinder {
         // would be rejected with GS0171 even though it clearly fits. A nullable
         // discriminant targets its underlying type; out-of-range labels are left
         // untouched so the existing GS0171 path still fires.
-        let adaptTarget = if discriminantType is NullableTypeSymbol nullableTarget {
-            nullableTarget.UnderlyingType
+        let adaptTarget = if discriminantType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+            nullableTargetUnderlying
         } else {
             discriminantType
         }
         if ExpressionBinder.IsIntegerType(adaptTarget) &&
             expression.Type != adaptTarget &&
             TryGetConstantIntegerLiteralValue(expression, out var literalValue) &&
-            ExpressionBinder
-            .TryAdaptIntegerLiteral(literalValue, adaptTarget, out var adaptedValue) {
-            expression = BoundLiteralExpression(syntax.Expression, adaptedValue)
+            ExpressionBinder.TryAdaptIntegerLiteral(literalValue, adaptTarget, out var adaptedValue) {
+            expression = BoundLiteralExpression.Adapt(syntax.Expression, adaptedValue, expression)
+        }
+        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _, binderCtx.References) {
+            if isNilLiteral(expression) {
+                let nullPlan = UnionTypeOperations.TryCreateNullCheckPlan(discriminantType, binderCtx.References)
+                return BoundConstantPattern(syntax, discriminantType, expression){UnionUnwrap = nullPlan}
+            }
+            if UnionTypeOperations.TryResolveCaseTypeForConstant(
+                discriminantType,
+                expression,
+                out var matchedCaseType,
+                out var adaptedConstant
+            ) {
+                // Preserve value-type runtime comparison types when matching against a broader non-string reference case
+                // (such as `object` or `IComparable`) so emission and async spilling apply BoxedFloatEquals / ObjectEquals (#6366).
+                let compareTarget = if matchedCaseType != TypeSymbol.String && !UnionTypeOperations.IsValueTypeCase(
+                    matchedCaseType
+                ) &&
+                    UnionTypeOperations.IsValueTypeCase(adaptedConstant.Type) {
+                    TypeSymbol.Object
+                } else {
+                    matchedCaseType
+                }
+                let caseValue = if Conversion.ClassifyNonStructural(adaptedConstant.Type, compareTarget).IsIdentity {
+                    adaptedConstant
+                } else {
+                    conversions.BindConversion(syntax.Expression.Location, adaptedConstant, compareTarget)
+                }
+                if caseValue is BoundConversionExpression inputConversion && !object.ReferenceEquals(
+                    caseValue,
+                    adaptedConstant
+                ) {
+                    inputConversion.IsPatternInputConversion = true
+                }
+                let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(
+                    discriminantType,
+                    matchedCaseType,
+                    binderCtx.References
+                )
+                return BoundConstantPattern(syntax, discriminantType, caseValue){UnionUnwrap = valuePlan}
+            }
+            if expression.Type != TypeSymbol.Error && discriminantType != TypeSymbol.Error {
+                Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
+            }
+            let unionConstError = BoundErrorExpression(syntax)
+            unionConstError.KeepOperands(expression)
+            return BoundConstantPattern(syntax, discriminantType, unionConstError)
         }
         // A successful type pattern can narrow `object` to a non-nullable
         // reference type before the right side of `and` is bound. Keep
@@ -377,12 +426,20 @@ internal class PatternBinder {
         if isNilLiteral(expression) && IsNonNullableReferencePatternInput(discriminantType) {
             return BoundConstantPattern(syntax, discriminantType, expression)
         }
-        let conversion = Conversion.Classify(expression.Type, discriminantType)
+        let conversionTarget = if expression.Type.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+            IsNonNullableReferencePatternInput(discriminantType) {
+            NullableTypeSymbol.Get(discriminantType)
+        } else {
+            discriminantType
+        }
+        let conversion = Conversion.Classify(expression.Type, conversionTarget)
         if !conversion.Exists || conversion.IsExplicit {
             if expression.Type != TypeSymbol.Error && discriminantType != TypeSymbol.Error {
                 Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
             }
-            return BoundConstantPattern(syntax, discriminantType, BoundErrorExpression(syntax))
+            let error = BoundErrorExpression(syntax)
+            error.KeepOperands(expression)
+            return BoundConstantPattern(syntax, discriminantType, error)
         }
         // Issue #2072: route the nil-arm conversion through the same
         // classifier entry point used everywhere else (`ConversionClassifier.
@@ -396,7 +453,7 @@ internal class PatternBinder {
         let value = if conversion.IsIdentity {
             expression
         } else {
-            conversions.BindConversion(syntax.Expression.Location, expression, discriminantType)
+            conversions.BindConversion(syntax.Expression.Location, expression, conversionTarget)
         }
         if value is BoundConversionExpression inputConversion && !object.ReferenceEquals(value, expression) {
             inputConversion.IsPatternInputConversion = true
@@ -406,14 +463,22 @@ internal class PatternBinder {
             discriminantType,
             discriminantType
         )
-        if op == nil && discriminantType is NullableTypeSymbol nullable {
+        if op == nil && discriminantType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let comparisonType = if isNilLiteral(expression) {
                 TypeSymbol.Null
             } else {
-                nullable.UnderlyingType
+                nullableUnderlying
             }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
-                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullable.UnderlyingType, nullable.UnderlyingType)
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullableUnderlying, nullableUnderlying)
+        } else if op == nil && discriminantType.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let comparisonType = if isNilLiteral(expression) {
+                TypeSymbol.Null
+            } else {
+                platformUnderlying
+            }
+            op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, platformUnderlying, platformUnderlying)
         }
         if op == nil && expression.Type != TypeSymbol.Error {
             Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
@@ -546,8 +611,8 @@ internal class PatternBinder {
             bindingContext == PatternBindingContext.IsExpression ||
                 bindingContext == PatternBindingContext.NegatedIsExpression
         ) &&
-            targetType is NullableTypeSymbol nullableTarget {
-            targetType = nullableTarget.UnderlyingType
+            targetType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+            targetType = nullableTargetUnderlying
         }
         let nameToken SyntaxToken? = identifier ?? designation
         let bindingIdentifier SyntaxToken? = if nameToken != nil && nameToken.ValueText != "_" {
@@ -603,7 +668,15 @@ internal class PatternBinder {
         } else {
             BindPropertyPattern(propertyPattern, targetType, nestedBindingContext, preferTypeNames)
         }
-        return BoundTypePattern(syntax, discriminantType, targetType, variable, hasBinding, boundProperty)
+        let unionPlan = UnionTypeOperations.TryCreateTypePatternPlan(
+            discriminantType,
+            targetType,
+            out _,
+            binderCtx.References
+        )
+        return BoundTypePattern(syntax, discriminantType, targetType, variable, hasBinding, boundProperty){
+            UnionUnwrap = unionPlan
+        }
     }
 
     /// ADR-0166: `{ ... } name` binds the matched, non-nil input at the
@@ -616,8 +689,8 @@ internal class PatternBinder {
         bindingContext PatternBindingContext,
         preferTypeNames bool
     ) BoundPattern {
-        let targetType = if discriminantType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let targetType = if discriminantType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             discriminantType
         }
@@ -643,8 +716,8 @@ internal class PatternBinder {
         // Recursive property patterns never match null. Member lookup therefore
         // runs against the non-null underlying type for both nullable references
         // and Nullable<T>; emitter/evaluator perform the corresponding guard.
-        let lookupType = if discriminantType is NullableTypeSymbol nullableDiscriminant {
-            nullableDiscriminant.UnderlyingType
+        let lookupType = if discriminantType.TryGetStatedNullableUnderlying(out var nullableDiscriminantUnderlying) {
+            nullableDiscriminantUnderlying
         } else {
             discriminantType
         }
@@ -790,8 +863,8 @@ internal class PatternBinder {
             let importedBase = TypeMemberModel.GetNearestImportedBase(structType)
             if importedBase?.ClrType != nil &&
                 TryBindClrPropertyPatternMember(
-                importedBase!!,
-                importedBase!!.ClrType!!,
+                importedBase,
+                importedBase.ClrType,
                 syntax,
                 bindingContext,
                 preferTypeNames,
@@ -946,19 +1019,65 @@ internal class PatternBinder {
         return false
     }
 
-    private func BindRelationalPattern(syntax RelationalPatternSyntax, discriminantType TypeSymbol) BoundPattern {
+    private func BindRelationalPattern(
+        syntax RelationalPatternSyntax,
+        discriminantType TypeSymbol
+    ) BoundPattern -> BindRelationalPatternCore(syntax, discriminantType, allowUnionUnwrap: true)
+
+    private func BindRelationalPatternCore(
+        syntax RelationalPatternSyntax,
+        discriminantType TypeSymbol,
+        allowUnionUnwrap bool
+    ) BoundPattern {
         let operatorKind = syntax.OperatorToken.Kind
         if operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken {
-            return BindRelationalEqualityPattern(syntax, discriminantType)
+            return BindRelationalEqualityPatternCore(syntax, discriminantType, allowUnionUnwrap)
+        }
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
+            discriminantType,
+            out _,
+            out _,
+            out _,
+            out _,
+            binderCtx.References
+        ) {
+            let probeValue = bindExpression(syntax.Expression)
+            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
+                discriminantType,
+                probeValue,
+                operatorKind,
+                out var matchedCaseType
+            ) {
+                let innerPattern = BindRelationalPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
+                if innerPattern is BoundRelationalPattern innerRel {
+                    innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
+                        discriminantType,
+                        matchedCaseType,
+                        binderCtx.References
+                    )
+                    return innerRel
+                }
+            }
+            Diagnostics.ReportRelationalPatternOperatorUndefined(
+                syntax.OperatorToken.Location,
+                operatorKind,
+                discriminantType
+            )
+            let fallbackOp = BoundBinaryOperator.Bind(
+                SyntaxKind.EqualsEqualsToken,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32
+            ) ??
+                throw InvalidOperationException("A relational pattern operator must be available.")
+            return BoundRelationalPattern(syntax, discriminantType, fallbackOp, probeValue)
         }
         var value = conversions.BindConversion(syntax.Expression, discriminantType, allowExplicit: false)
         var operandType = discriminantType
         // Issue #5681: a value-type `T?` input with a non-nullable value compares the underlying `T` values.
         // The emitter tests `HasValue` first, so the pattern has the lifted operator result.
-        if discriminantType is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
+        if discriminantType.TryGetValueNullableUnderlying(out var underlying) &&
             value is BoundConversionExpression lift &&
             lift.Type == discriminantType {
-            let underlying = nullable.UnderlyingType
             let source = lift.Expression
             let toUnderlying = Conversion.Classify(source.Type, underlying)
             if source.Type != TypeSymbol.Null && toUnderlying.Exists && toUnderlying.IsImplicit {
@@ -995,10 +1114,41 @@ internal class PatternBinder {
     // same operator decision in the pattern and in the expression. The value keeps its own type, as the right
     // operand of the expression does; only a target-dependent value (bare `default`, an untyped lambda) and a
     // method group take the input type.
-    private func BindRelationalEqualityPattern(
+    private func BindRelationalEqualityPatternCore(
         syntax RelationalPatternSyntax,
-        discriminantType TypeSymbol
+        discriminantType TypeSymbol,
+        allowUnionUnwrap bool
     ) BoundPattern {
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
+            discriminantType,
+            out _,
+            out _,
+            out _,
+            out _,
+            binderCtx.References
+        ) {
+            let probeMark = Diagnostics.Count
+            let probeValue = bindExpression(syntax.Expression)
+            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
+                discriminantType,
+                probeValue,
+                syntax.OperatorToken.Kind,
+                out var matchedCaseType
+            ) {
+                // Skip union dispatch when binding the selected payload comparison so a recursive union
+                // declaring U(U) cannot re-enter union resolution infinitely (#6366).
+                let innerPattern = BindRelationalEqualityPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
+                if innerPattern is BoundRelationalPattern innerRel {
+                    innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
+                        discriminantType,
+                        matchedCaseType,
+                        binderCtx.References
+                    )
+                    return innerRel
+                }
+            }
+            Diagnostics.TruncateTo(probeMark)
+        }
         var value = if ExpressionBinder.IsTargetDependentExpressionSyntax(syntax.Expression) {
             conversions.BindConversion(syntax.Expression, discriminantType, allowExplicit: false)
         } else {
@@ -1062,11 +1212,7 @@ internal class PatternBinder {
         // The discriminant may reach here wrapped in a nullability
         // annotation (NRT-annotated member reads); the indexable probe cares
         // only about the underlying imported construction.
-        let indexableSource = if discriminantType is NullabilityAnnotatedTypeSymbol annotatedIndexable {
-            annotatedIndexable.BaseType
-        } else {
-            discriminantType
-        }
+        let indexableSource = discriminantType.StripNullabilityAnnotation()
         if elementType == TypeSymbol.Error &&
             indexableSource is ImportedTypeSymbol importedIndexable &&
             importedIndexable.ClrType is Type indexableClr {
@@ -1074,9 +1220,7 @@ internal class PatternBinder {
             let indexer PropertyInfo? = indexableClr.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(
                 (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} indexParams &&
-                    indexParams[0]
-                    .ParameterType
-                    .IsSameAs(typeof(int32)) && p.GetGetMethod(nonPublic: false) != nil
+                    indexParams[0].ParameterType.IsSameAs(typeof(int32)) && p.GetGetMethod(nonPublic: false) != nil
             )
             if length != nil && indexer != nil {
                 elementType = if NativeSliceTypes.TryGetElement(discriminantType, out var nativeElement, out _) {
@@ -1097,8 +1241,7 @@ internal class PatternBinder {
                 for elementSyntax in syntax.Elements {
                     if elementSyntax is SlicePatternSyntax sliceSyntax &&
                         (sliceSyntax.Pattern != nil || sliceSyntax.CaptureIdentifier != nil) &&
-                        !NativeSliceTypes
-                        .TryGetElement(discriminantType, out _, out _) {
+                        !NativeSliceTypes.TryGetElement(discriminantType, out _, out _) {
                         Diagnostics.ReportListPatternRequiresArrayOrSlice(
                             sliceSyntax.DotDotToken.Location,
                             discriminantType
@@ -1203,16 +1346,9 @@ internal class PatternBinder {
 
     private func SyntaxPatternReadsInput(syntax PatternSyntax, inputType TypeSymbol) bool -> switch syntax {
         case DiscardPatternSyntax: false
-        case property is PropertyPatternSyntax: property
-            .Fields
-            .Count > 0 ||
-            inputType is NullableTypeSymbol ||
-            !GSharp
-            .Core
-            .CodeAnalysis
-            .Emit
-            .ReflectionMetadataEmitter
-            .IsValueTypeSymbol(inputType)
+        case property is PropertyPatternSyntax: property.Fields.Count > 0 ||
+            inputType.IsStatedNullable ||
+            !GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(inputType)
         case binary is BinaryPatternSyntax: SyntaxPatternReadsInput(binary.Left, inputType) ||
             SyntaxPatternReadsInput(binary.Right, inputType)
         case negation is NotPatternSyntax: SyntaxPatternReadsInput(negation.Pattern, inputType)
@@ -1306,7 +1442,11 @@ internal class PatternBinder {
             LocalVariableSymbol(name, isReadOnly: true, type, declaringSyntax)
         }
         if declaringSyntax != nil && retriedVariables != nil {
-            retriedVariables[declaringSyntax] = created
+            binderCtx.SetRetriedBinding(
+                retriedVariables,
+                cast[SyntaxNode](declaringSyntax),
+                cast[VariableSymbol](created)
+            )
         }
         return created
     }
@@ -1348,7 +1488,7 @@ internal class PatternBinder {
         }
 
         private func IsNonNullableReferencePatternInput(type TypeSymbol) bool {
-            if type is NullableTypeSymbol {
+            if type.IsStatedNullable {
                 return false
             }
             if type is StructSymbol structType {
@@ -1370,19 +1510,15 @@ internal class PatternBinder {
                 case lit is BoundLiteralExpression when lit.Value != nil && ExpressionBinder.IsIntegerLiteralValue(
                     lit.Value
                 ) {
-                    value = lit.Value!!
+                    value = lit.Value
                     return true
                 }
-                case unary is BoundUnaryExpression when unary
-                    .Op
-                    .Kind == BoundUnaryOperatorKind.Identity &&
+                case unary is BoundUnaryExpression when unary.Op.Kind == BoundUnaryOperatorKind.Identity &&
                     TryGetConstantIntegerLiteralValue(unary.Operand, out var positive) {
                     value = positive
                     return true
                 }
-                case unary is BoundUnaryExpression when unary
-                    .Op
-                    .Kind == BoundUnaryOperatorKind.Negation &&
+                case unary is BoundUnaryExpression when unary.Op.Kind == BoundUnaryOperatorKind.Negation &&
                     TryGetConstantIntegerLiteralValue(unary.Operand, out var operand) {
                     return TryNegateIntegerLiteral(operand, out value)
                 }

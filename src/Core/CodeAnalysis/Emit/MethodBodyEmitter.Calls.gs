@@ -42,11 +42,7 @@ internal partial class MethodBodyEmitter {
     /// @param call The bound chaining expression to emit.
     private func EmitConstructorChaining(call BoundConstructorChainingExpression) {
         if call.SelectedConstructor == nil ||
-            !this
-            .outer
-            .cache
-            .ExplicitCtorHandles
-            .TryGetValue(call.SelectedConstructor, out var ctorDefHandle) {
+            !this.outer.cache.ExplicitCtorHandles.TryGetValue(call.SelectedConstructor, out var ctorDefHandle) {
             throw InvalidOperationException(
                 "Constructor chaining target on '${call.SelectedConstructor?.DeclaringType?.Name}' has no emitted handle."
             )
@@ -90,7 +86,8 @@ internal partial class MethodBodyEmitter {
         if call.IsConstrainedTypeParameterCall {
             let constraintInterface InterfaceSymbol? = (call.ConstrainedInterfaceType as InterfaceSymbol) ??
                 (call.Method.ReceiverType as InterfaceSymbol)
-            let constraintClass StructSymbol? = call.ConstrainedReceiverTypeParameter!!.ClassConstraint as StructSymbol
+            let constraintClass StructSymbol? = (call.ConstrainedInterfaceType as StructSymbol) ??
+                call.ConstrainedReceiverTypeParameter!!.UnwrappedClassConstraintStruct
             let constraintOwner StructSymbol? = if constraintClass != nil {
                 ResolveUserInstanceMethodOwner(constraintClass, call.Method)
             } else {
@@ -131,7 +128,7 @@ internal partial class MethodBodyEmitter {
             }
             if !boxed {
                 this.il.OpCode(ILOpCode.Constrained)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(call.ConstrainedReceiverTypeParameter!!))
+                this.il.Token(this.ResolveElementTypeToken(call.ConstrainedReceiverTypeParameter!!))
             }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(constrainedMethodToken)
@@ -175,7 +172,8 @@ internal partial class MethodBodyEmitter {
         } else if receiverIface != nil {
             let (slotIface, openMethod) = ResolveInterfaceSlotOwner(receiverIface, call.Method)
             methodHandle = this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(slotIface, openMethod)
-        } else if call.Method.ReceiverType is StructSymbol importedReceiver && importedReceiver.ClrType != nil {
+        } else if call.Method.ReceiverType is StructSymbol importedReceiver &&
+            MetadataTypeSymbolQueries.IsImportedAggregate(importedReceiver) {
             methodHandle = this.outer.userTokens.ResolveUserInstanceMethodToken(importedReceiver, call.Method)
         } else if this.outer.cache.MethodHandles.TryGetValue(call.Method, out var defHandle) {
             methodHandle = defHandle
@@ -269,11 +267,11 @@ internal partial class MethodBodyEmitter {
         // delegate (e.g. `Func<int, int>`) resolves the MemberRef to
         // its concrete `Invoke` slot, so no `Delegate.DynamicInvoke`
         // marshalling is needed.
-        if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(call.FunctionType) {
+        if this.FunctionTypeRequiresSymbolicDelegate(call.FunctionType) {
             this.EmitExpression(call.Target)
             this.EmitImportedCallArguments(call.Arguments, call.ArgumentRefKinds)
             this.il.OpCode(ILOpCode.Callvirt)
-            this.il.Token(this.outer.memberRefs.GetFunctionDelegateInvokeRef(call.FunctionType))
+            this.il.Token(this.ResolveFunctionDelegateInvokeRef(call.FunctionType))
             return
         }
         this.EmitExpression(call.Target)
@@ -361,7 +359,7 @@ internal partial class MethodBodyEmitter {
         // naming VAR(n) for type-type parameters, MVAR(n) for
         // method-type parameters). GetElementTypeToken already handles
         // both shapes via TypeParameterSymbol.IsMethodTypeParameter.
-        let typeParamToken = this.outer.memberRefs.GetElementTypeToken(call.TypeParameter)
+        let typeParamToken = this.ResolveElementTypeToken(call.TypeParameter)
         // Issue #3525: the constraint is an imported CLR interface (e.g.
         // `T : IParsable[T]`) rather than a source G# interface — the slot
         // is a reflected MethodInfo, referenced via a MemberRef parented at
@@ -424,16 +422,39 @@ internal partial class MethodBodyEmitter {
     /// the override and cause infinite recursion).
     /// @param call The bound base-interface call to emit.
     private func EmitBaseInterfaceCall(call BoundBaseInterfaceCallExpression) {
-        // Load `this` (the implementing class instance).
-        this.EmitInstanceReceiver(call.Receiver)
+        // Value-type `this` is a managed pointer (S&); interface instance methods expect an object reference.
+        if MethodBodyHandleQueries.IsValueType(call.Receiver.Type) {
+            this.EmitExpression(call.Receiver)
+            this.il.OpCode(ILOpCode.Box)
+            this.il.Token(this.ResolveElementTypeToken(call.Receiver.Type))
+        } else {
+            // Load `this` (the implementing class instance).
+            this.EmitInstanceReceiver(call.Receiver)
+        }
         // Evaluate each argument left-to-right.
         for arg in call.Arguments {
             this.EmitExpression(arg)
         }
-        // Resolve the right token for the interface's default-body MethodDef.
-        // Non-generic interfaces: bare MethodDef. Generic interfaces:
-        // MemberRef parented at the constructed TypeSpec.
-        let methodToken = this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(call.Interface, call.Method)
+        var methodToken EntityHandle
+        if call.Property is {} prop {
+            methodToken = this
+                .outer
+                .userTokens
+                .ResolveUserPropertyAccessorToken(call.Interface, prop, call.IsSetterAccessor)
+        } else {
+            let (slotIface, openMethod) = ResolveInterfaceSlotOwner(call.Interface, call.Method)
+            methodToken = this.outer.userTokens.ResolveUserInterfaceInstanceMethodToken(slotIface, openMethod)
+            if call.Method.IsGeneric && !call.Method.TypeParameters.IsDefaultOrEmpty {
+                let asInstanceCall = BoundUserInstanceCallExpression(
+                    call.Syntax,
+                    call.Receiver,
+                    call.Method,
+                    call.Arguments,
+                    call.Type
+                ){MethodTypeArguments = call.MethodTypeArguments}
+                methodToken = this.outer.userTokens.BuildMethodSpecForGenericInstanceCall(methodToken, asInstanceCall)
+            }
+        }
         // ADR-0091: non-virtual `call`, NOT `callvirt`. Using callvirt would
         // re-dispatch through the v-table and re-enter the same override
         // that issued the base-call.
@@ -464,15 +485,9 @@ internal partial class MethodBodyEmitter {
         // (which the runtime rejects with BadImageFormat / "not fully
         // instantiated").
         var baseClass = call.BaseClass
-        if baseClass
-            .TypeArguments
-            .IsDefaultOrEmpty &&
-            !baseClass
-            .TypeParameters
-            .IsDefaultOrEmpty &&
-            call
-            .Receiver
-            .Type is StructSymbol baseReceiver {
+        if baseClass.TypeArguments.IsDefaultOrEmpty &&
+            !baseClass.TypeParameters.IsDefaultOrEmpty &&
+            call.Receiver.Type is StructSymbol baseReceiver {
             let baseDef = baseClass.Definition ?? baseClass
             let IsBaseDefinition = func (definition StructSymbol) bool {
                 return object.ReferenceEquals(definition, baseDef)
@@ -530,9 +545,9 @@ internal partial class MethodBodyEmitter {
 
         /// Gets or sets, per argument index, the Nullable<X> to wrap the emitted argument into (null = pass
         /// through).
-        private var _argumentWraps[]NullableTypeSymbol? = System.Array.Empty[NullableTypeSymbol?]()
+        private var _argumentWraps[]TypeSymbol? = System.Array.Empty[TypeSymbol?]()
 
-        prop ArgumentWraps[]NullableTypeSymbol? {
+        prop ArgumentWraps[]TypeSymbol? {
             get {
                 return _argumentWraps
             }
@@ -543,7 +558,7 @@ internal partial class MethodBodyEmitter {
 
         /// Gets or sets the Nullable<X> the call leaves on the stack when the declared return is the bare
         /// lifted T (null = no unwrap).
-        prop ReturnUnwrap NullableTypeSymbol?
+        prop ReturnUnwrap TypeSymbol?
     }
 
     // Issue #3226: decide whether (and how) the generic call must be
@@ -554,17 +569,9 @@ internal partial class MethodBodyEmitter {
         let fn = call.Function
         let tps = fn.TypeParameters
         if tps.IsDefaultOrEmpty ||
-            call
-            .MethodTypeArguments
-            .IsDefaultOrEmpty ||
-            call
-            .MethodTypeArguments
-            .Length != tps.Length ||
-            fn
-            .Parameters
-            .Length != call
-            .Arguments
-            .Length ||
+            call.MethodTypeArguments.IsDefaultOrEmpty ||
+            call.MethodTypeArguments.Length != tps.Length ||
+            fn.Parameters.Length != call.Arguments.Length ||
             fn.IsAsyncOrSuspending ||
             call.StaticGenericOwnerType != nil ||
             call.StaticGenericInterfaceOwnerType != nil {
@@ -585,16 +592,16 @@ internal partial class MethodBodyEmitter {
             // caller is itself generic) keeps the erased contract, and an
             // already-nullable X has no valid Nullable<Nullable<..>> form.
             if tp.HasValueTypeConstraint ||
-                x is NullableTypeSymbol ||
+                x.IsStatedNullable ||
                 x is TypeParameterSymbol ||
-                !ReflectionMetadataEmitter.IsValueTypeSymbol(x) {
+                !MethodBodyHandleQueries.IsValueType(x) {
                 continue
             }
             var hasNullableSlot = false
             var representable = true
             for var i = 0; i < fn.Parameters.Length && representable; i++ {
                 let pt = fn.Parameters[i].Type
-                if pt is NullableTypeSymbol pn && object.ReferenceEquals(pn.UnderlyingType, tp) {
+                if pt.TryGetStatedNullableUnderlying(out var ptUnderlying) && object.ReferenceEquals(ptUnderlying, tp) {
                     // A byref T?/T slot would need write-back through the
                     // lifted representation; keep the status quo there.
                     hasNullableSlot |= fn.Parameters[i].RefKind == RefKind.None
@@ -618,7 +625,7 @@ internal partial class MethodBodyEmitter {
             }
             let rt = fn.Type
             if object.ReferenceEquals(rt, tp) ||
-                (rt is NullableTypeSymbol rn && object.ReferenceEquals(rn.UnderlyingType, tp)) {
+                (rt.TryGetStatedNullableUnderlying(out var rtUnderlying) && object.ReferenceEquals(rtUnderlying, tp)) {
                 // Bare-T return unwraps after the call; T? return already
                 // matches the lifted Nullable<X>.
 
@@ -640,7 +647,7 @@ internal partial class MethodBodyEmitter {
             return nil
         }
         let plan = UnconstrainedNullableLiftPlan{TypeArguments: liftedArgs}
-        let wraps = [call.Arguments.Length]NullableTypeSymbol?
+        let wraps = [call.Arguments.Length]TypeSymbol?
         for var i = 0; i < fn.Parameters.Length; i++ {
             let pt = fn.Parameters[i].Type
             let tpIndex = IndexOfLiftedTypeParameter(tps, liftedTps, pt)
@@ -651,14 +658,14 @@ internal partial class MethodBodyEmitter {
             // the binder materialized as bare X (a `fb T` argument, or a
             // receiver that bound without the X → X? lift); an argument
             // already typed X? matches the slot as-is.
-            if !(call.Arguments[i].Type is NullableTypeSymbol) {
-                wraps[i] = cast[NullableTypeSymbol](plan.TypeArguments[tpIndex])
+            if !call.Arguments[i].Type.IsStatedNullable {
+                wraps[i] = plan.TypeArguments[tpIndex]
             }
         }
         plan.ArgumentWraps = wraps
         let retIndex = IndexOfLiftedTypeParameter(tps, liftedTps, fn.Type)
         if retIndex >= 0 && fn.Type is TypeParameterSymbol {
-            plan.ReturnUnwrap = cast[NullableTypeSymbol](plan.TypeArguments[retIndex])
+            plan.ReturnUnwrap = plan.TypeArguments[retIndex]
         }
         return plan
     }
@@ -668,25 +675,9 @@ internal partial class MethodBodyEmitter {
     // (user struct/enum/tuple) routes through the TypeSpec-parented ctor
     // MemberRef; a CLR-backed underlying closes System.Nullable`1 through the
     // ReferenceResolver (Issue #571) and refs its single-arg ctor.
-    private func EmitUnconstrainedNullableLiftWrap(lifted NullableTypeSymbol) {
+    private func EmitUnconstrainedNullableLiftWrap(lifted TypeSymbol) {
         this.il.OpCode(ILOpCode.Newobj)
-        if NullableLifting.RequiresSymbolicNullableGetValue(lifted) {
-            this.il.Token(this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(lifted))
-            return
-        }
-        let innerClr = lifted
-            .UnderlyingType
-            .ClrType ??
-            throw InvalidOperationException("Nullable<${lifted.UnderlyingType.Name}> lift has no CLR underlying type.")
-        if !NullableLifting.TryConstructNullable(this.outer.emitCtx.References, innerClr, out var nullableClr) {
-            throw InvalidOperationException(
-                "Cannot construct Nullable<${innerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-            )
-        }
-        let nullableInnerArg = nullableClr.GetGenericArguments()[0]
-        let ctor = nullableClr.GetConstructor([]Type{nullableInnerArg}) ??
-            throw InvalidOperationException("Nullable<${nullableInnerArg.FullName}> has no single-arg constructor.")
-        this.il.Token(this.outer.memberRefs.GetCtorReference(ctor))
+        this.il.Token(this.ResolveNullableCtorToken(lifted))
     }
 
     // Issue #3226: Nullable<X> → X unwrap for a lifted bare-T return.
@@ -694,11 +685,16 @@ internal partial class MethodBodyEmitter {
     // value cannot be nil in the source type system), and `unbox.any X`
     // reloads the value; an impossible nil would surface loudly as an NRE
     // rather than a silent default(X).
-    private func EmitUnconstrainedNullableLiftUnwrap(lifted NullableTypeSymbol) {
+    private func EmitUnconstrainedNullableLiftUnwrap(lifted TypeSymbol) {
+        let underlying = if lifted.TryGetStatedNullableUnderlying(out var liftedUnderlying) {
+            liftedUnderlying
+        } else {
+            lifted
+        }
         this.il.OpCode(ILOpCode.Box)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(lifted))
+        this.il.Token(this.ResolveElementTypeToken(lifted))
         this.il.OpCode(ILOpCode.Unbox_any)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(lifted.UnderlyingType))
+        this.il.Token(this.ResolveElementTypeToken(underlying))
     }
 
     shared {
@@ -810,9 +806,7 @@ internal partial class MethodBodyEmitter {
             let staticPrivateMethods = receiverIface.StaticPrivateMethods
             for var i = 0; i < staticPrivateMethods.Length; i++ {
                 if object.ReferenceEquals(staticPrivateMethods[i], substitutedMethod) &&
-                    i < def
-                    .StaticPrivateMethods
-                    .Length {
+                    i < def.StaticPrivateMethods.Length {
                     return def.StaticPrivateMethods[i]
                 }
             }
@@ -836,8 +830,8 @@ internal partial class MethodBodyEmitter {
         ) int32 {
             let tp TypeParameterSymbol? = declaredType as TypeParameterSymbol ??
                 (
-                if declaredType is NullableTypeSymbol n {
-                    n.UnderlyingType as TypeParameterSymbol
+                if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                    declaredUnderlying as TypeParameterSymbol
                 } else {
                     default(TypeParameterSymbol?)
                 }

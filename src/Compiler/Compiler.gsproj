@@ -14,8 +14,10 @@
          packing. The fixed list keeps the lock file independent of the host. -->
     <RuntimeIdentifiers Condition="'$(MSBuildRestoreSessionId)' != ''">linux-x64;linux-arm64;win-x64;win-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <PublishReadyToRun Condition="'$(MSBuildRestoreSessionId)' != '' and '$(GsharpSkipReadyToRunRestore)' != 'true'">true</PublishReadyToRun>
-      <!-- Disable tiered PGO instrumentation in the published payload (#5120). Tiered compilation stays on. -->
+    <!-- Disable tiered PGO instrumentation in the published payload (#5120). Tiered compilation stays on. -->
     <TieredPGO>false</TieredPGO>
+    <!-- Run on .NET 10 and roll forward to .NET 11-only hosts (#5765). -->
+    <RollForward>Major</RollForward>
     <!-- Issue #4910: ship this checkout's runtime rather than the pinned SDK's implicit copy. -->
     <GsharpNoChannelsRuntime>true</GsharpNoChannelsRuntime>
     <GsharpNoValuesRuntime>true</GsharpNoValuesRuntime>

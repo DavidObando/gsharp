@@ -138,6 +138,9 @@ shared class AsyncBoundTreeQueries {
         if statement == nil {
             return false
         }
+        if memo == nil {
+            return BodyFacts.ContainsAwait(statement)
+        }
         let probe = AwaitDetector(memo)
         probe.VisitStatement(statement)
         return probe.Found

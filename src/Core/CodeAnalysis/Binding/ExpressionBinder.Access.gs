@@ -232,11 +232,44 @@ internal partial class ExpressionBinder {
             out var clrType,
             out var openGenericDef,
             out var symbolicArgs,
-            out var constraintFailed
+            out var constraintFailed,
+            out var typeArgumentsFailed,
+            honorStaticMemberHiding: true
         ) {
             if constraintFailed {
                 result = BoundErrorExpression(syntax)
                 return true
+            }
+            if terminalCall.TypeArgumentList is {} terminalTypeArguments {
+                if typeArgumentsFailed {
+                    BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
+                    let error = BoundErrorExpression(syntax)
+                    binderCtx.CompleteCall(error, terminalCall.Arguments)
+                    result = error
+                    return true
+                }
+                if TryFindQualifiedClrTypeExpectedArity(
+                    namespacePrefix,
+                    typeSimpleName,
+                    terminalTypeArguments.Arguments.Count,
+                    out var expectedArity,
+                    honorStaticMemberHiding: true
+                ) {
+                    for arg in terminalTypeArguments.Arguments {
+                        let _ = bindTypeClause(arg)
+                    }
+                    BindCallArgumentsForErrorRecovery(terminalCall.Arguments)
+                    Diagnostics.ReportWrongTypeArgumentCount(
+                        terminalTypeArguments.Location,
+                        typeSimpleName,
+                        expectedArity,
+                        terminalTypeArguments.Arguments.Count
+                    )
+                    let error = BoundErrorExpression(syntax)
+                    binderCtx.CompleteCall(error, terminalCall.Arguments)
+                    result = error
+                    return true
+                }
             }
             return false
         }
@@ -253,58 +286,74 @@ internal partial class ExpressionBinder {
         } else {
             TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.TypeStructure)
         }
-        var handled = TryBindClrConstructorFromType(
-            clrType,
-            terminalCall,
-            out result,
-            out var noApplicableOverload,
-            out var boundArguments,
-            openGenericDef,
-            symbolicArgs
-        ) ||
-            FinishClrConstructorBindingFailure(
-            terminalCall,
-            typeSimpleName,
-            noApplicableOverload,
-            boundArguments,
-            &result,
-            constructedTarget
-        )
-        // Issue #3821: the shared failure helper only commits to the
-        // no-applicable-overload diagnostic when the call carries an explicit
-        // type-argument list (issue #2633 fixed this cascade for the GENERIC
-        // spelling only). Without that, a non-generic qualified construction
-        // whose arguments match no constructor answered "not handled", the
-        // whole accessor chain re-bound as a namespace walk, and the walk
-        // failed at its HEAD — reporting GS0157 "Cannot find type System"
-        // about a segment that resolves perfectly. cs2gs writes fully-qualified
-        // type names whenever a simple name is ambiguous (issues #2258/#3805),
-        // so on the self-migration corpus every argument error at such a call
-        // site collapsed into that one misleading line.
-        //
-        // Committing is gated twice, because two later arms of
-        // `BindAccessorExpression` can still bind a chain this one gave up on:
-        //
-        //   * the prefix must be a NAMESPACE, not a type. When the last prefix
-        //     segment is itself a type (`Outer.Nested(...)`,
-        //     `DebuggableAttribute.DebuggingModes(2)`), the fully-qualified
-        //     static-access arm can still find a member of it.
-        //   * the terminal simple name must not also name a SOURCE type. A
-        //     package-qualified source construction (`Oahu.Tui.Nested.Refresh(1)`,
-        //     issue #2585) reaches the CLR arm first and can resolve a
-        //     same-named REFERENCE type whose constructors do not match — the
-        //     source arm below is the one that binds it.
-        //
-        // A namespace prefix with no source homonym has neither second chance,
-        // so there the fallthrough can only ever produce GS0157.
-        if !handled && noApplicableOverload && namespacePrefix.Length > 0 && !$scope.References!!.TryResolveType(
-            namespacePrefix,
-            out _
-        ) &&
-            !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
-            Diagnostics.ReportNoApplicableOverload(terminalCall.Identifier.Location, typeSimpleName)
-            result = BoundErrorExpression(terminalCall)
-            handled = true
+        let frame = CallCandidateRecorder.Begin(terminalCall, constructedTarget)
+        binderCtx.ExpectCallArguments(terminalCall.Arguments)
+        var handled = false
+        try {
+            var noApplicableOverload = false
+            var boundArguments = default(ImmutableArray[BoundExpression])
+            handled = TryBindClrNonConstructorCall(clrType, terminalCall, openGenericDef, symbolicArgs, out result) ||
+                TryBindClrConstructorFromType(
+                clrType,
+                terminalCall,
+                out result,
+                out noApplicableOverload,
+                out boundArguments,
+                openGenericDef,
+                symbolicArgs
+            ) ||
+                FinishClrConstructorBindingFailure(
+                terminalCall,
+                typeSimpleName,
+                noApplicableOverload,
+                boundArguments,
+                &result,
+                constructedTarget
+            )
+            // Issue #3821: the shared failure helper only commits to the
+            // no-applicable-overload diagnostic when the call carries an explicit
+            // type-argument list (issue #2633 fixed this cascade for the GENERIC
+            // spelling only). Without that, a non-generic qualified construction
+            // whose arguments match no constructor answered "not handled", the
+            // whole accessor chain re-bound as a namespace walk, and the walk
+            // failed at its HEAD — reporting GS0157 "Cannot find type System"
+            // about a segment that resolves perfectly. cs2gs writes fully-qualified
+            // type names whenever a simple name is ambiguous (issues #2258/#3805),
+            // so on the self-migration corpus every argument error at such a call
+            // site collapsed into that one misleading line.
+            //
+            // Committing is gated twice, because two later arms of
+            // `BindAccessorExpression` can still bind a chain this one gave up on:
+            //
+            //   * the prefix must be a NAMESPACE, not a type. When the last prefix
+            //     segment is itself a type (`Outer.Nested(...)`,
+            //     `DebuggableAttribute.DebuggingModes(2)`), the fully-qualified
+            //     static-access arm can still find a member of it.
+            //   * the terminal simple name must not also name a SOURCE type. A
+            //     package-qualified source construction (`Oahu.Tui.Nested.Refresh(1)`,
+            //     issue #2585) reaches the CLR arm first and can resolve a
+            //     same-named REFERENCE type whose constructors do not match — the
+            //     source arm below is the one that binds it.
+            //
+            // A namespace prefix with no source homonym has neither second chance,
+            // so there the fallthrough can only ever produce GS0157.
+            if !handled && noApplicableOverload && namespacePrefix.Length > 0 && !$scope.TryResolveType(
+                namespacePrefix,
+                out _
+            ) &&
+                !TryLookupSourceTypeWithImportPrecedence(typeSimpleName, preferredArity: -1, declaration: nil, out _) {
+                Diagnostics.ReportNoApplicableOverload(terminalCall.Identifier.Location, typeSimpleName)
+                result = BoundErrorExpression(terminalCall)
+                handled = true
+            }
+            if handled && result is {} resolvedResult {
+                binderCtx.CompleteCall(resolvedResult, terminalCall.Arguments, call: terminalCall)
+                CallCandidateRecorder.Stamp(frame, resolvedResult)
+            } else {
+                binderCtx.CompleteCall(BoundErrorExpression(nil), terminalCall.Arguments, call: terminalCall)
+            }
+        } finally {
+            CallCandidateRecorder.End(frame)
         }
         if handled && terminalObjectCreation != nil {
             result = BindObjectInitializerSuffix(
@@ -406,10 +455,35 @@ internal partial class ExpressionBinder {
             out var clrType,
             out var openDefinition,
             out var symbolicArguments,
-            out var constraintFailed
+            out var constraintFailed,
+            out var typeArgumentsFailed
         ) {
-            if constraintFailed {
-                result = BoundErrorExpression(syntax)
+            if constraintFailed || typeArgumentsFailed {
+                let error = BoundErrorExpression(syntax)
+                CollectFailedStructLiteralBody(terminalLiteral, error)
+                if trailingAccess != nil {
+                    CollectFailedMemberTailExpressions(trailingAccess, error)
+                }
+                result = error
+                return true
+            }
+            if terminalLiteral.TypeArgumentList is {} terminalTypeArguments &&
+                TryFindQualifiedClrTypeExpectedArity(
+                namespacePrefix,
+                typeSimpleName,
+                terminalTypeArguments.Arguments.Count,
+                out var expectedArity
+            ) {
+                let error = RejectStructLiteralInvalidTypeArguments(
+                    syntax,
+                    terminalLiteral,
+                    typeSimpleName,
+                    expectedArity
+                )
+                if trailingAccess != nil && error is BoundErrorExpression errorNode {
+                    CollectFailedMemberTailExpressions(trailingAccess, errorNode)
+                }
+                result = error
                 return true
             }
             return false
@@ -485,8 +559,7 @@ internal partial class ExpressionBinder {
         while current is AccessorExpressionSyntax step &&
             !step.IsNullConditional &&
             step.LeftPart is AccessorExpressionSyntax left &&
-            !left
-            .IsNullConditional {
+            !left.IsNullConditional {
             let right = AccessorExpressionSyntax(step.SyntaxTree, left.RightPart, step.DotToken, step.RightPart)
             current = AccessorExpressionSyntax(step.SyntaxTree, left.LeftPart, left.DotToken, right)
         }
@@ -570,12 +643,21 @@ internal partial class ExpressionBinder {
             }
         }
         let segments = packageSegments.Append(simpleName).ToArray()
-        return $scope.TryLookupQualifiedSourceType(
-            $scope.ExpandQualifiedTypeName(segments, segments.Length),
-            arity,
-            out sourceType
+        let expandedName = $scope.ExpandQualifiedTypeName(segments, segments.Length)
+        var resolved = $scope.TryLookupQualifiedSourceType(expandedName, arity, out sourceType)
+        if !resolved && arity > 0 && !$scope.TryResolveType(expandedName + "`" + arity.ToString(), out _) {
+            let expectedArity = $scope.GetQualifiedSourceGenericTypeArity(expandedName, arity)
+            resolved = (
+                expectedArity > 0 && $scope.TryLookupQualifiedSourceType(expandedName, expectedArity, out sourceType)
+            ) ||
+                $scope.TryLookupQualifiedSourceType(expandedName, preferredArity: -1, out sourceType)
+        }
+        if !resolved || sourceType == nil {
+            return false
+        }
+        return (
+            IsUserAggregateType(sourceType) || (sourceType is DelegateTypeSymbol && remainder is CallExpressionSyntax)
         ) &&
-            IsUserAggregateType(sourceType) &&
             !binderCtx.HasUnclosedEnclosingTypeParameters(sourceType, getCurrentFunction())
     }
 
@@ -599,7 +681,11 @@ internal partial class ExpressionBinder {
             out _,
             sourceType
         ) {
-            return BoundErrorExpression(remainder)
+            return if remainder is AccessorExpressionSyntax failedAccessor {
+                BindFailedReceiverAccessRecovery(remainder, failedAccessor.RightPart)
+            } else {
+                BoundErrorExpression(remainder)
+            }
         }
         switch remainder {
             case CallExpressionSyntax{Callee: {} callee} call {
@@ -707,49 +793,38 @@ internal partial class ExpressionBinder {
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
         out constraintFailed bool
+    ) bool -> TryResolveQualifiedClrType(
+        namespacePrefix,
+        typeSimpleName,
+        typeArgumentList,
+        out clrType,
+        out openGenericDefinition,
+        out symbolicTypeArgs,
+        out constraintFailed,
+        out _
+    )
+
+    private func TryResolveQualifiedClrType(
+        namespacePrefix string,
+        typeSimpleName string,
+        typeArgumentList TypeArgumentListSyntax?,
+        @NotNullWhen(true) out clrType Type?,
+        out openGenericDefinition Type?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol],
+        out constraintFailed bool,
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         clrType = nil
         openGenericDefinition = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol])
         constraintFailed = false
+        typeArgumentsFailed = false
         let arity = typeArgumentList?.Arguments.Count ?? 0
         // Build the candidate dotted prefixes (everything before the simple
         // type name), most specific first.
-        let prefixCandidates = List[string]()
+        let prefixCandidates = BuildQualifiedClrPrefixCandidates(namespacePrefix)
         let seenPrefixes = HashSet[string](StringComparer.Ordinal)
-        if !string.IsNullOrEmpty(namespacePrefix) {
-            prefixCandidates.Add(namespacePrefix)
-        }
-        // If the leading segment is an import alias/path, expand it to the
-        // import target (`import t = System.Text` then `t.StringBuilder()`).
-        let firstSegment = if namespacePrefix.Contains('.', StringComparison.Ordinal) {
-            namespacePrefix.Substring(0, namespacePrefix.IndexOf('.', StringComparison.Ordinal))
-        } else {
-            namespacePrefix
-        }
-        if !string.IsNullOrEmpty(firstSegment) && $scope.TryLookupImport(firstSegment, out var matchedImport) {
-            let rest = if namespacePrefix.Length > firstSegment.Length {
-                namespacePrefix.Substring(firstSegment.Length + 1)
-            } else {
-                string.Empty
-            }
-            let expanded = if string.IsNullOrEmpty(rest) {
-                matchedImport.Target
-            } else {
-                matchedImport.Target + "." + rest
-            }
-            prefixCandidates.Insert(0, expanded)
-        }
-        // Also try the name relative to each active import target, mirroring the
-        // simple-name lookup in BoundScope.TryLookupImportedClass.
-        for import_ in $scope.GetDeclaredImports() {
-            let prefixed = if string.IsNullOrEmpty(namespacePrefix) {
-                import_.Target
-            } else {
-                import_.Target + "." + namespacePrefix
-            }
-            prefixCandidates.Add(prefixed)
-        }
         for prefix in prefixCandidates {
             // Issue #854: the candidate list frequently contains duplicate
             // prefixes (e.g. the raw namespacePrefix also surfaces as an
@@ -765,14 +840,15 @@ internal partial class ExpressionBinder {
                     return false
                 }
                 let mangled = prefix + "." + typeSimpleName + "`" + arity.ToString()
-                if $scope.References!!.TryResolveType(mangled, out var openType) {
+                if $scope.TryResolveType(mangled, out var openType) {
                     if !TryResolveClrConstructionTypeArgs(
                         typeArgumentList,
                         out var clrArgs,
                         out var symbolic,
                         out var hasSymbolicArg
                     ) {
-                        continue
+                        typeArgumentsFailed = true
+                        return false
                     }
                     // Issue #4032 (review finding 1): a static member reached
                     // through a closed imported generic — `Handler[string].Describe()`
@@ -804,7 +880,7 @@ internal partial class ExpressionBinder {
                 }
             } else {
                 let fullName = prefix + "." + typeSimpleName
-                if $scope.References!!.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
+                if $scope.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
                     clrType = resolved
                     return true
                 }
@@ -824,11 +900,162 @@ internal partial class ExpressionBinder {
             out clrType,
             out openGenericDefinition,
             out symbolicTypeArgs,
-            out constraintFailed
+            out constraintFailed,
+            out typeArgumentsFailed,
+            honorStaticMemberHiding
         ) {
             return true
         }
         return false
+    }
+
+    private func BuildQualifiedClrPrefixCandidates(namespacePrefix string) List[string] {
+        let prefixCandidates = List[string]()
+        if !string.IsNullOrEmpty(namespacePrefix) {
+            prefixCandidates.Add(namespacePrefix)
+        }
+        let firstSegment = if namespacePrefix.Contains('.', StringComparison.Ordinal) {
+            namespacePrefix.Substring(0, namespacePrefix.IndexOf('.', StringComparison.Ordinal))
+        } else {
+            namespacePrefix
+        }
+        if !string.IsNullOrEmpty(firstSegment) && $scope.TryLookupImport(firstSegment, out var matchedImport) {
+            let rest = if namespacePrefix.Length > firstSegment.Length {
+                namespacePrefix.Substring(firstSegment.Length + 1)
+            } else {
+                string.Empty
+            }
+            let expanded = if string.IsNullOrEmpty(rest) {
+                matchedImport.Target
+            } else {
+                matchedImport.Target + "." + rest
+            }
+            prefixCandidates.Insert(0, expanded)
+        }
+        for import_ in $scope.GetDeclaredImports() {
+            let prefixed = if string.IsNullOrEmpty(namespacePrefix) {
+                import_.Target
+            } else {
+                import_.Target + "." + namespacePrefix
+            }
+            prefixCandidates.Add(prefixed)
+        }
+        return prefixCandidates
+    }
+
+    private func TryFindQualifiedClrTypeExpectedArity(
+        namespacePrefix string,
+        typeSimpleName string,
+        excludedArity int32,
+        out expectedArity int32,
+        honorStaticMemberHiding bool = false
+    ) bool {
+        var foundNonGeneric = false
+        let seenPrefixes = HashSet[string](StringComparer.Ordinal)
+        for prefix in BuildQualifiedClrPrefixCandidates(namespacePrefix) {
+            if !seenPrefixes.Add(prefix) {
+                continue
+            }
+            let fullName = prefix + "." + typeSimpleName
+            // A generic type of the same name gives its arity before the non-generic type gives 0
+            // (#6203), so GS0148 names the generic type, as C# CS0305 does.
+            for arity in $scope.GetClrGenericArities(fullName) {
+                if arity != excludedArity && $scope.TryResolveType(fullName + "`" + arity.ToString(), out _) {
+                    expectedArity = arity
+                    return true
+                }
+            }
+            if $scope.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
+                foundNonGeneric = true
+            }
+        }
+        if !string.IsNullOrEmpty(namespacePrefix) {
+            let prefixSegments = namespacePrefix.Split('.')
+            for var outerLen = prefixSegments.Length; outerLen >= 1; outerLen-- {
+                let outerName = string.Join(".", prefixSegments.Take(outerLen))
+                var outerType Type? = nil
+                if !$scope.TryResolveType(outerName, out outerType) {
+                    for import_ in $scope.GetDeclaredImports() {
+                        let qualified = import_.Target + "." + outerName
+                        if $scope.TryResolveType(qualified, out outerType) {
+                            break
+                        }
+                    }
+                }
+                if outerType == nil {
+                    continue
+                }
+                var current = outerType
+                var walkFailed = false
+                for var i = outerLen; i < prefixSegments.Length; i++ {
+                    if !TryResolveNestedClrTypeForUseSite(current, prefixSegments[i], out var next, out var declaring) {
+                        walkFailed = true
+                        break
+                    }
+                    if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
+                        let baseArgs = declaring.GetGenericArguments()
+                        if next.GetGenericArguments().Length == baseArgs.Length {
+                            try {
+                                next = next.MakeGenericType(baseArgs)
+                            } catch (ArgumentException) {
+                                walkFailed = true
+                                break
+                            }
+                        }
+                    }
+                    current = next
+                }
+                if walkFailed {
+                    continue
+                }
+                for arity in $scope.GetNestedClrGenericArities(current, typeSimpleName) {
+                    if arity != excludedArity &&
+                        TryResolveNestedClrTypeForCall(
+                        current,
+                        typeSimpleName,
+                        arity,
+                        honorStaticMemberHiding,
+                        out var candidate,
+                        out var candidateDeclaring
+                    ) {
+                        let enclosingArity = if candidateDeclaring.IsGenericType {
+                            candidateDeclaring.GetGenericArguments().Length
+                        } else {
+                            0
+                        }
+                        let ownArity = candidate.GetGenericArguments().Length - enclosingArity
+                        if ownArity > 0 && ownArity != excludedArity {
+                            expectedArity = ownArity
+                            return true
+                        }
+                    }
+                }
+                if TryResolveNestedClrTypeForCall(
+                    current,
+                    typeSimpleName,
+                    0,
+                    honorStaticMemberHiding,
+                    out var plainNested,
+                    out var plainDeclaring
+                ) {
+                    let enclosingArity = if plainDeclaring.IsGenericType {
+                        plainDeclaring.GetGenericArguments().Length
+                    } else {
+                        0
+                    }
+                    let ownArity = if plainNested.IsGenericTypeDefinition {
+                        plainNested.GetGenericArguments().Length - enclosingArity
+                    } else {
+                        0
+                    }
+                    if ownArity == 0 {
+                        foundNonGeneric = true
+                    }
+                }
+            }
+        }
+        expectedArity = 0
+        return foundNonGeneric
     }
 
     /// Issue #569: resolves a dotted prefix + terminal name as an outer type
@@ -843,9 +1070,12 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out clrType Type?,
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
-        out constraintFailed bool
+        out constraintFailed bool,
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         constraintFailed = false
+        typeArgumentsFailed = false
         clrType = nil
         openGenericDefinition = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol])
@@ -857,14 +1087,14 @@ internal partial class ExpressionBinder {
         // segments + terminal name are nested types. Start from the longest
         // outer prefix (most specific) first.
         for var outerLen = prefixSegments.Length; outerLen >= 1; outerLen-- {
-            let outerName = string.Join(".", prefixSegments, 0, outerLen)
+            let outerName = string.Join(".", prefixSegments.Take(outerLen))
             var outerType Type? = nil
             // Try resolving the outer name directly.
-            if !$scope.References!!.TryResolveType(outerName, out outerType) {
+            if !$scope.TryResolveType(outerName, out outerType) {
                 // Try with each import prefix.
                 for import_ in $scope.GetDeclaredImports() {
                     let qualified = import_.Target + "." + outerName
-                    if $scope.References!!.TryResolveType(qualified, out outerType) {
+                    if $scope.TryResolveType(qualified, out outerType) {
                         break
                     }
                 }
@@ -872,13 +1102,43 @@ internal partial class ExpressionBinder {
             if outerType == nil {
                 continue
             }
-            // Walk remaining prefix segments as nested types.
+            // Walk remaining prefix segments as nested types, preserving symbolic/nullable
+            // enclosing arguments across every intermediate step (#6289).
             var current = outerType
+            var currentSymbolic ImportedTypeSymbol? = nil
             var walkFailed = false
             for var i = outerLen; i < prefixSegments.Length; i++ {
-                if !$scope.References!!.TryResolveNestedType(current, prefixSegments[i], out var next) {
+                if !TryResolveNestedClrTypeForUseSite(current, prefixSegments[i], out var next, out var declaring) {
                     walkFailed = true
                     break
+                }
+                if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
+                    GetEffectiveClrNestedEnclosingArguments(
+                        current,
+                        currentSymbolic,
+                        declaring,
+                        out var stepClrArgs,
+                        out var stepSymbolicArgs,
+                        out var stepHasSymbolic
+                    )
+                    if next.GetGenericArguments().Length == stepClrArgs.Length {
+                        try {
+                            let closedStep = next.MakeGenericType(stepClrArgs)
+                            currentSymbolic = if stepHasSymbolic {
+                                ImportedTypeSymbol.GetConstructed(closedStep, next, stepSymbolicArgs)
+                            } else {
+                                nil
+                            }
+                            next = closedStep
+                        } catch (ArgumentException) {
+                            walkFailed = true
+                            break
+                        }
+                    } else {
+                        currentSymbolic = nil
+                    }
+                } else {
+                    currentSymbolic = nil
                 }
                 current = next
             }
@@ -887,59 +1147,112 @@ internal partial class ExpressionBinder {
             }
             // Now resolve the terminal name as a nested type of `current`.
             var nestedType Type? = nil
+            var declaringContainer Type? = nil
             if arity > 0 {
                 if typeArgumentList == nil {
                     return false
                 }
-                $scope.References!!.TryResolveNestedType(
+                let _ = TryResolveNestedClrTypeForCall(
                     current,
-                    typeSimpleName + "`" + arity.ToString(),
-                    out nestedType
+                    typeSimpleName,
+                    arity,
+                    honorStaticMemberHiding,
+                    out nestedType,
+                    out declaringContainer
+                )
+            } else {
+                let _ = TryResolveNestedClrTypeForCall(
+                    current,
+                    typeSimpleName,
+                    0,
+                    honorStaticMemberHiding,
+                    out nestedType,
+                    out declaringContainer
                 )
             }
-            if nestedType == nil {
-                $scope.References!!.TryResolveNestedType(current, typeSimpleName, out nestedType)
-            }
-            if nestedType == nil {
+            if nestedType == nil || declaringContainer == nil {
                 continue
             }
-            // Close the generic if type arguments are supplied.
-            if arity > 0 && nestedType.IsGenericTypeDefinition {
+            GetEffectiveClrNestedEnclosingArguments(
+                current,
+                outerReceiver: currentSymbolic,
+                declaringContainer,
+                out var enclosingClrArgs,
+                out var enclosingSymbolicArgs,
+                out var enclosingHasSymbolic
+            )
+            // Close the generic if type arguments or enclosing generic-base arguments apply.
+            if arity > 0 {
+                if !nestedType.IsGenericTypeDefinition {
+                    continue
+                }
                 if typeArgumentList is not TypeArgumentListSyntax typeArguments {
                     return false
                 }
-                if !TryResolveClrConstructionTypeArgs(
-                    typeArguments,
-                    out var clrArgs,
-                    out var symbolic,
-                    out var hasSymbolicArg
-                ) {
+                let totalArity = enclosingClrArgs.Length + arity
+                if nestedType.GetGenericArguments().Length != totalArity {
                     continue
                 }
+                if !TryResolveClrConstructionTypeArgs(
+                    typeArguments,
+                    out var ownClrArgs,
+                    out var ownSymbolic,
+                    out var hasSymbolicArg
+                ) {
+                    typeArgumentsFailed = true
+                    return false
+                }
+                let combinedClrArgs = [totalArity]Type
+                let combinedSymbolicBuilder = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
+                for var k = 0; k < enclosingClrArgs.Length; k++ {
+                    combinedClrArgs[k] = enclosingClrArgs[k]
+                    combinedSymbolicBuilder.Add(enclosingSymbolicArgs[k])
+                }
+                for var k = 0; k < arity; k++ {
+                    combinedClrArgs[enclosingClrArgs.Length + k] = ownClrArgs[k]
+                    combinedSymbolicBuilder.Add(ownSymbolic[k])
+                }
+                let combinedSymbolic = combinedSymbolicBuilder.MoveToImmutable()
                 if Binder.ReportUnsatisfiedGenericTypeConstraint(
                     Diagnostics,
                     nestedType,
-                    clrArgs,
-                    symbolic,
+                    combinedClrArgs,
+                    combinedSymbolic,
                     typeArguments.Location,
                     bindingScope: $scope,
-                    typeArgumentLocation: (i int32) -> typeArguments.Arguments[i].Location
+                    typeArgumentLocation: (i int32) -> if i >= enclosingClrArgs.Length {
+                        typeArguments.Arguments[i - enclosingClrArgs.Length].Location
+                    } else {
+                        typeArguments.Location
+                    }
                 ) {
                     constraintFailed = true
                     return false
                 }
                 try {
-                    clrType = nestedType.MakeGenericType(clrArgs)
-                    if hasSymbolicArg {
+                    clrType = nestedType.MakeGenericType(combinedClrArgs)
+                    if hasSymbolicArg || enclosingHasSymbolic {
                         openGenericDefinition = nestedType
-                        symbolicTypeArgs = symbolic
+                        symbolicTypeArgs = combinedSymbolic
                     }
                     return true
                 } catch (ArgumentException) {
                     continue
                 }
             } else if nestedType.IsGenericTypeDefinition {
-                continue
+                if enclosingClrArgs.Length == 0 || nestedType.GetGenericArguments().Length != enclosingClrArgs.Length {
+                    continue
+                }
+                try {
+                    clrType = nestedType.MakeGenericType(enclosingClrArgs)
+                    if enclosingHasSymbolic {
+                        openGenericDefinition = nestedType
+                        symbolicTypeArgs = enclosingSymbolicArgs
+                    }
+                    return true
+                } catch (ArgumentException) {
+                    continue
+                }
             }
             clrType = nestedType
             return true
@@ -954,7 +1267,13 @@ internal partial class ExpressionBinder {
     /// before a `.` member access, which (cref:BindAccessorExpression)
     /// handles via the accessor leftPart switch.)
     private func BindGenericNameExpression(syntax GenericNameExpressionSyntax) BoundExpression {
+        // ADR-0225 D3 (#6452): a leading-dot member access can follow a constructed generic type
+        // receiver that ends at the last source token before the cut.
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
+        )
         Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
+        Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         return BoundErrorExpression(nil)
     }
 }

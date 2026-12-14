@@ -1,0 +1,807 @@
+// <copyright file="AnalyzerAssemblyLoader.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Analyzers
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Runtime.Loader
+import System.Text
+import SystemObject = System.Object
+
+/// Loads G# analyzer assemblies in reusable collectible (cref:AssemblyLoadContext) instances
+/// (issues #5138, #6277).
+/// @remarks Thread-safe for concurrent callers. Each canonical assembly path is cached with its
+/// file length and UTC last-write timestamp so repeated calls reuse the same load context,
+/// (cref:Assembly), and discovered type metadata while creating isolated analyzer and code-fix
+/// provider instances per load. When an assembly file changes on disk, the stale context is
+/// unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from in-memory bytes
+/// so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose) to unload
+/// cached contexts.
+class AnalyzerAssemblyLoader : IDisposable {
+    private let gate object = SystemObject()
+    private let cache Dictionary[string, CachedEntry] = Dictionary[string, CachedEntry](PathComparer)
+    private var disposed bool
+
+    /// Initializes a new instance of the (cref:AnalyzerAssemblyLoader) class.
+    init() { }
+
+    /// Gets the number of currently cached analyzer assemblies.
+    prop CachedAssemblyCount int32 {
+        get {
+            lock gate {
+                return cache.Count
+            }
+        }
+    }
+
+    /// Loads or reuses the analyzer assembly at [`analyzerPath`](paramref).
+    /// @param analyzerPath Path to the analyzer assembly.
+    /// @returns The loaded assembly from the cached collectible load context.
+    func LoadAssembly(analyzerPath string) Assembly {
+        ArgumentNullException.ThrowIfNull(analyzerPath, paramName: "analyzerPath")
+        return GetOrLoadEntry(analyzerPath).Assembly
+    }
+
+    /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
+    /// discovered analyzers while reusing cached load contexts and type metadata.
+    /// Load failures surface as GS9301; Core version mismatches as GS9303.
+    /// @param analyzerPaths Analyzer assembly paths.
+    /// @param hostDiagnostics GS9301 and GS9303 diagnostics produced while loading.
+    /// @returns The discovered analyzers in path order, then full type name order.
+    func LoadAnalyzers(
+        analyzerPaths IReadOnlyList[string],
+        out hostDiagnostics ImmutableArray[Diagnostic]
+    ) ImmutableArray[GSharpDiagnosticAnalyzer] {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        ThrowIfDisposed()
+        let diagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+        let analyzers = ImmutableArray.CreateBuilder[GSharpDiagnosticAnalyzer]()
+        let seen = HashSet[string](PathComparer)
+        for path in analyzerPaths {
+            try {
+                let fullPath = Path.GetFullPath(path)
+                if !seen.Add(fullPath) {
+                    continue
+                }
+                let entry = GetOrLoadEntry(fullPath)
+                diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                for type in entry.AnalyzerTypes {
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        analyzers.Add(cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(type)!!))
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                path,
+                                "the analyzer '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                    }
+                }
+                if entry.ZeroDiscoveryMessage != nil {
+                    diagnostics.Add(
+                        Diagnostic.Create(
+                            DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                            default(TextLocation),
+                            path,
+                            entry.ZeroDiscoveryMessage
+                        )
+                    )
+                }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) &&
+                !(ex is StackOverflowException) &&
+                !(ex is ObjectDisposedException) {
+                diagnostics.Add(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                        default(TextLocation),
+                        path,
+                        DescribeLoadException(ex)
+                    )
+                )
+            }
+        }
+        hostDiagnostics = diagnostics.ToImmutable()
+        return analyzers.ToImmutable()
+    }
+
+    /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
+    /// discovered code-fix providers (ADR-0227 D2), reusing cached load contexts and type metadata.
+    /// @param analyzerPaths Analyzer assembly paths.
+    /// @param hostDiagnostics GS9301 and GS9303 diagnostics produced while loading.
+    /// @returns The discovered providers in path order, then full type name order.
+    func LoadCodeFixProviders(
+        analyzerPaths IReadOnlyList[string],
+        out hostDiagnostics ImmutableArray[Diagnostic]
+    ) ImmutableArray[GSharpCodeFixProvider] {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        ThrowIfDisposed()
+        let diagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+        let providers = ImmutableArray.CreateBuilder[GSharpCodeFixProvider]()
+        let seen = HashSet[string](PathComparer)
+        for path in analyzerPaths {
+            try {
+                let fullPath = Path.GetFullPath(path)
+                if !seen.Add(fullPath) {
+                    continue
+                }
+                let entry = GetOrLoadEntry(fullPath)
+                diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                for type in entry.CodeFixProviderTypes {
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        providers.Add(cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!))
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                path,
+                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                    }
+                }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) &&
+                !(ex is StackOverflowException) &&
+                !(ex is ObjectDisposedException) {
+                diagnostics.Add(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                        default(TextLocation),
+                        path,
+                        DescribeLoadException(ex)
+                    )
+                )
+            }
+        }
+        hostDiagnostics = diagnostics.ToImmutable()
+        return providers.ToImmutable()
+    }
+
+    /// Builds a registry of the built-in providers and the providers discovered from [`analyzerPaths`](paramref).
+    /// @param analyzerPaths Analyzer assembly paths.
+    /// @param hostDiagnostics GS9301 and GS9303 diagnostics produced while loading and registering.
+    /// @returns The code-fix registry.
+    func LoadCodeFixRegistry(
+        analyzerPaths IReadOnlyList[string],
+        out hostDiagnostics ImmutableArray[Diagnostic]
+    ) CodeFixRegistry {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        ThrowIfDisposed()
+        let registry = CodeFixRegistry.CreateDefault()
+        let diagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+        let seen = HashSet[string](PathComparer)
+        for path in analyzerPaths {
+            try {
+                let fullPath = Path.GetFullPath(path)
+                if !seen.Add(fullPath) {
+                    continue
+                }
+                let entry = GetOrLoadEntry(fullPath)
+                diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                for type in entry.CodeFixProviderTypes {
+                    var provider GSharpCodeFixProvider? = nil
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        provider = cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!)
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                entry.FullPath,
+                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                        continue
+                    }
+                    try {
+                        registry.Add(provider)
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                entry.FullPath,
+                                "the code-fix provider '${provider.GetType().FullName}' was rejected: ${ex.Message}"
+                            )
+                        )
+                    }
+                }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) &&
+                !(ex is StackOverflowException) &&
+                !(ex is ObjectDisposedException) {
+                diagnostics.Add(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                        default(TextLocation),
+                        path,
+                        DescribeLoadException(ex)
+                    )
+                )
+            }
+        }
+        hostDiagnostics = diagnostics.ToImmutable()
+        return registry
+    }
+
+    /// Unloads and removes all cached analyzer load contexts.
+    /// The loader remains usable after this call.
+    func Clear() {
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            if cache.Count > 0 {
+                toUnload = List[AnalyzerLoadContext](cache.Count)
+                for entry in cache.Values {
+                    toUnload.Add(entry.LoadContext)
+                }
+                cache.Clear()
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
+            }
+        }
+    }
+
+    /// Unloads all cached analyzer load contexts and marks this loader as disposed.
+    func Dispose() {
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            if disposed {
+                return
+            }
+            disposed = true
+            if cache.Count > 0 {
+                toUnload = List[AnalyzerLoadContext](cache.Count)
+                for entry in cache.Values {
+                    toUnload.Add(entry.LoadContext)
+                }
+                cache.Clear()
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
+            }
+        }
+    }
+
+    private func ThrowIfDisposed() {
+        lock gate {
+            if disposed {
+                throw ObjectDisposedException("AnalyzerAssemblyLoader")
+            }
+        }
+    }
+
+    private func GetOrLoadEntry(path string) CachedEntry {
+        let fullPath = Path.GetFullPath(path)
+        var staleContext AnalyzerLoadContext? = nil
+        var result CachedEntry? = nil
+        try {
+            lock gate {
+                if disposed {
+                    throw ObjectDisposedException("AnalyzerAssemblyLoader")
+                }
+                let info = FileInfo(fullPath)
+                if !info.Exists {
+                    if cache.TryGetValue(fullPath, out var existing) {
+                        cache.Remove(fullPath)
+                        staleContext = existing.LoadContext
+                    }
+                } else {
+                    let length = info.Length
+                    let mtimeTicks = info.LastWriteTimeUtc.Ticks
+                    if cache.TryGetValue(fullPath, out var existing) {
+                        if existing.FileLength == length &&
+                            existing.LastWriteTimeUtcTicks == mtimeTicks &&
+                            existing.LoadContext.AllLoadedDependenciesMatchDisk() {
+                            return existing
+                        }
+                        cache.Remove(fullPath)
+                        staleContext = existing.LoadContext
+                    }
+                    let loaded = LoadEntryCore(fullPath, length, mtimeTicks)
+                    cache[fullPath] = loaded
+                    result = loaded
+                }
+            }
+        } finally {
+            if staleContext != nil {
+                TryUnload(staleContext)
+            }
+        }
+        return result ?? throw FileNotFoundException("Analyzer assembly not found.", fullPath)
+    }
+
+    private func LoadEntryCore(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) CachedEntry {
+        let loadContext = AnalyzerLoadContext(fullPath)
+        try {
+            let assembly = loadContext.LoadFromFileBytes(fullPath)
+            let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+            CheckCoreVersion(assembly, fullPath, versionDiagnostics)
+            let exportedTypes = assembly.GetExportedTypes()
+            let analyzerTypes = exportedTypes
+                .Where(
+                (type Type) -> !type.IsAbstract && typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
+                    type.GetCustomAttribute[GSharpDiagnosticAnalyzerAttribute]() != nil
+            )
+                .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
+                .ToImmutableArray()
+            let providerTypes = exportedTypes
+                .Where(
+                (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
+                    type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
+            )
+                .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
+                .ToImmutableArray()
+            let zeroDiscovery string? = if analyzerTypes.Length == 0 && providerTypes.Length == 0 {
+                "the assembly contains no [GSharpDiagnosticAnalyzer] types deriving from GSharpDiagnosticAnalyzer. " +
+                    DescribeZeroDiscovery(assembly, fullPath, exportedTypes)
+            } else {
+                nil
+            }
+            return CachedEntry(
+                fullPath,
+                fileLength,
+                lastWriteTimeUtcTicks,
+                loadContext,
+                assembly,
+                analyzerTypes,
+                providerTypes,
+                versionDiagnostics.ToImmutable(),
+                zeroDiscovery
+            )
+        } catch {
+            TryUnload(loadContext)
+            rethrow
+        }
+    }
+
+    private class CachedEntry {
+        init(
+            fullPath string,
+            fileLength int64,
+            lastWriteTimeUtcTicks int64,
+            loadContext AnalyzerLoadContext,
+            assembly Assembly,
+            analyzerTypes ImmutableArray[Type],
+            codeFixProviderTypes ImmutableArray[Type],
+            coreVersionDiagnostics ImmutableArray[Diagnostic],
+            zeroDiscoveryMessage string?
+        ) {
+            FullPath = fullPath
+            FileLength = fileLength
+            LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+            LoadContext = loadContext
+            Assembly = assembly
+            AnalyzerTypes = analyzerTypes
+            CodeFixProviderTypes = codeFixProviderTypes
+            CoreVersionDiagnostics = coreVersionDiagnostics
+            ZeroDiscoveryMessage = zeroDiscoveryMessage
+        }
+
+        prop FullPath string {
+            get;
+        }
+
+        prop FileLength int64 {
+            get;
+        }
+
+        prop LastWriteTimeUtcTicks int64 {
+            get;
+        }
+
+        prop LoadContext AnalyzerLoadContext {
+            get;
+        }
+
+        prop Assembly Assembly {
+            get;
+        }
+
+        prop AnalyzerTypes ImmutableArray[Type] {
+            get;
+        }
+
+        prop CodeFixProviderTypes ImmutableArray[Type] {
+            get;
+        }
+
+        prop CoreVersionDiagnostics ImmutableArray[Diagnostic] {
+            get;
+        }
+
+        prop ZeroDiscoveryMessage string? {
+            get;
+        }
+    }
+
+    private class DependencyFileStamp {
+        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) {
+            FullPath = fullPath
+            FileLength = fileLength
+            LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+        }
+
+        internal prop FullPath string {
+            get;
+        }
+
+        internal prop FileLength int64 {
+            get;
+        }
+
+        internal prop LastWriteTimeUtcTicks int64 {
+            get;
+        }
+
+        internal func MatchesDisk() bool {
+            let info = FileInfo(FullPath)
+            return info.Exists && info.Length == FileLength && info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks
+        }
+    }
+
+    /// A collectible load context that resolves host-owned assemblies (`GSharp.Core` and its
+    /// siblings) to the host's copy and probes beside the analyzer for private managed and
+    /// unmanaged dependencies.
+    private class AnalyzerLoadContext : AssemblyLoadContext {
+        private let analyzerDirectory string
+        private let dependencyResolver AssemblyDependencyResolver?
+        private let dependencyGate object = SystemObject()
+        private let loadedDependencies Dictionary[string, DependencyFileStamp] = Dictionary[
+            string,
+            DependencyFileStamp
+        ](PathComparer)
+
+        init(analyzerPath string) : base("gsanalyzer:${Path.GetFileName(analyzerPath)}", true) {
+            analyzerDirectory = Path.GetDirectoryName(analyzerPath) ?? string.Empty
+            dependencyResolver = TryCreateDependencyResolver(analyzerPath)
+        }
+
+        internal func LoadFromFileBytes(fullPath string) Assembly {
+            let bytes = File.ReadAllBytes(fullPath)
+            using let stream = MemoryStream(bytes, writable: false)
+            return LoadFromStream(stream)
+        }
+
+        internal func AllLoadedDependenciesMatchDisk() bool {
+            var snapshot[]DependencyFileStamp
+            lock dependencyGate {
+                if loadedDependencies.Count == 0 {
+                    return true
+                }
+                snapshot = loadedDependencies.Values.ToArray()
+            }
+            for stamp in snapshot {
+                if !stamp.MatchesDisk() {
+                    return false
+                }
+            }
+            return true
+        }
+
+        protected override func Load(assemblyName AssemblyName) Assembly? {
+            // Issue #3617: resolve host-owned assemblies first so analyzer base types match the driver's.
+            let hostAssembly = typeof(GSharpDiagnosticAnalyzer).Assembly
+            if string.Equals(hostAssembly.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase) {
+                return hostAssembly
+            }
+            let hostContext AssemblyLoadContext? = AssemblyLoadContext.GetLoadContext(hostAssembly)
+            if hostContext != nil && hostContext != this {
+                for loaded in hostContext.Assemblies {
+                    if string.Equals(loaded.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase) {
+                        return loaded
+                    }
+                }
+            }
+            if hostContext != AssemblyLoadContext.Default {
+                for loaded in AssemblyLoadContext.Default.Assemblies {
+                    if string.Equals(loaded.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase) {
+                        return loaded
+                    }
+                }
+            }
+            let candidate = Path.Combine(analyzerDirectory, assemblyName.Name + ".dll")
+            let candidateInfo = FileInfo(candidate)
+            if candidateInfo.Exists {
+                let fullCandidate = candidateInfo.FullName
+                let length = candidateInfo.Length
+                let mtimeTicks = candidateInfo.LastWriteTimeUtc.Ticks
+                let loaded = LoadFromFileBytes(fullCandidate)
+                lock dependencyGate {
+                    loadedDependencies[fullCandidate] = DependencyFileStamp(fullCandidate, length, mtimeTicks)
+                }
+                return loaded
+            }
+            return nil
+        }
+
+        protected override func LoadUnmanagedDll(unmanagedDllName string) IntPtr {
+            // Stream-loaded assemblies have no file location; probe the analyzer's original directory
+            // and .deps.json dependency resolver so adjacent native libraries keep working.
+            let resolved string? = ResolveUnmanagedLibraryPath(analyzerDirectory, unmanagedDllName, dependencyResolver)
+            if resolved != nil {
+                let info = FileInfo(resolved)
+                if info.Exists {
+                    let handle = LoadUnmanagedDllFromPath(info.FullName)
+                    if handle != IntPtr.Zero {
+                        lock dependencyGate {
+                            loadedDependencies[info.FullName] = DependencyFileStamp(
+                                info.FullName,
+                                info.Length,
+                                info.LastWriteTimeUtc.Ticks
+                            )
+                        }
+                    }
+                    return handle
+                }
+            }
+            return IntPtr.Zero
+        }
+    }
+
+    shared {
+        // Preserve case-sensitive path identity on macOS (supports case-sensitive volumes) and Linux.
+        internal let PathComparer StringComparer = if OperatingSystem.IsWindows() {
+            StringComparer.OrdinalIgnoreCase
+        } else {
+            StringComparer.Ordinal
+        }
+
+        /// Gets the process-wide shared loader used by (cref:GSharpAnalyzerHost) and
+        /// callers that reuse analyzer load contexts across compilations.
+        let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader()
+
+        private func TryCreateDependencyResolver(analyzerPath string) AssemblyDependencyResolver? {
+            try {
+                if File.Exists(analyzerPath) {
+                    return AssemblyDependencyResolver(analyzerPath)
+                }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) { }
+            return nil
+        }
+
+        internal func ResolveUnmanagedLibraryPath(
+            analyzerDirectory string,
+            unmanagedDllName string,
+            resolver AssemblyDependencyResolver? = nil
+        ) string? {
+            if string.IsNullOrWhiteSpace(unmanagedDllName) {
+                return nil
+            }
+            if resolver != nil {
+                let fromDeps string? = resolver.ResolveUnmanagedDllToPath(unmanagedDllName)
+                if !string.IsNullOrEmpty(fromDeps) && File.Exists(fromDeps) {
+                    return Path.GetFullPath(fromDeps)
+                }
+            }
+            return ResolveAdjacentUnmanagedLibraryPath(
+                analyzerDirectory,
+                unmanagedDllName,
+                OperatingSystem.IsWindows(),
+                OperatingSystem.IsMacOS()
+            )
+        }
+
+        internal func ResolveAdjacentUnmanagedLibraryPath(
+            analyzerDirectory string,
+            unmanagedDllName string,
+            isWindows bool,
+            isMacOS bool
+        ) string? {
+            if string.IsNullOrWhiteSpace(analyzerDirectory) || string.IsNullOrWhiteSpace(unmanagedDllName) {
+                return nil
+            }
+            for candidateName in EnumerateUnmanagedLibraryCandidateNames(unmanagedDllName, isWindows, isMacOS) {
+                let candidatePath = Path.Combine(analyzerDirectory, candidateName)
+                if File.Exists(candidatePath) {
+                    return Path.GetFullPath(candidatePath)
+                }
+            }
+            return nil
+        }
+
+        private func EnumerateUnmanagedLibraryCandidateNames(
+            unmanagedDllName string,
+            isWindows bool,
+            isMacOS bool
+        ) sequence[string] {
+            yield unmanagedDllName
+            let dir = Path.GetDirectoryName(unmanagedDllName)
+            let fileName = Path.GetFileName(unmanagedDllName)
+            if string.IsNullOrEmpty(fileName) {
+                yield break
+            }
+            let prefix = if string.IsNullOrEmpty(dir) {
+                string.Empty
+            } else {
+                dir + Path.DirectorySeparatorChar.ToString()
+            }
+            if isWindows {
+                if !fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) {
+                    yield prefix + fileName + ".dll"
+                }
+            } else if isMacOS {
+                let hasExt = fileName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)
+                let hasLib = fileName.StartsWith("lib", StringComparison.Ordinal)
+                if !hasLib && !hasExt {
+                    yield prefix + "lib" + fileName + ".dylib"
+                }
+                if !hasExt {
+                    yield prefix + fileName + ".dylib"
+                }
+                if !hasLib && hasExt {
+                    yield prefix + "lib" + fileName
+                }
+            } else {
+                let hasExt = fileName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || fileName.Contains(
+                    ".so.",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                let hasLib = fileName.StartsWith("lib", StringComparison.Ordinal)
+                if !hasLib && !hasExt {
+                    yield prefix + "lib" + fileName + ".so"
+                }
+                if !hasExt {
+                    yield prefix + fileName + ".so"
+                }
+                if !hasLib && hasExt {
+                    yield prefix + "lib" + fileName
+                }
+            }
+        }
+
+        private func TryUnload(context AnalyzerLoadContext) {
+            try {
+                context.Unload()
+            } catch (InvalidOperationException) { }
+        }
+
+        private func DescribeZeroDiscovery(assembly Assembly, fullPath string, exportedTypes[]Type) string {
+            let sb = StringBuilder()
+            try {
+                let hostBase = typeof(GSharpDiagnosticAnalyzer)
+                sb.Append("Forensics: exportedTypes=").Append(exportedTypes.Length)
+                let fileInfo = FileInfo(fullPath)
+                sb
+                    .Append("; file(size=")
+                    .Append(
+                    if fileInfo.Exists {
+                        fileInfo.Length
+                    } else {
+                        int64(-1)
+                    }
+                )
+                    .Append(", mvid=")
+                    .Append(assembly.ManifestModule.ModuleVersionId)
+                    .Append(')')
+                let referencedCore = assembly.GetReferencedAssemblies().FirstOrDefault(
+                    (name AssemblyName) -> string.Equals(
+                        name.Name,
+                        hostBase.Assembly.GetName().Name,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                sb
+                    .Append("; referencedCore=")
+                    .Append(referencedCore?.Version?.ToString() ?? "<none>")
+                    .Append("; hostCore(version=")
+                    .Append(hostBase.Assembly.GetName().Version)
+                    .Append(", location=")
+                    .Append(hostBase.Assembly.Location)
+                    .Append(", mvid=")
+                    .Append(hostBase.Assembly.ManifestModule.ModuleVersionId)
+                    .Append(')')
+                for type in exportedTypes {
+                    let namedAttribute = type.GetCustomAttributesData().Any(
+                        (attribute CustomAttributeData) -> attribute
+                            .AttributeType
+                            .Name == "GSharpDiagnosticAnalyzerAttribute"
+                    )
+                    let analyzerBase Type? = FindAnalyzerBase(type, hostBase.FullName)
+                    if !namedAttribute && analyzerBase == nil {
+                        continue
+                    }
+                    sb
+                        .Append("; candidate ")
+                        .Append(type.FullName)
+                        .Append("(abstract=")
+                        .Append(type.IsAbstract)
+                        .Append(", namedAttr=")
+                        .Append(namedAttribute)
+                        .Append(", assignable=")
+                        .Append(hostBase.IsAssignableFrom(type))
+                    if analyzerBase != nil {
+                        sb
+                            .Append(", baseAssembly=")
+                            .Append(analyzerBase.Assembly.GetName().Version)
+                            .Append('@')
+                            .Append(analyzerBase.Assembly.Location)
+                            .Append(", baseMvid=")
+                            .Append(analyzerBase.Assembly.ManifestModule.ModuleVersionId)
+                            .Append(", baseIsHost=")
+                            .Append(object.ReferenceEquals(analyzerBase.Assembly, hostBase.Assembly))
+                    }
+                    sb.Append(')')
+                }
+            } catch (forensics Exception) when !(forensics is OutOfMemoryException) &&
+                !(forensics is StackOverflowException) {
+                sb
+                    .Append("; forensics-failed: ")
+                    .Append(forensics.GetType().Name)
+                    .Append(": ")
+                    .Append(forensics.Message)
+            }
+            return sb.ToString()
+        }
+
+        private func FindAnalyzerBase(type Type, analyzerBaseFullName string?) Type? {
+            for var current Type? = type.BaseType; current != nil; current = current!!.BaseType {
+                if current.FullName == analyzerBaseFullName {
+                    return current
+                }
+            }
+            return nil
+        }
+
+        private func DescribeLoadException(ex Exception) string {
+            let sb = StringBuilder()
+            sb.Append(ex.GetType().Name).Append(": ").Append(ex.Message)
+            if ex is ReflectionTypeLoadException typeLoad {
+                for loaderException in typeLoad.LoaderExceptions.Take(5) {
+                    if loaderException != nil {
+                        sb
+                            .Append(" | loader: ")
+                            .Append(loaderException.GetType().Name)
+                            .Append(": ")
+                            .Append(loaderException.Message)
+                    }
+                }
+            }
+            for var inner Exception? = ex.InnerException; inner != nil; inner = inner!!.InnerException {
+                sb.Append(" | inner: ").Append(inner.GetType().Name).Append(": ").Append(inner.Message)
+            }
+            return sb.ToString()
+        }
+
+        private func CheckCoreVersion(
+            assembly Assembly,
+            path string,
+            hostDiagnostics ImmutableArray[Diagnostic].Builder
+        ) {
+            let hostCore = typeof(GSharpDiagnosticAnalyzer).Assembly.GetName()
+            let referencedCore = assembly.GetReferencedAssemblies().FirstOrDefault(
+                (name AssemblyName) -> string.Equals(name.Name, hostCore.Name, StringComparison.OrdinalIgnoreCase)
+            )
+            if referencedCore?.Version is {} referencedVersion &&
+                hostCore.Version is {} hostVersion &&
+                referencedVersion != hostVersion {
+                hostDiagnostics.Add(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.AnalyzerCoreVersionMismatch,
+                        default(TextLocation),
+                        path,
+                        referencedVersion,
+                        hostVersion
+                    )
+                )
+            }
+        }
+    }
+}

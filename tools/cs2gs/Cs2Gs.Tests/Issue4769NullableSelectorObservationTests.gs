@@ -164,7 +164,7 @@ namespace Issue4769
                     expected,
                     queryType!!.GetMethod("Run")!!.Invoke(
                         queryInstance,
-                        []object{(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
+                        []object? {(candidateSyntax, candidateSymbol), includeContainingTypeParameters}
                     )
                 )
             },
@@ -245,7 +245,7 @@ namespace Issue4769
                     .References
                     .OfType[PortableExecutableReference]()
                     .Select((reference PortableExecutableReference) -> reference.FilePath)
-                    .Where((path string) -> path != nil)
+                    .OfType[string]()
                     .ToArray()
                 AssertStrictIl(nativeAssembly, references)
                 let compiled = GscInvoker(compiler!!).Compile(

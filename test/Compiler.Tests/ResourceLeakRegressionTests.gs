@@ -128,7 +128,7 @@ func Main() {
             // A renamed or re-signatured member must fail here, not skip priming
             // the cache this leak test exists to cover (it would pass vacuously).
             Assert.NotNull(method)
-            return method!!.Invoke(nil, []object{type!!, "ToString"})
+            return method!!.Invoke(nil, []object? {type!!, "ToString"})
         }
 
         private func InvokeClrInterfacesCache(type Type?) object? {
@@ -138,7 +138,7 @@ func Main() {
             )
             // As above: a missing member must fail, not silently skip the cache.
             Assert.NotNull(method)
-            return method!!.Invoke(nil, []object{type!!})
+            return method!!.Invoke(nil, []object? {type!!})
         }
 
         private func AssertCollected(weakReference WeakReference, name string) {

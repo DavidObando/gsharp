@@ -61,6 +61,7 @@ internal class UserTokenResolver {
     private let remaps GenericRemapState
     private let signatures SignatureEncoder
     private let memberRefs ImportedMemberRefFactory
+    private var metadataResolver MetadataUserTokenResolver?
 
     // Issue #2793: user-declared generic metadata is encoding-sensitive to
     // BOTH active remap channels — the class/state-machine remap
@@ -152,6 +153,71 @@ internal class UserTokenResolver {
         this.memberRefs = outer.memberRefs ?? throw ArgumentNullException("outer")
     }
 
+    /// Returns the lazily initialized handle-backed token resolver when a
+    /// (cref:MetadataSymbolEmitter) is available, or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetMetadataResolver() MetadataUserTokenResolver? {
+        if this.metadataResolver != nil {
+            return this.metadataResolver
+        }
+        if this.memberRefs.TryGetSymbolEmitter() is not{} symbolEmitter {
+            return nil
+        }
+        let created = MetadataUserTokenResolver(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            symbolEmitter,
+            this
+        )
+        this.metadataResolver = created
+        return created
+    }
+
+    /// Returns the handle-backed token resolver, throwing when no (cref:ReferenceImageSet) is loaded.
+    internal func GetMetadataResolver() MetadataUserTokenResolver -> this.TryGetMetadataResolver() ??
+        throw InvalidOperationException(
+        "Handle-backed token resolution requires a ReferenceImageSet on EmitContext.References."
+    )
+
+    /// Symbol-keyed type token resolution (`TypeDef` / `TypeRef` / `TypeSpec`) without `System.Type` (ADR-0209 PR 5).
+    internal func ResolveImportedTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver().ResolveTypeToken(
+        type
+    )
+
+    /// Symbol-keyed exact identity type token resolution preserving `FNPTR` `TypeSpec` rows (ADR-0209 PR 5).
+    internal func ResolveImportedExactTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver()
+        .ResolveExactTypeToken(type)
+
+    /// Symbol-keyed method token resolution (`MemberRef` or `MethodSpec`) without `MethodInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedMethodToken(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil,
+        methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+    ) EntityHandle -> this
+        .GetMetadataResolver().ResolveMethodToken(method, containingType, methodTypeArguments)
+
+    /// Symbol-keyed constructor token resolution (`MemberRef`) without `ConstructorInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedConstructorToken(
+        ctor MetadataMethodSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetMetadataResolver().ResolveConstructorToken(ctor, containingType)
+
+    /// Symbol-keyed field token resolution (`MemberRef`) without `FieldInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedFieldToken(
+        field MetadataFieldSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetMetadataResolver().ResolveFieldToken(field, containingType)
+
+    /// Symbol-keyed property accessor token resolution (`MemberRef`) without `PropertyInfo` (ADR-0209 PR 5).
+    internal func ResolveImportedPropertyAccessorToken(
+        property MetadataPropertySymbol,
+        isSetter bool,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle? -> this
+        .GetMetadataResolver().ResolvePropertyAccessorToken(property, isSetter, containingType)
+
     /// Issue #2118, extended by #4223: promotes a zero-capture local
     /// function/lambda that references one or more ENCLOSING method/class type
     /// parameters into a genuine generic method. Clones each referenced
@@ -216,46 +282,81 @@ internal class UserTokenResolver {
         LambdaEnclosingTypeParameterCollector.Collect(loweredBody, referenced, this.GetPromotedOrClosureExtras)
         // Only an ENCLOSING type parameter gets cloned/promoted here — the
         // function's own declared type parameters (if any) already have a
-        // valid MVar slot on this very method.
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+        // valid MVar slot on this very method, and any enclosing type parameters
+        // already reified onto a nested static host class have a valid Var slot.
+        let hostReifiedTypeParameters = if fn.StaticOwnerType is StructSymbol staticHost &&
+            !staticHost.ReifiedFromTypeParameters.IsDefaultOrEmpty {
+            staticHost.ReifiedFromTypeParameters
+        } else {
+            ImmutableArray[TypeParameterSymbol].Empty
         }
+        let RemoveAlreadyInScope = func () {
+            if !ownTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+            }
+            if !hostReifiedTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> hostReifiedTypeParameters.Contains(tp))
+            }
+        }
+        RemoveAlreadyInScope()
         SynthesizedClosureReifier.ExpandWithConstraintDependencies(referenced)
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
-        }
-        if referenced.Count == 0 {
+        RemoveAlreadyInScope()
+        if referenced.Count == 0 &&
+            (literal.CanonicalAdapterKey == nil || literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty) {
             return
         }
-        // Canonical order: class type parameters (Var) before method type
-        // parameters (MVar), each by original ordinal — matching
-        // SynthesizedClosureReifier.CollectOrdered so the clone list is
-        // deterministic. Deduplicated (a repeated pass, or a callee's extras,
-        // can rediscover a parameter this function's own scan already found).
-        let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-        referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
-        referenced.Sort(
-            (a TypeParameterSymbol, b TypeParameterSymbol) -> {
-                let ak = if a.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                let bk = if b.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                return if ak != bk {
-                    ak - bk
-                } else {
-                    a.Ordinal - b.Ordinal
+        var origTPs ImmutableArray[TypeParameterSymbol]
+        if literal.CanonicalAdapterKey != nil && !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
+            // Canonical adapters share one signature-driven promoted TP order
+            // across structurally equivalent call sites (e.g. MakeA[A,B] and
+            // MakeB[X,Y] returning Func[Y,X,string]).
+            let canonicalSet = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            for tp in literal.CanonicalAdapterMethodTypeArguments {
+                canonicalSet.Add(tp)
+            }
+            for tp in referenced {
+                if !canonicalSet.Contains(tp) {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' references promoted type parameter '${tp.Name}' missing from CanonicalAdapterMethodTypeArguments."
+                    )
                 }
             }
-        )
-        let origTPs = referenced.ToImmutableArray()
+            origTPs = literal.CanonicalAdapterMethodTypeArguments
+        } else {
+            // Canonical order: class type parameters (Var) before method type
+            // parameters (MVar), each by original ordinal — matching
+            // SynthesizedClosureReifier.CollectOrdered so the clone list is
+            // deterministic. Deduplicated (a repeated pass, or a callee's extras,
+            // can rediscover a parameter this function's own scan already found).
+            let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
+            referenced.Sort(
+                (a TypeParameterSymbol, b TypeParameterSymbol) -> {
+                    let ak = if a.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    let bk = if b.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    return if ak != bk {
+                        ak - bk
+                    } else {
+                        a.Ordinal - b.Ordinal
+                    }
+                }
+            )
+            origTPs = referenced.ToImmutableArray()
+        }
         let ownCount = ownTypeParameters.Length
-        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(origTPs, ordinalOffset: ownCount)
+        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(
+            origTPs,
+            ordinalOffset: ownCount,
+            preserveVariance: false
+        )
         // Setting TypeParameters flips each clone's IsMethodTypeParameter flag,
         // so the emitter encodes body/signature references as MVar(idx). Own
         // type parameters (if any) keep their existing 0..ownCount-1 ordinals
@@ -311,21 +412,49 @@ internal class UserTokenResolver {
     /// bare MethodDef handle.
     /// @param fn The lambda function whose function pointer is loaded.
     /// @returns The MethodDef or MethodSpec token for the `ldftn`.
-    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle {
-        if !this
-            .cache
-            .FunctionHandles
-            .TryGetValue(fn, out var methodHandle) &&
-            !this
-            .cache
-            .MethodHandles
-            .TryGetValue(fn, out methodHandle) {
-            throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle -> this.ResolveFunctionLiteralFtnToken(
+        fn,
+        default(ImmutableArray[TypeParameterSymbol]),
+        isCanonicalized: false,
+        out _
+    )
+
+    internal func ResolveFunctionLiteralFtnToken(
+        fn FunctionSymbol,
+        callSiteMethodTypeArgs ImmutableArray[TypeParameterSymbol],
+        isCanonicalized bool,
+        out declaringTypeHandle EntityHandle?
+    ) EntityHandle {
+        declaringTypeHandle = nil
+        var methodHandle EntityHandle
+        if this.outer.closures.ConstructedStaticHostByFunction.TryGetValue(fn, out var constructedStaticHost) {
+            declaringTypeHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
+            methodHandle = this.ResolveUserStaticMethodToken(constructedStaticHost, fn)
+        } else {
+            if !this.cache.FunctionHandles.TryGetValue(fn, out var defHandle) &&
+                !this.cache.MethodHandles.TryGetValue(fn, out defHandle) {
+                throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+            }
+            methodHandle = defHandle
         }
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
-            let args = [typeArgs.Length]TypeSymbol
-            for var i = 0; i < typeArgs.Length; i++ {
-                args[i] = typeArgs[i]
+            var effectiveArgs = typeArgs
+            if isCanonicalized {
+                let suppliedCount = if callSiteMethodTypeArgs.IsDefault {
+                    0
+                } else {
+                    callSiteMethodTypeArgs.Length
+                }
+                if suppliedCount != typeArgs.Length {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' call-site type argument count ($suppliedCount) does not match promoted parameter count (${typeArgs.Length})."
+                    )
+                }
+                effectiveArgs = callSiteMethodTypeArgs
+            }
+            let args = [effectiveArgs.Length]TypeSymbol
+            for var i = 0; i < effectiveArgs.Length; i++ {
+                args[i] = effectiveArgs[i]
             }
             return this.BuildMethodSpec(methodHandle, args)
         }
@@ -1028,7 +1157,23 @@ internal class UserTokenResolver {
     /// with a spurious `MissingMethod`.
     /// @param encoder The return-type encoder.
     /// @param fn The function whose emitted return type to encode.
-    private func EncodeFunctionReturnSymbol(encoder ReturnTypeEncoder, fn FunctionSymbol) {
+    private func EncodeFunctionReturnSymbol(
+        encoder ReturnTypeEncoder,
+        fn FunctionSymbol,
+        importedSlotOverride MethodInfo? = nil
+    ) {
+        if fn.IsAsyncOrSuspending && this.outer.stateMachines.TryGetRuntimeAsyncPlan(fn, out var runtimePlan) {
+            let asyncReturnType = this.outer.GetAsyncReturnTypeSymbol(runtimePlan)
+            let effectiveReturnType = if fn.StaticOwnerType is StructSymbol owner {
+                owner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+            } else if fn.ReceiverType is StructSymbol receiverOwner {
+                receiverOwner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+            } else {
+                asyncReturnType
+            }
+            this.signatures.EncodeTypeSymbol(encoder.Type(), effectiveReturnType)
+            return
+        }
         if fn.IsAsyncOrSuspending && fn.StateMachineType != nil {
             for plan in this.outer.stateMachines.AsyncStateMachinePlans {
                 if plan.KickoffMethod == fn ||
@@ -1038,6 +1183,8 @@ internal class UserTokenResolver {
                     } else {
                         let effectiveReturnType = if fn.StaticOwnerType is StructSymbol owner {
                             owner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+                        } else if fn.ReceiverType is StructSymbol receiverOwner {
+                            receiverOwner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
                         } else {
                             asyncReturnType
                         }
@@ -1048,7 +1195,7 @@ internal class UserTokenResolver {
             }
         }
         if fn.IsInitOnlySetter {
-            let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(fn)
+            let importedSlot = importedSlotOverride ?? MethodInfoHelpers.TryFindImportedMethodSlot(fn)
             let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(importedSlot)
             if !isExternalInit.IsNil {
                 encoder.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
@@ -1062,7 +1209,10 @@ internal class UserTokenResolver {
     /// information so `VAR(idx)` placeholders are produced for
     /// in-scope type-type parameters. Used to back the MemberRef
     /// signature returned by (cref:GetUserStructMethodRef).
-    internal func EncodeOpenMethodSignature(openMethod FunctionSymbol) BlobBuilder {
+    internal func EncodeOpenMethodSignature(
+        openMethod FunctionSymbol,
+        importedSlotOverride MethodInfo? = nil
+    ) BlobBuilder {
         let sigBlob = BlobBuilder()
         // ADR-0174 D7: a reference to a suspending function must describe the
         // signature that was emitted — including its trailing `Context` — or
@@ -1076,7 +1226,7 @@ internal class UserTokenResolver {
                 1
             }
         )
-        let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(openMethod)
+        let importedSlot = importedSlotOverride ?? MethodInfoHelpers.TryFindImportedMethodSlot(openMethod)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()
         } else {
@@ -1092,7 +1242,7 @@ internal class UserTokenResolver {
         )
             .Parameters(
             paramCount,
-            (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod),
+            (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),
             (ps ParametersEncoder) -> {
                 var paramIndex = 0
                 for p in emittedParameters {
@@ -1123,6 +1273,7 @@ internal class UserTokenResolver {
         // parameters into one CLR VAR vector. Match the MethodDef encoding.
         {
             using let _ = this.remaps.PushSmRemap(containingType.Definition ?? containingType)
+            using let _lambda = this.remaps.PushLambdaMethodRemap(openMethod)
             return this.EncodeOpenMethodSignature(openMethod)
         }
     }
@@ -1244,14 +1395,8 @@ internal class UserTokenResolver {
     /// static-property paths). The MemberRef signature is the open static method
     /// signature (no `this`) produced by (cref:EncodeOpenMethodSignature).
     internal func ResolveUserStaticMethodToken(containingType StructSymbol, method FunctionSymbol) EntityHandle {
-        if !this
-            .cache
-            .MethodHandles
-            .TryGetValue(method, out var openDef) &&
-            !this
-            .cache
-            .FunctionHandles
-            .TryGetValue(method, out openDef) {
+        if !this.cache.MethodHandles.TryGetValue(method, out var openDef) &&
+            !this.cache.FunctionHandles.TryGetValue(method, out openDef) {
             if containingType.ClrType != nil {
                 let importedMethod MethodInfo? = ReflectionMetadataEmitter.FindImportedMethod(
                     containingType.ClrType,
@@ -1313,14 +1458,8 @@ internal class UserTokenResolver {
         method FunctionSymbol
     ) EntityHandle {
         let openMethod = InterfaceImplEmitter.ResolveOpenInterfaceStaticMethod(containingInterface, method)
-        if !this
-            .cache
-            .MethodHandles
-            .TryGetValue(openMethod, out var openDef) &&
-            !this
-            .cache
-            .FunctionHandles
-            .TryGetValue(openMethod, out openDef) {
+        if !this.cache.MethodHandles.TryGetValue(openMethod, out var openDef) &&
+            !this.cache.FunctionHandles.TryGetValue(openMethod, out openDef) {
             throw InvalidOperationException("Static interface method '${method.Name}' has no emitted handle.")
         }
         if !ReflectionMetadataEmitter.IsUserGenericInterfaceReference(containingInterface) {
@@ -1562,7 +1701,8 @@ internal class UserTokenResolver {
     internal func EncodeOpenPropertyAccessorSignature(
         property PropertySymbol,
         wantSetter bool,
-        ownerStruct StructSymbol? = nil
+        ownerStruct StructSymbol? = nil,
+        importedSlotOverride MethodInfo? = nil
     ) BlobBuilder {
         let sigBlob = BlobBuilder()
         let indexParams = if property.Parameters.IsDefaultOrEmpty {
@@ -1574,7 +1714,19 @@ internal class UserTokenResolver {
         // type has no `this` — the MemberRef signature must NOT set HASTHIS, or
         // the runtime fails to bind the accessor (MissingMethodException).
         let isInstanceAccessor = !property.IsStatic
-        let (importedGetter, importedSetter) = MethodInfoHelpers.TryFindImportedPropertySlots(ownerStruct, property)
+        var importedGetter MethodInfo? = nil
+        var importedSetter MethodInfo? = nil
+        if importedSlotOverride != nil {
+            if wantSetter {
+                importedSetter = importedSlotOverride
+            } else {
+                importedGetter = importedSlotOverride
+            }
+        } else {
+            let (foundGetter, foundSetter) = MethodInfoHelpers.TryFindImportedPropertySlots(ownerStruct, property)
+            importedGetter = foundGetter
+            importedSetter = foundSetter
+        }
         if wantSetter {
             let importedSetterParams = if importedSetter != nil {
                 importedSetter.GetParameters()
@@ -1814,9 +1966,7 @@ internal class UserTokenResolver {
         if !ctorKey.IsClass && ctorKey.IsData && !ctorKey.HasDataConstructionPrimary {
             let explicitDefault = ctorKey.EffectiveExplicitConstructors.FirstOrDefault(
                 (candidate ConstructorSymbol) -> !candidate.IsSynthesizedFromPrimaryConstructor &&
-                    candidate
-                    .Parameters
-                    .IsEmpty
+                    candidate.Parameters.IsEmpty
             )
             if explicitDefault != nil {
                 return this.ResolveUserCtorTokenForExplicit(structType, explicitDefault)
@@ -2061,7 +2211,8 @@ internal class UserTokenResolver {
         if property == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
-            out var typeArguments
+            out var typeArguments,
+            this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
@@ -2081,7 +2232,8 @@ internal class UserTokenResolver {
             if ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
                 owner,
                 out var declaringDefinition,
-                out var declaringArguments
+                out var declaringArguments,
+                this.emitCtx.References
             ) {
                 openDef = declaringDefinition
                 typeArguments = declaringArguments
@@ -2150,7 +2302,8 @@ internal class UserTokenResolver {
         if method == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
-            out var typeArguments
+            out var typeArguments,
+            this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
@@ -2169,7 +2322,8 @@ internal class UserTokenResolver {
             if ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
                 owner,
                 out var declaringDefinition,
-                out var declaringArguments
+                out var declaringArguments,
+                this.emitCtx.References
             ) {
                 openDef = declaringDefinition
                 typeArguments = declaringArguments
@@ -2309,12 +2463,14 @@ internal class UserTokenResolver {
             return false
         }
         for param in fnType.ParameterTypes {
-            if TypeSymbol.ContainsTypeParameter(param) || ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) {
+            if TypeSymbol.ContainsTypeParameter(param) || ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(param) ||
+                MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(param) {
                 return true
             }
         }
         return TypeSymbol.ContainsTypeParameter(fnType.ReturnType) ||
-            ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(fnType.ReturnType)
+            ReflectionMetadataEmitter.ArgIsSymbolicUserDefined(fnType.ReturnType) ||
+            MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(fnType.ReturnType)
     }
 
     private data struct UserInterfaceMethodRefKey(
@@ -2424,13 +2580,13 @@ internal class UserTokenResolver {
             // (`shower.Show("x")`) still infers `T = string` at emit time — the
             // binder already accepts this per the InferTypeArguments fix; this
             // mirrors that unwrap for MethodSpec inference.
-            if formal is NullableTypeSymbol fn {
-                let actualUnwrapped = if actual is NullableTypeSymbol an {
-                    an.UnderlyingType
+            if formal.TryGetStatedNullableUnderlying(out var fnUnderlying) {
+                let actualUnwrapped = if actual.TryGetStatedNullableUnderlying(out var anUnderlying) {
+                    anUnderlying
                 } else {
                     actual
                 }
-                return TryUnify(fn.UnderlyingType, actualUnwrapped, tp, out inferred)
+                return TryUnify(fnUnderlying, actualUnwrapped, tp, out inferred)
             }
             if formal is SliceTypeSymbol fs && actual is SliceTypeSymbol asl {
                 return TryUnify(fs.ElementType, asl.ElementType, tp, out inferred)
@@ -2527,8 +2683,10 @@ internal class UserTokenResolver {
                     }
                 }
             }
-            if formal is NullableTypeSymbol fnu && actual is NullableTypeSymbol anu {
-                return TryUnify(fnu.UnderlyingType, anu.UnderlyingType, tp, out inferred)
+            if formal.TryGetStatedNullableUnderlying(out var fnu) && actual.TryGetStatedNullableUnderlying(
+                out var anu
+            ) {
+                return TryUnify(fnu, anu, tp, out inferred)
             }
             // Issue #813: unify value-tuple element types so the MethodSpec
             // for an iterator-returning call like
@@ -2549,11 +2707,7 @@ internal class UserTokenResolver {
                 } else if actual?.ClrType is {} actualClr &&
                     actualClr.IsGenericType &&
                     IsValueTupleOpenDefinition(actualClr.GetGenericTypeDefinition()) &&
-                    actualClr
-                    .GenericTypeArguments
-                    .Length == ftup
-                    .ElementTypes
-                    .Length {
+                    actualClr.GenericTypeArguments.Length == ftup.ElementTypes.Length {
                     let b = ImmutableArray.CreateBuilder[TypeSymbol](actualClr.GenericTypeArguments.Length)
                     for arg in actualClr.GenericTypeArguments {
                         b.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure))
@@ -2584,9 +2738,7 @@ internal class UserTokenResolver {
             // interface-typed formal parameter (no `T` in the return).
             if formal is ImportedTypeSymbol formalImported &&
                 formalImported.ClrType is {IsInterface: true, IsGenericType: true} formalIface &&
-                !formalImported
-                .TypeArguments
-                .IsDefaultOrEmpty &&
+                !formalImported.TypeArguments.IsDefaultOrEmpty &&
                 (actual is SliceTypeSymbol || actual is ArrayTypeSymbol) &&
                 actual?.ClrType is {IsArray: true} actualClrArray {
                 var matched Type? = nil
@@ -2635,8 +2787,7 @@ internal class UserTokenResolver {
             if (formal is FunctionTypeSymbol || actual is FunctionTypeSymbol) &&
                 TryGetFunctionShapeSlots(formal, out var formalFnSlots) &&
                 TryGetFunctionShapeSlots(actual, out var actualFnSlots) &&
-                formalFnSlots.Length == actualFnSlots
-                .Length {
+                formalFnSlots.Length == actualFnSlots.Length {
                 for var i = 0; i < formalFnSlots.Length; i++ {
                     if TryUnify(formalFnSlots[i], actualFnSlots[i], tp, out inferred) {
                         return true
@@ -2671,6 +2822,15 @@ internal class UserTokenResolver {
                 }
                 slots = b.ToImmutable()
                 return true
+            }
+            if type is ConstructedMetadataTypeSymbol constructed &&
+                constructed.Definition.Namespace == "System" &&
+                (
+                constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
+                    constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
+            ) {
+                slots = constructed.TypeArguments
+                return !slots.IsEmpty
             }
             // A delegate that arrived in CLR form (`Func[...]` / `Action[...]`).
             // Its CLR generic arguments are already laid out as
@@ -2720,6 +2880,7 @@ internal class UserTokenResolver {
                     i.EnclosingTypeArguments.AddRange(i.TypeArguments)
                 }
                 case it is ImportedTypeSymbol: it.TypeArguments
+                case cmd is ConstructedMetadataTypeSymbol: cmd.TypeArguments
                 default: default(ImmutableArray[TypeSymbol])
             }
             if !args.IsDefaultOrEmpty {
@@ -2830,18 +2991,17 @@ internal class UserTokenResolver {
             // Match the wrapper structurally: `Nullable<X>` against the underlying
             // type, and a nullable reference type or unconstrained `T?` (which
             // reflect as the bare type) against the underlying type directly.
-            if parameterType is NullableTypeSymbol nullable {
+            if parameterType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 if !clrParameterType.IsGenericParameter &&
                     clrParameterType.IsGenericType &&
-                    clrParameterType
-                    .GetGenericTypeDefinition().FullName == "System.Nullable`1" {
+                    clrParameterType.GetGenericTypeDefinition().FullName == "System.Nullable`1" {
                     return IndexParameterTypeMatches(
                         clrParameterType.GetGenericArguments()[0],
-                        nullable.UnderlyingType,
+                        nullableUnderlying,
                         declaringTypeParameters
                     )
                 }
-                return IndexParameterTypeMatches(clrParameterType, nullable.UnderlyingType, declaringTypeParameters)
+                return IndexParameterTypeMatches(clrParameterType, nullableUnderlying, declaringTypeParameters)
             }
             if parameterType.ClrType is {} parameterClrType {
                 return ClrTypeUtilities.AreSame(clrParameterType, parameterClrType)
@@ -3008,11 +3168,7 @@ internal class UserTokenResolver {
             for candidate in definitionProperties {
                 if candidate.Name == property.Name &&
                     candidate.IsIndexer == property.IsIndexer &&
-                    candidate
-                    .Parameters
-                    .Length == property
-                    .Parameters
-                    .Length {
+                    candidate.Parameters.Length == property.Parameters.Length {
                     return candidate
                 }
             }

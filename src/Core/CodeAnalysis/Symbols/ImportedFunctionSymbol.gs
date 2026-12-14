@@ -71,6 +71,41 @@ class ImportedFunctionSymbol : Symbol {
         set;
     }
 
+    internal prop AssociatedExtensionProperty ImportedExtensionProperty? {
+        get;
+        set;
+    }
+
+    internal prop AssociatedExtensionIndexer ImportedExtensionIndexer? {
+        get;
+        set;
+    }
+
+    internal prop AssociatedExtensionReceiverType TypeSymbol? {
+        get;
+        set;
+    }
+
+    internal prop IsStaticExtensionMethodCall bool {
+        get;
+        set;
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportedFunctionSymbol {
+        let matClass = overlay.MaterializeSymbol_Locked(ImportedClass) as ImportedClassSymbol ?? ImportedClass
+        let matDecl = overlay.ResolveSyntax(Declaration) as ExpressionSyntax?
+        let matType = overlay.MaterializeType_Locked(Type) ?? Type
+        let clone = ImportedFunctionSymbol(Name, matClass, Method, matDecl, matType)
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.SignatureReceiverType = overlay.MaterializeType_Locked(SignatureReceiverType)
+        clone.SignatureMethodTypeArguments = overlay.MaterializeNullableTypeArray_Locked(SignatureMethodTypeArguments)
+        clone.AssociatedExtensionProperty = AssociatedExtensionProperty
+        clone.AssociatedExtensionIndexer = AssociatedExtensionIndexer
+        clone.AssociatedExtensionReceiverType = overlay.MaterializeType_Locked(AssociatedExtensionReceiverType)
+        clone.IsStaticExtensionMethodCall = IsStaticExtensionMethodCall
+        return clone
+    }
+
     internal prop SignatureReceiver TypeSymbol? -> SignatureReceiverType ?? ImportedClass.ConstructedReceiver
 
     /// Gets a parameter's declared type at this symbol's constructed receiver.
@@ -129,7 +164,13 @@ class ImportedFunctionSymbol : Symbol {
 
     private func GetMethodType(method MethodInfo) TypeSymbol {
         let returnType = ClrNullability.GetReturnTypeSymbol(method)
-        return ImportedTypeSymbol.NormalizeSemanticAggregate(returnType, method.ReturnType, ImportedClass.References)
+        return ImportedTypeSymbol.NormalizeSemanticAggregate(
+            returnType,
+            method.ReturnType,
+            ImportedClass.References,
+            ImportedClass.EffectiveConsumerAssemblyName,
+            ImportedClass.HasExplicitConsumerAssemblyName
+        )
     }
 
     shared {
@@ -179,9 +220,7 @@ class ImportedFunctionSymbol : Symbol {
                 return false
             }
             return parameters.Length > 0 &&
-                parameters[^1]
-                .ParameterType
-                .FullName == "Gsharp.Concurrency.Context" &&
+                parameters[^1].ParameterType.FullName == "Gsharp.Concurrency.Context" &&
                 parameters[^1].Name == FunctionSymbol.HiddenContextParameterName
         }
     }

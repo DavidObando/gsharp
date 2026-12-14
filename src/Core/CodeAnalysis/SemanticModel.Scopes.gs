@@ -42,6 +42,14 @@ partial class SemanticModel {
     /// @returns The enclosing symbol, or null.
     func GetEnclosingSymbol(position int32, cancellationToken CancellationToken = default(CancellationToken)) Symbol? {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
+            return nil
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolForCaller(GetEnclosingSymbolCore(position, cancellationToken))
+    }
+
+    private func GetEnclosingSymbolCore(position int32, cancellationToken CancellationToken) Symbol? {
         index.Get(cancellationToken)
         return EnclosingSymbolOf(FindInnermostNode(position), cancellationToken)
     }
@@ -106,7 +114,18 @@ partial class SemanticModel {
         cancellationToken CancellationToken = default(CancellationToken)
     ) ImmutableArray[Symbol] {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
+            return ImmutableArray[Symbol].Empty
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolsForCaller(LookupSymbolsCore(position, name, cancellationToken))
+    }
+
+    private func LookupSymbolsCore(position int32, name string?, cancellationToken CancellationToken) ImmutableArray[
+        Symbol
+    ] {
         index.Get(cancellationToken)
+        EnsureReusedBodyIndexedForSpan(TextSpan(position, 0), cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
         let seen = HashSet[string](StringComparer.Ordinal)
         AddScopedLocals(position, name, result, seen)
@@ -166,10 +185,11 @@ partial class SemanticModel {
     /// Collects the local declarations in scope at [`position`](paramref).
     private func ScopedLocalCandidates(position int32, name string?) List[ScopedLocal] {
         let candidates = List[ScopedLocal]()
-        var named ImmutableArray[(Anchor SyntaxNode, Local Symbol)] = index.Value.LocalDeclarations
+        let idx = index.Value
+        var named ImmutableArray[(Anchor SyntaxNode, Local Symbol)] = idx.LocalDeclarations
         if name != nil {
             // The name map is only looked up, never enumerated.
-            if !index.Value.LocalDeclarationsByName.TryGetValue(name, out named) {
+            if !idx.LocalDeclarationsByName.TryGetValue(name, out named) {
                 named = ImmutableArray[(Anchor SyntaxNode, Local Symbol)].Empty
             }
         }
@@ -283,10 +303,7 @@ partial class SemanticModel {
 
     private func SameLocalFunctionGroup(first VariableDeclarationSyntax, second VariableDeclarationSyntax) bool {
         if !object.ReferenceEquals(first.SyntaxTree, second.SyntaxTree) ||
-            !index
-            .Value
-            .DeclaredBySyntax
-            .TryGetValue(first, out var firstSymbol) ||
+            !index.Value.DeclaredBySyntax.TryGetValue(first, out var firstSymbol) ||
             !IsLocalFunction(firstSymbol) {
             return false
         }
@@ -319,9 +336,7 @@ partial class SemanticModel {
             result.Add(thisParameter)
         }
         for parameter in function.Parameters {
-            if parameter
-                .DeclaringSyntaxNodes
-                .IsDefaultOrEmpty &&
+            if parameter.DeclaringSyntaxNodes.IsDefaultOrEmpty &&
                 IsListable(parameter.Name) &&
                 (name == nil || string.Equals(parameter.Name, name, StringComparison.Ordinal)) &&
                 seen.Add(parameter.Name) {
@@ -682,7 +697,7 @@ partial class SemanticModel {
         declaration StructDeclarationSyntax,
         cancellationToken CancellationToken = default(CancellationToken)
     ) StructSymbol? {
-        if GetDeclaredSymbol(declaration, cancellationToken) is StructSymbol declared {
+        if GetDeclaredSymbolCore(declaration, cancellationToken) is StructSymbol declared {
             return declared
         }
         return if index.Value.TypesByIdentifier.TryGetValue(declaration.Identifier, out var byIdentifier) {
@@ -694,14 +709,14 @@ partial class SemanticModel {
 
     private func DeclarationSymbolOf(node SyntaxNode, cancellationToken CancellationToken) Symbol? {
         if node is FunctionDeclarationSyntax or InterfaceDeclarationSyntax {
-            return GetDeclaredSymbol(node, cancellationToken)
+            return GetDeclaredSymbolCore(node, cancellationToken)
         }
         if node is StructDeclarationSyntax structDeclaration {
             return StructSymbolOf(structDeclaration, cancellationToken)
         }
         // A property is declared at its identifier, not at its declaration node.
         if node is PropertyDeclarationSyntax propertyDeclaration {
-            return GetDeclaredSymbol(propertyDeclaration.Identifier, cancellationToken)
+            return GetDeclaredSymbolCore(propertyDeclaration.Identifier, cancellationToken)
         }
         if node is ConstructorDeclarationSyntax constructor {
             if constructor.FirstAncestorOrSelf[StructDeclarationSyntax]() is {} owner &&
@@ -724,7 +739,7 @@ partial class SemanticModel {
         }
         if node is PropertyAccessorSyntax accessor {
             if accessor.FirstAncestorOrSelf[PropertyDeclarationSyntax]() is {} declaration &&
-                GetDeclaredSymbol(declaration.Identifier, cancellationToken) is PropertySymbol property {
+                GetDeclaredSymbolCore(declaration.Identifier, cancellationToken) is PropertySymbol property {
                 let accessorFunction FunctionSymbol? = if accessor.IsGetter {
                     property.GetterSymbol
                 } else {
@@ -734,8 +749,8 @@ partial class SemanticModel {
             }
             return nil
         }
-        if node is VariableDeclarationSyntax variable && GetDeclaredSymbol(variable.Identifier, cancellationToken) is
-        GlobalVariableSymbol global {
+        if node is VariableDeclarationSyntax variable &&
+            GetDeclaredSymbolCore(variable.Identifier, cancellationToken) is GlobalVariableSymbol global {
             return global
         }
         return nil
@@ -856,12 +871,7 @@ partial class SemanticModel {
             // The token sits at the `scope` keyword: its owner is the statement that starts there, and the
             // context is visible in the body (#5340).
             if FindInnermostNode(anchor.Span.Start).FirstAncestorOrSelf[ScopeStatementSyntax]() is {} scopeStatement &&
-                scopeStatement
-                .ScopeKeyword
-                .Span
-                .Start == anchor
-                .Span
-                .Start {
+                scopeStatement.ScopeKeyword.Span.Start == anchor.Span.Start {
                 return BodyRegion(scopeStatement, scopeStatement.Body)
             }
             return nil
@@ -1026,13 +1036,8 @@ partial class SemanticModel {
             owner = owner.Parent
         }
         return owner is GuardLetStatementSyntax guardLet &&
-            position >= guardLet
-            .ElseKeyword
-            .Span
-            .Start &&
-            position < guardLet
-            .Span
-            .End
+            position >= guardLet.ElseKeyword.Span.Start &&
+            position < guardLet.Span.End
     }
 
     private func BodyRegion(owner SyntaxNode, body SyntaxNode?) Region? {
@@ -1335,35 +1340,98 @@ partial class SemanticModel {
             return result
         }
 
-        /// Pairs the type-clause identifiers of each declaration in [`tree`](paramref) with the
-        /// types they name: function return and parameter types, struct field types, and the
-        /// return and parameter types of methods and constructors.
-        private func RecordTypeClauses(
-            globalScope BoundGlobalScope,
+        /// Pairs the type-clause identifiers of declarations in a single tree slice (#6426).
+        private func RecordTreeTypeClauses(
+            members GlobalScopeTreeMembers,
             tree SyntaxTree,
-            typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
+            record(SyntaxToken, TypeSymbol) -> void
         ) {
+            let filtered = (token SyntaxToken, named TypeSymbol) -> {
+                if object.ReferenceEquals(token.SyntaxTree, tree) {
+                    record(token, named)
+                }
+            }
+            for function in members.Functions {
+                RecordFunctionTypeClauses(function, filtered)
+            }
+            for typeAlias in members.TypeAliases {
+                if typeAlias.Declaration is {} aliasDeclaration {
+                    RecordTypeClause(aliasDeclaration.AliasedType, typeAlias.Target, filtered)
+                }
+            }
+            for declaredDelegate in members.Delegates {
+                if declaredDelegate.Declaration is {} delegateDeclaration {
+                    RecordTypeClause(delegateDeclaration.ReturnType, declaredDelegate.ReturnType, filtered)
+                    RecordParameterTypeClauses(
+                        delegateDeclaration.Parameters.ToArray(),
+                        declaredDelegate.Parameters,
+                        filtered
+                    )
+                }
+            }
+            for declaredInterface in members.MemberBearingInterfaces {
+                for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
+                        fieldDecl.SyntaxTree,
+                        tree
+                    ) {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
+                    }
+                }
+            }
+            let seenStructs = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+            for aggregate in members.Structs.Concat(members.MemberBearingStructs) {
+                if !seenStructs.Add(aggregate) || aggregate.Declaration is not{} declaration {
+                    continue
+                }
+                if declaration.PrimaryConstructorParameters is {} primaryParameters {
+                    RecordParameterTypeClauses(
+                        primaryParameters.ToArray(),
+                        aggregate.PrimaryConstructorParameters,
+                        filtered
+                    )
+                }
+                for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
+                        fieldDecl.SyntaxTree,
+                        tree
+                    ) {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
+                    }
+                }
+                for constructor in aggregate.ExplicitConstructors {
+                    if constructor.Declaration is {} constructorDeclaration && object.ReferenceEquals(
+                        constructorDeclaration.SyntaxTree,
+                        tree
+                    ) {
+                        RecordParameterTypeClauses(
+                            constructorDeclaration.Parameters.ToArray(),
+                            constructor.Parameters,
+                            filtered
+                        )
+                    }
+                }
+            }
+        }
+
+        /// Pairs the type-clause identifiers of every declaration in [`globalScope`](paramref)
+        /// with the types they name, invoking [`record`](paramref) once per token across the compilation.
+        private func RecordAllTypeClauses(globalScope BoundGlobalScope, record(SyntaxToken, TypeSymbol) -> void) {
             for function in globalScope.Functions {
-                RecordFunctionTypeClauses(function, tree, typeClauseTokens)
+                RecordFunctionTypeClauses(function, record)
             }
             for typeAlias in globalScope.DeclaredTypeAliases {
                 if typeAlias.Declaration is {} aliasDeclaration {
-                    RecordTypeClause(aliasDeclaration.AliasedType, typeAlias.Target, tree, typeClauseTokens)
+                    RecordTypeClause(aliasDeclaration.AliasedType, typeAlias.Target, record)
                 }
             }
             for declaredDelegate in globalScope.Delegates {
                 if declaredDelegate.Declaration is {} delegateDeclaration {
-                    RecordTypeClause(
-                        delegateDeclaration.ReturnType,
-                        declaredDelegate.ReturnType,
-                        tree,
-                        typeClauseTokens
-                    )
+                    RecordTypeClause(delegateDeclaration.ReturnType, declaredDelegate.ReturnType, record)
                     RecordParameterTypeClauses(
                         delegateDeclaration.Parameters.ToArray(),
                         declaredDelegate.Parameters,
-                        tree,
-                        typeClauseTokens
+                        record
                     )
                 }
             }
@@ -1373,13 +1441,12 @@ partial class SemanticModel {
                     .Concat(declaredInterface.StaticMethods)
                     .Concat(declaredInterface.PrivateMethods)
                     .Concat(declaredInterface.StaticPrivateMethods) {
-                    RecordFunctionTypeClauses(method, tree, typeClauseTokens)
+                    RecordFunctionTypeClauses(method, record)
                 }
                 // The `shared` fields and constants of an interface (#5340).
-                if declaredInterface.Declaration is {} interfaceDeclaration {
-                    let interfaceFields = declaredInterface.StaticFields.Concat(declaredInterface.ConstFields).ToArray()
-                    for staticField in interfaceDeclaration.StaticFields {
-                        RecordFieldTypeClause(staticField, interfaceFields, tree, typeClauseTokens)
+                for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, record)
                     }
                 }
             }
@@ -1387,58 +1454,29 @@ partial class SemanticModel {
                 if aggregate.Declaration is not{} declaration {
                     continue
                 }
-                // A field is matched to its symbol by the identifier that declares it: the symbol array also
-                // holds primary-constructor fields and leaves constants out, so the two do not line up.
                 if declaration.PrimaryConstructorParameters is {} primaryParameters {
                     RecordParameterTypeClauses(
                         primaryParameters.ToArray(),
                         aggregate.PrimaryConstructorParameters,
-                        tree,
-                        typeClauseTokens
+                        record
                     )
                 }
-                let fieldSymbols = aggregate
-                    .Fields
-                    .Concat(aggregate.StaticFields)
-                    .Concat(aggregate.ConstFields)
-                    .ToArray()
-                for field in declaration.Fields {
-                    RecordFieldTypeClause(field, fieldSymbols, tree, typeClauseTokens)
-                }
-                if declaration.SharedBlock is {} sharedBlock {
-                    for field in sharedBlock.Fields {
-                        RecordFieldTypeClause(field, fieldSymbols, tree, typeClauseTokens)
+                for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, record)
                     }
                 }
                 for method in aggregate.Methods.Concat(aggregate.StaticMethods) {
-                    RecordFunctionTypeClauses(method, tree, typeClauseTokens)
+                    RecordFunctionTypeClauses(method, record)
                 }
                 for constructor in aggregate.ExplicitConstructors {
                     if constructor.Declaration is {} constructorDeclaration {
                         RecordParameterTypeClauses(
                             constructorDeclaration.Parameters.ToArray(),
                             constructor.Parameters,
-                            tree,
-                            typeClauseTokens
+                            record
                         )
                     }
-                }
-            }
-        }
-
-        private func RecordFieldTypeClause(
-            field FieldDeclarationSyntax,
-            fieldSymbols[]FieldSymbol,
-            tree SyntaxTree,
-            typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
-        ) {
-            if field.Identifier is not{} fieldIdentifier {
-                return
-            }
-            for fieldSymbol in fieldSymbols {
-                if string.Equals(fieldSymbol.Name, fieldIdentifier.ValueText, StringComparison.Ordinal) {
-                    RecordTypeClause(field.Type, fieldSymbol.Type, tree, typeClauseTokens)
-                    return
                 }
             }
         }
@@ -1449,6 +1487,11 @@ partial class SemanticModel {
             tree SyntaxTree,
             typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
         ) {
+            let record = (identifier SyntaxToken, named TypeSymbol) -> {
+                if object.ReferenceEquals(identifier.SyntaxTree, tree) {
+                    typeClauseTokens[identifier] = named
+                }
+            }
             for pair in declaredBySyntax {
                 if pair.Key is not SyntaxToken identifier {
                     continue
@@ -1456,14 +1499,14 @@ partial class SemanticModel {
                 switch pair.Value {
                     case variable is VariableSymbol {
                         if identifier.Parent is VariableDeclarationSyntax declaration {
-                            RecordTypeClause(declaration.TypeClause, variable.Type, tree, typeClauseTokens)
+                            RecordTypeClause(declaration.TypeClause, variable.Type, record)
                         } else if identifier.Parent is ParameterSyntax parameterSyntax {
-                            RecordTypeClause(parameterSyntax.Type, variable.Type, tree, typeClauseTokens)
+                            RecordTypeClause(parameterSyntax.Type, variable.Type, record)
                         }
                     }
                     case property is PropertySymbol {
                         if identifier.Parent is PropertyDeclarationSyntax propertyDeclaration {
-                            RecordTypeClause(propertyDeclaration.Type, property.Type, tree, typeClauseTokens)
+                            RecordTypeClause(propertyDeclaration.Type, property.Type, record)
                         }
                     }
                     default { }
@@ -1471,34 +1514,24 @@ partial class SemanticModel {
             }
         }
 
-        private func RecordFunctionTypeClauses(
-            function FunctionSymbol,
-            tree SyntaxTree,
-            typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
-        ) {
+        private func RecordFunctionTypeClauses(function FunctionSymbol, record(SyntaxToken, TypeSymbol) -> void) {
             if function.Declaration is not{} declaration {
                 return
             }
-            RecordTypeClause(declaration.Type, function.Type, tree, typeClauseTokens)
+            RecordTypeClause(declaration.Type, function.Type, record)
             // `func (IFoo) M()` names the interface it implements.
-            RecordTypeClause(
-                declaration.ExplicitInterfaceType,
-                function.ExplicitInterfaceClauseTarget,
-                tree,
-                typeClauseTokens
-            )
-            RecordParameterTypeClauses(declaration.Parameters.ToArray(), function.Parameters, tree, typeClauseTokens)
+            RecordTypeClause(declaration.ExplicitInterfaceType, function.ExplicitInterfaceClauseTarget, record)
+            RecordParameterTypeClauses(declaration.Parameters.ToArray(), function.Parameters, record)
             // The receiver of `func (value int32) Abs()` is a parameter too.
             if declaration.Receiver is {} receiver {
-                RecordParameterTypeClauses([]ParameterSyntax{receiver}, function.Parameters, tree, typeClauseTokens)
+                RecordParameterTypeClauses([]ParameterSyntax{receiver}, function.Parameters, record)
             }
         }
 
         private func RecordParameterTypeClauses(
             syntaxParameters[]ParameterSyntax,
             parameters ImmutableArray[ParameterSymbol],
-            tree SyntaxTree,
-            typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
+            record(SyntaxToken, TypeSymbol) -> void
         ) {
             // A parameter is matched to its symbol by the identifier that declares it (the symbol array can
             // start with a receiver the syntax list does not have).
@@ -1517,7 +1550,7 @@ partial class SemanticModel {
                     if isDiscard && seenDiscards++ != discard {
                         continue
                     }
-                    RecordTypeClause(syntaxParameter.Type, parameter.Type, tree, typeClauseTokens)
+                    RecordTypeClause(syntaxParameter.Type, parameter.Type, record)
                     break
                 }
                 if isDiscard {
@@ -1529,13 +1562,10 @@ partial class SemanticModel {
         private func RecordTypeClause(
             typeClause TypeClauseSyntax?,
             type TypeSymbol?,
-            tree SyntaxTree,
-            typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
+            record(SyntaxToken, TypeSymbol) -> void
         ) {
             for (identifier, named) in SemanticModel.GetTypeClauseSymbols(typeClause, type) {
-                if object.ReferenceEquals(identifier.SyntaxTree, tree) {
-                    typeClauseTokens[identifier] = named
-                }
+                record(identifier, named)
             }
         }
     }

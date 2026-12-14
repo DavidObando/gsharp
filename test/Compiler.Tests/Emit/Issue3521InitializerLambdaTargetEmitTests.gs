@@ -268,10 +268,10 @@ func Build() Holder3521WrongType[int32] ->
                 let assembly = context.LoadFromStream(MemoryStream(File.ReadAllBytes(Path.GetFullPath(assemblyPath))))
                 let entryPoint MethodInfo? = assembly.EntryPoint
                 Assert.NotNull(entryPoint)
-                let arguments[]?object = if entryPoint!!.GetParameters().Length == 0 {
-                    default([]?object)
+                let arguments[]?object? = if entryPoint!!.GetParameters().Length == 0 {
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
                 return Convert.ToInt32(entryPoint!!.Invoke(nil, arguments))
             } finally {

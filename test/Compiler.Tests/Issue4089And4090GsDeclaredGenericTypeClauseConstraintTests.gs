@@ -771,9 +771,9 @@ class DependentRectBox4744[V, T IEnumerable[[,]V]] {
 
 class RectHolder4744 {
     public var A RectBox4744[List[[,]string]]
-    public var B RectNullableBox4744[List[[,]string]]
+    public var B RectNullableBox4744[List[[,]string?]]
     public var C DependentRectBox4744[object, List[[,]string]]
-    public var D DependentRectBox4744[string?, List[[,]string]]
+    public var D DependentRectBox4744[string?, List[[,]string?]]
     public var Tag string = "ro:rn"
 }
 

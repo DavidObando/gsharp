@@ -395,7 +395,7 @@ class Formatter {
                     formatter.GetMethod("Describe", BindingFlags.Public | BindingFlags.Instance),
                     "Formatter.Describe"
                 )
-                return Assert.IsType[string](describe.Invoke(instance, []object{"value", 3}))
+                return Assert.IsType[string](describe.Invoke(instance, []object? {"value", 3}))
             } finally {
                 context.Unload()
             }
@@ -456,11 +456,7 @@ class Formatter {
                 throw XunitException("prerequisite missing: host runtime directory not resolvable")
                 default(string)
             } else {
-                Directory
-                    .GetParent(runtimeDirectory)
-                    ?.Parent
-                    ?.Parent
-                    ?.FullName ??
+                Directory.GetParent(runtimeDirectory)?.Parent?.Parent?.FullName ??
                     throw XunitException("prerequisite missing: dotnet root not resolvable")
             }
         }

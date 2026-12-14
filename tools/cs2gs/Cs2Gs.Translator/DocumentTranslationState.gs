@@ -7,6 +7,7 @@ package Cs2Gs.Translator
 import Cs2Gs.CodeModel.Ast
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
 import System
 import System.Collections.Generic
 import System.Runtime.CompilerServices
@@ -30,6 +31,7 @@ internal class DocumentTranslationState {
     init() {
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
+        SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NativePatternConditionCache = Dictionary[SyntaxNode, bool]()
         NativePatternVariables = HashSet[ISymbol](SymbolEqualityComparer.Default)
         NativePatternVariableAliases = Dictionary[ISymbol, string](SymbolEqualityComparer.Default)
@@ -54,8 +56,14 @@ internal class DocumentTranslationState {
         AssignmentValues = Dictionary[AssignmentExpressionSyntax, GExpression]()
         TupleAssignmentValues = Dictionary[TupleExpressionSyntax, GExpression]()
         HoistedExpressionValues = Dictionary[ExpressionSyntax, GExpression]()
+        HoistedHandlerArguments = Dictionary[ArgumentSyntax, GExpression]()
+        HoistedHandlerReceivers = Dictionary[ExpressionSyntax, (Expr GExpression, AssertNonNull bool)]()
+        PredeclaredOutDesignations = HashSet[SingleVariableDesignationSyntax]()
         GuardCapturedFieldReads = Dictionary[ExpressionSyntax, string]()
         StaticFieldInitializers = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
+        LiftedFieldInitializers = HashSet[ISymbol](SymbolEqualityComparer.Default)
+        AnalyzedFieldOverrideTypes = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
+        CachedConstructorLifts = Dictionary[TypeDeclarationSyntax, object](ReferenceEqualityComparer.Instance)
         SynthesizedPropertyBackingFieldNames = Dictionary[IPropertySymbol, string](SymbolEqualityComparer.Default)
         SymbolReassignedCache = Dictionary[(ISymbol?, SyntaxNode?), bool](SymbolScopeKeyComparer.Instance)
         UsedAsNullableCache = Dictionary[(ISymbol?, SyntaxNode?), bool](SymbolScopeKeyComparer.Instance)
@@ -68,6 +76,8 @@ internal class DocumentTranslationState {
         StablePatternMemberReads = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         CollectionElementSlots = Dictionary[SyntaxNode, ITypeSymbol]()
         StoredPatternCaptures = HashSet[GExpression](ReferenceEqualityComparer.Instance)
+        NonNullStoredPatternCaptures = HashSet[GExpression](ReferenceEqualityComparer.Instance)
+        SwitchSectionActiveLabels = Stack[(Section SwitchSectionSyntax, Label SwitchLabelSyntax)]()
         EmittedLocalGSharpNullability = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         EmittedLocalStorageAcceptsNil = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         LocalHoldsPromotedValueAnswers = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
@@ -85,6 +95,8 @@ internal class DocumentTranslationState {
         GenericLocalStorageNullable = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         FixedGenericLocalStorage = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         GenericLocalStorageBodies = HashSet[SyntaxNode]()
+        FreshLocalArrayPromotedToNullableElement = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        EnumerateOnlyNullableElementArrayLocal = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         VarCaptureInputNonNull = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         NilableOnlyInEmittedGSharpLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         NilableOnlyInEmittedGSharpNodes = Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
@@ -109,6 +121,8 @@ internal class DocumentTranslationState {
         )
         UnsupportedSuspendingRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
         UnsupportedNestedClosureRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
+        SharedCaptureCells = Dictionary[ISymbol, SharedCaptureCellInfo](SymbolEqualityComparer.Default)
+        EmittedParameterTypes = Dictionary[IParameterSymbol, GTypeReference](SymbolEqualityComparer.Default)
         RecursiveLocalFunctionGroups = Dictionary[IMethodSymbol, RecursiveLocalFunctionGroup](
             SymbolEqualityComparer.Default
         )
@@ -127,6 +141,13 @@ internal class DocumentTranslationState {
 
     // Distinguish a converted-result assertion from an operator-input assertion.
     prop MaterializedConversionResults Dictionary[GExpression, IMethodSymbol] {
+        get;
+    }
+
+    // Track translator-synthesized `Unsafe.As[Target](...)` bridge expressions by
+    // node identity so user-written `Other.Unsafe.As<T>()` calls are never
+    // mistaken for an already-applied container bridge.
+    prop SynthesizedUnsafeAsBridges HashSet[GExpression] {
         get;
     }
 
@@ -252,6 +273,24 @@ internal class DocumentTranslationState {
         get;
     }
 
+    // Call-coupled interpolated-string-handler arguments and preceding captured
+    // call-site arguments/receivers (issue #5965).
+    prop HoistedHandlerArguments Dictionary[ArgumentSyntax, GExpression] {
+        get;
+    }
+
+    prop HoistedHandlerReceivers Dictionary[ExpressionSyntax, (Expr GExpression, AssertNonNull bool)] {
+        get;
+    }
+
+    prop PredeclaredOutDesignations HashSet[SingleVariableDesignationSyntax] {
+        get;
+    }
+
+    prop ActiveCallSiteHandlerCaptures object?
+
+    prop InTopLevelLambdaFrame bool
+
     // Issue #4262 follow-up (item 2): C# reads of a field/property that an
     // early-return null guard earlier in the SAME block proves non-null,
     // rewritten to reference the local TranslateBlock/TranslateSwitchSectionBody
@@ -276,6 +315,18 @@ internal class DocumentTranslationState {
     // simple static ctor is folded into the corresponding `shared { }` field
     // initializers and the ctor itself is dropped (ADR-0115 §B.11).
     prop StaticFieldInitializers Dictionary[ISymbol, GExpression] {
+        get;
+    }
+
+    prop LiftedFieldInitializers HashSet[ISymbol] {
+        get;
+    }
+
+    prop AnalyzedFieldOverrideTypes HashSet[INamedTypeSymbol] {
+        get;
+    }
+
+    prop CachedConstructorLifts Dictionary[TypeDeclarationSyntax, object] {
         get;
     }
 
@@ -309,6 +360,15 @@ internal class DocumentTranslationState {
     // tests do) never gets a stale cross-document hit — different
     // compilations produce different (non-equal) symbol/node instances.
     prop SymbolReassignedCache Dictionary[(Symbol ISymbol?, Scope SyntaxNode?), bool] {
+        get;
+    }
+
+    // Memoized strictly-local array repairs (#6351, #6352).
+    prop FreshLocalArrayPromotedToNullableElement Dictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop EnumerateOnlyNullableElementArrayLocal Dictionary[ILocalSymbol, bool] {
         get;
     }
 
@@ -422,6 +482,16 @@ internal class DocumentTranslationState {
     // the `!= nil` guard that narrowed the local, so every read BELOW the guard
     // — member tests and descendant bindings alike — goes through `local!!`.
     prop StoredPatternCaptures HashSet[GExpression] {
+        get;
+    }
+
+    // Issue #5643: delayed switch compound captures whose guard unconditionally assigns a non-null value.
+    prop NonNullStoredPatternCaptures HashSet[GExpression] {
+        get;
+    }
+
+    // Issue #5643: currently emitted label of a multi-label switch section, so only guarded arms drop `!!`.
+    prop SwitchSectionActiveLabels Stack[(Section SwitchSectionSyntax, Label SwitchLabelSyntax)] {
         get;
     }
 
@@ -620,6 +690,17 @@ internal class DocumentTranslationState {
         get;
     }
 
+    // Issue #6053: outer locals and by-value parameters boxed into one
+    // shared `StrongBox[T]` cell so lifted suspending helpers and nested
+    // closures keep one storage slot and preserve alias identity.
+    prop SharedCaptureCells Dictionary[ISymbol, SharedCaptureCellInfo] {
+        get;
+    }
+
+    prop EmittedParameterTypes Dictionary[IParameterSymbol, GTypeReference] {
+        get;
+    }
+
     // Issue #3399: local functions participating (directly or transitively) in
     // recursion/mutual recursion that cannot be lifted as static helpers
     // (they capture sibling locals), so G#'s non-recursive `let name = func …`
@@ -680,6 +761,28 @@ internal class LiftedLocalFunctionCapture {
     }
 }
 
+internal class SharedCaptureCellInfo {
+    init(symbol ISymbol, cellName string, refKind RefKind) {
+        Symbol = symbol
+        CellName = cellName
+        RefKind = refKind
+    }
+
+    prop Symbol ISymbol {
+        get;
+    }
+
+    prop CellName string {
+        get;
+    }
+
+    prop RefKind RefKind {
+        get;
+    }
+
+    prop ElementType GTypeReference?
+}
+
 /// Issue #1743: equality for the (symbol, scope) cache key used by
 /// `IsSymbolReassigned`/`IsUsedAsNullable`'s memoization
 /// ((cref:DocumentTranslationState.SymbolReassignedCache) /
@@ -726,14 +829,25 @@ internal class RecursiveLocalFunctionGroup {
     func NameOf(symbol IMethodSymbol) string -> this.MemberNames[symbol]
 }
 
-internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol, Scope SyntaxNode)] {
-    func Equals(x(Symbol ISymbol, Scope SyntaxNode), y(Symbol ISymbol, Scope SyntaxNode)) bool -> SymbolEqualityComparer
+internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol?, Scope SyntaxNode?)] {
+    func Equals(
+        x(Symbol ISymbol?, Scope SyntaxNode?),
+        y(Symbol ISymbol?, Scope SyntaxNode?)
+    ) bool -> SymbolEqualityComparer
         .Default
         .Equals(x.Symbol, y.Symbol) && object.ReferenceEquals(x.Scope, y.Scope)
 
-    func GetHashCode(obj(Symbol ISymbol, Scope SyntaxNode)) int32 -> HashCode.Combine(
-        SymbolEqualityComparer.Default.GetHashCode(obj.Symbol),
-        RuntimeHelpers.GetHashCode(obj.Scope)
+    func GetHashCode(obj(Symbol ISymbol?, Scope SyntaxNode?)) int32 -> HashCode.Combine(
+        if obj.Symbol != nil {
+            SymbolEqualityComparer.Default.GetHashCode(obj.Symbol)
+        } else {
+            0
+        },
+        if obj.Scope != nil {
+            RuntimeHelpers.GetHashCode(obj.Scope)
+        } else {
+            0
+        }
     )
 
     shared {

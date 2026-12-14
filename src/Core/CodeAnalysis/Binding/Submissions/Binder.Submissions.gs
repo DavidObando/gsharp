@@ -58,6 +58,31 @@ partial class Binder {
             }
         )
 
+        internal func BindGlobalScopeForCompilation(
+            syntaxTrees ImmutableArray[SyntaxTree],
+            references ReferenceResolver?,
+            implicitSystemImport bool,
+            preprocessorSymbols ImmutableHashSet[string]?,
+            isLibrary bool,
+            submission SubmissionBindingOptions?,
+            consumerAssemblyName string?,
+            conditionalCompilation ConditionalCompilationMap
+        ) BoundGlobalScope -> BindGlobalScopeWithRoot(
+            previous: nil,
+            syntaxTrees,
+            references,
+            implicitSystemImport,
+            preprocessorSymbols,
+            isLibrary,
+            configureRoot: (root BoundScope) -> {
+                if submission != nil {
+                    SubmissionBinding.ConfigureRootScope(root, submission)
+                }
+                root.SetConsumerAssemblyName(consumerAssemblyName)
+                root.ConditionalCompilation = conditionalCompilation
+            }
+        )
+
         private func ReplayPriorCellImports($scope BoundScope) {
             let submission = $scope.SubmissionOptions
             if submission?.ReplayImports.IsDefaultOrEmpty == false {
@@ -67,9 +92,7 @@ partial class Binder {
             }
         }
 
-        private func GetDefaultPackageName($scope BoundScope) string -> $scope
-            .SubmissionOptions
-            ?.DefaultPackageName ??
+        private func GetDefaultPackageName($scope BoundScope) string -> $scope.SubmissionOptions?.DefaultPackageName ??
             "Default"
 
         private func CaptureTrailingCellValue($scope BoundScope, statements ImmutableArray[BoundStatement].Builder) {
@@ -175,9 +198,7 @@ partial class Binder {
                     type = nil
                     return false
                 }
-                case switchStatement is BoundPatternSwitchStatement when switchStatement
-                    .Arms
-                    .Length > 0 &&
+                case switchStatement is BoundPatternSwitchStatement when switchStatement.Arms.Length > 0 &&
                     (
                     switchStatement.IsExhaustive || switchStatement.Arms.Any(
                         (a BoundPatternSwitchArm) -> a.IsDefault && a.Guard == nil

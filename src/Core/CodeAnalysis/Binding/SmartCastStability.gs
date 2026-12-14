@@ -90,19 +90,19 @@ internal shared class SmartCastStability {
                 fa.InterfaceType == nil &&
                 IsStableField(fa.Field) {
                 {
-                    let parent = TryGetStablePath(fa.Receiver!!)
+                    let parent = TryGetStablePath(fa.Receiver)
                     return parent?.Append(fa.Field)
                 }
             }
             case pa is BoundPropertyAccessExpression when pa.Receiver != nil && IsStableProperty(pa.Property) {
                 {
-                    let parent = TryGetStablePath(pa.Receiver!!)
+                    let parent = TryGetStablePath(pa.Receiver)
                     return parent?.Append(pa.Property)
                 }
             }
             case ca is BoundClrPropertyAccessExpression when ca.Receiver != nil && IsStableClrMember(ca.Member) {
                 {
-                    let parent = TryGetStablePath(ca.Receiver!!)
+                    let parent = TryGetStablePath(ca.Receiver)
                     return parent?.Append(ca.Member)
                 }
             }
@@ -191,20 +191,18 @@ internal shared class SmartCastStability {
         var targetType TypeSymbol? = nil
         if left is BoundVariableExpression lv &&
             IsAcceptableBareVariable(lv.Variable, restrictBareVariableToLocalsAndParams) &&
-            StatementBinder
-            .IsNilLiteral(right) {
+            StatementBinder.IsNilLiteral(right) {
             target = lv.Variable
-            targetType = if lv.NarrowedType is NullableTypeSymbol {
+            targetType = if lv.NarrowedType?.IsStatedNullable == true {
                 lv.NarrowedType
             } else {
                 lv.Variable.Type
             }
         } else if right is BoundVariableExpression rv &&
             IsAcceptableBareVariable(rv.Variable, restrictBareVariableToLocalsAndParams) &&
-            StatementBinder
-            .IsNilLiteral(left) {
+            StatementBinder.IsNilLiteral(left) {
             target = rv.Variable
-            targetType = if rv.NarrowedType is NullableTypeSymbol {
+            targetType = if rv.NarrowedType?.IsStatedNullable == true {
                 rv.NarrowedType
             } else {
                 rv.Variable.Type
@@ -229,11 +227,16 @@ internal shared class SmartCastStability {
         // value types from the category entirely, so there is no
         // storage-versus-narrowed-type divergence of the kind the value-type
         // guard below exists for. Narrowing here is an IL no-op.
-        let narrowedUnderlying TypeSymbol? = switch targetType {
-            case nullableTarget is NullableTypeSymbol: nullableTarget.UnderlyingType
-            case platformTarget is PlatformTypeSymbol: platformTarget.UnderlyingType
-            case tpTarget is TypeParameterSymbol when !Binder.SatisfiesNotNullConstraint(tpTarget): tpTarget
-            default: default(TypeSymbol?)
+        let narrowedUnderlying TypeSymbol? = if targetType == nil {
+            default(TypeSymbol?)
+        } else if targetType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
+        } else if targetType.TryGetPlatformUnderlying(out var platformUnderlying) {
+            platformUnderlying
+        } else if targetType is TypeParameterSymbol tpTarget && !Binder.SatisfiesNotNullConstraint(tpTarget) {
+            tpTarget
+        } else {
+            default(TypeSymbol?)
         }
         if target == nil || narrowedUnderlying == nil {
             target = nil
@@ -271,7 +274,7 @@ internal shared class SmartCastStability {
         }
         // Stripping the nullable wrapper alone counts as narrowing
         // (`string? → string`).
-        if declared is NullableTypeSymbol declaredNullable && declaredNullable.UnderlyingType == candidate {
+        if declared.TryGetStatedNullableUnderlying(out var declaredUnderlying) && declaredUnderlying == candidate {
             return true
         }
         // Issue #1636: a candidate distinct from the declared type is a genuine
@@ -308,10 +311,10 @@ internal shared class SmartCastStability {
         // plain, non-`open`/non-`sealed` (truly CLR-sealed, no-subclass)
         // class is excluded — matching the checked-cast eligibility rule in
         // Conversion.HasCheckedReferenceConversion.
-        let declaredCore = if declared is NullableTypeSymbol declaredNullableCore {
-            declaredNullableCore.UnderlyingType
-        } else if declared is PlatformTypeSymbol declaredPlatformCore {
-            declaredPlatformCore.UnderlyingType
+        let declaredCore = if declared.TryGetStatedNullableUnderlying(out var declaredNullableCore) {
+            declaredNullableCore
+        } else if declared.TryGetPlatformUnderlying(out var declaredPlatformCore) {
+            declaredPlatformCore
         } else {
             declared
         }

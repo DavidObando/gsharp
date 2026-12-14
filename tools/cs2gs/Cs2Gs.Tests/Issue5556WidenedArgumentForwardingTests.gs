@@ -605,7 +605,7 @@ public class Holder {
             directory string,
             printed string,
             compiled ProcessRunResult,
-            precedingErrors[]string? = nil
+            precedingErrors[]?string = nil
         ) {
             Assert.False(compiled.TimedOut, compiled.Output)
             Assert.NotEqual(0, compiled.ExitCode)

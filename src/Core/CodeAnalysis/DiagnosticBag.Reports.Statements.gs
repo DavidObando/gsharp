@@ -474,9 +474,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that positional deconstruction needs a tuple or data struct.
     /// @param location The text location where the error was found.
     /// @param type The actual initializer type.
-    func ReportDeconstructionRequiresTupleOrDataStruct(location TextLocation, type TypeSymbol) -> Report(
+    /// @remarks ADR-0225 (#6179): a later `Deconstruct` member or receiver function can remove the report.
+    func ReportDeconstructionRequiresTupleOrDataStruct(location TextLocation, type TypeSymbol) -> ReportFailedLookup(
         location,
         DiagnosticDescriptors.DeconstructionRequiresTupleOrDataStruct,
+        PrefixLookupKind.Member,
         type
     )
 
@@ -547,11 +549,17 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the offending case value.
     /// @param caseType The case value type.
     /// @param switchType The switched-on discriminant type.
-    func ReportSwitchCaseTypeMismatch(location TextLocation, caseType TypeSymbol, switchType TypeSymbol) -> Report(
+    func ReportSwitchCaseTypeMismatch(
+        location TextLocation,
+        caseType TypeSymbol,
+        switchType TypeSymbol
+    ) -> ReportConversion(
         location,
         DiagnosticDescriptors.SwitchCaseTypeMismatch,
         caseType,
-        switchType
+        switchType,
+        SymbolDisplay.FormatTypeWithInnerNullability(caseType),
+        SymbolDisplay.FormatTypeWithInnerNullability(switchType)
     )
 
     /// Reports that a property pattern was used on a non-aggregate type.
@@ -567,23 +575,36 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location.
     /// @param fieldName The field name.
     /// @param type The containing type.
-    func ReportUndefinedFieldOnType(location TextLocation, fieldName string, type TypeSymbol) -> Report(
-        location,
-        DiagnosticDescriptors.UndefinedFieldOnType,
-        type,
-        fieldName
-    )
+    func ReportUndefinedFieldOnType(location TextLocation, fieldName string, type TypeSymbol) {
+        let stack List[PrefixPremise]? = premises
+        let pushed = (stack == nil || stack.Count == 0) &&
+            PrefixBindingContext.Current is {} cut &&
+            cut.LaterOverloadsPossible &&
+            PushPremiseIf(PrefixBindingContext.CanHierarchyGrow(type), PrefixPremise.LaterMember)
+        Report(location, DiagnosticDescriptors.UndefinedFieldOnType, type, fieldName)
+        PopPremiseIf(pushed)
+    }
 
     /// Reports that a relational pattern operator is not defined for a type.
     /// @param location The text location.
     /// @param op The operator kind.
     /// @param type The operand type.
-    func ReportRelationalPatternOperatorUndefined(location TextLocation, op SyntaxKind, type TypeSymbol) -> Report(
-        location,
-        DiagnosticDescriptors.RelationalPatternOperatorUndefined,
-        SyntaxFacts.GetTextOrEmpty(op),
-        type
-    )
+    func ReportRelationalPatternOperatorUndefined(
+        location TextLocation,
+        op SyntaxKind,
+        type TypeSymbol
+    ) -> if op == SyntaxKind.EqualsEqualsToken ||
+        op == SyntaxKind.BangEqualsToken {
+        ReportFailedLookup(
+            location,
+            DiagnosticDescriptors.RelationalPatternOperatorUndefined,
+            PrefixLookupKind.Member,
+            SyntaxFacts.GetTextOrEmpty(op),
+            type
+        )
+    } else {
+        Report(location, DiagnosticDescriptors.RelationalPatternOperatorUndefined, SyntaxFacts.GetTextOrEmpty(op), type)
+    }
 
     /// Reports that a list pattern was used on a non-array/slice type.
     /// @param location The text location.
@@ -635,11 +656,19 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the offending arm.
     /// @param armType The arm result type.
     /// @param expectedType The expected result type.
+    /// @remarks ADR-0225 D6.5: a later conversion between the types can remove the report.
     func ReportSwitchExpressionArmTypeMismatch(
         location TextLocation,
         armType TypeSymbol,
         expectedType TypeSymbol
-    ) -> Report(location, DiagnosticDescriptors.SwitchExpressionArmTypeMismatch, expectedType, armType)
+    ) -> ReportConversion(
+        location,
+        DiagnosticDescriptors.SwitchExpressionArmTypeMismatch,
+        armType,
+        expectedType,
+        SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
+        SymbolDisplay.FormatTypeWithInnerNullability(armType)
+    )
 
     /// GS9003: Variable must be definitely assigned before being passed by ref.
     /// @param location The text location of the argument.

@@ -58,12 +58,8 @@ internal partial class OverloadResolver {
         // while the type clause / return / member paths surface the aggregate,
         // reintroducing the dual identity that breaks `with` non-deterministically.
         if bound is BoundConstructorCallExpression ctorCall &&
-            ctorCall
-            .StructType
-            .ClrType != nil &&
-            ctorCall
-            .StructType
-            .IsData &&
+            ctorCall.StructType.ClrType != nil &&
+            ctorCall.StructType.IsData &&
             (ctorCall.StructType.IsClass || ctorCall.StructType.UsesConstructorOwnedDataConstruction) {
             return LowerImportedDataClassConstruction(ctorCall)
         }
@@ -91,24 +87,23 @@ internal partial class OverloadResolver {
         // Issue #306: a class declaring an explicit `init(...)` constructor is
         // constructed against that constructor's parameter list rather than a
         // primary-constructor parameter list.
-        if !classType
-            .EffectiveExplicitConstructors
-            .IsDefaultOrEmpty &&
+        if !classType.EffectiveExplicitConstructors.IsDefaultOrEmpty &&
             !(
             classType.HasSynthesizedDataConstructor &&
-                classType
-                .PrimaryConstructorParameters
-                .IsEmpty &&
-                syntax
-                .Arguments
-                .Count == 0
+                classType.PrimaryConstructorParameters.IsEmpty &&
+                syntax.Arguments.Count == 0
         ) {
             return BindExplicitConstructorCallExpression(syntax, classType)
         }
         // Issue #343: pre-validate named-argument layout (positional precedes
         // named, no duplicate names). Diagnostics are reported by the helper.
         if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
+            BindCallArgumentsForLayoutRecovery(syntax.Arguments)
             return BoundErrorExpression(syntax)
+        }
+        let openGenericPrimary = syntax.TypeArgumentList == nil && classType.IsGenericDefinition
+        if openGenericPrimary {
+            CallCandidateRecorder.RecordSourcePrimaryConstructor(classType)
         }
         // Phase 4.3b / ADR-0020: a primary-constructor call on a generic
         // class definition (`Box(5)` or `Box[int](5)`) builds a type-argument
@@ -288,16 +283,20 @@ internal partial class OverloadResolver {
             // (TryBindClrConstructorCall) resolved and consumed the explicit
             // `[...]` type-argument list itself (via `Type.MakeGenericType`)
             // before building this aggregate, so seeing one here is expected
-            // and must not be treated as an arity mismatch.
+            // and must not be treated as an arity mismatch. Name the type as written, so an alias of a
+            // closed generic type (`type A = G[int32]`) is not called `G` (#6203).
             Diagnostics.ReportWrongTypeArgumentCount(
                 unexpectedTypeArguments.Location,
-                classType.Name,
-                0,
+                syntax.Identifier.ValueText,
+                GetGenericArityOfConstructedName(syntax, classType, unexpectedTypeArguments.Arguments.Count),
                 unexpectedTypeArguments.Arguments.Count
             )
             return BoundErrorExpression(syntax)
         }
         let parameters = classType.PrimaryConstructorParameters
+        if !openGenericPrimary {
+            CallCandidateRecorder.RecordSourcePrimaryConstructor(classType)
+        }
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
         var boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
         for argument in syntax.Arguments {
@@ -307,6 +306,14 @@ internal partial class OverloadResolver {
             ApplySubExpressionNarrowingEffects(unwrapped, boundArg)
             boundArguments.Add(boundArg)
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: classType.Name,
+                calleeType: classType
+            )
+        )
         // ADR-0101 follow-up / issue #819: a primary constructor may declare a
         // trailing variadic parameter (`name ...T`). When present, the
         // matching auto-field has type `[]T`; at the call site we pack any
@@ -372,8 +379,7 @@ internal partial class OverloadResolver {
                 // fixed-portion loop for a variadic constructor's arguments.
                 if parameter.Type is DelegateTypeSymbol namedDelegateCtorFixedTarget &&
                     argument.Type is FunctionTypeSymbol &&
-                    !object
-                    .ReferenceEquals(argument.Type, namedDelegateCtorFixedTarget) {
+                    !object.ReferenceEquals(argument.Type, namedDelegateCtorFixedTarget) {
                     boundArguments[i] = conversions.BindConversion(
                         parameterSyntaxV[i].Location,
                         argument,
@@ -579,7 +585,7 @@ internal partial class OverloadResolver {
                 boundArguments.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -625,8 +631,7 @@ internal partial class OverloadResolver {
             // nullable special cases below.
             if parameter.Type is DelegateTypeSymbol namedDelegateCtorTarget &&
                 argument.Type is FunctionTypeSymbol &&
-                !object
-                .ReferenceEquals(argument.Type, namedDelegateCtorTarget) {
+                !object.ReferenceEquals(argument.Type, namedDelegateCtorTarget) {
                 boundArguments[i] = conversions.BindConversion(
                     Invariant.Required(
                         parameterSyntax[i],
@@ -811,12 +816,24 @@ internal partial class OverloadResolver {
         classType StructSymbol
     ) BoundExpression {
         var classType = classType
+        let openGenericExplicit = syntax.TypeArgumentList == nil && classType.IsGenericDefinition
         let inlineOutArgumentIndices = GetInlineOutArgumentIndices(syntax.Arguments)
         // Issue #343: pre-validate named-argument layout (positional precedes
         // named, no duplicate names). Diagnostics are reported by the helper.
         if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
             DeclareInvalidInlineOutLocals(syntax.Arguments, inlineOutArgumentIndices)
+            BindCallArgumentsForLayoutRecovery(syntax.Arguments, preserveInlineOutDeclarations: true)
             return BoundErrorExpression(syntax)
+        }
+        if openGenericExplicit && CallCandidateRecorder.IsEnabled {
+            let openConstructors = GetAccessibleExplicitConstructorsOrAll(classType)
+            if !openConstructors.IsDefaultOrEmpty {
+                let openFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](openConstructors.Length)
+                for ctor in openConstructors {
+                    openFunctions.Add(ctor.Function)
+                }
+                CallCandidateRecorder.RecordSourceConstructors(openFunctions.MoveToImmutable(), classType)
+            }
         }
         // Issue #1214: a generic class declaring an explicit `init(...)`
         // constructor is constructed at a closed type (`Box[int32](5, "x")`).
@@ -864,6 +881,13 @@ internal partial class OverloadResolver {
         // Issue #1214: for a closed generic construction, the constructor table
         // lives on the open definition (EffectiveExplicitConstructors).
         var ctorOverloads = GetAccessibleExplicitConstructorsOrAll(classType)
+        if !openGenericExplicit && CallCandidateRecorder.IsEnabled && !ctorOverloads.IsDefaultOrEmpty {
+            let constructedFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](ctorOverloads.Length)
+            for ctor in ctorOverloads {
+                constructedFunctions.Add(CreateConstructedConstructorCandidate(ctor, classType))
+            }
+            CallCandidateRecorder.RecordSourceConstructors(constructedFunctions.MoveToImmutable(), classType)
+        }
         if !inlineOutArgumentIndices.IsDefaultOrEmpty {
             let invalidInlineOutArgument = inlineOutArgumentIndices.FirstOrDefault(
                 (index int32) -> !ctorOverloads.Any(
@@ -923,12 +947,8 @@ internal partial class OverloadResolver {
                 boundArgument = bindRefArgumentExpression(refArgument, nil)
             }
             let lambdaArgument LambdaExpressionSyntax? = GetLambdaArgumentSyntax(argument)
-            let isUnconstructedGenericClass = !classType
-                .TypeParameters
-                .IsDefaultOrEmpty &&
-                classType
-                .TypeArguments
-                .IsDefaultOrEmpty
+            let isUnconstructedGenericClass = !classType.TypeParameters.IsDefaultOrEmpty &&
+                classType.TypeArguments.IsDefaultOrEmpty
             let paramTypeForArg TypeSymbol? = if parameterForArg != nil && !isUnconstructedGenericClass {
                 classType.SubstituteMemberType(parameterForArg.Type)
             } else {
@@ -1027,8 +1047,9 @@ internal partial class OverloadResolver {
                 ctorFunctions.Add(candidate)
                 constructorByFunction.Add(candidate, c)
             }
+            let ctorCandidateFunctions = ctorFunctions.MoveToImmutable()
             let selectedFn FunctionSymbol? = SelectBestInstanceOverload(
-                ctorFunctions.MoveToImmutable(),
+                ctorCandidateFunctions,
                 syntax.Arguments.Count,
                 argumentNames,
                 boundArgumentsBuilder.ToImmutable(),
@@ -1043,11 +1064,25 @@ internal partial class OverloadResolver {
                     } else {
                         syntax.Identifier.Location
                     }
+                    let failedCtor = if nullSafetyFailure.Candidate is {} failedCandidate &&
+                        constructorByFunction.TryGetValue(failedCandidate, out var matchedCtor) {
+                        matchedCtor
+                    } else {
+                        default(ConstructorSymbol?)
+                    }
                     Diagnostics.ReportWrongArgumentType(
                         argLoc,
                         nullSafetyFailure.ParamName,
                         nullSafetyFailure.ParamType,
-                        nullSafetyFailure.ArgType
+                        nullSafetyFailure.ArgType,
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: classType.Name,
+                            calleeFunction: nullSafetyFailure.Candidate,
+                            calleeIdentityFunction: failedCtor?.Function,
+                            functionCandidates: ctorCandidateFunctions
+                        )
                     )
                 } else if ambiguous {
                     Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, classType.Name)
@@ -1063,6 +1098,20 @@ internal partial class OverloadResolver {
             selectedCtor,
             "an applicable explicit constructor has a selected constructor symbol",
             expression: "selectedCtor"
+        )
+        let ctorOverloadFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](ctorOverloads.Length)
+        for c in ctorOverloads {
+            ctorOverloadFunctions.Add(CreateConstructedConstructorCandidate(c, classType))
+        }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: classType.Name,
+                calleeFunction: CreateConstructedConstructorCandidate(selectedCtor, classType),
+                calleeIdentityFunction: selectedCtor.Function,
+                functionCandidates: ctorOverloadFunctions.MoveToImmutable()
+            )
         )
         let parameters = selectedCtor.Parameters
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
@@ -1145,7 +1194,7 @@ internal partial class OverloadResolver {
         var parameterSyntax[]ExpressionSyntax?
         var boundArguments = boundArgumentsBuilder
         if ctorIsVariadic {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -1204,7 +1253,8 @@ internal partial class OverloadResolver {
                 classType.Name,
                 syntax.Identifier.Location,
                 out parameterSyntax,
-                out var permutedBound
+                out var permutedBound,
+                effectiveParamTypes
             ) {
                 return BoundErrorExpression(syntax)
             }
@@ -1213,7 +1263,7 @@ internal partial class OverloadResolver {
                 boundArguments.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -1340,8 +1390,13 @@ internal partial class OverloadResolver {
                 let pointee = condAddrCtor.PointeeType
                 if pointee == TypeSymbol.Error ||
                     paramType == TypeSymbol.Error ||
-                    conversions
-                    .CheckByRefArgumentStorage(refArgumentLocation, parameter, pointee, paramType, condAddrCtor) {
+                    conversions.CheckByRefArgumentStorage(
+                    refArgumentLocation,
+                    parameter,
+                    pointee,
+                    paramType,
+                    condAddrCtor
+                ) {
                     convertedArguments.Add(argument)
                     continue
                 }
@@ -1366,8 +1421,7 @@ internal partial class OverloadResolver {
             if argument is BoundErrorExpression{Syntax: LambdaExpressionSyntax deferredLambda} &&
                 bindLambdaWithTarget != nil &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var deferredTarget) &&
-                !TypeSymbol
-                .ContainsTypeParameter(deferredTarget) {
+                !TypeSymbol.ContainsTypeParameter(deferredTarget) {
                 if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _) {
                     let targetedTree = bindExpressionWithTargetType(deferredLambda, paramType)
                     let targetedTreeArgument = if isImplicitIn {
@@ -1418,8 +1472,7 @@ internal partial class OverloadResolver {
             // delegate's own TypeDef.
             if paramType is DelegateTypeSymbol namedDelegateParamTarget &&
                 argument.Type is FunctionTypeSymbol &&
-                !object
-                .ReferenceEquals(argument.Type, namedDelegateParamTarget) {
+                !object.ReferenceEquals(argument.Type, namedDelegateParamTarget) {
                 convertedArguments.Add(conversions.BindConversion(argLocation, argument, paramType))
                 continue
             }
@@ -1622,17 +1675,36 @@ internal partial class OverloadResolver {
     ) {
         let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(classType)
         for var i = 0; i < enclosingParams.Length; i++ {
-            substitution[enclosingParams[i]] = if !classType
-                .EnclosingTypeArguments
-                .IsDefaultOrEmpty &&
-                i < classType
-                .EnclosingTypeArguments
-                .Length {
+            substitution[enclosingParams[i]] = if !classType.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                i < classType.EnclosingTypeArguments.Length {
                 classType.EnclosingTypeArguments[i]
             } else {
                 enclosingParams[i]
             }
         }
+    }
+
+    /// Gets the arity of a generic type that the type name of a construction or conversion also denotes, or 0 (#6203).
+    /// A name after a receiver (`Shelf.Item[...]`, `Q.Op[...]`) searches the container that the receiver gives.
+    /// A simple name uses the binder lookup for each arity, so an alias does not reach a same-named generic type.
+    /// @param syntax The construction or conversion call.
+    /// @param targetType The non-generic type that the call resolved to.
+    /// @param typeArgumentCount The number of type arguments that the call gives.
+    /// @returns The arity, or 0.
+    private func GetGenericArityOfConstructedName(
+        syntax CallExpressionSyntax,
+        targetType TypeSymbol,
+        typeArgumentCount int32
+    ) int32 {
+        let identifier = syntax.Identifier
+        if syntax.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(accessor.RightPart, syntax) {
+            return Scope.GetSameNamedGenericTypeArity(targetType, identifier.ValueText, typeArgumentCount)
+        }
+        return Scope.GetGenericArityOfName(
+            identifier.ValueText,
+            typeArgumentCount,
+            (arity int32) -> lookupTypeWithArity(identifier, arity)
+        )
     }
 
     private func TryCloseGenericExplicitConstructorType(
@@ -1644,12 +1716,14 @@ internal partial class OverloadResolver {
     ) bool {
         constructed = classType
         if !classType.IsGenericDefinition {
-            // A type-argument list on a non-generic class is a usage error.
+            // A type-argument list on a non-generic class is a usage error. A same-named generic class
+            // gets GS0148 with its arity. The report names the type as written, as an alias can name a
+            // closed generic type (#6203).
             if syntax.TypeArgumentList is {} unexpectedTypeArguments {
                 Diagnostics.ReportWrongTypeArgumentCount(
                     unexpectedTypeArguments.Location,
-                    classType.Name,
-                    0,
+                    syntax.Identifier.ValueText,
+                    GetGenericArityOfConstructedName(syntax, classType, unexpectedTypeArguments.Arguments.Count),
                     unexpectedTypeArguments.Arguments.Count
                 )
                 return false
@@ -1794,8 +1868,7 @@ internal partial class OverloadResolver {
                 } else {
                     if inferredCandidateCount == 0 {
                         let hasFailedExplicitInlineOutType = !inlineOutArgumentIndices.IsDefaultOrEmpty &&
-                            inlineOutArgumentIndices
-                            .Any(
+                            inlineOutArgumentIndices.Any(
                             (index int32) -> (
                                 cast[RefArgumentExpressionSyntax](UnwrapNamedArgumentValue(syntax.Arguments[index]))
                             ).DeclaredType != nil &&
@@ -2103,6 +2176,7 @@ internal partial class OverloadResolver {
             return BoundErrorExpression(syntax)
         }
         if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
+            BindCallArgumentsForLayoutRecovery(syntax.Arguments)
             return BoundErrorExpression(syntax)
         }
         let boundArgsBuilder = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
@@ -2139,8 +2213,9 @@ internal partial class OverloadResolver {
             for c in siblingBuilder {
                 ctorFunctions.Add(c.Function)
             }
+            let chainingCandidateFunctions = ctorFunctions.MoveToImmutable()
             let selectedFn FunctionSymbol? = SelectBestInstanceOverload(
-                ctorFunctions.MoveToImmutable(),
+                chainingCandidateFunctions,
                 syntax.Arguments.Count,
                 argumentNames,
                 boundArgsBuilder.ToImmutable(),
@@ -2159,7 +2234,14 @@ internal partial class OverloadResolver {
                         argLoc,
                         nullSafetyFailure.ParamName,
                         nullSafetyFailure.ParamType,
-                        nullSafetyFailure.ArgType
+                        nullSafetyFailure.ArgType,
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: owningClass.Name,
+                            calleeFunction: nullSafetyFailure.Candidate,
+                            functionCandidates: chainingCandidateFunctions
+                        )
                     )
                 } else if ambiguous {
                     Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, "init")
@@ -2184,6 +2266,19 @@ internal partial class OverloadResolver {
             selectedCtor,
             "an applicable constructor-chain overload has a selected constructor symbol",
             expression: "selectedCtor"
+        )
+        let siblingFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](siblingBuilder.Count)
+        for c in siblingBuilder {
+            siblingFunctions.Add(c.Function)
+        }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: owningClass.Name,
+                calleeFunction: selectedCtor.Function,
+                functionCandidates: siblingFunctions.MoveToImmutable()
+            )
         )
         let parameters = selectedCtor.Parameters
         let requestedArgCount = syntax.Arguments.Count
@@ -2233,7 +2328,7 @@ internal partial class OverloadResolver {
                 boundArgs.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -2355,8 +2450,13 @@ internal partial class OverloadResolver {
                 let pointee = condAddrInit.PointeeType
                 if pointee == TypeSymbol.Error ||
                     parameter.Type == TypeSymbol.Error ||
-                    conversions
-                    .CheckByRefArgumentStorage(argLocation, parameter, pointee, parameter.Type, condAddrInit) {
+                    conversions.CheckByRefArgumentStorage(
+                    argLocation,
+                    parameter,
+                    pointee,
+                    parameter.Type,
+                    condAddrInit
+                ) {
                     convertedArgs.Add(argument)
                     continue
                 }
@@ -2378,8 +2478,7 @@ internal partial class OverloadResolver {
             // for the full rationale.
             if parameter.Type is DelegateTypeSymbol namedDelegateInitTarget &&
                 argument.Type is FunctionTypeSymbol &&
-                !object
-                .ReferenceEquals(argument.Type, namedDelegateInitTarget) {
+                !object.ReferenceEquals(argument.Type, namedDelegateInitTarget) {
                 convertedArgs.Add(conversions.BindConversion(argLocation, argument, parameter.Type))
                 continue
             }
@@ -2483,9 +2582,10 @@ internal partial class OverloadResolver {
         callableName string,
         diagnosticLocation TextLocation,
         out parameterSyntax[]ExpressionSyntax?,
-        out permutedBound ImmutableArray[BoundExpression]
+        out permutedBound ImmutableArray[BoundExpression],
+        effectiveParameterTypes ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) bool {
-        parameterSyntax = [parameters.Length]ExpressionSyntax
+        parameterSyntax = [parameters.Length]ExpressionSyntax?
         let slotted = [parameters.Length]BoundExpression
         let filled = [parameters.Length]bool
         for var i = 0; i < rawArguments.Count; i++ {
@@ -2522,6 +2622,12 @@ internal partial class OverloadResolver {
                 return false
             }
         }
+        let ctorCallerInfo = CallerInfo.ForUserCall(
+            diagnosticLocation,
+            getCurrentFunction(),
+            parameters,
+            parameterSyntax
+        )
         for var i = 0; i < parameters.Length; i++ {
             if (filled[i]) {
                 continue
@@ -2536,7 +2642,12 @@ internal partial class OverloadResolver {
                 permutedBound = ImmutableArray[BoundExpression].Empty
                 return false
             }
-            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i])
+            let targetType TypeSymbol? = if !effectiveParameterTypes.IsDefault && i < effectiveParameterTypes.Length {
+                effectiveParameterTypes[i]
+            } else {
+                default(TypeSymbol?)
+            }
+            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i], targetType, ctorCallerInfo)
         }
         permutedBound = ImmutableArray.Create(slotted)
         return true
@@ -2572,26 +2683,28 @@ internal partial class OverloadResolver {
                     }
                 }
             } else if owner is InterfaceSymbol ifaceOwner {
-                let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(ifaceOwner)
-                let enclosingArgs = ifaceOwner.EnclosingTypeArguments
-                for var i = 0; i < enclosingParams.Length; i++ {
-                    if !substitution.ContainsKey(enclosingParams[i]) {
-                        substitution[enclosingParams[i]] = if !enclosingArgs.IsDefaultOrEmpty &&
-                            i < enclosingArgs.Length {
-                            enclosingArgs[i]
-                        } else {
-                            enclosingParams[i]
+                for iface in ifaceOwner.SelfAndAllBaseInterfaces() {
+                    let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(iface)
+                    let enclosingArgs = iface.EnclosingTypeArguments
+                    for var i = 0; i < enclosingParams.Length; i++ {
+                        if !substitution.ContainsKey(enclosingParams[i]) {
+                            substitution[enclosingParams[i]] = if !enclosingArgs.IsDefaultOrEmpty &&
+                                i < enclosingArgs.Length {
+                                enclosingArgs[i]
+                            } else {
+                                enclosingParams[i]
+                            }
                         }
                     }
-                }
-                let ownParams = (ifaceOwner.Definition ?? ifaceOwner).DeclaredTypeParameters
-                let ownArgs = ifaceOwner.TypeArguments
-                for var i = 0; i < ownParams.Length; i++ {
-                    if !substitution.ContainsKey(ownParams[i]) {
-                        substitution[ownParams[i]] = if !ownArgs.IsDefaultOrEmpty && i < ownArgs.Length {
-                            ownArgs[i]
-                        } else {
-                            ownParams[i]
+                    let ownParams = (iface.Definition ?? iface).DeclaredTypeParameters
+                    let ownArgs = iface.TypeArguments
+                    for var i = 0; i < ownParams.Length; i++ {
+                        if !substitution.ContainsKey(ownParams[i]) {
+                            substitution[ownParams[i]] = if !ownArgs.IsDefaultOrEmpty && i < ownArgs.Length {
+                                ownArgs[i]
+                            } else {
+                                ownParams[i]
+                            }
                         }
                     }
                 }
@@ -2615,9 +2728,7 @@ internal partial class OverloadResolver {
             let parameters = classType.PrimaryConstructorParameters
             if classType.IsClass &&
                 classType.ClrType is {} clrType &&
-                ctorCall
-                .Arguments
-                .Length == parameters.Length &&
+                ctorCall.Arguments.Length == parameters.Length &&
                 ImportedTypeSymbol.FindPrimaryConstructor(clrType, parameters) is {} primaryConstructor {
                 return BoundClrConstructorCallExpression(
                     ctorCall.Syntax,
@@ -2653,12 +2764,8 @@ internal partial class OverloadResolver {
         /// @param classType The candidate aggregate.
         /// @returns `true` when [`classType`](paramref) is a closed-generic imported aggregate.
         private func IsClosedGenericImportedAggregate(classType StructSymbol) bool -> classType.ClrType != nil &&
-            classType
-            .ClrType
-            .IsGenericType &&
-            !classType
-            .ClrType
-            .IsGenericTypeDefinition
+            classType.ClrType.IsGenericType &&
+            !classType.ClrType.IsGenericTypeDefinition
 
         private func GetInlineOutArgumentIndices(
             arguments GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]
@@ -2783,7 +2890,7 @@ internal partial class OverloadResolver {
                 function.Package,
                 function.Accessibility,
                 constructedType
-            )
+            ){OriginalDefinition = function.OriginalDefinition ?? function}
         }
 
         private func ConstructorAcceptsTypedInlineOutArguments(
@@ -2814,12 +2921,9 @@ internal partial class OverloadResolver {
                     FindParameterIndex(constructor.Parameters, name)
                 }
                 if parameterIndex < 0 ||
-                    parameterIndex >= constructor
-                    .Parameters
-                    .Length ||
+                    parameterIndex >= constructor.Parameters.Length ||
                     argumentTypes[argumentIndex] is not{} argumentType ||
-                    !ByRefStorageMatching
-                    .AreSameStorageType(
+                    !ByRefStorageMatching.AreSameStorageType(
                     argumentType,
                     constructor.Parameters[parameterIndex].Type,
                     out _,

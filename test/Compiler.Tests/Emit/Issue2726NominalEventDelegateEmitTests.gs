@@ -136,7 +136,10 @@ class UnconstrainedRaiser[T any] {
         let localArgs = assembly.GetType("Issue2726.Generic.LocalArgs")!!
         let closedRaiser = openRaiser.MakeGenericType(localArgs)
         let instance = Activator.CreateInstance(closedRaiser)!!
-        Assert.Equal(1, closedRaiser.GetMethod("Run")!!.Invoke(instance, []object{Activator.CreateInstance(localArgs)}))
+        Assert.Equal(
+            1,
+            closedRaiser.GetMethod("Run")!!.Invoke(instance, []object? {Activator.CreateInstance(localArgs)})
+        )
     }
 
     @Fact

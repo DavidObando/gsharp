@@ -59,7 +59,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object{migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
             Assert.NotNull(tableBuilder)
             let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
                 "GetCapturedExpr",
@@ -103,7 +103,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[StructCols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object{migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
             Assert.NotNull(tableBuilder)
             let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
                 "GetCapturedExpr",
@@ -148,7 +148,7 @@ func Run(migrationBuilder MigrationBuilder) CreateTableBuilder[Cols] {
             let migrationBuilderType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "MigrationBuilder")
             let migrationBuilder object? = Activator.CreateInstance(migrationBuilderType)
             let run = GetProgramMethod(consumerAsm, "Run")
-            let tableBuilder object? = run.Invoke(nil, []object{migrationBuilder})
+            let tableBuilder object? = run.Invoke(nil, []object? {migrationBuilder})
             let getCapturedExpr MethodInfo? = tableBuilder!!.GetType().GetMethod(
                 "GetCapturedExpr",
                 BindingFlags.Public | BindingFlags.Instance

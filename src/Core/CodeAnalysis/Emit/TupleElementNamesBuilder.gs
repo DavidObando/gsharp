@@ -59,9 +59,6 @@ internal shared class TupleElementNamesBuilder {
                     Append(tuple.ElementTypes[i], builder, &anyName)
                 }
             }
-            case nullable is NullableTypeSymbol {
-                Append(nullable.UnderlyingType, builder, &anyName)
-            }
             case array is ArrayTypeSymbol {
                 Append(array.ElementType, builder, &anyName)
             }
@@ -116,12 +113,20 @@ internal shared class TupleElementNamesBuilder {
                     Append(argument, builder, &anyName)
                 }
             }
-            case PointerTypeSymbol, ByRefTypeSymbol, PlatformTypeSymbol, NullabilityAnnotatedTypeSymbol {
+            case PointerTypeSymbol, ByRefTypeSymbol {
                 for child in TypeSymbol.GetWrappedTypes(type) {
                     Append(child, builder, &anyName)
                 }
             }
-            default { }
+            default {
+                if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    Append(nullableUnderlying, builder, &anyName)
+                } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    Append(platformUnderlying, builder, &anyName)
+                } else if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    Append(annotatedBase, builder, &anyName)
+                }
+            }
         }
     }
 }

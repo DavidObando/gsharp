@@ -2091,10 +2091,12 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         using let fixture = CSharpFixture((`namespace Fixture4986 {
     public interface IPair<out A,out B> {}
     public interface IProbe<in T,U> {}
+#nullable enable
     public struct Pair : IPair<string,System.Exception> {}
     public struct Probe : IProbe<object,Pair> {
         public int V; public Probe(int v) { V = v; }
     }
+#nullable restore
     public static class Extensions {
         public static Probe GetValueOrDefault<T,U>(this IProbe<T,U> value, System.Collections.Generic.IComparer<T> fallback)
             where T : CONSTRAINT where U : IPair<T,T> => new Probe(99);
@@ -2137,6 +2139,45 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             },
             result.Output
         )
+    }
+
+    /// Issue #4321: with an oblivious receiver, `T` binds `object!`, so the
+    /// contravariant `IComparer[object!]` slot rejects a non-null `Comparer[object]`.
+    /// A view cannot insert the nil check that a `object!` value needs before the
+    /// comparer reads it. A `Comparer[object?]` accepts the same slot.
+    /// `Repeated_Variant_Parameters_Keep_Individual_Bounds` states the receiver's
+    /// nullability and keeps the inference bounds it checks.
+    @Fact
+    func Oblivious_Variant_Receiver_Accepts_Nullable_And_Rejects_NonNull_Comparer_View() {
+        using let fixture = CSharpFixture(`namespace Fixture4986 {
+    public interface IPair<out A,out B> {}
+    public interface IProbe<in T,U> {}
+    public struct Pair : IPair<string,System.Exception> {}
+    public struct Probe : IProbe<object,Pair> {
+        public int V; public Probe(int v) { V = v; }
+    }
+    public static class Extensions {
+        public static Probe GetValueOrDefault<T,U>(this IProbe<T,U> value, System.Collections.Generic.IComparer<T> fallback)
+            where T : class where U : IPair<T,T> => new Probe(99);
+    }
+}`)
+        let accepted = CompileAndRun(`import System
+import System.Collections.Generic
+import Fixture4986
+func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object?].Default).V
+Console.WriteLine(direct(Probe(7)))
+`, fixture.AssemblyPath)
+        Assert.Equal("99" + Environment.NewLine, accepted.Output)
+        let failure = Assert.ThrowsAny[Xunit.Sdk.XunitException](() -> CompileAndRun(`import System.Collections.Generic
+import Fixture4986
+func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object].Default).V
+`, fixture.AssemblyPath))
+        Assert.Contains(
+            "Program.gs(3,51,3,75): error GS0154: Parameter 'fallback' requires a value of type 'System.Collections.Generic.IComparer[object!]!' but was given a value of type 'System.Collections.Generic.Comparer[object]'.",
+            failure.Message,
+            StringComparison.Ordinal
+        )
+        Assert.DoesNotContain("GS9998", failure.Message, StringComparison.Ordinal)
     }
 
     @Theory
@@ -2686,6 +2727,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IProbe<in T,in U> {}
     public interface IBounds<T,U> {}
+#nullable enable
     public struct Bounds : IBounds<System.IO.Stream[][],System.IO.Stream> {}
     public struct Probe : IProbe<object[][],object> {
         public int V; public Probe(int v) { V = v; }
@@ -2693,6 +2735,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
     public struct SelfProbe : IProbe<object[][],object>, IBounds<System.IO.Stream[][],System.IO.Stream> {
         public int V; public SelfProbe(int v) { V = v; }
     }
+#nullable restore
     public static class Extensions {
         public static Probe GetValueOrDefault<T,U>(this IProbe<T,U> value, IBounds<T,U> fallback)
             where T : System.Collections.Generic.IEnumerable<U[]>

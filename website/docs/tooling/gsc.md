@@ -58,15 +58,22 @@ gsc @app.rsp
 | `/assemblyname:<name>` | Override the emitted assembly name. |
 | `/version:<string>` | Set the informational version stamped on the output assembly. |
 | `/target:exe` | Emit an executable assembly. This is the default target. With `/out:`, a program without top-level statements or a `Main` function is error GS0634. |
+| `/target:winexe` | Accepted for csc compatibility. Emits the same executable assembly as `/target:exe`. |
 | `/target:library`, `/target:lib`, `/target:dll` | Emit a library assembly. No `.runtimeconfig.json` is written for library targets. |
 | `/targetframework:<tfm>` | Set the target framework moniker. Used for executable runtime config and target-framework reference identity. |
 | `/tfm:<tfm>` | Alias for `/targetframework:<tfm>`. |
 | `/r:<file>` | Add a metadata or reference assembly. May be repeated. |
 | `/reference:<file>` | Alias for `/r:<file>`. |
+| `/define:<names>`, `/d:<names>` | Define base [conditional symbols](../ref/clr-interop.md#scoped-conditional-symbols). Separate names with commas or semicolons. Surrounding whitespace is trimmed and case is preserved. May be repeated; the symbols accumulate. A missing value is an error. An invalid individual name is warning GS9312 and is ignored. The compiler defines no symbols implicitly. |
+| `/resource:<file>[,<name>[,public\|private]]`, `/res:` | Embed `<file>` as a managed resource. The name defaults to the file name, and the access defaults to `public`. May be repeated. A duplicate resource name or another access value is an error. |
 | `/analyzer:<file>` | Add an already-resolved analyzer/source-generator assembly. Supplying at least one `/analyzer` makes `gsc` run `gsgen` before compiling and include generated `.g.gs` sources. May be repeated. |
-| `/gsgentool:<file>` | Override the `gsgen.dll` path used by `/analyzer`; by default `gsc` looks for a sibling `gsgen.dll` in the packaged SDK layout. |
+| `/gsgentool:<file>` | Override the `gsgen.dll` path used by `/analyzer`. Without it, `gsc` uses the `GSHARP_GSGEN_TOOL` environment variable, then `gsgen/gsgen.dll` in the SDK tools folder (`/sdktoolsdir:` or `GSHARP_SDK_TOOLS_DIR`), then the sibling `gsgen.dll` of the packaged SDK layout. |
+| `/sdktoolsdir:<dir>` | Set the SDK package tools folder, which contains `gsgen/` and the portable runtime files. Takes precedence over the `GSHARP_SDK_TOOLS_DIR` environment variable. Normally passed by the SDK. |
+| `/targetingpack:<dir>` | Set a targeting-pack root that contains `data/FrameworkList.xml`. Framework trust for assemblies loaded from that pack comes from its manifest, not from the packs of the host .NET installation. May be repeated. Without it, a direct `gsc` run uses the host packs. Normally passed by the SDK. |
 | `/additionalfile:<file>` | Forward a non-source generator input, such as an Avalonia `.axaml`, to `gsgen`. May be repeated. Meaningful when `/analyzer` is present. |
 | `/globaloption:<key>=<value>` | Forward a project-wide analyzer-config option to `gsgen` as `build_property.<key>`. May be repeated. Meaningful when `/analyzer` is present. |
+| `/gsanalyzer:<file>` | Load a G# diagnostic analyzer assembly and run it in-process after binding. Analyzers run only when `/out:` is supplied; immediate execution without `/out:` reports no analyzer diagnostics. May be repeated. This is different from `/analyzer`, which names a source-generator assembly for `gsgen`. |
+| `/gsdiag:<ID>=<severity>` | Override the severity of one diagnostic ID. Severities are `none`, `hidden` (alias `silent`), `info` (alias `suggestion`), `warning`, and `error`. Separate several entries with commas or semicolons; may be repeated. Applied in the same pass as `/nowarn` and `/warnaserror`. `none` suppresses the diagnostic; promoting a hidden diagnostic makes it visible. |
 | `/lib:<path>` | Accepted for csc compatibility. Currently a no-op; pass full references with `/r:` or `/reference:`. |
 | `/implicitimports` | Enable the implicit `System` import. |
 | `/implicitimports:true`, `/implicitimports:false` | Enable or disable implicit imports. Boolean values accepted by the parser are `true`, `false`, `1`, `0`, `on`, `off`, `yes`, and `no`. |
@@ -74,7 +81,8 @@ gsc @app.rsp
 | `/noimplicitimports` | Disable the implicit `System` import. |
 | `/no-implicit-imports` | Hyphenated alias for `/noimplicitimports`. |
 | `/nullability:platform-types` | Default: import annotated references as `T` / `T?`, and oblivious references as platform types displayed as `T!`. The display notation is not source syntax. |
-| `/nullability:oblivious` | Reads imports as platform types and marks this compilation's own declarations oblivious (ADR-0186 §9). Prefer the default for new projects. |
+| `/nullability:oblivious` | Reads imports as platform types and marks this compilation's own declarations oblivious. Prefer the default for new projects. |
+| `/platform-nil-checks:on`, `/platform-nil-checks:off` | Control the nil check inserted where a platform value (`T!`) converts to a non-null type. On by default; `/platform-nil-checks` alone also means on, and `/platformnilchecks` is an alias. `off` is a measurement and escape-hatch switch, not a supported mode: it is weaker than checking, because a nil then causes neither an error nor a check at that point. |
 | `/nowarn:<ids>` | Suppress warning diagnostics with the listed comma- or semicolon-separated IDs. IDs may be canonical, such as `GS9100`, or numeric, such as `9100`; numeric forms normalize to `GS####`. |
 | `/warnaserror` | Promote warnings to errors, except advisory `GS9100`. `/warnaserror+` is an alias. |
 | `/warnaserror-` | Disable global warning promotion. The last global enable or disable option wins; selected-ID settings remain unchanged. |
@@ -84,6 +92,9 @@ gsc @app.rsp
 | `/optimize`, `/optimize+` | Enable JIT optimization for emitted assemblies. This is the default. |
 | `/optimize-` | Disable JIT optimization for emitted assemblies. |
 | `/optimize:true`, `/optimize:false` | Enable or disable JIT optimization. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
+| `/runtime-async`, `/runtime-async+` | Opt into .NET 11 Runtime Async emission. Off by default. The core library in the supplied references must be .NET 11 (`net11.0`) or newer; otherwise the compilation fails with GS0645. The check reads the references, so `/targetframework:net11.0` with .NET 10 references still fails. SDK projects use the `GSharpRuntimeAsync` property instead. `/runtimeasync` is an alias. |
+| `/runtime-async-` | Disable Runtime Async emission. |
+| `/runtime-async:true`, `/runtime-async:false` | Enable or disable Runtime Async emission. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
 | `/debug` | Emit a sidecar Portable PDB. Equivalent to `/debug:portable`. |
 | `/debug+` | Emit a sidecar Portable PDB. |
 | `/debug-` | Disable debug information. |

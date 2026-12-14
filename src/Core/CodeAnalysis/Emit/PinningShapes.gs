@@ -48,6 +48,9 @@ internal shared class PinningShapes {
     /// The display signature used when a target does not provide `AsPointer<T>`.
     const UnsafeAsPointerSignature string = UnsafeTypeFullName + ".AsPointer<T>(ref T)"
 
+    /// The display signature used when a target does not provide `NullRef<T>`.
+    const UnsafeNullRefSignature string = UnsafeTypeFullName + ".NullRef<T>()"
+
     /// The display signature used when a target does not provide `GetPinnableReference`.
     const StringGetPinnableReferenceSignature string = "System.String.GetPinnableReference()"
 
@@ -56,17 +59,46 @@ internal shared class PinningShapes {
     /// @param references The compilation's reference closure.
     /// @param asPointer The open generic method definition.
     /// @returns `true` when the target declares it.
-    func TryGetUnsafeAsPointer(references ReferenceResolver, @NotNullWhen(true) out asPointer MethodInfo?) bool {
+    func TryGetUnsafeAsPointer(
+        references ReferenceResolver,
+        @NotNullWhen(true) out asPointer MethodInfo?
+    ) bool -> TryGetUnsafeAsPointer(references, references.CurrentAssemblyName, out asPointer)
+
+    func TryGetUnsafeAsPointer(
+        references ReferenceResolver,
+        consumerAssemblyName string?,
+        @NotNullWhen(true) out asPointer MethodInfo?
+    ) bool {
         asPointer = nil
-        if !references.TryResolveType(UnsafeTypeFullName, out var unsafeType) {
+        if !references.TryResolveType(UnsafeTypeFullName, consumerAssemblyName, out var unsafeType) {
             return false
         }
         for candidate in unsafeType.GetMethods(BindingFlags.Public | BindingFlags.Static) {
             if candidate.Name == "AsPointer" && candidate.IsGenericMethodDefinition && candidate.GetGenericArguments()
                 .Length == 1 &&
-                candidate
-                .GetParameters().Length == 1 {
+                candidate.GetParameters().Length == 1 {
                 asPointer = candidate
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Resolves the target framework's open `Unsafe.NullRef<T>()` definition.
+    func TryGetUnsafeNullRef(
+        references ReferenceResolver,
+        consumerAssemblyName string?,
+        @NotNullWhen(true) out nullRef MethodInfo?
+    ) bool {
+        nullRef = nil
+        if !references.TryResolveType(UnsafeTypeFullName, consumerAssemblyName, out var unsafeType) {
+            return false
+        }
+        for candidate in unsafeType.GetMethods(BindingFlags.Public | BindingFlags.Static) {
+            if candidate.Name == "NullRef" && candidate.IsGenericMethodDefinition && candidate.GetGenericArguments()
+                .Length == 1 &&
+                candidate.GetParameters().Length == 0 {
+                nullRef = candidate
                 return true
             }
         }
@@ -93,16 +125,9 @@ internal shared class PinningShapes {
             // against a host `typeof(char)` never matches.
             if candidate.Name == "GetPinnableReference" &&
                 !candidate.IsGenericMethodDefinition &&
-                candidate
-                .GetParameters()
-                .Length == 0 &&
-                candidate
-                .ReturnType
-                .IsByRef &&
-                candidate
-                .ReturnType
-                .GetElementType()
-                .IsSameAs(typeof(char)) {
+                candidate.GetParameters().Length == 0 &&
+                candidate.ReturnType.IsByRef &&
+                candidate.ReturnType.GetElementType().IsSameAs(typeof(char)) {
                 getPinnableReference = candidate
                 return true
             }

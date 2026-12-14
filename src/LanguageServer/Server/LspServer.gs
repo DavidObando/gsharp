@@ -38,7 +38,35 @@ import System.Runtime.CompilerServices
 /// and then run their computation off the gate on the thread pool. This keeps reads fully
 /// concurrent and ensures a slow read (e.g. the first cold workspace bind) never blocks
 /// other reads or editing.
-class LspServer {
+class LspServer : IDisposable {
+    private class WeakIdleTrimHandle {
+        private let weakServer WeakReference[LspServer]
+        private var timer Timer?
+
+        init(server LspServer) {
+            this.weakServer = WeakReference[LspServer](server)
+        }
+
+        func Start(dueTime TimeSpan, period TimeSpan) {
+            let created = Timer((_ object?) -> this.OnTick(), nil, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan)
+            let _ = Interlocked.Exchange(&this.timer, created)
+            created.Change(dueTime, period)
+        }
+
+        func Dispose() {
+            let active Timer? = Interlocked.Exchange(&this.timer, nil)
+            active?.Dispose()
+        }
+
+        private func OnTick() {
+            if this.weakServer.TryGetTarget(out var server) {
+                let _ = server.OnIdleTrimTick()
+            } else {
+                this.Dispose()
+            }
+        }
+    }
+
     private let documentContentService DocumentContentService
     private let workspaceState WorkspaceState
     private let logger ILogger
@@ -61,18 +89,29 @@ class LspServer {
     internal var TestBeforeWorkspaceDiscoveryCompletion() -> void
     internal var TestAfterWorkspaceDiscovery() -> void
     internal var TestPushBindDelay async (CancellationToken) -> void
+    internal var TestOnIdleTrimTick(() -> void)?
     private let exitSource TaskCompletionSource[int32] = TaskCompletionSource[int32](
         TaskCreationOptions.RunContinuationsAsynchronously
     )
     private let refreshLock object = SystemObject()
+    private let idleTrimLock object = SystemObject()
+    private let idleSweepInterval TimeSpan
     private var rpc JsonRpc
     private var shutdownRequested bool
     private var clientSupportsPullDiagnostics bool
     private var clientSupportsDiagnosticRefresh bool
+
+    // ADR-0227 D7: what the client supports for code-action edits, from initialize.
+    private let codeActionClientOptions CodeActionClientOptions = CodeActionClientOptions()
+
+    // Tests read what initialize detected.
+    internal prop CodeActionOptions CodeActionClientOptions -> codeActionClientOptions
     private var refreshTimer Timer?
+    private var idleTrimHandle WeakIdleTrimHandle?
+    private var idleTrimTickInProgress int32
     private var initializationOptions LanguageServerInitializationOptions = LanguageServerInitializationOptions()
     private var pendingWorkspaceRootPath string?
-    private var backgroundLoadCts CancellationTokenSource
+    private var backgroundLoadCts CancellationTokenSource?
     private var workspaceDiscoveryCompletionSource TaskCompletionSource[bool]?
     private var workspaceDiscoveryCompletion Task = Task.CompletedTask
     private var workspaceDiscoveryPending bool
@@ -81,6 +120,36 @@ class LspServer {
         this.documentContentService = documentContentService
         this.workspaceState = workspaceState
         this.logger = logger ?? NullLogger.Instance
+        this.idleSweepInterval = DefaultIdleSweepInterval
+        // ADR-0227 D7: an edit of another open document carries that document's client version.
+        this.codeActionClientOptions.DocumentOf = (uri DocumentUri) -> LspServer.FindOpenDocument(
+            documentContentService,
+            uri
+        )
+    }
+
+    internal init(
+        documentContentService DocumentContentService,
+        workspaceState WorkspaceState,
+        logger ILogger?,
+        idleSweepInterval TimeSpan
+    ) {
+        this.documentContentService = documentContentService
+        this.workspaceState = workspaceState
+        this.logger = logger ?? NullLogger.Instance
+        this.idleSweepInterval = idleSweepInterval
+        this.codeActionClientOptions.DocumentOf = (uri DocumentUri) -> LspServer.FindOpenDocument(
+            documentContentService,
+            uri
+        )
+    }
+
+    internal prop IsIdleTrimTimerActive bool {
+        get {
+            lock this.idleTrimLock {
+                return this.idleTrimHandle != nil
+            }
+        }
     }
 
     /// Gets a task that completes when the client sends the `exit` notification.
@@ -116,7 +185,10 @@ class LspServer {
         this.initializationOptions = request?.InitializationOptions ?? LanguageServerInitializationOptions()
         return Task.FromResult(
             InitializeResult{
-                Capabilities: ServerCapabilitiesFactory.Create(this.initializationOptions),
+                Capabilities: ServerCapabilitiesFactory.Create(
+                    this.initializationOptions,
+                    this.codeActionClientOptions
+                ),
                 ServerInfo: ServerInfo{Name: "GSharp Language Server", Version: "1.0.0"}
             }
         )
@@ -146,9 +218,13 @@ class LspServer {
         // over disk text. This guarantees the client's buffer always wins over disk,
         // regardless of how discovery interleaves with edits, with no torn state.
         let rootPath = this.pendingWorkspaceRootPath
-        this.backgroundLoadCts?.Dispose()
+        this.EnsureIdleTrimTimerStarted()
         let cts = CancellationTokenSource()
-        this.backgroundLoadCts = cts
+        let previousCts CancellationTokenSource? = Interlocked.Exchange(&this.backgroundLoadCts, cts)
+        previousCts?.Dispose()
+        if this.shutdownRequested {
+            cts.Cancel()
+        }
         let completion = this.workspaceDiscoveryCompletionSource
         let _ = Task.Run(
             () -> {
@@ -217,11 +293,115 @@ class LspServer {
 
     @JsonRpcMethod("shutdown")
     func Shutdown() object? {
-        this.shutdownRequested = true
-        this.backgroundLoadCts?.Cancel()
-        this.backgroundLoadCts?.Dispose()
-        this.workspaceDiscoveryCompletionSource?.TrySetResult(true)
+        Volatile.Write(&this.shutdownRequested, true)
+        this.CleanupResources()
         return nil
+    }
+
+    func Dispose() {
+        Volatile.Write(&this.shutdownRequested, true)
+        this.CleanupResources()
+    }
+
+    /// Trims idle or over-budget bound state from unopened projects in this server's workspace
+    /// (issue #6326). Projects with open documents or active compilation leases are never evicted.
+    /// @returns The number of projects whose bound state was evicted.
+    internal func TrimIdleProjects() int32 {
+        let pinned = this.CollectPinnedProjects()
+        return this.workspaceState.TrimIdleProjects(pinned)
+    }
+
+    private func EnsureIdleTrimTimerStarted() {
+        if this.idleSweepInterval == Timeout.InfiniteTimeSpan || this.idleSweepInterval <= TimeSpan.Zero {
+            return
+        }
+        lock this.idleTrimLock {
+            if Volatile.Read(&this.shutdownRequested) || this.idleTrimHandle != nil {
+                return
+            }
+            let handle = WeakIdleTrimHandle(this)
+            this.idleTrimHandle = handle
+            handle.Start(this.idleSweepInterval, this.idleSweepInterval)
+        }
+    }
+
+    internal func OnIdleTrimTick() bool {
+        if Volatile.Read(&this.shutdownRequested) {
+            return false
+        }
+        // Issue #6350: skip overlapping periodic ticks so slow sweeps do not queue ThreadPool callbacks on trimLock.
+        if Interlocked.CompareExchange(&this.idleTrimTickInProgress, 1, 0) != 0 {
+            return false
+        }
+        var completed = false
+        try {
+            if Volatile.Read(&this.shutdownRequested) {
+                return false
+            }
+            let _ = this.TrimIdleProjects()
+            completed = true
+        } catch (ex Exception) {
+            LogHandlerException("OnIdleTrimTick", ex)
+        } finally {
+            Volatile.Write(&this.idleTrimTickInProgress, 0)
+        }
+        if completed {
+            try {
+                this.TestOnIdleTrimTick?()
+            } catch (ex Exception) {
+                LogHandlerException("OnIdleTrimTick", ex)
+            }
+        }
+        return true
+    }
+
+    private func CollectPinnedProjects() HashSet[ProjectState] {
+        let pinned = HashSet[ProjectState](ReferenceEqualityComparer.Instance)
+        for pair in this.documentContentService.AllDocuments {
+            let project ProjectState? = pair.Value?.Project
+            if project != nil {
+                pinned.Add(project)
+            }
+            let uri DocumentUri? = DocumentUri.From(pair.Key)
+            let filePath = uri?.GetFileSystemPath()
+            if !string.IsNullOrEmpty(filePath) {
+                let mapped ProjectState? = this.workspaceState.GetProjectForFile(filePath)
+                if mapped != nil {
+                    pinned.Add(mapped)
+                }
+            }
+        }
+        return pinned
+    }
+
+    private func CleanupResources() {
+        let loadCts CancellationTokenSource? = Interlocked.Exchange(&this.backgroundLoadCts, nil)
+        if loadCts != nil {
+            try {
+                loadCts.Cancel()
+            } catch (ObjectDisposedException) { }
+            loadCts.Dispose()
+        }
+        this.workspaceDiscoveryCompletionSource?.TrySetResult(true)
+        lock this.refreshLock {
+            this.refreshTimer?.Dispose()
+            this.refreshTimer = nil
+        }
+        var trimHandle WeakIdleTrimHandle? = nil
+        lock this.idleTrimLock {
+            trimHandle = this.idleTrimHandle
+            this.idleTrimHandle = nil
+        }
+        trimHandle?.Dispose()
+        for key in this.pushBindCts.Keys.ToArray() {
+            if this.pushBindCts.TryRemove(key, out var cts) {
+                try {
+                    cts.Cancel()
+                } catch (ObjectDisposedException) { }
+                cts.Dispose()
+            }
+        }
+        this.workspaceState.RetireAllProjects()
     }
 
     @JsonRpcMethod("exit")
@@ -247,7 +427,7 @@ class LspServer {
                 this.CancelPendingPushDiagnosticsBind(uri)
                 // Issue #1664: UpdateDocument already parses text and computes skipBinding:true
                 // diagnostics; reuse that result instead of re-parsing the same text a second time.
-                let result = this.UpdateDocument(uri, text)
+                let result = this.UpdateDocument(uri, text, request.TextDocument?.Version)
                 this.PublishDiagnosticsIfPushMode(uri, result)
                 this.SchedulePushDiagnosticsBind(uri, result)
                 this.RefreshRelatedDiagnostics(uri)
@@ -267,7 +447,7 @@ class LspServer {
         return this.GuardAsync(
             () -> {
                 this.CancelPendingPushDiagnosticsBind(uri)
-                let result = this.UpdateDocument(uri, text)
+                let result = this.UpdateDocument(uri, text, request.TextDocument?.Version)
                 if this.initializationOptions.DiagnosticsOnType {
                     this.PublishDiagnosticsIfPushMode(uri, result)
                     this.SchedulePushDiagnosticsBind(uri, result)
@@ -291,7 +471,7 @@ class LspServer {
         return this.GuardAsync(
             () -> {
                 this.CancelPendingPushDiagnosticsBind(uri)
-                let result = this.UpdateDocument(uri, text)
+                let result = this.UpdateDocument(uri, text, this.CurrentVersion(uri))
                 // Pull clients already receive live binding diagnostics via textDocument/diagnostic;
                 // only push clients need the full (binding + DocumentationValidator) pipeline here.
                 // Issue #1664: that full bind used to run inline, under this gate — freezing every
@@ -316,17 +496,42 @@ class LspServer {
         }
         return this.GuardAsync(
             () -> {
-                this.documentContentService.TryRemove(uri.ToString())
+                let key = uri.ToString()
                 let filePath = uri.GetFileSystemPath()
+                this.documentContentService.TryRemove(key)
                 if !string.IsNullOrEmpty(filePath) {
                     this.workspaceState.ClearOpenBuffer(filePath)
                 }
                 // Issue #1664: a still-running push-mode synchronization bind for this file would
                 // otherwise publish diagnostics for a document the client no longer has open.
-                if this.pushBindCts.TryRemove(uri.ToString(), out var cts) {
+                if this.pushBindCts.TryRemove(key, out var cts) {
                     cts.Cancel()
                     cts.Dispose()
                 }
+                // Issue #6324: clear stale push diagnostics for the closed document.
+                if !this.clientSupportsPullDiagnostics {
+                    let empty = Array.Empty[Diagnostic]()
+                    this.TestOnPublish?(uri, empty)
+                    this.rpc?.NotifyWithParameterObjectAsync(
+                        "textDocument/publishDiagnostics",
+                        PublishDiagnosticsParams{Uri: uri, Diagnostics: empty}
+                    )
+                }
+                // Issue #6324: reconcile the project's tree with disk so unsaved edits are not
+                // retained in ProjectState after the client closes the document.
+                if !string.IsNullOrEmpty(filePath) {
+                    let project ProjectState? = this.workspaceState.GetProjectForFile(filePath)
+                    if project != nil {
+                        project.MarkAccessed()
+                        if project.ReconcileFileWithDisk(filePath, out var removed) {
+                            if removed {
+                                this.workspaceState.UnregisterFile(filePath)
+                            }
+                            this.RefreshRelatedDiagnosticsForProject(uri, project)
+                        }
+                    }
+                }
+                this.EnsureIdleTrimTimerStarted()
                 return 0
             },
             caller: "DidCloseAsync"
@@ -433,7 +638,7 @@ class LspServer {
 
     @JsonRpcMethod("textDocument/hover", UseSingleObjectParameterDeserialization = true)
     func HoverAsync(request HoverParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
-        Hover
+        Hover?
     ] -> this
         .ReadDocumentAsync(
         request.TextDocument,
@@ -560,7 +765,7 @@ class LspServer {
     func SignatureHelpAsync(
         request SignatureHelpParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[SignatureHelp] -> this
+    ) Task[SignatureHelp?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         (content DocumentContent, ct CancellationToken) -> SignatureHelpComputer.ComputeSignatureHelp(
@@ -575,7 +780,7 @@ class LspServer {
 
     @JsonRpcMethod("textDocument/rename", UseSingleObjectParameterDeserialization = true)
     func RenameAsync(request RenameParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
-        WorkspaceEdit
+        WorkspaceEdit?
     ] -> this
         .ReadDocumentAsync(
         request.TextDocument,
@@ -595,7 +800,7 @@ class LspServer {
     func PrepareRenameAsync(
         request PrepareRenameParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[Range] -> this
+    ) Task[Range?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         func (content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
@@ -617,12 +822,114 @@ class LspServer {
             request.TextDocument.Uri,
             content,
             request.Range,
+            request.Context,
+            this.codeActionClientOptions,
             ct
         ),
         CommandOrCodeActionContainer(),
         cancellationToken,
         caller: "CodeActionAsync"
     )
+
+    // ADR-0227 D7: computes the edit of an action that the list request returned without one.
+    @JsonRpcMethod("codeAction/resolve", UseSingleObjectParameterDeserialization = true)
+    func CodeActionResolveAsync(
+        request CodeAction,
+        cancellationToken CancellationToken = default(CancellationToken)
+    ) Task[CodeAction] {
+        let uri DocumentUri? = DocumentUri.From(request.Data?.Uri)
+        if uri == nil {
+            return Task.FromResult(CodeActionComputer.Unresolved(request))
+        }
+        return this.ReadDocumentAsync(
+            TextDocumentIdentifier{Uri: uri},
+            (content DocumentContent, ct CancellationToken) -> CodeActionComputer.ResolveCodeAction(
+                request,
+                content,
+                this.codeActionClientOptions,
+                ct
+            ),
+            CodeActionComputer.Unresolved(request),
+            cancellationToken,
+            caller: "CodeActionResolveAsync"
+        )
+    }
+
+    // ADR-0227 D5 (issue #6185): the client runs the command of a fix with placeholders after it applies
+    // the edit. The server then asks the client to select the first placeholder. It sends the request
+    // only when the document holds the placeholder's text at the range, and it does not wait for the
+    // reply.
+    @JsonRpcMethod("workspace/executeCommand", UseSingleObjectParameterDeserialization = true)
+    async func ExecuteCommandAsync(
+        request ExecuteCommandParams,
+        cancellationToken CancellationToken = default(CancellationToken)
+    ) Task[object?] {
+        if request?.Command != CodeActionComputer.SelectPlaceholderCommand ||
+            !this.codeActionClientOptions.SupportsShowDocument {
+            return nil
+        }
+        let selection SelectPlaceholderArguments? = ReadSelection(request.Arguments)
+        if selection == nil {
+            return nil
+        }
+        let uri DocumentUri? = DocumentUri.From(selection.Uri)
+        if uri == nil {
+            return nil
+        }
+        // The edit can name a document by another encoding of its path than the client opened it with,
+        // so the lookup matches the path (ADR-0227 D7). The lookup, the text check and the request are
+        // under one hold of the gate, so a later didChange or didClose comes after the request.
+        await this.gate.WaitAsync(cancellationToken).ConfigureAwait(false)
+        try {
+            let content DocumentContent? = LspServer.FindOpenDocument(this.documentContentService, uri)
+            if content != nil && CodeActionComputer.HoldsPlaceholder(content, selection) {
+                this.SendShowDocument(ShowDocumentParams{Uri: uri, TakeFocus: true, Selection: selection.Range})
+            }
+        } finally {
+            this.gate.Release()
+        }
+        return nil
+    }
+
+    // The one argument of the select-placeholder command, or `null` when it is not complete.
+    private func ReadSelection(arguments([]JsonElement)?) SelectPlaceholderArguments? {
+        if arguments == nil || arguments.Length != 1 {
+            return nil
+        }
+        try {
+            let selection SelectPlaceholderArguments? = arguments[0].Deserialize[SelectPlaceholderArguments](
+                LspJson.Options
+            )
+            if selection == nil ||
+                selection.Uri == nil ||
+                selection.Text == nil ||
+                selection.Range?.Start == nil ||
+                selection.Range.End == nil {
+                return nil
+            }
+            return selection
+        } catch (ex JsonException) {
+            LogHandlerException("ExecuteCommandAsync", ex)
+            return nil
+        }
+    }
+
+    private func SendShowDocument(request ShowDocumentParams) {
+        let connection JsonRpc? = this.rpc
+        if connection == nil {
+            return
+        }
+        try {
+            // The reply only tells whether the client showed the document, so the server does not wait.
+            let _ = connection.InvokeWithParameterObjectAsync[JsonElement]("window/showDocument", request).ContinueWith(
+                (t Task[JsonElement]) -> t.Exception,
+                TaskContinuationOptions.OnlyOnFaulted
+            )
+        } catch {
+            // The client may have disconnected.
+
+        }
+    }
 
     @JsonRpcMethod("textDocument/codeLens", UseSingleObjectParameterDeserialization = true)
     func CodeLensAsync(request CodeLensParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
@@ -844,7 +1151,7 @@ class LspServer {
     func LinkedEditingRangeAsync(
         request LinkedEditingRangeParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[LinkedEditingRanges] -> this
+    ) Task[LinkedEditingRanges?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         func (content DocumentContent, ct CancellationToken) LinkedEditingRanges? {
@@ -1127,7 +1434,16 @@ class LspServer {
         }
     }
 
-    private func UpdateDocument(uri DocumentUri, text string) DiagnosticComputationResult {
+    // The client's version of the stored text, or null (ADR-0227 D7). didSave carries no version, so
+    // it keeps the version of the text that the server already has.
+    private func CurrentVersion(uri DocumentUri) int32? {
+        if this.documentContentService.TryGet(uri.ToString(), out var content) {
+            return content.Version
+        }
+        return nil
+    }
+
+    private func UpdateDocument(uri DocumentUri, text string, version int32?) DiagnosticComputationResult {
         let filePath = uri.GetFileSystemPath()
         // Issue #1786 follow-up (B1): record the buffer before touching the project so a
         // concurrent background load that hasn't registered this file's project yet will see
@@ -1154,9 +1470,12 @@ class LspServer {
             filePath,
             this.workspaceState
         )
-        this.documentContentService.AddOrUpdate(uri.ToString(), result.Content)
-        this.TestOnParseResult?(uri, result)
-        return result
+        // ADR-0227 D7: the version is stored with the text in one step, so a code action can name
+        // the version that its edit was computed against.
+        let versioned = DiagnosticComputationResult(result.Content.WithVersion(version), result.Diagnostics)
+        this.documentContentService.AddOrUpdate(uri.ToString(), versioned.Content)
+        this.TestOnParseResult?(uri, versioned)
+        return versioned
     }
 
     /// Publishes the already-computed parse diagnostics immediately for push-mode clients.
@@ -1287,6 +1606,47 @@ class LspServer {
                     diagnostic.ValueKind == JsonValueKind.Object {
                     this.clientSupportsPullDiagnostics = true
                 }
+                // ADR-0227 D7: versioned edits and lazy code-action edits.
+                if capabilities.TryGetProperty("workspace", out var workspaceEdit) &&
+                    workspaceEdit.ValueKind == JsonValueKind.Object &&
+                    workspaceEdit.TryGetProperty("workspaceEdit", out var editCapabilities) &&
+                    editCapabilities.ValueKind == JsonValueKind.Object &&
+                    editCapabilities.TryGetProperty("documentChanges", out var documentChanges) &&
+                    documentChanges.ValueKind == JsonValueKind.True {
+                    this.codeActionClientOptions.SupportsDocumentChanges = true
+                }
+                // ADR-0227 D5: LSP 3.18 snippet edits for fixes with placeholders.
+                if capabilities.TryGetProperty("workspace", out var snippetWorkspace) &&
+                    snippetWorkspace.ValueKind == JsonValueKind.Object &&
+                    snippetWorkspace.TryGetProperty("workspaceEdit", out var snippetEdit) &&
+                    snippetEdit.ValueKind == JsonValueKind.Object &&
+                    snippetEdit.TryGetProperty("snippetEditSupport", out var snippetSupport) &&
+                    snippetSupport.ValueKind == JsonValueKind.True {
+                    this.codeActionClientOptions.SupportsSnippetEdits = true
+                }
+                if capabilities.TryGetProperty("textDocument", out var textDocumentActions) &&
+                    textDocumentActions.ValueKind == JsonValueKind.Object &&
+                    textDocumentActions.TryGetProperty("codeAction", out var codeAction) &&
+                    codeAction.ValueKind == JsonValueKind.Object &&
+                    codeAction.TryGetProperty("resolveSupport", out var resolveSupport) &&
+                    resolveSupport.ValueKind == JsonValueKind.Object &&
+                    resolveSupport.TryGetProperty("properties", out var properties) &&
+                    properties.ValueKind == JsonValueKind.Array {
+                    for property in properties.EnumerateArray() {
+                        if property.ValueKind == JsonValueKind.String && property.GetString() == "edit" {
+                            this.codeActionClientOptions.SupportsResolveEdit = true
+                        }
+                    }
+                }
+                // ADR-0227 D5 (issue #6185): the client selects a range on `window/showDocument`.
+                if capabilities.TryGetProperty("window", out var window) &&
+                    window.ValueKind == JsonValueKind.Object &&
+                    window.TryGetProperty("showDocument", out var showDocument) &&
+                    showDocument.ValueKind == JsonValueKind.Object &&
+                    showDocument.TryGetProperty("support", out var showDocumentSupport) &&
+                    showDocumentSupport.ValueKind == JsonValueKind.True {
+                    this.codeActionClientOptions.SupportsShowDocument = true
+                }
                 if capabilities.TryGetProperty("workspace", out var workspace) &&
                     workspace.ValueKind == JsonValueKind.Object &&
                     workspace.TryGetProperty("diagnostics", out var wsDiagnostics) &&
@@ -1334,14 +1694,18 @@ class LspServer {
                 out var projectTree
             ) &&
                 projectTree != nil &&
-                projectTree
-                .Text
-                .ToString() == document.Value.SyntaxTree.Text.ToString() {
+                projectTree.Text.ToString() == document.Value.SyntaxTree.Text.ToString() {
                 projectTree
             } else {
                 document.Value.SyntaxTree
             }
-            let content = DocumentContent(syntaxTree, document.Value.Lines, project, this.workspaceState)
+            let content = DocumentContent(
+                syntaxTree,
+                document.Value.Lines,
+                project,
+                this.workspaceState,
+                document.Value.Version
+            )
             this.documentContentService.AddOrUpdate(document.Key, content)
             if !this.clientSupportsPullDiagnostics {
                 this.SchedulePushDiagnosticsBind(uri, DiagnosticComputationResult(content, Array.Empty[Diagnostic]()))
@@ -1382,6 +1746,16 @@ class LspServer {
             default(ProjectState?)
         }
         if changedProject == nil || changedProject.SourceFiles.Count <= 1 {
+            return
+        }
+        this.RefreshRelatedDiagnosticsForProject(changedUri, changedProject)
+    }
+
+    private func RefreshRelatedDiagnosticsForProject(changedUri DocumentUri, changedProject ProjectState) {
+        if this.clientSupportsPullDiagnostics {
+            if this.clientSupportsDiagnosticRefresh {
+                this.RequestDiagnosticRefresh()
+            }
             return
         }
         for document in this.documentContentService.AllDocuments.ToList() {
@@ -1473,10 +1847,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return nil
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return nil
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         return if SemanticLookup.CanRename(symbol) {
             SemanticLookup.ToRange(token)
@@ -1495,10 +1870,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return Array.Empty[Location]()
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return Array.Empty[Location]()
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         if symbol is not InterfaceSymbol iface {
             return Array.Empty[Location]()
@@ -1519,8 +1895,7 @@ class LspServer {
                     iface
                 ) &&
                     structSym.Declaration is {} structDeclaration &&
-                    reported
-                    .Add(structSym) {
+                    reported.Add(structSym) {
                     // The location belongs to the tree that declares the struct, not to the request's document.
                     // A partial type is reported at its canonical declaration, which can be in another tree
                     // than the part visited here, so the URI comes from that declaration's own tree.
@@ -1550,10 +1925,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return Array.Empty[Location]()
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return Array.Empty[Location]()
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         // Issue #4989: the expression's bound (flow) type over the symbol's declared one.
         let typeSymbol TypeSymbol? = BoundSemantics.GetExpressionType(compilation, token.Parent as ExpressionSyntax) ??
@@ -1592,10 +1968,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return nil
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return nil
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         if !SemanticLookup.CanRename(symbol) {
             return nil
@@ -1623,6 +2000,7 @@ class LspServer {
                     existing.ProjectReferences = rediscovered.ProjectReferences
                     existing.ReferenceSourcePath = rediscovered.ReferenceSourcePath
                     existing.References = rediscovered.References
+                    existing.TargetingPacks = rediscovered.TargetingPacks
                     for source in rediscovered.SourceFiles {
                         if !existing.ContainsFile(source) {
                             if this.workspaceState.TryGetOpenBuffer(source, out var text) {
@@ -1643,6 +2021,7 @@ class LspServer {
             }
             case FileChangeType.Deleted {
                 this.workspaceState.RemoveProject(filePath)
+                this.documentContentService.ReassociateProjects(this.workspaceState)
             }
         }
     }
@@ -1747,9 +2126,7 @@ class LspServer {
             .Where((project ProjectState) -> fileDir != nil && IsWithinDirectory(fileDir, project.ProjectDirectory))
             .OrderByDescending((project ProjectState) -> project.ProjectDirectory.Length)
             .FirstOrDefault() ??
-            this
-            .workspaceState
-            .GetOrCreateImplicitProject()
+            this.workspaceState.GetOrCreateImplicitProject()
     }
 
     private func TryGet(identifier TextDocumentIdentifier, @NotNullWhen(true) out content DocumentContent?) bool {
@@ -1759,6 +2136,28 @@ class LspServer {
     }
 
     shared {
+        internal prop DefaultIdleSweepInterval TimeSpan -> TimeSpan.FromMinutes(1)
+
+        // The stored content of an open document. The key is the client's URI text; an equivalent URI
+        // (another encoding of the same path) is matched by its file path, so an open buffer is never
+        // taken for a closed one (ADR-0227 D7).
+        internal func FindOpenDocument(service DocumentContentService, uri DocumentUri) DocumentContent? {
+            if service.TryGet(uri.ToString(), out var content) {
+                return content
+            }
+            let path = uri.GetFileSystemPath()
+            if string.IsNullOrEmpty(path) {
+                return nil
+            }
+            for pair in service.AllDocuments {
+                let other DocumentUri? = DocumentUri.From(pair.Key)
+                if other != nil && ServerPathIdentity.AreSame(other.GetFileSystemPath(), path) {
+                    return pair.Value
+                }
+            }
+            return nil
+        }
+
         // Builds the Test Explorer tree: a top-level grouping node per project, labelled
         // "<project-name> (<tfm>)" (matching the C# Dev Kit presentation), whose children are
         // the class/function items discovered in that project's sources. Loose files that
@@ -1868,9 +2267,14 @@ class LspServer {
             return boundaryChar == Path.DirectorySeparatorChar || boundaryChar == Path.AltDirectorySeparatorChar
         }
 
-        private func TryGetCompilation(content DocumentContent) Compilation? {
+        private func TryAcquireCompilation(content DocumentContent) CompilationLease? {
             try {
-                return content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+                let project ProjectState? = content.Project
+                return if project != nil {
+                    project.AcquireCompilation()
+                } else {
+                    CompilationLease.Unmanaged(ServerCompilation.Create(content.SyntaxTree))
+                }
             } catch {
                 return nil
             }

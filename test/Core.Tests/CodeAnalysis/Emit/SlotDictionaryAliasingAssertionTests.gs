@@ -140,9 +140,9 @@ Console.WriteLine(p.X + p.Y + z.X + z.Y + v + miss)
                     entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

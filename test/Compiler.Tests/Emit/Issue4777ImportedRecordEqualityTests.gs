@@ -460,9 +460,7 @@ public static class Consumer {
                         throw InvalidOperationException("Missing ordinary equality body.")
                 ),
                 (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
-                    selfEquals
-                    .Module
-                    .ResolveMethod(token, leaf.GetGenericArguments(), nil) is {} target &&
+                    selfEquals.Module.ResolveMethod(token, leaf.GetGenericArguments(), nil) is {} target &&
                     target.Name == "Equals" &&
                     target.DeclaringType == directBase
             )
@@ -754,9 +752,7 @@ public static class Consumer {
             let baseCall = Assert.Single(
                 instructions,
                 (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
-                    selfEquals
-                    .Module
-                    .ResolveMethod(token, leaf.GetGenericArguments(), nil) is {} target &&
+                    selfEquals.Module.ResolveMethod(token, leaf.GetGenericArguments(), nil) is {} target &&
                     target.Name == "Equals" &&
                     target.DeclaringType == directBase
             )
@@ -963,7 +959,7 @@ public func Check() bool {
             return (
                 assemblies[2].GetType("Consumer")?.GetMethod("Run") ??
                     throw InvalidOperationException("Missing native consumer.")
-            ).Invoke(nil, []object{difference})
+            ).Invoke(nil, []object? {difference})
         }
 
         private func EqualityRows(path string, expectedCount int32 = 3)[]string {
@@ -983,8 +979,7 @@ public func Check() bool {
                 (method MethodDefinition) -> (
                     method.Attributes.ToString() + "|" + Convert.ToHexString(metadata.GetBlobBytes(method.Signature)) +
                         "|" +
-                        string
-                        .Join(
+                        string.Join(
                         ";",
                         method.GetParameters().Select(
                             (handle ParameterHandle) -> {
@@ -1061,7 +1056,7 @@ internal data class AnonymousType6_52711CDFEDA9EBD9(
     compilerSha256 string,
     core string,
     coreSha256 string,
-    argv[]string?
+    argv[]string
 ) { }
 
 internal data class AnonymousType6_72319ECD357A6A9B(

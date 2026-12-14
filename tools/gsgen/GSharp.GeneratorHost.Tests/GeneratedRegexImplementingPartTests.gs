@@ -1052,9 +1052,9 @@ partial data class Point(X int32) {
                 ) -> node is MethodDeclarationSyntax method &&
                     method.Body == nil &&
                     method.ExpressionBody == nil &&
-                    method
-                    .Modifiers
-                    .Any((modifier Microsoft.CodeAnalysis.SyntaxToken) -> modifier.ValueText == "partial"),
+                    method.Modifiers.Any(
+                    (modifier Microsoft.CodeAnalysis.SyntaxToken) -> modifier.ValueText == "partial"
+                ),
                 (syntaxContext GeneratorSyntaxContext, _ CancellationToken) -> cast[IMethodSymbol](
                     syntaxContext.SemanticModel.GetDeclaredSymbol(syntaxContext.Node)
                 )
@@ -1164,7 +1164,7 @@ partial class P {
         private const GeneratedPackage string = "System.Text.RegularExpressions.Generated"
         private func RegexGenerator() string? -> RegexGeneratorPath()
 
-        private func Invoke(type Type, method string, arguments ...object) object? -> type.GetMethod(
+        private func Invoke(type Type, method string, arguments ...object?) object? -> type.GetMethod(
             method,
             BindingFlags.Public | BindingFlags.Static
         )!!.Invoke(nil, arguments)

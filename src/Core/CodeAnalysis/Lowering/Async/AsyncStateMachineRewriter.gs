@@ -20,10 +20,20 @@ import System.Linq
 /// plans to build the kickoff stub and `MoveNext` body.
 shared class AsyncStateMachineRewriter {
     // Liveness diagnostics and emission must see the same explicit and implicit suspension points.
+    // MoveNextBodyRewriter guards native synchronous finally blocks across suspension via `cachedState < 0`,
+    // so only awaited finally blocks need lifting (#6476).
     internal func PrepareBody(body BoundBlockStatement, references ReferenceResolver?) BoundBlockStatement {
         let channelAwaited = ChannelOperationRewriter.Rewrite(body, references)
-        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited)
+        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited, preserveFinallyAcrossSuspension: true)
         return SpillSequenceSpiller.Rewrite(exhRewritten)
+    }
+
+    // Runs the shared Runtime Async preparation passes while keeping native try/finally and direct awaits (ADR-0232 D3).
+    internal func PrepareRuntimeAsyncBody(body BoundBlockStatement, references ReferenceResolver?) BoundBlockStatement {
+        let channelAwaited = ChannelOperationRewriter.Rewrite(body, references)
+        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited, preserveFinallyAcrossSuspension: true)
+        let spilled = SpillSequenceSpiller.RewriteForRuntimeAsync(exhRewritten)
+        return RefInitializationHoister.Rewrite(spilled)
     }
 
     private class AwaitStateCollector : BoundTreeWalker {
@@ -55,11 +65,27 @@ shared class AsyncStateMachineRewriter {
     /// resolves and no plan is produced.
     /// @returns A rewrite result containing the original program and one plan
     /// per async function whose builder could be resolved.
-    func Rewrite(program BoundProgram?, references ReferenceResolver?) AsyncStateMachineRewriteResult {
+    func Rewrite(program BoundProgram?, references ReferenceResolver?) AsyncStateMachineRewriteResult -> Rewrite(
+        program,
+        references,
+        runtimeAsyncCapabilities: nil
+    )
+
+    /// Builds state-machine and Runtime Async plans for every async function in [`program`](paramref) (ADR-0232, #6340).
+    /// @param program The bound program to inspect.
+    /// @param references The compilation reference resolver, or `null`.
+    /// @param runtimeAsyncCapabilities The probed corlib capabilities when Runtime Async is enabled, or `null`.
+    /// @returns A rewrite result containing state-machine plans and Runtime Async plans.
+    internal func Rewrite(
+        program BoundProgram?,
+        references ReferenceResolver?,
+        runtimeAsyncCapabilities RuntimeAsyncCapabilities?
+    ) AsyncStateMachineRewriteResult {
         if program == nil {
             throw ArgumentNullException("program")
         }
         let plans = ImmutableArray.CreateBuilder[AsyncStateMachinePlan]()
+        let runtimeAsyncPlans = ImmutableArray.CreateBuilder[RuntimeAsyncMethodPlan]()
         let ordinalsByScopeAndName = Dictionary[string, int32]()
         // Issue #4663: the key ties for same-named, same-signature methods on
         // different types; break ties in source order, never hash order.
@@ -81,6 +107,20 @@ shared class AsyncStateMachineRewriter {
             if AsyncIteratorDetection.IsAsyncIteratorFunction(function, pair.Value) {
                 continue
             }
+            if RuntimeAsyncEligibility.IsEligible(program, function, pair.Value, runtimeAsyncCapabilities) {
+                let preparedBody = PrepareRuntimeAsyncBody(pair.Value, references)
+                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) && RuntimeAsyncMethodPlan.TryCreate(
+                    function,
+                    preparedBody,
+                    references
+                ) is {} runtimePlan {
+                    function.StateMachineType = nil
+                    function.IsRuntimeAsyncEmitted = true
+                    runtimeAsyncPlans.Add(runtimePlan)
+                    continue
+                }
+            }
+            function.IsRuntimeAsyncEmitted = false
             let ordinal = AllocateTypeOrdinal(program, function, ordinalsByScopeAndName)
             let spilledBody = PrepareBody(pair.Value, references)
             // Eliminate ref locals (byref pointers) that cannot be hoisted into
@@ -110,10 +150,44 @@ shared class AsyncStateMachineRewriter {
                     awaitStates,
                     kickoffPlan,
                     moveNextPlan
-                )
+                ){References = references}
             )
         }
-        return AsyncStateMachineRewriteResult(program, plans.ToImmutable())
+        return AsyncStateMachineRewriteResult(
+            program,
+            plans.ToImmutable(),
+            runtimeAsyncPlans.ToImmutable(),
+            runtimeAsyncCapabilities
+        )
+    }
+
+    /// Builds a Runtime Async plan for a single async lambda or local function (ADR-0232 D4, #6355).
+    /// @param literalFunction The original bound lambda or local-function symbol.
+    /// @param kickoffFunction The emitted method symbol (the lambda itself or a closure `Invoke` method).
+    /// @param body The lowered lambda body (already closure-rewritten if captures exist).
+    /// @param references The compilation reference resolver.
+    /// @param capabilities The probed corlib capabilities, or `null` when Runtime Async is disabled.
+    /// @returns A Runtime Async plan, or `null` to fall back to an ADR-0023 state machine.
+    internal func RewriteSingleRuntimeAsync(
+        literalFunction FunctionSymbol,
+        kickoffFunction FunctionSymbol,
+        body BoundBlockStatement,
+        references ReferenceResolver?,
+        capabilities RuntimeAsyncCapabilities?
+    ) RuntimeAsyncMethodPlan? {
+        if !RuntimeAsyncEligibility.IsEligibleLambda(literalFunction, kickoffFunction, body, capabilities) {
+            return nil
+        }
+        let preparedBody = PrepareRuntimeAsyncBody(body, references)
+        if !RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) {
+            return nil
+        }
+        if RuntimeAsyncMethodPlan.TryCreate(kickoffFunction, preparedBody, references) is {} runtimePlan {
+            kickoffFunction.StateMachineType = nil
+            kickoffFunction.IsRuntimeAsyncEmitted = true
+            return runtimePlan
+        }
+        return nil
     }
 
     /// Builds a state-machine plan for a single async lambda function.
@@ -162,7 +236,7 @@ shared class AsyncStateMachineRewriter {
             awaitStates,
             kickoffPlan,
             moveNextPlan
-        )
+        ){References = references}
     }
 
     private func AllocateTypeOrdinal(
@@ -195,6 +269,19 @@ class AsyncStateMachineRewriteResult {
     init(program BoundProgram, stateMachines ImmutableArray[AsyncStateMachinePlan]) {
         Program = program
         StateMachines = stateMachines
+        RuntimeAsyncMethods = ImmutableArray[RuntimeAsyncMethodPlan].Empty
+    }
+
+    internal init(
+        program BoundProgram,
+        stateMachines ImmutableArray[AsyncStateMachinePlan],
+        runtimeAsyncMethods ImmutableArray[RuntimeAsyncMethodPlan],
+        runtimeAsyncCapabilities RuntimeAsyncCapabilities?
+    ) {
+        Program = program
+        StateMachines = stateMachines
+        RuntimeAsyncMethods = runtimeAsyncMethods
+        RuntimeAsyncCapabilities = runtimeAsyncCapabilities
     }
 
     /// Gets the bound program passed to the rewriter.
@@ -204,6 +291,16 @@ class AsyncStateMachineRewriteResult {
 
     /// Gets the synthesized state-machine plans.
     prop StateMachines ImmutableArray[AsyncStateMachinePlan] {
+        get;
+    }
+
+    /// Gets the methods lowered for .NET 11 Runtime Async emission (ADR-0232, #6340).
+    internal prop RuntimeAsyncMethods ImmutableArray[RuntimeAsyncMethodPlan] {
+        get;
+    }
+
+    /// Gets the probed corlib capabilities when Runtime Async is enabled.
+    internal prop RuntimeAsyncCapabilities RuntimeAsyncCapabilities? {
         get;
     }
 }
@@ -259,6 +356,12 @@ class AsyncStateMachinePlan {
     /// Gets await resume-state numbers keyed by await expression.
     prop AwaitResumeStates ImmutableDictionary[BoundAwaitExpression, int32] {
         get;
+    }
+
+    /// Gets the compilation reference resolver used when planning this state machine.
+    internal prop References ReferenceResolver? {
+        get;
+        init;
     }
 
     /// Gets the planned kickoff body shape.

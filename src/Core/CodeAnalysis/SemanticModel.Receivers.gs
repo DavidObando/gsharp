@@ -36,6 +36,10 @@ partial class SemanticModel {
         cancellationToken CancellationToken = default(CancellationToken)
     ) TypeInfo {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.IsActive(expression) {
+            return TypeInfo.None
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if !object.ReferenceEquals(expression.SyntaxTree, syntaxTree) {
             return TypeInfo.None
@@ -57,7 +61,7 @@ partial class SemanticModel {
             referenced.Name != anchor.Text {
             return TypeInfo.None
         }
-        return TypeInfo(node.Type)
+        return TypeInfo(compilation.MaterializeTypeForCaller(node.Type))
     }
 
     /// Returns the read or call that [`token`](paramref) names, with the
@@ -72,6 +76,10 @@ partial class SemanticModel {
         cancellationToken CancellationToken = default(CancellationToken)
     ) BoundExpression? {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.IsActive(token) {
+            return nil
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
             token.SyntaxTree,
@@ -148,7 +156,7 @@ partial class SemanticModel {
 
     private func FindReferencedNode(token SyntaxToken) BoundExpression? {
         // A delegate callee's token names its variable, while its call names Invoke.
-        if this.GetBoundNode(token) is BoundExpression named {
+        if this.GetDirectBoundNode(token) is BoundExpression named {
             return named
         }
         let expression = ExpressionNamedBy(token)
@@ -157,6 +165,118 @@ partial class SemanticModel {
         } else {
             FindBoundExpression(expression)
         }
+    }
+
+    /// Reports whether [`expression`](paramref) is a non-head segment of a member-access chain (#6276).
+    private func IsMemberChainSegment(expression ExpressionSyntax) bool {
+        if expression is AccessorExpressionSyntax accessor && IsInnerAccessor(accessor) {
+            return true
+        }
+        var current SyntaxNode = expression
+        while true {
+            if current.Parent is IndexExpressionSyntax idx && object.ReferenceEquals(idx.Target, current) {
+                current = idx
+            } else if current.Parent is UnaryExpressionSyntax unary &&
+                unary.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+                object.ReferenceEquals(unary.Operand, current) {
+                current = unary
+            } else {
+                break
+            }
+        }
+        if current.Parent is not AccessorExpressionSyntax parent {
+            return false
+        }
+        return object.ReferenceEquals(parent.RightPart, current) ||
+            (object.ReferenceEquals(parent.LeftPart, current) && IsInnerAccessor(parent))
+    }
+
+    private func FindMemberChainBoundNode(expression ExpressionSyntax) BoundNode? {
+        if !object.ReferenceEquals(expression.SyntaxTree, syntaxTree) {
+            return nil
+        }
+        if InnerAccessorTerminal(expression) is {} terminal {
+            return if GetDirectBoundNode(terminal) is BoundExpression outer && outer is not BoundErrorExpression {
+                outer
+            } else {
+                default(BoundNode?)
+            }
+        }
+        if (expression is NameExpressionSyntax or GenericNameExpressionSyntax) &&
+            index.Value.StaticQualifierTypes.ContainsKey(expression) {
+            return nil
+        }
+        let found = FindBoundExpression(expression)
+        if found == nil || found is BoundErrorExpression || !MatchesMemberChainSegment(expression, found) {
+            return nil
+        }
+        return PublicCompletionView(found)
+    }
+
+    private func MatchesMemberChainSegment(expression ExpressionSyntax, found BoundExpression) bool {
+        switch expression {
+            case name is NameExpressionSyntax {
+                return MatchesNamedSegment(name.IdentifierToken.ValueText, found)
+            }
+            case generic is GenericNameExpressionSyntax {
+                return MatchesNamedSegment(generic.Identifier.ValueText, found)
+            }
+            case call is CallExpressionSyntax {
+                let unwrapped = Unwrap(found)
+                if unwrapped == nil {
+                    return false
+                }
+                if unwrapped is BoundIndirectCallExpression or
+                    BoundFunctionPointerInvocationExpression or
+                    BoundConstructorCallExpression or
+                    BoundClrConstructorCallExpression {
+                    return true
+                }
+                let symbol = ReferencedSourceSymbol(unwrapped) ??
+                    ReferencedImportedSymbol(unwrapped) ??
+                    ReferencedSymbol(unwrapped)
+                return symbol != nil && SpellsName(symbol, call.Identifier.ValueText)
+            }
+            case IndexExpressionSyntax {
+                return Unwrap(found) != nil
+            }
+            case UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.BangBangToken}} {
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func MatchesNamedSegment(name string, found BoundExpression) bool {
+        let unwrapped = Unwrap(found)
+        if unwrapped == nil {
+            return false
+        }
+        if unwrapped is BoundTupleElementAccessExpression tuple {
+            return MatchesTupleElementName(tuple, name)
+        }
+        if unwrapped is BoundMethodReferenceOperationExpression methodRef {
+            return methodRef.Method is {} method && SpellsName(method, name)
+        }
+        let symbol = ReferencedSourceSymbol(unwrapped) ??
+            ReferencedImportedSymbol(unwrapped) ??
+            ReferencedSymbol(unwrapped)
+        return symbol != nil && SpellsName(symbol, name)
+    }
+
+    private func MatchesTupleElementName(tuple BoundTupleElementAccessExpression, name string) bool {
+        let elementIndex = tuple.Index
+        if elementIndex < 0 || elementIndex >= tuple.TupleType.ElementTypes.Length {
+            return false
+        }
+        if name == elementIndex.ToString() || name == "Item" + (elementIndex + 1).ToString() {
+            return true
+        }
+        return !tuple.TupleType.ElementNames.IsDefaultOrEmpty &&
+            elementIndex < tuple.TupleType.ElementNames.Length &&
+            tuple.TupleType.ElementNames[elementIndex] == name
     }
 
     /// Keeps the original query as provenance while normalizing receiver steps.
@@ -181,6 +301,28 @@ partial class SemanticModel {
                 return PeelConversions(found, expression)
             }
         }
+        // #6276: when the tail of a chain failed to bind, the outermost accessor has no anchor of
+        // its own, while the last bound segment before the failure is anchored on its segment node.
+        let segments = List[ExpressionSyntax]()
+        AddReceiverSegments(root, segments)
+        let terminal = TerminalSegment(expression)
+        var idx = -1
+        for var i = 0; i < segments.Count; i++ {
+            if object.ReferenceEquals(segments[i], terminal) {
+                idx = i
+                break
+            }
+        }
+        if idx < 0 {
+            return nil
+        }
+        for var s = segments.Count - 1; s > idx; s-- {
+            if GetBoundAnchor(segments[s]) is {} segmentAnchor &&
+                segmentAnchor is not BoundErrorExpression &&
+                ReadReceiverSegments(segments, segmentAnchor, idx, expression, startIdx: s) is {} found {
+                return PeelConversions(found, expression)
+            }
+        }
         return nil
     }
 
@@ -188,6 +330,8 @@ partial class SemanticModel {
         case accessor is AccessorExpressionSyntax when object.ReferenceEquals(accessor.LeftPart, expression) ||
             object.ReferenceEquals(accessor.RightPart, expression): accessor
         case idx is IndexExpressionSyntax when object.ReferenceEquals(idx.Target, expression): idx
+        case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+            object.ReferenceEquals(unary.Operand, expression): unary
         default: default(ExpressionSyntax?)
     }
 
@@ -212,6 +356,24 @@ partial class SemanticModel {
         if idx < 0 {
             return nil
         }
+        if anchored is BoundErrorExpression error {
+            if error.FailedReceiver is not{} failedReceiver ||
+                error.FailedReceiverSyntax is not ExpressionSyntax failedSyntax {
+                return nil
+            }
+            let failedTerminal = TerminalSegment(failedSyntax)
+            var failedIdx = -1
+            for var i = 0; i < segments.Count; i++ {
+                if object.ReferenceEquals(segments[i], failedTerminal) {
+                    failedIdx = i
+                    break
+                }
+            }
+            if failedIdx < idx {
+                return nil
+            }
+            return ReadReceiverSegments(segments, failedReceiver, idx, expression, startIdx: failedIdx)
+        }
         return ReadReceiverSegments(segments, anchored, idx, expression)
     }
 
@@ -220,35 +382,52 @@ partial class SemanticModel {
         anchored BoundExpression,
         idx int32,
         expression ExpressionSyntax,
-        captureEnvironment Dictionary[VariableSymbol, BoundExpression]? = nil
+        captureEnvironment Dictionary[VariableSymbol, BoundExpression]? = nil,
+        startIdx int32 = -1
     ) BoundExpression? {
-        let lastSyntax = if idx == segments.Count - 1 {
+        let top = if startIdx >= 0 {
+            startIdx
+        } else {
+            segments.Count - 1
+        }
+        let lastSyntax = if idx == top {
             expression
         } else {
-            segments[segments.Count - 1]
+            segments[top]
         }
         var node BoundExpression? = PeelConversions(anchored, lastSyntax)
         // A `?.` hop binds its access over a synthetic capture of the receiver;
         // the walk maps each capture back to the receiver it stands for.
         let captures = captureEnvironment ?? Dictionary[VariableSymbol, BoundExpression]()
-        for var depth = segments.Count - 1; depth > idx && node != nil; depth-- {
+        for var depth = top; depth > idx && node != nil; depth-- {
             var member = PeelConversions(node, segments[depth])
             while member is BoundNullConditionalAccessExpression hop {
                 captures[hop.Capture] = hop.Receiver
                 member = PeelConversions(hop.WhenNotNull, segments[depth])
             }
-            member = Unwrap(member, captures)
             let receiverSyntax = if depth - 1 == idx {
                 expression
             } else {
                 segments[depth - 1]
             }
-            node = if member == nil {
-                default(BoundExpression?)
-            } else if segments[depth] is IndexExpressionSyntax {
-                PeelConversions(IndexTargetOf(member), receiverSyntax)
+            if segments[depth] is UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.BangBangToken}} {
+                let operand = if member is BoundUnaryExpression{
+                    Op: {Kind: BoundUnaryOperatorKind.NullAssertion}
+                } assertion {
+                    assertion.Operand
+                } else {
+                    member
+                }
+                node = PeelConversions(operand, receiverSyntax)
             } else {
-                PeelConversions(ReceiverOf(member), receiverSyntax)
+                member = Unwrap(member, captures)
+                node = if member == nil {
+                    default(BoundExpression?)
+                } else if segments[depth] is IndexExpressionSyntax {
+                    PeelConversions(IndexTargetOf(member), receiverSyntax)
+                } else {
+                    PeelConversions(ReceiverOf(member, captures), receiverSyntax)
+                }
             }
             if node is BoundVariableExpression read && captures.TryGetValue(read.Variable, out var captured) {
                 node = PeelConversions(captured, receiverSyntax)
@@ -258,7 +437,7 @@ partial class SemanticModel {
     }
 
     private func GetBoundAnchor(expression ExpressionSyntax) BoundExpression? {
-        if this.GetBoundNode(expression) is BoundExpression anchored &&
+        if this.GetDirectBoundNode(expression) is BoundExpression anchored &&
             OwnedIndexAnchor(expression, anchored) is {} owned {
             return owned
         }
@@ -266,7 +445,7 @@ partial class SemanticModel {
         // An ordinary argument requires capture provenance, unlike a range that
         // can directly anchor a CLR idx read.
         if TerminalSegment(expression) is IndexExpressionSyntax idx && idx.Indices.Count == 1 {
-            let argumentAnchor = this.GetBoundNode(idx.Index) as BoundExpression
+            let argumentAnchor = this.GetDirectBoundNode(idx.Index) as BoundExpression
             if argumentAnchor != nil &&
                 Unwrap(argumentAnchor) is {} read &&
                 IndexTargetOf(read, capturedOnly: idx.Index is not RangeExpressionSyntax) != nil &&
@@ -322,7 +501,7 @@ partial class SemanticModel {
             let member = Unwrap(ReadReceiverSegments(segments, source, depth, syntax, captures), captures)
             if member != nil && object.ReferenceEquals(member.Syntax, syntax) && object.ReferenceEquals(
                 member,
-                Unwrap(this.GetBoundNode(syntax) as BoundExpression)
+                Unwrap(this.GetDirectBoundNode(syntax) as BoundExpression)
             ) {
                 return true
             }
@@ -359,8 +538,12 @@ partial class SemanticModel {
         }
         if sourceType is StructSymbol owner {
             if read is BoundPropertyAccessExpression{Receiver: nil, Property: {IsStatic: true}} property &&
-                TypeMemberModel
-                .TryGetStaticPropertyIncludingInherited(owner, name, out var expectedProperty, out var propertyOwner) {
+                TypeMemberModel.TryGetStaticPropertyIncludingInherited(
+                owner,
+                name,
+                out var expectedProperty,
+                out var propertyOwner
+            ) {
                 return object.ReferenceEquals(property.Property, expectedProperty) && object.ReferenceEquals(
                     property.StructType,
                     propertyOwner
@@ -422,20 +605,22 @@ partial class SemanticModel {
                 let selectedOwner = call.StaticGenericInterfaceOwnerType ?? declaredOwner
                 return contract.SelfAndAllBaseInterfaces().Any(
                     (candidate InterfaceSymbol) -> object.ReferenceEquals(candidate, selectedOwner) &&
-                        TypeMemberModel
-                        .GetMethods(candidate, name, MemberQuery.Static(MemberKinds.Method)).Any(
+                        TypeMemberModel.GetMethods(candidate, name, MemberQuery.Static(MemberKinds.Method)).Any(
                         (method FunctionSymbol) -> object.ReferenceEquals(method, call.Function)
                     )
                 )
             }
         }
-        let clrType = if sourceType is StructSymbol inherited &&
+        let effectiveType = if sourceType is StructSymbol inherited &&
             read is (BoundImportedCallExpression or BoundClrPropertyAccessExpression) {
-            TypeMemberModel.GetNearestImportedBase(inherited)?.ClrType
+            TypeMemberModel.GetNearestImportedBase(inherited)
         } else {
-            sourceType?.ClrType
+            sourceType
         }
-        if read is BoundLiteralExpression literal && clrType != nil {
+        if effectiveType == nil || !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(effectiveType) {
+            return false
+        }
+        if read is BoundLiteralExpression literal {
             // Folded CLR fields retain the selected read/qualifier record, not FieldInfo.
             return object.ReferenceEquals(literal.StaticQualifierType, sourceType) && object.ReferenceEquals(
                 literal.StaticQualifierSyntax,
@@ -443,28 +628,11 @@ partial class SemanticModel {
             ) &&
                 object.ReferenceEquals(literal.StaticMemberSyntax, member)
         }
-        if read is BoundClrPropertyAccessExpression{Receiver: nil} imported && clrType != nil {
-            const flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy
-            let expected MemberInfo? = switch imported.Member {
-                case FieldInfo{IsStatic: true}: ClrTypeUtilities.SafeGetField(clrType, name, flags)
-                case property is PropertyInfo when(property.GetMethod ?? property.SetMethod)?.IsStatic == true:
-                ClrTypeUtilities.SafeGetProperty(clrType, name, flags)
-                default: default(MemberInfo?)
-            }
-            return expected != nil && imported.Member.Equals(expected)
+        if read is BoundClrPropertyAccessExpression{Receiver: nil} imported {
+            return MetadataTypeSymbolQueries.MatchesStaticImportedPropertyOrField(effectiveType, name, imported.Member)
         }
-        if read is BoundImportedCallExpression{Function: {} function} && function.Method.IsStatic && clrType != nil {
-            let method = function.Method
-            let definition = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
-                method.GetGenericMethodDefinition()
-            } else {
-                method
-            }
-            return ClrTypeUtilities.SafeGetMethods(
-                clrType,
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy
-            )
-                .Any((candidate MethodInfo) -> SameClrMethod(candidate, definition))
+        if read is BoundImportedCallExpression{Function: {} function} && function.Method.IsStatic {
+            return MetadataTypeSymbolQueries.MatchesStaticImportedMethod(effectiveType, function.Method, SameClrMethod)
         }
         return false
     }
@@ -534,22 +702,12 @@ partial class SemanticModel {
                 .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, selected))
         }
         if call.ClrMethod is {} imported && object.ReferenceEquals(call.ConstrainedInterfaceType, owner) &&
-            owner.ClrType is {} declaringType &&
-            constraint.ClrType is {} constraintType &&
-            imported
-            .IsStatic {
-            let definition = if imported.IsGenericMethod && !imported.IsGenericMethodDefinition {
-                imported.GetGenericMethodDefinition()
-            } else {
-                imported
-            }
-            return ClrTypeUtilities.SafeGetMethodsIncludingInterfaces(
-                constraintType,
-                BindingFlags.Public | BindingFlags.Static
-            )
-                .Any(
-                (candidate MethodInfo) -> declaringType.Equals(candidate.DeclaringType) &&
-                    SameClrMethod(candidate, definition)
+            imported.IsStatic {
+            return MetadataTypeSymbolQueries.MatchesConstrainedStaticImportedMethod(
+                owner,
+                constraint,
+                imported,
+                SameClrMethod
             )
         }
         return false
@@ -571,43 +729,50 @@ partial class SemanticModel {
         }
     }
 
-    private func CapturedIndexArgument(anchored BoundExpression) BoundExpression? {
+    private func CapturedIndexArgument(
+        anchored BoundExpression,
+        expectedBlockSyntax SyntaxNode? = nil
+    ) BoundExpression? {
         var read = Unwrap(anchored)
         if read is BoundDereferenceExpression dereference &&
-            dereference
-            .Operand
-            .Type is ByRefTypeSymbol &&
+            dereference.Operand.Type is ByRefTypeSymbol &&
             IsSynthesizedWrapper(dereference, dereference.Operand) {
             read = Unwrap(dereference.Operand)
         }
         // The native idx plan stores its written argument in one known
         // operation over the first source capture. Do not scan block children.
         if read is not BoundBlockExpression block ||
-            block
-            .Statements
-            .Length != 1 ||
+            block.Statements.Length != 1 ||
             CapturedIndexTarget(block) == nil ||
-            block.Statements[0] is not BoundVariableDeclaration capture {
+            block.Statements[0] is not BoundVariableDeclaration capture ||
+            (expectedBlockSyntax != nil && !object.ReferenceEquals(block.Syntax, expectedBlockSyntax)) {
             return nil
+        }
+        if block.CapturedIndexExpression is {} capturedIndex &&
+            (expectedBlockSyntax != nil || object.ReferenceEquals(capturedIndex.Syntax, block.Syntax)) {
+            return capturedIndex
         }
         let argument BoundExpression? = switch block.Expression {
             case BoundClrIndexExpression{Target: BoundVariableExpression receiver} idx when object.ReferenceEquals(
                 receiver.Variable,
                 capture.Variable
             ) &&
-                idx
-                .Arguments
-                .Length == 1: idx.Arguments[0]
+                idx.Arguments.Length == 1: idx.Arguments[0]
             case BoundImportedInstanceCallExpression{
                 Receiver: BoundVariableExpression receiver
             } call when object.ReferenceEquals(receiver.Variable, capture.Variable) &&
-                call
-                .Arguments
-                .Length == 1: call.Arguments[0]
+                call.Arguments.Length == 1: call.Arguments[0]
             default: default(BoundExpression?)
         }
-        return if argument != nil && object.ReferenceEquals(argument.Syntax, block.Syntax) {
+        return if argument == nil {
+            default(BoundExpression?)
+        } else if object.ReferenceEquals(argument.Syntax, block.Syntax) {
             argument
+        } else if argument.Syntax == nil && Unwrap(argument) is {} unwrapped && object.ReferenceEquals(
+            unwrapped.Syntax,
+            block.Syntax
+        ) {
+            unwrapped
         } else {
             default(BoundExpression?)
         }
@@ -626,9 +791,7 @@ partial class SemanticModel {
     private func IndexTargetOf(node BoundExpression, capturedOnly bool = false) BoundExpression? -> switch node {
         case idx is BoundIndexExpression when !capturedOnly: idx.Target
         case idx is BoundClrIndexExpression when !capturedOnly: idx.Target
-        case dereference is BoundDereferenceExpression when dereference
-            .Operand
-            .Type is ByRefTypeSymbol &&
+        case dereference is BoundDereferenceExpression when dereference.Operand.Type is ByRefTypeSymbol &&
             IsSynthesizedWrapper(dereference, dereference.Operand): IndexTargetOf(dereference.Operand, capturedOnly)
         case block is BoundBlockExpression: CapturedIndexTarget(block)
         default: if capturedOnly {
@@ -643,16 +806,12 @@ partial class SemanticModel {
         // blocks. Its reserved role and absent declaration exclude authored
         // blocks and other generated capture plans.
         const sourceCapturePrefix = "$$slice_src"
-        if !block
-            .Statements
-            .IsDefaultOrEmpty &&
+        if !block.Statements.IsDefaultOrEmpty &&
             block.Statements[0] is BoundVariableDeclaration{
             Variable: LocalVariableSymbol{DeclaringSyntax: nil, IsReadOnly: true} capture,
             Initializer: {} target
         } &&
-            capture
-            .Name
-            .StartsWith(sourceCapturePrefix, StringComparison.Ordinal) && int32.TryParse(
+            capture.Name.StartsWith(sourceCapturePrefix, StringComparison.Ordinal) && int32.TryParse(
             capture.Name.Substring(sourceCapturePrefix.Length),
             out _
         ) {
@@ -671,6 +830,10 @@ partial class SemanticModel {
                 AddReceiverSegments(idx.Target, segments)
                 segments.Add(idx)
             }
+            case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangBangToken {
+                AddReceiverSegments(unary.Operand, segments)
+                segments.Add(unary)
+            }
             default {
                 segments.Add(expression)
             }
@@ -678,35 +841,64 @@ partial class SemanticModel {
     }
 
     /// Gets a bound member's receiver, or null when it has none.
-    private func ReceiverOf(node BoundExpression) BoundExpression? -> switch node {
+    private func ReceiverOf(
+        node BoundExpression,
+        captures Dictionary[VariableSymbol, BoundExpression]? = nil
+    ) BoundExpression? -> switch node {
         case userCall is BoundUserInstanceCallExpression: userCall.Receiver
-        case importedCall is BoundImportedInstanceCallExpression: importedCall.Receiver
+        case importedCall is BoundImportedInstanceCallExpression: if TrySkipCalleeMember(
+            importedCall.Receiver,
+            captures,
+            out var skippedImportedReceiver
+        ) {
+            skippedImportedReceiver
+        } else {
+            importedCall.Receiver
+        }
+        case indirect is BoundIndirectCallExpression: if TrySkipCalleeMember(
+            indirect.Target,
+            captures,
+            out var skippedIndirectReceiver
+        ) {
+            skippedIndirectReceiver
+        } else {
+            UnwrapCalleeTarget(indirect.Target, captures, out _)
+        }
+        case fnPtr is BoundFunctionPointerInvocationExpression: if TrySkipCalleeMember(
+            fnPtr.Pointer,
+            captures,
+            out var skippedPtrReceiver
+        ) {
+            skippedPtrReceiver
+        } else {
+            UnwrapCalleeTarget(fnPtr.Pointer, captures, out _)
+        }
         case property is BoundPropertyReferenceOperationExpression: property.Instance
+        case methodGroup is BoundMethodReferenceOperationExpression: methodGroup.Instance
         case field is BoundFieldAccessExpression: field.Receiver
         case tuple is BoundTupleElementAccessExpression: tuple.Receiver
         case BoundIndirectAssignmentExpression{
             Pointer: BoundAddressOfExpression{Operand: BoundTupleElementAccessExpression tuple}
         }: tuple.Receiver
-        case call is BoundCallExpression when call
-            .Function
-            .IsExtension &&
+        case call is BoundCallExpression when call.Function.IsExtension &&
             call.StaticQualifierType == nil &&
-            call
-            .Arguments
-            .Length > 0: call.Arguments[0]
+            call.Arguments.Length > 0: UnwrapExtensionReceiver(call.Arguments[0], call.Syntax, implicitOnly: true)
         case call is BoundImportedCallExpression when call.StaticQualifierType == nil &&
-            call
-            .Arguments
-            .Length > 0 &&
+            call.Arguments.Length > 0 &&
             IsExtensionMethod(call.Function?.Method): UnwrapExtensionReceiver(call.Arguments[0], call.Syntax)
         default: default(BoundExpression?)
     }
 
-    private func UnwrapExtensionReceiver(receiver BoundExpression, callSyntax SyntaxNode?) BoundExpression {
+    private func UnwrapExtensionReceiver(
+        receiver BoundExpression,
+        callSyntax SyntaxNode?,
+        implicitOnly bool = false
+    ) BoundExpression {
         var current = receiver
         while current is BoundConversionExpression conversion &&
             callSyntax is CallExpressionSyntax &&
-            object.ReferenceEquals(conversion.Syntax, callSyntax) {
+            object.ReferenceEquals(conversion.Syntax, callSyntax) &&
+            (!implicitOnly || object.ReferenceEquals(conversion.ImplicitConversionOperand, conversion.Expression)) {
             current = conversion.Expression
         }
         return current
@@ -741,14 +933,58 @@ partial class SemanticModel {
         return current
     }
 
+    private func TrySkipCalleeMember(
+        target BoundExpression,
+        captures Dictionary[VariableSymbol, BoundExpression]?,
+        out receiver BoundExpression?
+    ) bool {
+        receiver = nil
+        if UnwrapCalleeTarget(target, captures, out var calleeMarked) is {} unwrapped {
+            if calleeMarked {
+                receiver = ReceiverOf(unwrapped, captures)
+                return true
+            }
+            if IndexedCalleeTargetOf(unwrapped) is {} indexedTarget &&
+                UnwrapCalleeTarget(indexedTarget, captures, out var indexedCalleeMarked) is {} indexedBase &&
+                indexedCalleeMarked {
+                receiver = ReceiverOf(indexedBase, captures)
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IndexedCalleeTargetOf(node BoundExpression) BoundExpression? -> switch node {
+        case idx is BoundIndexExpression: idx.Target
+        case idx is BoundClrIndexExpression: idx.Target
+        case dereference is BoundDereferenceExpression when dereference.Operand.Type is ByRefTypeSymbol &&
+            IsSynthesizedWrapper(dereference, dereference.Operand): IndexedCalleeTargetOf(dereference.Operand)
+        case userCall is BoundUserInstanceCallExpression when userCall.Method.IsSpecialName &&
+            userCall.Method.Name.StartsWith("get_", StringComparison.Ordinal): userCall.Receiver
+        case importedCall is BoundImportedInstanceCallExpression when importedCall.Method.IsSpecialName &&
+            importedCall.Method.Name.StartsWith("get_", StringComparison.Ordinal): importedCall.Receiver
+        case block is BoundBlockExpression: CapturedIndexTarget(block)
+        default: default(BoundExpression?)
+    }
+
     /// Removes the conversions and nil-unwraps the binder adds around a read
     /// without user syntax of their own, so the node reached is the read itself.
     private func Unwrap(
         node BoundExpression?,
         captures Dictionary[VariableSymbol, BoundExpression]? = nil
+    ) BoundExpression? -> UnwrapCalleeTarget(node, captures, out _)
+
+    private func UnwrapCalleeTarget(
+        node BoundExpression?,
+        captures Dictionary[VariableSymbol, BoundExpression]?,
+        out hasCalleeIdentifier bool
     ) BoundExpression? {
+        hasCalleeIdentifier = false
         var current = node
         while current != nil {
+            if current.CalleeIdentifier != nil {
+                hasCalleeIdentifier = true
+            }
             if current.LogicalCompletionOperand is {} operand {
                 current = operand
             } else if current is BoundConversionExpression conversion &&
@@ -766,9 +1002,7 @@ partial class SemanticModel {
             ) {
                 current = captured
             } else if current is BoundUnaryExpression unary &&
-                unary
-                .Op
-                .Kind == BoundUnaryOperatorKind.NullAssertion &&
+                unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
                 IsSynthesizedWrapper(unary, unary.Operand) {
                 current = unary.Operand
             } else {
@@ -806,10 +1040,30 @@ partial class SemanticModel {
     /// Gets the symbol a bound read or call refers to, whatever its origin.
     private func ReferencedSymbol(node BoundExpression) Symbol? -> switch node {
         case variable is BoundVariableExpression: variable.Variable
+        case call is BoundBaseInterfaceCallExpression when call.Property is {} baseProp: baseProp
         case call is BoundCallOperationExpression when call.CalledFunction is FunctionSymbol{
             AssociatedSymbol: PropertySymbol property
         } function &&
             object.ReferenceEquals(property.GetterSymbol, function): property
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionProperty is {} extProp:
+        ImportedExtensionPropertySymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extProp,
+            call.TypeArgumentSymbols
+        )
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionIndexer is {} extIdx:
+        ImportedExtensionIndexerSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extIdx,
+            call.TypeArgumentSymbols
+        )
+        case call is BoundImportedCallExpression when call.Function.IsStaticExtensionMethodCall:
+        ImportedStaticExtensionMethodSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            call.Function.Method,
+            call.Function.ImportedClass.ClassType,
+            call.TypeArgumentSymbols
+        )
         case call is BoundCallOperationExpression: call.CalledFunction
         case baseCall is BoundBaseClassCallExpression: baseCall.Method ?? cast[Symbol?](baseCall.Property)
         case property is BoundPropertyReferenceOperationExpression: property.ReferencedProperty
@@ -862,10 +1116,11 @@ partial class SemanticModel {
             } else {
                 default(Symbol?)
             }
-            case baseCall is BoundBaseInterfaceCallExpression: SubstituteGroupMember(
-                baseCall.Interface,
-                baseCall.Method
-            )
+            case baseCall is BoundBaseInterfaceCallExpression: if let property = baseCall.Property {
+                SubstituteSourceMember(baseCall.Interface, property)
+            } else {
+                SubstituteGroupMember(baseCall.Interface, baseCall.Method)
+            }
             // A read through a constructed generic interface keeps the
             // declaration's property and records the substituted type beside
             // it; show the property at that type. References still match it
@@ -881,6 +1136,92 @@ partial class SemanticModel {
             case literal is BoundLiteralExpression: literal.StaticConstantFieldRead?.Field
             default: default(Symbol?)
         }
+    }
+
+    /// Gets the variable, field or property that an assignment writes. The receiver of a field or
+    /// property write (an implicit `this`, or the variable before the dot) is not the target (#6126).
+    private func AssignedSymbol(node BoundExpression) Symbol? -> switch node {
+        case BoundAssignmentExpression{Variable: ImplicitFieldVariableSymbol implicitField}: implicitField.Field
+        case BoundAssignmentExpression{Variable: ImplicitStaticFieldVariableSymbol staticField}: staticField.Field
+        case BoundAssignmentExpression{
+            Variable: ImplicitPropertyVariableSymbol implicitProperty
+        }: implicitProperty.Property
+        case BoundAssignmentExpression{
+            Variable: ImplicitStaticPropertyVariableSymbol staticProperty
+        }: staticProperty.Property
+        case field is BoundFieldAssignmentExpression: TypeMemberModel.PropertyForBackingField(
+            field.StructType,
+            field.Field
+        ) ??
+            cast[Symbol](field.Field)
+        case BoundPropertyAssignmentExpression{
+            SubstitutedType: {} substitutedType
+        } property when !object.ReferenceEquals(substitutedType, property.Property.Type): property
+            .Property
+            .WithSignature(substitutedType, property.Property.Parameters)
+        case property is BoundPropertyAssignmentExpression: property.Property
+        case clr is BoundClrPropertyAssignmentExpression: ImportedMemberSymbol(
+            clr.ConstrainedInterfaceType ?? clr.Receiver?.Type ?? clr.StaticContainerType,
+            clr.Member
+        )
+        case clrCall is BoundImportedInstanceCallExpression when clrCall.AssociatedProperty is {} associatedProperty &&
+            clrCall
+            .Method
+            .Name
+            .StartsWith("set_", StringComparison.Ordinal): ImportedMemberSymbol(
+            clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
+            associatedProperty
+        )
+        case block is BoundBlockExpression when block.Statements.Length > 0 &&
+            block.Statements[^1] is BoundExpressionStatement{Expression: BoundImportedCallExpression extSetter} &&
+            (
+            extSetter.Function.AssociatedExtensionProperty != nil ||
+                extSetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extSetter)
+        case block is BoundBlockExpression when block.Syntax is not BlockExpressionSyntax &&
+            block.Statements.Length > 0 &&
+            block.Statements[^1] is BoundExpressionStatement{Expression: BoundUserInstanceCallExpression userSetter} &&
+            userSetter.Method.AssociatedSymbol is PropertySymbol setterProp &&
+            object.ReferenceEquals(setterProp.SetterSymbol, userSetter.Method): ReferencedCallSymbol(
+            userSetter.ConstrainedInterfaceType ?? userSetter.Receiver.Type,
+            userSetter.Method,
+            userSetter.Type
+        )
+        case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
+        ReferencedImportedSymbol(capturedRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
+            (
+            extRefGetter.Function.AssociatedExtensionProperty != nil ||
+                extRefGetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundBlockExpression{
+            Expression: BoundImportedCallExpression extRefGetterBlock
+        } &&
+            (
+            extRefGetterBlock.Function.AssociatedExtensionProperty != nil ||
+                extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetterBlock)
+        default: default(Symbol?)
+    }
+
+    private func TryFindCapturedRefExtensionGetter(block BoundBlockExpression) BoundImportedCallExpression? {
+        for statement in block.Statements {
+            if statement is BoundVariableDeclaration{
+                Variable: LocalVariableSymbol{Type: ByRefTypeSymbol},
+                Initializer: {} initializer
+            } {
+                let candidate = initializer as BoundImportedCallExpression ??
+                    (initializer as BoundBlockExpression)?.Expression as BoundImportedCallExpression
+                if candidate != nil &&
+                    (
+                    candidate.Function.AssociatedExtensionProperty != nil ||
+                        candidate.Function.AssociatedExtensionIndexer != nil
+                ) {
+                    return candidate
+                }
+            }
+        }
+        return nil
     }
 
     private func ReferencedCallSymbol(receiverType TypeSymbol?, function FunctionSymbol?, type TypeSymbol) Symbol? {
@@ -912,6 +1253,38 @@ partial class SemanticModel {
     /// Gets the imported member a bound call or read refers to, as the symbol (cref:LookupMembers) answers.
     private func ReferencedImportedSymbol(node BoundExpression) Symbol? {
         return switch node {
+            case instanceCall is BoundImportedInstanceCallExpression when instanceCall.AssociatedProperty is {} associatedProperty:
+            ImportedMemberSymbol(
+                instanceCall.ConstrainedInterfaceType ??
+                    instanceCall.NonVirtualBaseTargetType ??
+                    instanceCall.Receiver.Type,
+                associatedProperty
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionProperty is {} extProp:
+            ImportedExtensionPropertySymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extProp,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionIndexer is {} extIdx:
+            ImportedExtensionIndexerSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extIdx,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.IsStaticExtensionMethodCall:
+            ImportedStaticExtensionMethodSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extCall.Function.Method,
+                extCall.Function.ImportedClass.ClassType,
+                extCall.TypeArgumentSymbols
+            )
             // The callee symbol keeps the call's own return type, which reflection erases.
             case call is BoundCallOperationExpression when call is BoundImportedInstanceCallExpression or
                 BoundImportedCallExpression or
@@ -956,6 +1329,18 @@ partial class SemanticModel {
         if index.Value.TypeClauseTokens.TryGetValue(token, out var clauseType) {
             return clauseType
         }
+        // The target or the receiver of an assignment answers what the assignment writes, or the
+        // variable it writes through (#6126).
+        // An imported member written by bare name keeps the lookup below, which names it at its
+        // declaring type.
+        if AssignmentTokenSymbol(token) is {} assigned &&
+            !(token.Parent is AssignmentExpressionSyntax && IsImportedMemberSymbol(assigned)) {
+            return if SpellsName(assigned, token.ValueText) {
+                assigned
+            } else {
+                default(Symbol?)
+            }
+        }
         let node = Unwrap(FindReferencedNode(token))
         let symbol = if node == nil {
             default(Symbol?)
@@ -972,6 +1357,80 @@ partial class SemanticModel {
         } else {
             default(Symbol?)
         }
+    }
+
+    /// Gets the symbol of an assignment's target token (`N` in `N = 1` or `c.N = 1`), or of the
+    /// receiver token of a member write (`c` in `c.N = 1`), from the bound assignment.
+    private func AssignmentTokenSymbol(token SyntaxToken) Symbol? {
+        return switch token.Parent {
+            case assignment is AssignmentExpressionSyntax when object.ReferenceEquals(
+                assignment.IdentifierToken,
+                token
+            ): GetSymbolInfo(assignment).Symbol
+            case field is FieldAssignmentExpressionSyntax when object.ReferenceEquals(
+                field.FieldIdentifier,
+                token
+            ): GetSymbolInfo(field).Symbol
+            case field is FieldAssignmentExpressionSyntax when object.ReferenceEquals(
+                field.Receiver,
+                token
+            ): AssignmentReceiverSymbol(GetBoundNodeCore(field))
+            case member is MemberFieldAssignmentExpressionSyntax when object.ReferenceEquals(
+                member.FieldIdentifier,
+                token
+            ): GetSymbolInfo(member).Symbol
+            default: default(Symbol?)
+        }
+    }
+
+    private func IsImportedMemberSymbol(symbol Symbol) bool -> switch symbol {
+        case ImportedFunctionSymbol _: true
+        case property is PropertySymbol: property.ImportedMember != nil
+        case field is FieldSymbol: field.ImportedMember != nil
+        default: false
+    }
+
+    /// Gets the variable a field or property write goes through: the bound assignment's receiver.
+    private func AssignmentReceiverSymbol(bound BoundNode?) Symbol? {
+        var current = bound
+        for var depth = 0; depth < 16 && current != nil; depth++ {
+            switch current {
+                case field is BoundFieldAssignmentExpression {
+                    return if field.Receiver != nil {
+                        cast[Symbol](field.Receiver)
+                    } else if field.ReceiverExpression is {} receiverExpression &&
+                        Unwrap(receiverExpression) is {} read {
+                        ReferencedSourceSymbol(read)
+                    } else {
+                        default(Symbol?)
+                    }
+                }
+                case property is BoundPropertyAssignmentExpression {
+                    return if property.Receiver is {} receiver && Unwrap(receiver) is {} read {
+                        ReferencedSourceSymbol(read)
+                    } else {
+                        default(Symbol?)
+                    }
+                }
+                case clr is BoundClrPropertyAssignmentExpression {
+                    return if clr.Receiver is {} receiver && Unwrap(receiver) is {} read {
+                        ReferencedSourceSymbol(read)
+                    } else {
+                        default(Symbol?)
+                    }
+                }
+                case expression is BoundExpression when expression.LogicalCompletionOperand is {} operand {
+                    current = operand
+                }
+                case conversion is BoundConversionExpression {
+                    current = conversion.Expression
+                }
+                default {
+                    return nil
+                }
+            }
+        }
+        return nil
     }
 
     private func ReferencedFieldSymbol(field BoundFieldAccessExpression) Symbol {

@@ -88,7 +88,7 @@ class Box {
         let instance object? = Activator.CreateInstance(boxType)
         let prop PropertyInfo? = boxType.GetProperty("Item")
         Assert.NotNull(prop)
-        prop!!.SetMethod!!.Invoke(instance, []object{"hello"})
+        prop!!.SetMethod!!.Invoke(instance, []object? {"hello"})
         let result object? = prop!!.GetMethod!!.Invoke(instance, nil)
         Assert.Equal("hello", result)
     }
@@ -106,7 +106,7 @@ class Counter {
         let instance object? = Activator.CreateInstance(counterType)
         let prop PropertyInfo? = counterType.GetProperty("Value")
         Assert.NotNull(prop)
-        prop!!.SetMethod!!.Invoke(instance, []object{42})
+        prop!!.SetMethod!!.Invoke(instance, []object? {42})
         let result object? = prop!!.GetMethod!!.Invoke(instance, nil)
         Assert.Equal(42, result)
     }
@@ -130,8 +130,8 @@ class Person {
         Assert.Equal(typeof(int32), ageProp!!.PropertyType)
         // Round-trip both properties
         let instance object? = Activator.CreateInstance(person)
-        nameProp!!.SetMethod!!.Invoke(instance, []object{"Alice"})
-        ageProp!!.SetMethod!!.Invoke(instance, []object{30})
+        nameProp!!.SetMethod!!.Invoke(instance, []object? {"Alice"})
+        ageProp!!.SetMethod!!.Invoke(instance, []object? {30})
         Assert.Equal("Alice", nameProp!!.GetMethod!!.Invoke(instance, nil))
         Assert.Equal(30, ageProp!!.GetMethod!!.Invoke(instance, nil))
     }
@@ -243,8 +243,8 @@ class Rect {
         let assembly = CompileToAssembly(source)
         let rectType = assembly.GetTypes().Single((t Type) -> t.Name == "Rect")
         let instance object? = Activator.CreateInstance(rectType)
-        rectType.GetProperty("Width")!!.SetMethod!!.Invoke(instance, []object{3})
-        rectType.GetProperty("Height")!!.SetMethod!!.Invoke(instance, []object{4})
+        rectType.GetProperty("Width")!!.SetMethod!!.Invoke(instance, []object? {3})
+        rectType.GetProperty("Height")!!.SetMethod!!.Invoke(instance, []object? {4})
         let area object? = rectType.GetProperty("Area")!!.GetMethod!!.Invoke(instance, nil)
         Assert.Equal(12, area)
     }
@@ -268,7 +268,7 @@ class Counter {
         let assembly = CompileToAssembly(source)
         let counterType = assembly.GetTypes().Single((t Type) -> t.Name == "Counter")
         let instance object? = Activator.CreateInstance(counterType)
-        counterType.GetProperty("Value")!!.SetMethod!!.Invoke(instance, []object{5})
+        counterType.GetProperty("Value")!!.SetMethod!!.Invoke(instance, []object? {5})
         let result object? = counterType.GetProperty("Value")!!.GetMethod!!.Invoke(instance, nil)
         Assert.Equal(10, result)
     }
@@ -289,7 +289,7 @@ class Greeter {
         let assembly = CompileToAssembly(source)
         let greeterType = assembly.GetTypes().Single((t Type) -> t.Name == "Greeter")
         let instance object? = Activator.CreateInstance(greeterType)
-        greeterType.GetProperty("Name")!!.SetMethod!!.Invoke(instance, []object{"World"})
+        greeterType.GetProperty("Name")!!.SetMethod!!.Invoke(instance, []object? {"World"})
         let greetingProp PropertyInfo? = greeterType.GetProperty("Greeting")
         Assert.NotNull(greetingProp)
         Assert.True(greetingProp!!.CanRead)
@@ -326,7 +326,7 @@ class ApplEnv {
         let nullability = NullabilityInfoContext().Create(property!!)
         Assert.Equal(NullabilityState.Nullable, nullability.ReadState)
         Assert.Equal(NullabilityState.Nullable, nullability.WriteState)
-        type.GetMethod("Override")!!.Invoke(nil, []object{"Foundation"})
+        type.GetMethod("Override")!!.Invoke(nil, []object? {"Foundation"})
         Assert.Equal("Foundation", property!!.GetValue(nil))
     }
 

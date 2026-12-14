@@ -195,11 +195,11 @@ internal shared class NativeProtocolSafety {
             if NativeProtocolOperations.GetProtocol(type) != nil {
                 return true
             }
-            if type is NullableTypeSymbol nullable {
-                return ContainsDependency(nullable.UnderlyingType, includeStorage, seen, importedDelegates)
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return ContainsDependency(nullableUnderlying, includeStorage, seen, importedDelegates)
             }
-            if type is PlatformTypeSymbol platform {
-                return ContainsDependency(platform.UnderlyingType, includeStorage, seen, importedDelegates)
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return ContainsDependency(platformUnderlying, includeStorage, seen, importedDelegates)
             }
             if type is ByRefTypeSymbol byRef {
                 return ContainsDependency(byRef.PointeeType, includeStorage, seen, importedDelegates)
@@ -211,13 +211,7 @@ internal shared class NativeProtocolSafety {
                 ) {
                     return true
                 }
-            } else if !seen.Add(
-                if type is NullabilityAnnotatedTypeSymbol annotated {
-                    annotated.BaseType
-                } else {
-                    type
-                }
-            ) {
+            } else if !seen.Add(type.StripNullabilityAnnotation()) {
                 return false
             }
             if type is StructSymbol aggregate {
@@ -227,22 +221,36 @@ internal shared class NativeProtocolSafety {
                 if !includeStorage {
                     return false
                 }
-                if aggregate.PrimaryConstructorParameters.Any(
-                    (parameter ParameterSymbol) -> ContainsDependency(parameter.Type, true, seen, importedDelegates)
-                ) ||
-                    aggregate
-                    .Fields
-                    .Concat(aggregate.StaticFields)
-                    .Concat(
-                    aggregate
-                        .Properties
-                        .Concat(aggregate.StaticProperties)
-                        .Select((property PropertySymbol) -> property.BackingField)
-                        .OfType[FieldSymbol]()
-                )
-                    .Any((field FieldSymbol) -> ContainsDependency(field.Type, true, seen, importedDelegates)) ||
-                    aggregate.ClrType is {} importedAggregate &&
-                    NativeProtocolMetadata.HasFeatureMarker(importedAggregate) {
+                for parameter in aggregate.PrimaryConstructorParameters {
+                    if ContainsDependency(parameter.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for field in aggregate.Fields {
+                    if ContainsDependency(field.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for field in aggregate.StaticFields {
+                    if ContainsDependency(field.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for property in aggregate.Properties {
+                    if property.BackingField is {} backing &&
+                        ContainsDependency(backing.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for property in aggregate.StaticProperties {
+                    if property.BackingField is {} backing &&
+                        ContainsDependency(backing.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                if aggregate.ClrType is {} importedAggregate && NativeProtocolMetadata.HasFeatureMarker(
+                    importedAggregate
+                ) {
                     return true
                 }
                 // Declaration scheduling permits deep base chains. Follow this edge without a native-stack continuation.
@@ -262,9 +270,7 @@ internal shared class NativeProtocolSafety {
                     return false
                 }
                 return ContainsDependency(named.ReturnType, includeStorage, seen, importedDelegates) ||
-                    named
-                    .Parameters
-                    .Any(
+                    named.Parameters.Any(
                     (parameter ParameterSymbol) -> ContainsDependency(
                         parameter.Type,
                         includeStorage,
@@ -399,14 +405,15 @@ internal shared class NativeProtocolSafety {
         if !seen.Add(type) || visited != nil && !ContainsSavedProtocol(type) {
             return
         }
-        if type is PlatformTypeSymbol && NativeProtocolOperations.GetProtocol(type) != nil {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Platform && NativeProtocolOperations.GetProtocol(
+            type
+        ) != nil {
             diagnostics.ReportNativeProtocol(
                 location,
                 "native protocol boundaries require explicit P/P? presence, not an oblivious platform contract"
             )
         }
-        if NativeProtocolOperations.GetProtocol(type)
-            ?.ClrType is {} imported &&
+        if NativeProtocolOperations.GetProtocol(type)?.ClrType is {} imported &&
             !NativeProtocolMetadata
             .Read(imported.Assembly)
             .Protocols
@@ -419,8 +426,7 @@ internal shared class NativeProtocolSafety {
         let shape = StorageShape(type)
         let tuple = shape is TupleTypeSymbol ||
             shape.ClrType is {IsGenericType: true} generic &&
-            generic
-            .GetGenericTypeDefinition().FullName is {} name && name.StartsWith(
+            generic.GetGenericTypeDefinition().FullName is {} name && name.StartsWith(
             "System.ValueTuple`",
             System.StringComparison.Ordinal
         )
@@ -447,12 +453,7 @@ internal shared class NativeProtocolSafety {
         }
     }
 
-    private func StorageShape(type TypeSymbol) TypeSymbol -> switch type {
-        case nullable is NullableTypeSymbol: StorageShape(nullable.UnderlyingType)
-        case platform is PlatformTypeSymbol: StorageShape(platform.UnderlyingType)
-        case annotated is NullabilityAnnotatedTypeSymbol: StorageShape(annotated.BaseType)
-        default: type
-    }
+    private func StorageShape(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
 
     internal func ValidateStorageErasure(
         source TypeSymbol,
@@ -577,22 +578,16 @@ internal shared class NativeProtocolSafety {
                         call.Method,
                         ContainsSavedProtocol(call.Receiver.Type) ||
                             ContainsSavedProtocol(call.Type) ||
-                            call
-                            .Arguments
-                            .Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
+                            call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
                         location,
                         diagnostics
                     )
                 }
-                if call
-                    .Method
-                    .IsGenericMethod &&
-                    !call
-                    .TypeArgumentSymbols
-                    .IsDefaultOrEmpty &&
-                    call
-                    .TypeArgumentSymbols
-                    .Any((argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)) {
+                if call.Method.IsGenericMethod &&
+                    !call.TypeArgumentSymbols.IsDefaultOrEmpty &&
+                    call.TypeArgumentSymbols.Any(
+                    (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
+                ) {
                     diagnostics.ReportNativeProtocol(
                         location,
                         "native protocol generic invocation contracts are not admitted"
@@ -625,12 +620,10 @@ internal shared class NativeProtocolSafety {
                     ContainsSavedProtocol(call.Type) || call.Arguments.Any(
                         (argument BoundExpression) -> ContainsSavedProtocol(argument.Type)
                     ) ||
-                        !call
-                        .TypeArgumentSymbols
-                        .IsDefaultOrEmpty &&
-                        call
-                        .TypeArgumentSymbols
-                        .Any((argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)),
+                        !call.TypeArgumentSymbols.IsDefaultOrEmpty &&
+                        call.TypeArgumentSymbols.Any(
+                        (argument TypeSymbol?) -> argument != nil && ContainsSavedProtocol(argument)
+                    ),
                     location,
                     diagnostics
                 )
@@ -694,9 +687,7 @@ internal shared class NativeProtocolSafety {
                     getter,
                     ContainsSavedProtocol(access.Type) ||
                         ContainsSavedProtocol(access.Target.Type) ||
-                        access
-                        .Arguments
-                        .Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
+                        access.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
                     location,
                     diagnostics
                 )
@@ -710,9 +701,7 @@ internal shared class NativeProtocolSafety {
                         ContainsSavedProtocol(assignment.Target.Type) ||
                         assignment.TargetExpression != nil &&
                         ContainsSavedProtocol(assignment.TargetExpression.Type) ||
-                        assignment
-                        .Arguments
-                        .Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
+                        assignment.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)),
                     location,
                     diagnostics
                 )
@@ -726,34 +715,22 @@ internal shared class NativeProtocolSafety {
                 ContainsSavedProtocol(call.Receiver.Type) {
                 diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
             }
-            case call is BoundCallExpression when call
-                .Function
-                .IsGeneric &&
+            case call is BoundCallExpression when call.Function.IsGeneric &&
                 (
                 call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                    !call
-                    .MethodTypeArguments
-                    .IsDefaultOrEmpty &&
-                    call
-                    .MethodTypeArguments
-                    .Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                    !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                    call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
             ) {
                 diagnostics.ReportNativeProtocol(
                     location,
                     "native protocol generic invocation contracts are not admitted"
                 )
             }
-            case call is BoundUserInstanceCallExpression when call
-                .Method
-                .IsGeneric &&
+            case call is BoundUserInstanceCallExpression when call.Method.IsGeneric &&
                 (
                 call.Arguments.Any((argument BoundExpression) -> ContainsSavedProtocol(argument.Type)) ||
-                    !call
-                    .MethodTypeArguments
-                    .IsDefaultOrEmpty &&
-                    call
-                    .MethodTypeArguments
-                    .Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
+                    !call.MethodTypeArguments.IsDefaultOrEmpty &&
+                    call.MethodTypeArguments.Any((argument TypeSymbol) -> ContainsSavedProtocol(argument))
             ) {
                 diagnostics.ReportNativeProtocol(
                     location,
@@ -794,10 +771,7 @@ internal shared class NativeProtocolSafety {
 
     private func HasValidatedForeignContract(member MemberInfo) bool ->
     NativeProtocolMetadata.HasSupportedFeatureMarker(member) &&
-        NativeProtocolMetadata
-        .Read(member.Module.Assembly)
-        .Manifest
-        .ValueKind !=
+        NativeProtocolMetadata.Read(member.Module.Assembly).Manifest.ValueKind !=
     System.Text.Json.JsonValueKind.Undefined
 
     private func IsEqualityMember(name string) bool ->
@@ -807,7 +781,7 @@ internal shared class NativeProtocolSafety {
         case conversion is BoundConversionExpression: IsNil(conversion.Expression)
         case literal is BoundLiteralExpression: literal.Value == nil
         case defaultValue is BoundDefaultExpression:
-        defaultValue.Type is NullableTypeSymbol && NativeProtocolOperations.GetProtocol(defaultValue.Type) != nil
+        defaultValue.Type.IsStatedNullable && NativeProtocolOperations.GetProtocol(defaultValue.Type) != nil
         default: value.Type == TypeSymbol.Null
     }
 }

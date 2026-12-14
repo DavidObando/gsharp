@@ -350,6 +350,241 @@ open class Issue5144NullabilityTests {
         Assert.False(MetadataNullability.IsSinglePosition(namesake))
     }
 
+    @Fact
+    func Events_ReadSinglePositionNullability_AndDeferGenericHandlers() {
+        using let annotatedFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "using System;",
+                    "namespace N5144E {",
+                    "    public class Publisher {",
+                    "        public event EventHandler NonNull = delegate { };",
+                    "        public event EventHandler? Nullable;",
+                    "        public event EventHandler<string>? GenericDeferred;",
+                    "        public class Nested {",
+                    "            public event EventHandler InheritedNonNull = delegate { };",
+                    "            public event EventHandler? NestedNullable;",
+                    "        }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Events5144A"
+        )
+        using let annotatedResolver = HandleResolver([]string{annotatedFixture.AssemblyPath})
+        let annotatedSet = annotatedResolver.ImageSet!!
+        let annotatedModule = annotatedSet.FindModule("Events5144A")!!
+        let publisher = TypeOf(annotatedModule, "N5144E.Publisher")
+        Assert.Equal("", EventMark(publisher, "NonNull"))
+        Assert.Equal("?", EventMark(publisher, "Nullable"))
+        Assert.Equal("~", EventMark(publisher, "GenericDeferred"))
+        let nested = TypeOf(annotatedModule, "N5144E.Publisher+Nested")
+        Assert.Equal("", EventMark(nested, "InheritedNonNull"))
+        Assert.Equal("?", EventMark(nested, "NestedNullable"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(annotatedResolver, annotatedSet))
+
+        using let obliviousFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable disable",
+                    "using System;",
+                    "namespace N5144EO {",
+                    "    public class ObliviousPublisher {",
+                    "        public event EventHandler Changed;",
+                    "        public event EventHandler<int> GenericChanged;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Events5144O"
+        )
+        using let obliviousResolver = HandleResolver([]string{obliviousFixture.AssemblyPath})
+        let obliviousSet = obliviousResolver.ImageSet!!
+        let oblivious = TypeOf(obliviousSet.FindModule("Events5144O")!!, "N5144EO.ObliviousPublisher")
+        Assert.Equal("!", EventMark(oblivious, "Changed"))
+        Assert.Equal("~", EventMark(oblivious, "GenericChanged"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(obliviousResolver, obliviousSet))
+    }
+
+    @Fact
+    func IndexerParameters_ReadNullabilityAcrossGetOnlySetOnlyGetSetAndOuterContext() {
+        using let annotatedFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "using System.Collections.Generic;",
+                    "namespace N5144I {",
+                    "    public class GetOnly {",
+                    "        public string this[string? a, string? b] => a ?? b ?? \"\";",
+                    "    }",
+                    "    public class SetOnly {",
+                    "        public string this[string? key, int index] { set { } }",
+                    "    }",
+                    "    public class GetSet {",
+                    "        public string? this[string first, string? second = null, string third = null!] { get => first; set { } }",
+                    "    }",
+                    "    public class DeferredParam {",
+                    "        public string this[List<string> keys] => \"\";",
+                    "    }",
+                    "    public class OuterOnly {",
+                    "        public string Top = \"\";",
+                    "        public class Inner {",
+                    "            public string this[string key] => key;",
+                    "        }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Indexers5144A"
+        )
+        using let annotatedResolver = HandleResolver([]string{annotatedFixture.AssemblyPath})
+        let annotatedSet = annotatedResolver.ImageSet!!
+        let module = annotatedSet.FindModule("Indexers5144A")!!
+
+        let getOnly = TypeOf(module, "N5144I.GetOnly").Properties[0]
+        Assert.Equal([]string{"a", "b"}, getOnly.Signature.Parameters.Select((p MetadataParameter) -> p.Name).ToArray())
+        Assert.Equal("r;?;?", PropertyMarks(getOnly))
+
+        let setOnly = TypeOf(module, "N5144I.SetOnly").Properties[0]
+        // The setter's trailing `value` parameter is excluded from index parameters.
+        Assert.Equal(
+            []string{"key", "index"},
+            setOnly.Signature.Parameters.Select((p MetadataParameter) -> p.Name).ToArray()
+        )
+        Assert.Equal("r;?;", PropertyMarks(setOnly))
+
+        let getSet = TypeOf(module, "N5144I.GetSet").Properties[0]
+        Assert.Equal("r?;;?;?", PropertyMarks(getSet))
+        // `third = null!` is declared NotAnnotated and lifted to stated nullable by Q9.
+        Assert.Equal(ClrNullabilityState.NotAnnotated, getSet.NullableIndexParameters[2].State)
+        Assert.True(getSet.NullableIndexParameters[2].Type.IsStatedNullable)
+
+        let deferred = TypeOf(module, "N5144I.DeferredParam").Properties[0]
+        Assert.Equal("r;~", PropertyMarks(deferred))
+
+        let inner = TypeOf(module, "N5144I.OuterOnly+Inner").Properties[0]
+        Assert.Equal("r;", PropertyMarks(inner))
+        Assert.Empty(MetadataModelComparison.CompareFixture(annotatedResolver, annotatedSet))
+
+        using let obliviousFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable disable",
+                    "namespace N5144IO {",
+                    "    public class ObliviousIndexer {",
+                    "        public string this[string a, int b, string c = null] { get => a; set { } }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Indexers5144O"
+        )
+        using let obliviousResolver = HandleResolver([]string{obliviousFixture.AssemblyPath})
+        let obliviousSet = obliviousResolver.ImageSet!!
+        let obliviousProp = TypeOf(obliviousSet.FindModule("Indexers5144O")!!, "N5144IO.ObliviousIndexer").Properties[0]
+        Assert.Equal("r!;!;;?", PropertyMarks(obliviousProp))
+        Assert.Equal(ClrNullabilityState.Oblivious, obliviousProp.NullableIndexParameters[2].State)
+        Assert.Empty(MetadataModelComparison.CompareFixture(obliviousResolver, obliviousSet))
+    }
+
+    @Fact
+    func NullDefaultParameters_LiftReferencePositionsOnly_AndKeepDeclaredState() {
+        using let annotatedFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable enable",
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "using System.Runtime.InteropServices;",
+                    "namespace N5144Q9 {",
+                    "    public struct Point { public int X; }",
+                    "    public enum Mode { Fast, Slow }",
+                    "    public class Lift {",
+                    "        public void Positive(",
+                    "            [Optional] string optMissing,",
+                    "            [Optional, DefaultParameterValue(null)] string attrNull,",
+                    "            string nullNonNull = null!,",
+                    "            string? nullAnnotated = null",
+                    "        ) { }",
+                    "        public void Negative(",
+                    "            string required,",
+                    "            [Optional, DateTimeConstant(0)] DateTime stamp,",
+                    "            [Optional, DefaultParameterValue(Mode.Fast)] object complexEnum,",
+                    "            string nonNullText = \"abc\",",
+                    "            int num = 0,",
+                    "            Point point = default,",
+                    "            decimal amount = 0m",
+                    "        ) { }",
+                    "        public void ClassGeneric<T>(T value = null!) where T : class { }",
+                    "        public void UnconstrainedGeneric<T>(T value = default!) { }",
+                    "        public void StructGeneric<T>(T value = default) where T : struct { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "NullDefault5144A"
+        )
+        using let annotatedResolver = HandleResolver([]string{annotatedFixture.AssemblyPath})
+        let annotatedSet = annotatedResolver.ImageSet!!
+        let lift = TypeOf(annotatedSet.FindModule("NullDefault5144A")!!, "N5144Q9.Lift")
+        Assert.Equal("r;?;?;?;?", MethodMarks(lift, "Positive"))
+        let positiveSig = lift.Methods.First((m MetadataMethodSymbol) -> m.Name == "Positive").NullableSignature
+        Assert.Equal(ClrNullabilityState.NotAnnotated, positiveSig.Parameters[2].State)
+        Assert.Equal(ClrNullabilityState.Annotated, positiveSig.Parameters[3].State)
+        Assert.Equal("r;;;;;;;", MethodMarks(lift, "Negative"))
+        Assert.Equal("r;?", MethodMarks(lift, "ClassGeneric"))
+        Assert.Equal("r;", MethodMarks(lift, "UnconstrainedGeneric"))
+        Assert.Equal("r;", MethodMarks(lift, "StructGeneric"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(annotatedResolver, annotatedSet))
+
+        using let obliviousFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "#nullable disable",
+                    "using System;",
+                    "using System.Runtime.InteropServices;",
+                    "namespace N5144Q9O {",
+                    "    public struct Point { public int X; }",
+                    "    public enum Mode { Fast, Slow }",
+                    "    public class ObliviousLift {",
+                    "        public void Mix(",
+                    "            string required,",
+                    "            [Optional] string optMissing,",
+                    "            [Optional, DefaultParameterValue(Mode.Fast)] object complexEnum,",
+                    "            string nonNullText = \"abc\",",
+                    "            string nullDef = null,",
+                    "            Point point = default,",
+                    "            decimal amount = 0m",
+                    "        ) { }",
+                    "        public void ClassGeneric<T>(T value = null) where T : class { }",
+                    "        public void UnconstrainedGeneric<T>(T value = default) { }",
+                    "        public void StructGeneric<T>(T value = default) where T : struct { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "NullDefault5144O"
+        )
+        using let obliviousResolver = HandleResolver([]string{obliviousFixture.AssemblyPath})
+        let obliviousSet = obliviousResolver.ImageSet!!
+        let obLift = TypeOf(obliviousSet.FindModule("NullDefault5144O")!!, "N5144Q9O.ObliviousLift")
+        Assert.Equal("r;!;?;!;!;?;;", MethodMarks(obLift, "Mix"))
+        let mixSig = obLift.Methods.First((m MetadataMethodSymbol) -> m.Name == "Mix").NullableSignature
+        Assert.Equal(ClrNullabilityState.Oblivious, mixSig.Parameters[4].State)
+        Assert.Equal("r;?", MethodMarks(obLift, "ClassGeneric"))
+        // Unconstrained oblivious T keeps `!` and is never widened to `?`.
+        Assert.Equal("r;!", MethodMarks(obLift, "UnconstrainedGeneric"))
+        Assert.Equal("r;", MethodMarks(obLift, "StructGeneric"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(obliviousResolver, obliviousSet))
+    }
+
     shared {
         private func HandleResolver(paths[]string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -364,6 +599,20 @@ open class Issue5144NullabilityTests {
         private func FieldMark(type MetadataTypeSymbol, name string) string {
             let position = type.Fields.First((f MetadataFieldSymbol) -> f.Name == name).NullableFieldType
             return MetadataNullability.Mark(position.Type, position.IsDeferred)
+        }
+
+        private func EventMark(type MetadataTypeSymbol, name string) string {
+            let position = type.Events.First((e MetadataEventSymbol) -> e.Name == name).NullableHandlerType
+            return MetadataNullability.Mark(position.Type, position.IsDeferred)
+        }
+
+        private func PropertyMarks(property MetadataPropertySymbol) string {
+            let signature = property.NullableSignature
+            return "r" + MetadataNullability.Mark(signature.Return.Type, signature.Return.IsDeferred) + string.Concat(
+                signature.Parameters.Select(
+                    (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+                )
+            )
         }
 
         private func MethodMarks(type MetadataTypeSymbol, name string) string {

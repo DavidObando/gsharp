@@ -220,9 +220,9 @@ data class Pair[K, V](Key K, Value V)`
                     entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

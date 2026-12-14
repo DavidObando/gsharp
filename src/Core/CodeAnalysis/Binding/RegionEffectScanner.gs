@@ -21,9 +21,28 @@ import System.Linq
 /// composition and cost). The walk is single threaded and keeps no hash order
 /// in any result: names and call sites are in source order of the walk.
 internal sealed class RegionEffectScanner {
+    private let activeCode ConditionalCompilationMap?
+    private let isElidedConditionalCall((ExpressionSyntax, RegionEffects, Func[string, bool], bool) -> bool)?
+
+    internal init(
+        activeCode ConditionalCompilationMap? = nil,
+        isElidedConditionalCall((ExpressionSyntax, RegionEffects, Func[string, bool], bool) -> bool)? = nil
+    ) {
+        this.activeCode = activeCode
+        this.isElidedConditionalCall = isElidedConditionalCall
+    }
+
     private let topLevelCache Dictionary[SyntaxNode, RegionEffects] = Dictionary[SyntaxNode, RegionEffects]()
     private let nestedCache Dictionary[SyntaxNode, RegionEffects] = Dictionary[SyntaxNode, RegionEffects]()
     private var scopes List[ScopeFrame] = List[ScopeFrame]()
+    private var enclosingScopes List[ScopeFrame] = List[ScopeFrame]()
+    private var enclosingTypeTests List[RegionTypeTest] = List[RegionTypeTest]()
+    private var enclosingWrites List[RegionWrite] = List[RegionWrite]()
+    private var enclosingNilCompareNames HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private var enclosingNilComparePaths List[RegionReceiverPath?] = List[RegionReceiverPath?]()
+    private var enclosingContainsMemberTypeTest bool = false
+    private var enclosingHasConditionCall bool = false
+    private var currentHasConditionCall bool = false
     private var current RegionEffects = RegionEffects()
     private var closureDepth int32 = 0
     // The names that a pattern or a binding declared anywhere in the region so far. A pattern variable
@@ -109,15 +128,17 @@ internal sealed class RegionEffectScanner {
             return cached
         }
         // A loop with no part that runs once has the same region at the top level and nested.
+        // When conditional-call elision is active, rescan at the loop's own entry scope so
+        // nested scans cannot leak outer-scope elision decisions into top-level summaries.
         let sameWhenNested = !HasPartsThatRunOnce(node)
-        if sameWhenNested && nestedCache.TryGetValue(node, out var nested) {
+        if sameWhenNested && isElidedConditionalCall == nil && nestedCache.TryGetValue(node, out var nested) {
             topLevelCache.Add(node, nested)
             return nested
         }
         let result = ScanFresh(node, true, iterationRunsUserCode)
         topLevelCache.Add(node, result)
         if sameWhenNested {
-            nestedCache.Add(node, result)
+            nestedCache[node] = result
         }
         return result
     }
@@ -156,12 +177,56 @@ internal sealed class RegionEffectScanner {
 
     private func ScanFresh(node SyntaxNode, topLevel bool, iterationRunsUserCode bool = true) RegionEffects {
         let savedScopes = scopes
+        let savedEnclosing = enclosingScopes
+        let savedEnclosingTypeTests = enclosingTypeTests
+        let savedEnclosingWrites = enclosingWrites
+        let savedEnclosingNilCompares = enclosingNilCompareNames
+        let savedEnclosingNilComparePaths = enclosingNilComparePaths
+        let savedEnclosingMemberTypeTest = enclosingContainsMemberTypeTest
+        let savedEnclosingHasConditionCall = enclosingHasConditionCall
+        let savedCurrentHasConditionCall = currentHasConditionCall
         let savedCurrent = current
         let savedClosure = closureDepth
         let savedPatterns = patternNames
+        if !topLevel {
+            let nextEnclosing = List[ScopeFrame](enclosingScopes.Count + savedScopes.Count)
+            nextEnclosing.AddRange(enclosingScopes)
+            nextEnclosing.AddRange(savedScopes)
+            enclosingScopes = nextEnclosing
+            if savedCurrent.TypeTests.Count > 0 {
+                let nextTypeTests = List[RegionTypeTest](enclosingTypeTests.Count + savedCurrent.TypeTests.Count)
+                nextTypeTests.AddRange(enclosingTypeTests)
+                nextTypeTests.AddRange(savedCurrent.TypeTests)
+                enclosingTypeTests = nextTypeTests
+            }
+            if savedCurrent.Writes.Count > 0 {
+                let nextWrites = List[RegionWrite](enclosingWrites.Count + savedCurrent.Writes.Count)
+                nextWrites.AddRange(enclosingWrites)
+                nextWrites.AddRange(savedCurrent.Writes)
+                enclosingWrites = nextWrites
+            }
+            if savedCurrent.NilCompareOperandNames.Count > 0 {
+                let nextNilCompares = HashSet[string](enclosingNilCompareNames, StringComparer.Ordinal)
+                for n in savedCurrent.NilCompareOperandNames {
+                    nextNilCompares.Add(n)
+                }
+                enclosingNilCompareNames = nextNilCompares
+            }
+            if savedCurrent.NilCompareOperandPaths.Count > 0 {
+                let nextNilPaths = List[RegionReceiverPath?](
+                    enclosingNilComparePaths.Count + savedCurrent.NilCompareOperandPaths.Count
+                )
+                nextNilPaths.AddRange(enclosingNilComparePaths)
+                nextNilPaths.AddRange(savedCurrent.NilCompareOperandPaths)
+                enclosingNilComparePaths = nextNilPaths
+            }
+            enclosingContainsMemberTypeTest = enclosingContainsMemberTypeTest || savedCurrent.ContainsMemberTypeTest
+            enclosingHasConditionCall = enclosingHasConditionCall || savedCurrentHasConditionCall
+        }
         scopes = List[ScopeFrame]()
         scopes.Add(ScopeFrame())
         current = RegionEffects()
+        currentHasConditionCall = false
         closureDepth = 0
         patternNames = HashSet[string]()
         let before = NodesVisited
@@ -170,6 +235,14 @@ internal sealed class RegionEffectScanner {
         Regions++
         let result = current
         scopes = savedScopes
+        enclosingScopes = savedEnclosing
+        enclosingTypeTests = savedEnclosingTypeTests
+        enclosingWrites = savedEnclosingWrites
+        enclosingNilCompareNames = savedEnclosingNilCompares
+        enclosingNilComparePaths = savedEnclosingNilComparePaths
+        enclosingContainsMemberTypeTest = savedEnclosingMemberTypeTest
+        enclosingHasConditionCall = savedEnclosingHasConditionCall
+        currentHasConditionCall = savedCurrentHasConditionCall
         current = savedCurrent
         closureDepth = savedClosure
         patternNames = savedPatterns
@@ -236,6 +309,58 @@ internal sealed class RegionEffectScanner {
         return false
     }
 
+    private func IsDeclaredInRegionOrEnclosing(name string) bool {
+        if IsDeclared(name) {
+            return true
+        }
+        for var i = enclosingScopes.Count - 1; i >= 0; i-- {
+            if enclosingScopes[i].Names.Contains(name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func BuildConditionalEffectsContext() RegionEffects {
+        if enclosingTypeTests.Count == 0 &&
+            enclosingWrites.Count == 0 &&
+            enclosingNilCompareNames.Count == 0 &&
+            enclosingNilComparePaths.Count == 0 &&
+            !enclosingContainsMemberTypeTest {
+            return current
+        }
+        let combined = RegionEffects()
+        combined.TypeTests.AddRange(enclosingTypeTests)
+        combined.TypeTests.AddRange(current.TypeTests)
+        combined.Writes.AddRange(enclosingWrites)
+        combined.Writes.AddRange(current.Writes)
+        for n in enclosingNilCompareNames {
+            combined.NilCompareOperandNames.Add(n)
+        }
+        for n in current.NilCompareOperandNames {
+            combined.NilCompareOperandNames.Add(n)
+        }
+        combined.NilCompareOperandPaths.AddRange(enclosingNilComparePaths)
+        combined.NilCompareOperandPaths.AddRange(current.NilCompareOperandPaths)
+        combined.ContainsMemberTypeTest = enclosingContainsMemberTypeTest || current.ContainsMemberTypeTest
+        return combined
+    }
+
+    private func IsCandidateConditionalCallExpression(expression ExpressionSyntax?) bool {
+        let unwrapped = UnwrapParentheses(expression)
+        if unwrapped is CallExpressionSyntax{Callee: nil} {
+            return true
+        }
+        if unwrapped is AccessorExpressionSyntax accessor {
+            var current = accessor
+            while current.RightPart is AccessorExpressionSyntax nested {
+                current = nested
+            }
+            return current.RightPart is CallExpressionSyntax{Callee: nil}
+        }
+        return false
+    }
+
     // The frame that declares the name, or -1.
     private func DeclaringFrame(name string) int32 {
         for var i = scopes.Count - 1; i >= 0; i-- {
@@ -287,7 +412,7 @@ internal sealed class RegionEffectScanner {
     }
 
     private func VisitNode(node SyntaxNode?) {
-        if node == nil {
+        if node == nil || activeCode?.IsActive(node) == false {
             return
         }
         // The receiver of a member call is valid for the node that follows the dot only.
@@ -328,6 +453,34 @@ internal sealed class RegionEffectScanner {
             default { }
         }
         switch kind {
+            case SyntaxKind.ExpressionStatement {
+                let expr = cast[ExpressionStatementSyntax](node).Expression
+                if isElidedConditionalCall != nil &&
+                    IsCandidateConditionalCallExpression(expr) &&
+                    isElidedConditionalCall(
+                    expr,
+                    BuildConditionalEffectsContext(),
+                    IsDeclaredInRegionOrEnclosing,
+                    enclosingHasConditionCall || currentHasConditionCall
+                ) {
+                    return
+                }
+                Visit(expr)
+            }
+            case SyntaxKind.DeferStatement {
+                let expr = cast[DeferStatementSyntax](node).Expression
+                if isElidedConditionalCall != nil &&
+                    IsCandidateConditionalCallExpression(expr) &&
+                    isElidedConditionalCall(
+                    expr,
+                    BuildConditionalEffectsContext(),
+                    IsDeclaredInRegionOrEnclosing,
+                    enclosingHasConditionCall || currentHasConditionCall
+                ) {
+                    return
+                }
+                Visit(expr)
+            }
             case SyntaxKind.NameOfExpression { }
             case SyntaxKind.ReturnStatement {
                 let returnStatement = cast[ReturnStatementSyntax](node)
@@ -392,6 +545,7 @@ internal sealed class RegionEffectScanner {
             }
             case SyntaxKind.RelationalPattern {
                 let relational = cast[RelationalPatternSyntax](node)
+                RecordUnionPatternProbe(candidate: nil)
                 // The binder converts the operand to the subject's type, which a conversion operator can do (W4).
                 if Active() && relational.Expression !is LiteralExpressionSyntax {
                     current.Conversions.Add(RegionConversion(nil, nil, false))
@@ -541,6 +695,7 @@ internal sealed class RegionEffectScanner {
             }
             case SyntaxKind.TypePattern {
                 let pattern = cast[TypePatternSyntax](node)
+                RecordUnionPatternProbe(TypeTest("", pattern.Type, false))
                 // The typed kind (rule P7) is given where the binder scopes the variable (`RetypePatternNames`).
                 Declare(pattern.Identifier, "pattern")
                 Declare(pattern.Designation, "pattern")
@@ -555,10 +710,13 @@ internal sealed class RegionEffectScanner {
             case SyntaxKind.TypeOrConstantPattern {
                 let pattern = cast[TypeOrConstantPatternSyntax](node)
                 if pattern.PropertyPattern == nil {
-                    RecordPatternTest(pattern.Expression, TypeTest("", pattern.CandidateType, true))
+                    let declared = IsDeclared(FirstSegment(pattern.CandidateType.DottedName))
+                    RecordPatternTest(pattern.Expression, TypeTest("", pattern.CandidateType, true, declared))
                     constantPatternDepth++
                     Visit(pattern.Expression)
                     constantPatternDepth--
+                } else {
+                    RecordUnionPatternProbe(TypeTest("", pattern.CandidateType, false))
                 }
                 let outer = patternSubject
                 let outerIsOperatorForm = patternSubjectIsOperatorForm
@@ -716,8 +874,7 @@ internal sealed class RegionEffectScanner {
                     current.ContainsCall = true
                 }
                 if kind == SyntaxKind.CompoundIndexAssignmentExpression ||
-                    kind == SyntaxKind
-                    .MemberFieldAssignmentExpression {
+                    kind == SyntaxKind.MemberFieldAssignmentExpression {
                     if Active() {
                         // An operator or a setter can run code.
                         current.ContainsOperatorCandidate = true
@@ -757,12 +914,8 @@ internal sealed class RegionEffectScanner {
                     RecordOperator(binary.OperatorToken.Kind, binary.Left, binary.Right)
                 } else if Active() &&
                     (
-                    binary
-                        .OperatorToken
-                        .Kind == SyntaxKind.EqualsEqualsToken ||
-                        binary
-                        .OperatorToken
-                        .Kind == SyntaxKind.BangEqualsToken
+                    binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                        binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
                 ) {
                     // A comparison with `nil` is a null test unless the other operand is a non-nullable value type.
                     let other = if IsNilLiteral(binary.Left) {
@@ -1031,7 +1184,7 @@ internal sealed class RegionEffectScanner {
 
     private func VisitBlock(block BlockStatementSyntax) {
         Push()
-        let statements = block.Statements
+        let statements = activeCode?.Filter(block.Statements) ?? block.Statements
         let starts = List[int32]()
         for statement in statements {
             starts.Add(current.Writes.Count)
@@ -1101,8 +1254,12 @@ internal sealed class RegionEffectScanner {
     }
 
     private func EndsInExit(statement StatementSyntax) bool {
+        if activeCode?.IsActive(statement) == false {
+            return false
+        }
         if statement is BlockStatementSyntax block {
-            return block.Statements.Length > 0 && EndsInExit(block.Statements[block.Statements.Length - 1])
+            let statements = activeCode?.Filter(block.Statements) ?? block.Statements
+            return statements.Length > 0 && EndsInExit(statements[statements.Length - 1])
         }
         return statement.Kind == SyntaxKind.BreakStatement ||
             statement.Kind == SyntaxKind.ContinueStatement ||
@@ -1573,7 +1730,11 @@ internal sealed class RegionEffectScanner {
         if condition != nil && Active() && !IsBooleanByForm(condition) {
             RecordConversion(condition, RootPath("bool"))
         }
+        let callsBefore = current.Calls.Count
         Visit(condition)
+        if current.Calls.Count > callsBefore {
+            currentHasConditionCall = true
+        }
     }
 
     // A literal `true` or `false`, an `is` test, a comparison, `!`, `&&` or `||`: the binder converts none of
@@ -2080,12 +2241,8 @@ internal sealed class RegionEffectScanner {
             }
             default {
                 // Equality with `nil` is a null test, not a call of a user operator.
-                if binary
-                    .OperatorToken
-                    .Kind == SyntaxKind.EqualsEqualsToken ||
-                    binary
-                    .OperatorToken
-                    .Kind == SyntaxKind.BangEqualsToken {
+                if binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                    binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken {
                     return !IsNilLiteral(binary.Left) && !IsNilLiteral(binary.Right)
                 }
                 return true
@@ -2167,9 +2324,7 @@ internal sealed class RegionEffectScanner {
             return literal.LiteralToken.Kind == SyntaxKind.StringToken
         }
         return inner is BinaryExpressionSyntax binary &&
-            binary
-            .OperatorToken
-            .Kind == SyntaxKind.PlusToken &&
+            binary.OperatorToken.Kind == SyntaxKind.PlusToken &&
             IsPureStringForm(binary.Left) &&
             IsPureStringForm(binary.Right)
     }
@@ -2181,31 +2336,19 @@ internal sealed class RegionEffectScanner {
             return true
         }
         if inner is LiteralExpressionSyntax literal {
-            return literal
-                .LiteralToken
-                .Kind == SyntaxKind.TrueKeyword ||
-                literal
-                .LiteralToken
-                .Kind == SyntaxKind.FalseKeyword
+            return literal.LiteralToken.Kind == SyntaxKind.TrueKeyword ||
+                literal.LiteralToken.Kind == SyntaxKind.FalseKeyword
         }
         if inner is UnaryExpressionSyntax unary && unary.OperatorToken.Kind == SyntaxKind.BangToken {
             return IsPureBooleanForm(unary.Operand)
         }
         if inner is BinaryExpressionSyntax binary {
-            if binary
-                .OperatorToken
-                .Kind == SyntaxKind.AmpersandAmpersandToken ||
-                binary
-                .OperatorToken
-                .Kind == SyntaxKind.PipePipeToken {
+            if binary.OperatorToken.Kind == SyntaxKind.AmpersandAmpersandToken ||
+                binary.OperatorToken.Kind == SyntaxKind.PipePipeToken {
                 return true
             }
-            if binary
-                .OperatorToken
-                .Kind == SyntaxKind.EqualsEqualsToken ||
-                binary
-                .OperatorToken
-                .Kind == SyntaxKind.BangEqualsToken {
+            if binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken {
                 return IsPureBooleanForm(binary.Left) && IsPureBooleanForm(binary.Right)
             }
         }
@@ -2221,9 +2364,7 @@ internal sealed class RegionEffectScanner {
             return literal.LiteralToken.Kind == SyntaxKind.StringToken
         }
         return inner is BinaryExpressionSyntax binary &&
-            binary
-            .OperatorToken
-            .Kind == SyntaxKind.PlusToken &&
+            binary.OperatorToken.Kind == SyntaxKind.PlusToken &&
             (IsStringForm(binary.Left) || IsStringForm(binary.Right))
     }
 
@@ -2720,16 +2861,9 @@ internal sealed class RegionEffectScanner {
 
     private func IsIntrinsicCast(call CallExpressionSyntax) bool -> call.Callee == nil &&
         call.ConversionTypeClause == nil &&
-        call
-        .Identifier
-        .ValueText == "cast" &&
-        call
-        .TypeArgumentList
-        ?.Arguments
-        .Count == 1 &&
-        call
-        .Arguments
-        .Count == 1
+        call.Identifier.ValueText == "cast" &&
+        call.TypeArgumentList?.Arguments.Count == 1 &&
+        call.Arguments.Count == 1
 
     // The path of an expression whose type the consumer resolves at the entry scope, or `nil`. A local of the
     // region stands for its origin; a name of the entry scope, a named call and a literal are roots.
@@ -3093,6 +3227,22 @@ internal sealed class RegionEffectScanner {
                 return false
             }
         }
+    }
+
+    private func RecordUnionPatternProbe(candidate RegionTypeTest?) {
+        if !Active() {
+            return
+        }
+        current.PatternTests.Add(
+            RegionPatternTest(
+                patternSubject,
+                value: nil,
+                valueIsNull: false,
+                candidate: CandidateUnlessDeclared(candidate),
+                constantValue: nil,
+                isTypeOrRelationalUnionProbe: true
+            )
+        )
     }
 
     // ADR-0208 R19 (#5593): a constant pattern can call the `Equals` of the tested value; the consumer decides it

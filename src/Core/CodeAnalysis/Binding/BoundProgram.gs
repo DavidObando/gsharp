@@ -269,6 +269,15 @@ class BoundProgram {
         get;
     }
 
+    /// Gets the diagnostics that the bind of each member body reported, keyed by the member, before
+    /// the whole-program analyses (ADR-0227 D4, issue #6128). A member that no body bind produced,
+    /// such as a P/Invoke stub or a rich anonymous plan's method, has no entry. `null` for a
+    /// program that a pass other than (cref:Binder.BindProgram(BoundGlobalScope, ReferenceResolver?)) built.
+    internal prop BodyDiagnostics IReadOnlyDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]? {
+        get;
+        init;
+    }
+
     /// Gets the functions in (cref:SymbolSourceOrderComparer) order. The sort runs
     /// once per program and is shared by every pass that walks it.
     /// The binder supplies its already sorted post-inference view.
@@ -279,6 +288,17 @@ class BoundProgram {
         init {
             orderedFunctions = Lazy[ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]]](() -> value)
         }
+    }
+
+    internal prop OrderedFunctionsFactory() -> ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]] {
+        init {
+            orderedFunctions = Lazy[ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]]](value)
+        }
+    }
+
+    internal prop DeltaSnapshot IncrementalDeltaSnapshot? {
+        get;
+        init;
     }
 
     /// Gets the synthesized or explicit entry-point function for this program,
@@ -395,6 +415,36 @@ class BoundProgram {
         (Owner Symbol, Static bool),
         BoundInitializationPlan
     ] = ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Empty
+
+    internal prop ConsumerAssemblyName string?
+
+    internal prop HasExplicitConsumerAssemblyName bool
+
+    /// Gets the failed-call records collected while binding each member body when
+    /// (cref:Compilation.Compilation.RecordMemberGroups) is enabled, keyed by member (#6269).
+    internal prop BodyFailedCalls IReadOnlyDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]? {
+        get;
+        init;
+    }
+
+    /// Gets a value indicating whether member-group recording was enabled when this program's bodies
+    /// were bound (#6269).
+    internal prop RecordedMemberGroups bool {
+        get;
+        init;
+    }
+
+    /// Frozen body-pass anonymous-type cache snapshot for on-demand SemanticModel rebinding (#6426).
+    internal prop BodyPassAnonymousTypeCache AnonymousTypeCache? {
+        get;
+        init;
+    }
+
+    /// Frozen body-pass ref-delegate cache snapshot for on-demand SemanticModel rebinding (#6426).
+    internal prop BodyPassRefDelegateCache SynthesizedRefDelegateCache? {
+        get;
+        init;
+    }
 
     internal prop Initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan] {
         get {

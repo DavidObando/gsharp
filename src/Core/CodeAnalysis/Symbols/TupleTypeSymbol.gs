@@ -7,12 +7,12 @@ package GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Globalization
 import System.Linq
 import System.Text
+import System.Threading
 
 /// Represents a tuple type `(T1, T2, ...)` (Phase 4.5).
 /// @remarks Backed by the CLR `System.ValueTuple<...>` family. Instances are
@@ -99,8 +99,9 @@ class TupleTypeSymbol : TypeSymbol {
     /// (cref:WithoutNames) results are reference-equal.
     /// @returns The (cached) unnamed same-shape tuple symbol.
     func WithoutNames() TupleTypeSymbol {
-        if withoutNames != nil {
-            return withoutNames!!
+        let existing = Volatile.Read(&withoutNames)
+        if existing != nil {
+            return existing
         }
         let stripped = ImmutableArray.CreateBuilder[TypeSymbol](ElementTypes.Length)
         var changed = HasNames
@@ -114,8 +115,7 @@ class TupleTypeSymbol : TypeSymbol {
         } else {
             this
         }
-        withoutNames = result
-        return result
+        return Interlocked.CompareExchange(&withoutNames, result, nil) ?? result
     }
 
     /// Issue #4316: whether an element, at any depth, is the `nil` type (`(nil, int32)`, the type of
@@ -147,10 +147,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// The full-name prefix of the CLR family a tuple IS (ADR-0158).
         private const ValueTupleDefinitionPrefix string = "System.ValueTuple`"
 
-        private let Cache ConcurrentDictionary[string, TupleTypeSymbol] = ConcurrentDictionary[
-            string,
-            TupleTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[TupleTypeSymbol] = WeakTypeInternTable[TupleTypeSymbol]()
 
         /// Returns the cached (cref:TupleTypeSymbol) for the given element types.
         /// @param elementTypes The element types in order.
@@ -180,36 +177,37 @@ class TupleTypeSymbol : TypeSymbol {
             if elementNames.IsDefault {
                 elementNames = ImmutableArray[string?].Empty
             }
-            // Issue #1624: key on element-type *identity* (via FunctionTypeSymbol's
-            // shared identity-key builder), not the display name. A name-based key
-            // (e.g. "(Holder, string)") can alias two distinct same-named types
-            // from different compilations; the previous fix (#649) validated
-            // identity on lookup but then racily overwrote the cache entry on a
-            // mismatch, so concurrent callers could still observe two distinct
-            // instances for the same elements. GetOrAdd is atomic, so no overwrite
-            // is needed once the key itself is identity-correct.
-            let keyBuilder = StringBuilder()
+            var needsStructuralKey = false
             for var i = 0; i < elementTypes.Length; i++ {
-                if i > 0 {
-                    keyBuilder.Append(',')
+                if WeakTypeInternTable[TupleTypeSymbol].NeedsStructuralSuffix(elementTypes[i]) {
+                    needsStructuralKey = true
+                    break
                 }
-                FunctionTypeSymbol.AppendIdentityKey(keyBuilder, elementTypes[i])
             }
-            // ADR-0172: names participate in the cache key (a named and an
-            // unnamed same-shape tuple are distinct interned symbols related by
-            // an identity conversion), with an empty suffix for the canonical
-            // unnamed tuple so pre-existing keys are unchanged.
-            if elementNames.Length > 0 {
-                keyBuilder.Append('|')
-                for var i = 0; i < elementNames.Length; i++ {
-                    if i > 0 {
-                        keyBuilder.Append(',')
+            var suffix string? = nil
+            if needsStructuralKey || elementNames.Length > 0 {
+                let keyBuilder = StringBuilder()
+                if needsStructuralKey {
+                    for var i = 0; i < elementTypes.Length; i++ {
+                        if i > 0 {
+                            keyBuilder.Append(',')
+                        }
+                        FunctionTypeSymbol.AppendIdentityKey(keyBuilder, elementTypes[i])
                     }
-                    keyBuilder.Append(elementNames[i])
                 }
+                if elementNames.Length > 0 {
+                    keyBuilder.Append('|')
+                    for var i = 0; i < elementNames.Length; i++ {
+                        if i > 0 {
+                            keyBuilder.Append(',')
+                        }
+                        keyBuilder.Append(elementNames[i])
+                    }
+                }
+                suffix = keyBuilder.ToString()
             }
-            let key = keyBuilder.ToString()
-            return Cache.GetOrAdd(key, (_ string) -> TupleTypeSymbol(elementTypes, elementNames))
+            let normalizedNames = elementNames
+            return Cache.GetOrAddWithSuffix(elementTypes, suffix, () -> TupleTypeSymbol(elementTypes, normalizedNames))
         }
 
         /// Issue #4316: replaces any unresolved `nil` element (`TypeSymbol.Null`) in [`type`](paramref)
@@ -220,16 +218,19 @@ class TupleTypeSymbol : TypeSymbol {
                 return if targetType != nil && targetType != TypeSymbol.Error && !TypeSymbol.ContainsNullLiteralType(
                     targetType
                 ) &&
-                    Conversion
-                    .Classify(TypeSymbol.Null, targetType).IsImplicit {
+                    Conversion.Classify(TypeSymbol.Null, targetType).IsImplicit {
                     targetType
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Object))
                 }
             }
-            if type is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol innerTuple} && innerTuple.HasNilElement {
-                let innerTarget = if targetType is NullableTypeSymbol targetNullable {
-                    targetNullable.UnderlyingType
+            if type.TryGetStatedNullableUnderlying(out var innerType) &&
+                innerType is TupleTypeSymbol innerTuple &&
+                innerTuple.HasNilElement {
+                let innerTarget = if targetType != nil && targetType.TryGetStatedNullableUnderlying(
+                    out var targetUnderlying
+                ) {
+                    targetUnderlying
                 } else {
                     targetType
                 }
@@ -271,10 +272,8 @@ class TupleTypeSymbol : TypeSymbol {
         /// @returns True when [`type`](paramref) is tuple-shaped.
         func TryGetTupleShape(type TypeSymbol?, out elementTypes ImmutableArray[TypeSymbol]) bool {
             elementTypes = default(ImmutableArray[TypeSymbol])
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                return TryGetTupleShape(annotated.BaseType, out elementTypes)
-            }
-            if !((type is TupleTypeSymbol || type is ImportedTypeSymbol)) {
+            let unwrapped TypeSymbol? = type?.StripNullabilityAnnotation()
+            if !((unwrapped is TupleTypeSymbol || unwrapped is ImportedTypeSymbol)) {
                 return false
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -407,12 +406,14 @@ class TupleTypeSymbol : TypeSymbol {
             }
         }
 
-        private func StripNames(type TypeSymbol) TypeSymbol -> switch type {
-            case tuple is TupleTypeSymbol: cast[TypeSymbol](tuple.WithoutNames())
-            case NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nested}: cast[TypeSymbol](
-                NullableTypeSymbol.Get(nested.WithoutNames())
-            )
-            default: type
+        private func StripNames(type TypeSymbol) TypeSymbol {
+            if type is TupleTypeSymbol tuple {
+                return tuple.WithoutNames()
+            }
+            if type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TupleTypeSymbol nested {
+                return NullableTypeSymbol.Get(nested.WithoutNames())
+            }
+            return type
         }
 
         private func BuildName(elementTypes ImmutableArray[TypeSymbol], elementNames ImmutableArray[string?]) string {
@@ -444,7 +445,8 @@ class TupleTypeSymbol : TypeSymbol {
             let clrTypes = [elementTypes.Length]Type
             let liftToNullable = [elementTypes.Length]bool
             for var i = 0; i < elementTypes.Length; i++ {
-                if elementTypes[i] is NullableTypeSymbol{UnderlyingType: {ClrType: {IsValueType: true} underlying}} {
+                if elementTypes[i].TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                    elemUnderlying.ClrType is {IsValueType: true} underlying {
                     clrTypes[i] = underlying
                     liftToNullable[i] = true
                 } else {
@@ -569,14 +571,32 @@ class TupleTypeSymbol : TypeSymbol {
         /// @param elements The accumulating element list.
         /// @returns Whether the type was tuple-shaped throughout.
         private func TryFlattenTupleShape(type TypeSymbol?, elements ImmutableArray[TypeSymbol].Builder) bool {
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                return TryFlattenTupleShape(annotated.BaseType, elements)
+            var annotatedArguments = ImmutableArray[TypeSymbol].Empty
+            var current TypeSymbol? = type
+            if current != nil && current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} &&
+                    current.TryGetAnnotatedElementPositions(out var rawPositions) {
+                    annotatedArguments = rawPositions
+                }
+                current = annotatedBase
             }
-            if type is TupleTypeSymbol tuple {
+            if current is TupleTypeSymbol tuple {
+                if !annotatedArguments.IsDefaultOrEmpty {
+                    if tuple.ElementTypes.Length <= 7 && annotatedArguments.Length == tuple.ElementTypes.Length {
+                        elements.AddRange(annotatedArguments)
+                        return true
+                    }
+                    if tuple.ElementTypes.Length >= 8 && annotatedArguments.Length == 8 {
+                        for var i = 0; i < 7; i++ {
+                            elements.Add(annotatedArguments[i])
+                        }
+                        return TryFlattenTupleShape(annotatedArguments[7], elements)
+                    }
+                }
                 elements.AddRange(tuple.ElementTypes)
                 return true
             }
-            if type is not ImportedTypeSymbol imported {
+            if current is not ImportedTypeSymbol imported {
                 return false
             }
             var open_ Type? = imported.OpenDefinition
@@ -586,7 +606,11 @@ class TupleTypeSymbol : TypeSymbol {
             if open_?.FullName?.StartsWith(ValueTupleDefinitionPrefix, StringComparison.Ordinal) != true {
                 return false
             }
-            var arguments = imported.TypeArguments
+            var arguments = if !annotatedArguments.IsDefaultOrEmpty {
+                annotatedArguments
+            } else {
+                imported.TypeArguments
+            }
             if arguments.IsDefaultOrEmpty {
                 if imported.ClrType is not{IsGenericType: true} closedShape {
                     return false

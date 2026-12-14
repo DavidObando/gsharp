@@ -82,10 +82,16 @@ partial class SemanticModel {
         cancellationToken CancellationToken = default(CancellationToken)
     ) ImmutableArray[Symbol] {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
+            return ImmutableArray[Symbol].Empty
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
-        let receiver = UnwrapNullability(type)
-        let access = MemberAccessContext(GetEnclosingSymbol(position, cancellationToken))
+        let lookupType = compilation.UnwrapTypeForLookup(type)
+        let receiver = UnwrapNullability(lookupType)
+        let extensionReceiver = UnwrapReferenceNullability(lookupType)
+        let access = MemberAccessContext(GetEnclosingSymbolCore(position, cancellationToken))
         switch receiver {
             case tuple is TupleTypeSymbol {
                 AddTupleMembers(tuple, name, result)
@@ -118,15 +124,20 @@ partial class SemanticModel {
                 AddTypeParameterMembers(typeParameter, name, access, result)
             }
             default {
-                if receiver.ClrType is {} clrType {
+                if receiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    AddMetadataMembers(receiver, name, result)
+                } else if (receiver is MetadataArrayTypeSymbol || receiver is RectangularArrayTypeSymbol) &&
+                    TryGetMetadataArrayView(receiver) is {} arrayDef {
+                    AddMetadataMembers(arrayDef, name, result)
+                } else if receiver.ClrType is {} clrType {
                     AddClrMembers(receiver, clrType, name, result)
                 } else if BuiltInView(receiver) is {} view && view.ClrType is {} viewClrType {
                     AddClrMembers(view, viewClrType, name, result)
                 }
             }
         }
-        AddExtensionMembers(position, receiver, name, cancellationToken, result)
-        return result.ToImmutable()
+        AddExtensionMembers(position, extensionReceiver, name, cancellationToken, result)
+        return compilation.MaterializeSymbolsForCaller(result.ToImmutable())
     }
 
     private func AddStructInstanceMembers(
@@ -234,6 +245,7 @@ partial class SemanticModel {
                 copy.ExternalOverriddenRemoveMethod = clrEvent.ExternalOverriddenRemoveMethod
                 copy.ExternalOverriddenRaiseMethod = clrEvent.ExternalOverriddenRaiseMethod
                 copy.ImportedMember = clrEvent.ImportedMember
+                copy.MetadataMember = clrEvent.MetadataMember
                 if !clrEvent.Attributes.IsDefaultOrEmpty {
                     copy.SetAttributes(clrEvent.Attributes)
                 }
@@ -302,6 +314,7 @@ partial class SemanticModel {
                 copy.OverriddenMethod = function.OverriddenMethod
                 copy.ExternalOverriddenMethod = function.ExternalOverriddenMethod
                 copy.ImportedMember = function.ImportedMember
+                copy.MetadataMember = function.MetadataMember
                 if !function.TypeParameters.IsDefaultOrEmpty {
                     copy.TypeParameters = function.TypeParameters
                 }
@@ -614,11 +627,7 @@ partial class SemanticModel {
             internal func SameDefinition(left MemberInfo, right MemberInfo) bool {
                 try {
                     return left.MetadataToken == right.MetadataToken &&
-                        left
-                        .Module
-                        .ModuleVersionId == right
-                        .Module
-                        .ModuleVersionId
+                        left.Module.ModuleVersionId == right.Module.ModuleVersionId
                 } catch (Exception) {
                     return false
                 }
@@ -678,8 +687,7 @@ partial class SemanticModel {
                     if member is FunctionSymbol method &&
                         method.Accessibility != Accessibility.Private &&
                         InterfaceSymbol.HasDefaultBody(method) && !seen.Contains(method) &&
-                        MemberLookup
-                        .CollectSourceInstanceMethods(structure, method.Name).IsEmpty {
+                        MemberLookup.CollectSourceInstanceMethods(structure, method.Name).IsEmpty {
                         seen.Add(method)
                         AddSourceMember(structure, method, name, access, result)
                     }
@@ -702,6 +710,61 @@ partial class SemanticModel {
     /// Adds the extension functions and extension methods in scope at [`position`](paramref) whose receiver
     /// can take [`receiver`](paramref). The applicability rules are the binder's (see
     /// `Binder.CollectExtensionMembers`); only the order is set here.
+    private let extensionMembers ConcurrentDictionary[
+        (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64),
+        (
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
+        )
+    ] = ConcurrentDictionary[
+        (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64),
+        (
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
+        )
+    ]()
+
+    private func CollectExtensionMembers(receiver TypeSymbol, name string?, function FunctionSymbol?)(
+        Source ImmutableArray[FunctionSymbol],
+        Imported ImmutableArray[MethodInfo],
+        ImportedProperties ImmutableArray[ImportedExtensionProperty],
+        ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
+        ImportedStaticProperties ImmutableArray[
+            (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+        ],
+        ImportedStaticMethods ImmutableArray[
+            (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+        ]
+    ) {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let globalScope = compilation.GlobalScope
+        return Binder.CollectExtensionMembers(
+            globalScope,
+            compilation.References ?? globalScope.References ?? ReferenceResolver.Default(),
+            function,
+            receiver,
+            name,
+            syntaxTree,
+            compilation.Submission?.DefaultPackageName ?? "Default"
+        )
+    }
+
     private func AddExtensionMembers(
         position int32,
         receiver TypeSymbol,
@@ -717,15 +780,22 @@ partial class SemanticModel {
             case property is PropertySymbol: property.GetterSymbol ?? property.SetterSymbol
             default: default(FunctionSymbol?)
         }
-        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let found = Binder.CollectExtensionMembers(
-            compilation.GlobalScope,
-            compilation.References ?? ReferenceResolver.Default(),
-            function,
+        // #6177: the scan of the imported extension methods dominates the cost of a query. Its result
+        // depends on the receiver type, the name, the package that declares the enclosing function and this
+        // model's tree (the file's imports). A model belongs to one compilation and one tree, and a
+        // successor compilation has models of its own, so the cache needs no invalidation.
+        // A rename of the assembly starts a new binding generation, which changes what is accessible.
+        let key = (
             receiver,
-            name,
-            syntaxTree,
-            compilation.Submission?.DefaultPackageName ?? "Default"
+            name ?? string.Empty,
+            name == nil,
+            function?.Package?.Name ?? string.Empty,
+            compilation.BindingGeneration
+        )
+        let found = extensionMembers.GetOrAdd(
+            key,
+            (_(Receiver TypeSymbol, Name string, All bool, Package string, Generation int64)) ->
+            CollectExtensionMembers(receiver, name, function)
         )
         // Declared extensions by file path (ordinal), then start, so the order does not depend on the order
         // files were bound in. Imported ones keep holder order, then metadata order.
@@ -748,6 +818,338 @@ partial class SemanticModel {
         for method in found.Imported {
             result.Add(ImportedMemberSymbol(default(TypeSymbol?), method))
         }
+        for extProperty in found.ImportedProperties {
+            result.Add(ImportedExtensionPropertySymbol(receiver, extProperty))
+        }
+        for extIndexer in found.ImportedIndexers {
+            result.Add(ImportedExtensionIndexerSymbol(receiver, extIndexer))
+        }
+        for (staticExtProperty, staticSymArgs) in found.ImportedStaticProperties {
+            result.Add(ImportedExtensionPropertySymbol(receiver, staticExtProperty, staticSymArgs))
+        }
+        for (staticExtMethod, holderType, staticSymArgs) in found.ImportedStaticMethods {
+            result.Add(ImportedStaticExtensionMethodSymbol(receiver, staticExtMethod, holderType, staticSymArgs))
+        }
+    }
+
+    private data class ImportedExtensionSymbolKey(
+        Declaration MemberInfo,
+        Receiver TypeSymbol,
+        TypeArguments ImmutableArray[TypeSymbol?]
+    ) { }
+
+    private class ImportedExtensionSymbolKeyComparer : IEqualityComparer[ImportedExtensionSymbolKey] {
+        shared {
+            let Instance ImportedExtensionSymbolKeyComparer = ImportedExtensionSymbolKeyComparer()
+        }
+
+        func Equals(left ImportedExtensionSymbolKey?, right ImportedExtensionSymbolKey?) bool {
+            if object.ReferenceEquals(left, right) {
+                return true
+            }
+            if left == nil || right == nil {
+                return false
+            }
+            if !object.Equals(left.Declaration, right.Declaration) || !left.Receiver.Equals(right.Receiver) {
+                return false
+            }
+            let leftLen = if left.TypeArguments.IsDefault {
+                0
+            } else {
+                left.TypeArguments.Length
+            }
+            let rightLen = if right.TypeArguments.IsDefault {
+                0
+            } else {
+                right.TypeArguments.Length
+            }
+            if leftLen != rightLen {
+                return false
+            }
+            for var i = 0; i < leftLen; i++ {
+                let l = left.TypeArguments[i]
+                let r = right.TypeArguments[i]
+                if l == nil {
+                    if r != nil {
+                        return false
+                    }
+                } else if !l.Equals(r) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func GetHashCode(key ImportedExtensionSymbolKey) int32 {
+            var hash = HashCode()
+            hash.Add(key.Declaration)
+            hash.Add(key.Receiver)
+            if !key.TypeArguments.IsDefault {
+                hash.Add(key.TypeArguments.Length)
+                for arg in key.TypeArguments {
+                    hash.Add(arg)
+                }
+            } else {
+                hash.Add(0)
+            }
+            return hash.ToHashCode()
+        }
+    }
+
+    private let importedExtensionSymbols ConcurrentDictionary[ImportedExtensionSymbolKey, Symbol] =
+    ConcurrentDictionary[ImportedExtensionSymbolKey, Symbol](ImportedExtensionSymbolKeyComparer.Instance)
+
+    private func NormalizeExtensionSymbolTypeArgs(typeArgs ImmutableArray[TypeSymbol?]) ImmutableArray[
+        TypeSymbol?
+    ] -> if typeArgs.IsDefaultOrEmpty {
+        ImmutableArray[TypeSymbol?].Empty
+    } else {
+        typeArgs
+    }
+
+    private func ImportedStaticExtensionMethodSymbol(
+        receiver TypeSymbol,
+        method MethodInfo,
+        holderType Type,
+        symbolicMethodTypeArgs ImmutableArray[TypeSymbol?]
+    ) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
+        let declaration MethodInfo = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
+            method.GetGenericMethodDefinition()
+        } else {
+            method
+        }
+        let mergedTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(method, symbolicMethodTypeArgs)
+        )
+        let key = ImportedExtensionSymbolKey(declaration, normalizedReceiver, mergedTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    holderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, method, mergedTypeArgs)
+                let function = ImportedFunctionSymbol(
+                    method.Name,
+                    ImportedClassSymbol(holderType, declaration: nil),
+                    method,
+                    declaration: nil,
+                    returnTypeOverride: returnType
+                ){.SignatureReceiverType: normalizedReceiver, .SignatureMethodTypeArguments: mergedTypeArgs}
+                function.AnchorContainingType(declaringType)
+                return cast[Symbol](function)
+            }
+        )
+    }
+
+    private func ImportedExtensionPropertySymbol(
+        receiver TypeSymbol,
+        extProperty ImportedExtensionProperty,
+        explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
+        let primaryAccessor = extProperty.Getter ?? extProperty.Setter
+        // Extension-block type parameters lower to method type parameters on the implementation accessors (#6335).
+        let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+                explicitMethodTypeArgs
+            } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
+                InferExtensionAccessorTypeArgs(normalizedReceiver, accessor)
+            } else {
+                default(ImmutableArray[TypeSymbol?])
+            }
+        )
+        let key = ImportedExtensionSymbolKey(extProperty.SkeletonProperty, normalizedReceiver, methodTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let propType = if extProperty.Getter is {} getter {
+                    MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
+                } else if extProperty.Setter is {} setter && setter.GetParameters()
+                    .Length >= (
+                    if extProperty.IsStatic {
+                        1
+                    } else {
+                        2
+                    }
+                ) {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        normalizedReceiver,
+                        setter,
+                        setter.GetParameters().Length - 1,
+                        methodTypeArgs
+                    )
+                } else {
+                    TypeSymbol.Error
+                }
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    extProperty.HolderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let getterAccessibility = if extProperty.Getter is {} g {
+                    ClrAccessibility(g.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let setterAccessibility = if extProperty.Setter is {} s {
+                    ClrAccessibility(s.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let symbol = PropertySymbol(
+                    extProperty.Name,
+                    if propType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        propType
+                    },
+                    ClrAccessibility(extProperty.SkeletonProperty.GetAccessors(true)),
+                    hasGetter: extProperty.Getter != nil,
+                    hasSetter: extProperty.Setter != nil,
+                    isAutoProperty: false,
+                    isVirtual: false,
+                    isOverride: false,
+                    isStatic: extProperty.IsStatic,
+                    isInitOnly: false,
+                    getterAccessibility: getterAccessibility,
+                    setterAccessibility: setterAccessibility
+                )
+                if extProperty.Getter is {} refGetter {
+                    symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
+                }
+                symbol.ImportedMember = extProperty.SkeletonProperty
+                symbol.AnchorContainingType(declaringType)
+                return cast[Symbol](symbol)
+            }
+        )
+    }
+
+    private func ImportedExtensionIndexerSymbol(
+        receiver TypeSymbol,
+        extIndexer ImportedExtensionIndexer,
+        explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
+        let primaryAccessor = extIndexer.Getter ?? extIndexer.Setter
+        let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+                explicitMethodTypeArgs
+            } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
+                InferExtensionAccessorTypeArgs(normalizedReceiver, accessor)
+            } else {
+                default(ImmutableArray[TypeSymbol?])
+            }
+        )
+        let key = ImportedExtensionSymbolKey(extIndexer.SkeletonProperty, normalizedReceiver, methodTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let propType = if extIndexer.Getter is {} getter {
+                    MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
+                } else if extIndexer.Setter is {} setter && setter.GetParameters().Length >= 2 {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        normalizedReceiver,
+                        setter,
+                        setter.GetParameters().Length - 1,
+                        methodTypeArgs
+                    )
+                } else {
+                    TypeSymbol.Error
+                }
+                let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](extIndexer.IndexParameterCount)
+                if primaryAccessor is {} accessor {
+                    let accessorParams = accessor.GetParameters()
+                    for var k = 0; k < extIndexer.IndexParameterCount && (1 + k) < accessorParams.Length; k++ {
+                        let pInfo = accessorParams[1 + k]
+                        var pType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            normalizedReceiver,
+                            accessor,
+                            1 + k,
+                            methodTypeArgs
+                        )
+                        if pType is ByRefTypeSymbol byRef && pInfo.ParameterType.IsByRef {
+                            pType = byRef.PointeeType
+                        }
+                        paramBuilder.Add(RefCapabilities.CreateParameterSymbol(pInfo, pType, pInfo.Name ?? "index"))
+                    }
+                }
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    extIndexer.HolderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let getterAccessibility = if extIndexer.Getter is {} g {
+                    ClrAccessibility(g.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let setterAccessibility = if extIndexer.Setter is {} s {
+                    ClrAccessibility(s.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let rawSymbol = PropertySymbol(
+                    extIndexer.Name,
+                    if propType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        propType
+                    },
+                    ClrAccessibility(extIndexer.SkeletonProperty.GetAccessors(true)),
+                    hasGetter: extIndexer.Getter != nil,
+                    hasSetter: extIndexer.Setter != nil,
+                    isAutoProperty: false,
+                    isVirtual: false,
+                    isOverride: false,
+                    isStatic: false,
+                    isInitOnly: false,
+                    getterAccessibility: getterAccessibility,
+                    setterAccessibility: setterAccessibility
+                ){IsIndexer = true}
+                let symbol = rawSymbol.WithSignature(rawSymbol.Type, paramBuilder.MoveToImmutable())
+                if extIndexer.Getter is {} refGetter {
+                    symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
+                }
+                symbol.ImportedMember = extIndexer.SkeletonProperty
+                symbol.AnchorContainingType(declaringType)
+                return cast[Symbol](symbol)
+            }
+        )
+    }
+
+    private func InferExtensionAccessorTypeArgs(receiver TypeSymbol, openAccessor MethodInfo) ImmutableArray[
+        TypeSymbol?
+    ] {
+        let paramCount = openAccessor.GetParameters().Length
+        if paramCount == 0 {
+            return default(ImmutableArray[TypeSymbol?])
+        }
+        let Probe = (probeReceiver TypeSymbol) -> {
+            let probe = ImmutableArray.CreateBuilder[TypeSymbol?](paramCount)
+            probe.Add(probeReceiver)
+            for var i = 1; i < paramCount; i++ {
+                probe.Add(nil)
+            }
+            return MemberLookup.InferSymbolicMethodTypeArguments(openAccessor, probe.MoveToImmutable())
+        }
+        var inferred = Probe(receiver)
+        if receiver.IsStatedNullable && (inferred.Length == 0 || inferred.Any((t TypeSymbol?) -> t == nil)) {
+            let unwrappedInferred = Probe(UnwrapNullability(receiver))
+            if unwrappedInferred.Length > 0 && unwrappedInferred.All((t TypeSymbol?) -> t != nil) {
+                inferred = unwrappedInferred
+            }
+        }
+        if inferred.Length == 0 {
+            return default(ImmutableArray[TypeSymbol?])
+        }
+        return ImmutableArray.CreateRange(inferred)
     }
 
     /// Returns the candidates the call or the member name at [`node`](paramref) resolved among, from the
@@ -794,6 +1196,14 @@ partial class SemanticModel {
         cancellationToken CancellationToken = default(CancellationToken)
     ) ImmutableArray[Symbol] {
         cancellationToken.ThrowIfCancellationRequested()
+        if !compilation.IsActive(node) {
+            return ImmutableArray[Symbol].Empty
+        }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolsForCaller(GetMemberGroupCore(node, cancellationToken))
+    }
+
+    private func GetMemberGroupCore(node SyntaxNode, cancellationToken CancellationToken) ImmutableArray[Symbol] {
         index.Get(cancellationToken)
         // Without recording the candidates are unknown, and a group of the selected callee alone would
         // look complete. The query answers nothing instead.
@@ -807,7 +1217,24 @@ partial class SemanticModel {
         ) {
             return ImmutableArray[Symbol].Empty
         }
+        EnsureReusedBodyIndexedForSpan(token.Span, cancellationToken)
         let referenced = Unwrap(FindReferencedNode(token))
+        if referenced is BoundBaseInterfaceCallExpression{Property: {} baseProperty} basePropCall {
+            if !SpellsName(baseProperty, token.ValueText) {
+                return ImmutableArray[Symbol].Empty
+            }
+            return ImmutableArray.Create(SubstituteSourceMember(basePropCall.Interface, baseProperty))
+        }
+        if referenced is BoundImportedInstanceCallExpression{AssociatedProperty: {} importedProperty} importedPropCall {
+            let owner = importedPropCall.ConstrainedInterfaceType ??
+                importedPropCall.NonVirtualBaseTargetType ??
+                importedPropCall.Receiver.Type
+            let symbol = ImportedMemberSymbol(owner, importedProperty)
+            if !SpellsName(symbol, token.ValueText) {
+                return ImmutableArray[Symbol].Empty
+            }
+            return ImmutableArray.Create(symbol)
+        }
         if referenced is BoundCallOperationExpression call {
             if !SpellsName(call.CalledFunction, token.ValueText) {
                 return ImmutableArray[Symbol].Empty
@@ -816,25 +1243,15 @@ partial class SemanticModel {
             let receiverType TypeSymbol? = switch call {
                 case staticCall is BoundCallExpression: staticCall.StaticGenericOwnerType ??
                     cast[TypeSymbol?](staticCall.StaticGenericInterfaceOwnerType) ??
-                    staticCall
-                    .Function
-                    .StaticOwnerType
+                    staticCall.Function.StaticOwnerType
                 case instanceCall is BoundImportedInstanceCallExpression: instanceCall.ConstrainedInterfaceType ??
-                    instanceCall
-                    .Receiver
-                    .Type
+                    instanceCall.Receiver.Type
                 case importedCall is BoundImportedCallExpression: importedCall.StaticContainerType
                 case constrainedCall is BoundConstrainedStaticCallExpression: constrainedCall.ConstrainedInterfaceType ??
-                    constrainedCall
-                    .TypeParameter
-                    .ClrInterfaceConstraint ??
-                    constrainedCall
-                    .TypeParameter
-                    .InterfaceConstraint
+                    constrainedCall.TypeParameter.ClrInterfaceConstraint ??
+                    constrainedCall.TypeParameter.InterfaceConstraint
                 case userCall is BoundUserInstanceCallExpression: userCall.ConstrainedInterfaceType ??
-                    userCall
-                    .Receiver
-                    .Type
+                    userCall.Receiver.Type
                 case baseInterfaceCall is BoundBaseInterfaceCallExpression: baseInterfaceCall.Interface
                 default: default(TypeSymbol?)
             }
@@ -862,7 +1279,23 @@ partial class SemanticModel {
         }
         let single = GetTokenSymbol(token)
         // A call through a local function value names a variable; any other variable or type is no member.
-        let calledVariable = single is VariableSymbol && token.Parent is CallExpressionSyntax{Callee: nil}
+        let calledVariable = single is VariableSymbol variable &&
+            token.Parent is CallExpressionSyntax{Callee: nil} parentCall &&
+            (
+            parentCall.TypeArgumentList == nil ||
+                (
+                referenced is not BoundIndirectCallExpression &&
+                    referenced is not BoundFunctionPointerInvocationExpression &&
+                    referenced is not BoundNullConditionalAccessExpression &&
+                    GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .OverloadResolution
+                    .OverloadResolver
+                    .IsCallableValueType(variable.Type)
+            )
+        )
         if single != nil &&
             (
             calledVariable ||
@@ -944,8 +1377,7 @@ partial class SemanticModel {
                     candidateIface.Definition,
                     candidateIface
                 ) &&
-                    object
-                    .ReferenceEquals(
+                    object.ReferenceEquals(
                     candidateIface.Definition ?? candidateIface,
                     declaredInterface.Definition ?? declaredInterface
                 ) {
@@ -1111,19 +1543,10 @@ partial class SemanticModel {
         return function.Package ?? cast[object](function)
     }
 
-    private func UnwrapNullability(type TypeSymbol) TypeSymbol {
-        var current = type
-        for var depth = 0; depth < 8; depth++ {
-            if current is NullableTypeSymbol nullable {
-                current = nullable.UnderlyingType
-            } else if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            } else {
-                break
-            }
-        }
-        return current
-    }
+    /// Unwraps platform and reference-type nullability while keeping value-type `T?` (`Nullable<T>`) intact (#6335).
+    private func UnwrapReferenceNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
+
+    private func UnwrapNullability(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullability()
 
     private func AddTupleMembers(tuple TupleTypeSymbol, name string?, result ImmutableArray[Symbol].Builder) {
         for var i = 0; i < tuple.Arity; i++ {
@@ -1175,6 +1598,570 @@ partial class SemanticModel {
         result.Add(member)
     }
 
+    private func TryGetMetadataArrayView(arrayType TypeSymbol) MetadataTypeSymbol? {
+        let set ReferenceImageSet? = switch arrayType {
+            case metadataArray is MetadataArrayTypeSymbol: metadataArray.OwnerImageSet ??
+                TryGetMetadataImageSet(metadataArray.ElementType) ??
+                compilation.References?.ImageSet
+            case rectArray is RectangularArrayTypeSymbol when rectArray.ClrType == nil ||
+                TryGetMetadataImageSet(rectArray.ElementType) != nil: TryGetMetadataImageSet(rectArray.ElementType) ??
+                compilation.References?.ImageSet
+            default: default(ReferenceImageSet?)
+        }
+        if set == nil {
+            return nil
+        }
+        return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array))
+    }
+
+    private func TryGetMetadataImageSet(type TypeSymbol) ReferenceImageSet? {
+        var current = MetadataMemberLookup.StripModifiers(UnwrapNullability(type))
+        while true {
+            switch current {
+                case def is MetadataTypeSymbol {
+                    return def.Module.Set
+                }
+                case constructed is ConstructedMetadataTypeSymbol {
+                    return constructed.Definition.Module.Set
+                }
+                case arr is MetadataArrayTypeSymbol {
+                    if arr.OwnerImageSet != nil {
+                        return arr.OwnerImageSet
+                    }
+                    current = MetadataMemberLookup.StripModifiers(UnwrapNullability(arr.ElementType))
+                }
+                case rect is RectangularArrayTypeSymbol {
+                    current = MetadataMemberLookup.StripModifiers(UnwrapNullability(rect.ElementType))
+                }
+                default {
+                    return nil
+                }
+            }
+        }
+    }
+
+    private class MetadataConstructedTypeComparer : IEqualityComparer[
+        (MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+    ] {
+        shared {
+            let Instance MetadataConstructedTypeComparer = MetadataConstructedTypeComparer()
+        }
+
+        func Equals(
+            left(MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+            right(MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+        ) bool {
+            if !object.ReferenceEquals(left.Item1, right.Item1) {
+                return false
+            }
+            let leftLen = if left.Item2.IsDefault {
+                0
+            } else {
+                left.Item2.Length
+            }
+            let rightLen = if right.Item2.IsDefault {
+                0
+            } else {
+                right.Item2.Length
+            }
+            if leftLen != rightLen {
+                return false
+            }
+            for var i = 0; i < leftLen; i++ {
+                if !object.Equals(left.Item2[i], right.Item2[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func GetHashCode(key(MetadataTypeSymbol, ImmutableArray[TypeSymbol])) int32 {
+            var hash = HashCode()
+            hash.Add(key.Item1, ReferenceEqualityComparer.Instance)
+            if !key.Item2.IsDefault {
+                hash.Add(key.Item2.Length)
+                for arg in key.Item2 {
+                    hash.Add(arg)
+                }
+            }
+            return hash.ToHashCode()
+        }
+    }
+
+    private class MetadataMemberCacheKeyComparer : IEqualityComparer[
+        (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+    ] {
+        shared {
+            let Instance MetadataMemberCacheKeyComparer = MetadataMemberCacheKeyComparer()
+        }
+
+        func Equals(
+            left(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+            right(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])
+        ) bool -> object.ReferenceEquals(left.Item1, right.Item1) && MetadataConstructedTypeComparer.Instance.Equals(
+            (left.Item2, left.Item3),
+            (right.Item2, right.Item3)
+        )
+
+        func GetHashCode(key(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) int32 {
+            var hash = HashCode()
+            hash.Add(key.Item1, ReferenceEqualityComparer.Instance)
+            hash.Add(MetadataConstructedTypeComparer.Instance.GetHashCode((key.Item2, key.Item3)))
+            return hash.ToHashCode()
+        }
+    }
+
+    private let metadataMembers ConcurrentDictionary[
+        (Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]),
+        Symbol
+    ] = ConcurrentDictionary[(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol]), Symbol](
+        MetadataMemberCacheKeyComparer.Instance
+    )
+
+    private func AddMetadataMembers(
+        receiver TypeSymbol,
+        name string?,
+        result ImmutableArray[Symbol].Builder,
+        includeStatic bool = true
+    ) {
+        let (definition, typeArguments) = switch receiver {
+            case def is MetadataTypeSymbol: (def, ImmutableArray[TypeSymbol].Empty)
+            case constructed is ConstructedMetadataTypeSymbol: (constructed.Definition, constructed.TypeArguments)
+            default: (default(MetadataTypeSymbol?), ImmutableArray[TypeSymbol].Empty)
+        }
+        if definition == nil {
+            return
+        }
+        let set = definition.Module.Set
+        let compilationContext = compilation.GetImportContext()
+        let importContext = if compilationContext != nil && object.ReferenceEquals(compilationContext.ImageSet, set) {
+            compilationContext
+        } else {
+            CompilationImportContext(set, compilation.EffectiveConsumerAssemblyName)
+        }
+        if definition.Kinds.IsInterface {
+            let visited = HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](
+                MetadataConstructedTypeComparer.Instance
+            )
+            let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
+            queue.Enqueue((definition, typeArguments))
+            while queue.Count > 0 {
+                let (currentDef, currentArgs) = queue.Dequeue()
+                if !visited.Add((currentDef, currentArgs)) {
+                    continue
+                }
+                let currentType TypeSymbol = if currentArgs.IsEmpty {
+                    currentDef
+                } else {
+                    importContext.GetConstructed(currentDef, currentArgs)
+                }
+                AddMetadataMembersOf(
+                    set,
+                    importContext,
+                    currentDef,
+                    currentArgs,
+                    currentType,
+                    includeStatic,
+                    name,
+                    seenVirtualMethodSlots: nil,
+                    seenPropertyNames: nil,
+                    seenEventNames: nil,
+                    result
+                )
+                for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(
+                    set,
+                    currentType,
+                    importContext
+                ) {
+                    let stripped = MetadataMemberLookup.StripModifiers(baseIface)
+                    if stripped is MetadataTypeSymbol baseDef {
+                        queue.Enqueue((baseDef, ImmutableArray[TypeSymbol].Empty))
+                    } else if stripped is ConstructedMetadataTypeSymbol baseConstructed {
+                        queue.Enqueue((baseConstructed.Definition, baseConstructed.TypeArguments))
+                    }
+                }
+            }
+            return
+        }
+        // Walk the class/struct hierarchy: own static + instance members, then inherited instance
+        // members with overridden virtual slots and hidden properties/events suppressed.
+        var currentDef MetadataTypeSymbol? = definition
+        var currentArgs = typeArguments
+        var isOwnType = true
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        let seenVirtualMethodSlots = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let seenPropertyNames = HashSet[string](StringComparer.Ordinal)
+        let seenEventNames = HashSet[string](StringComparer.Ordinal)
+        while currentDef != nil && visited.Add(currentDef) {
+            let currentType TypeSymbol = if currentArgs.IsEmpty {
+                currentDef
+            } else {
+                importContext.GetConstructed(currentDef, currentArgs)
+            }
+            AddMetadataMembersOf(
+                set,
+                importContext,
+                currentDef,
+                currentArgs,
+                currentType,
+                includeStatic && isOwnType,
+                name,
+                seenVirtualMethodSlots,
+                seenPropertyNames,
+                seenEventNames,
+                result
+            )
+            isOwnType = false
+            let baseType = MetadataTypeSubstitution.GetSubstitutedBaseType(set, currentType, importContext)
+            if baseType == nil {
+                break
+            }
+            let strippedBase = MetadataMemberLookup.StripModifiers(baseType)
+            if strippedBase is MetadataTypeSymbol baseDef {
+                currentDef = baseDef
+                currentArgs = ImmutableArray[TypeSymbol].Empty
+            } else if strippedBase is ConstructedMetadataTypeSymbol baseConstructed {
+                currentDef = baseConstructed.Definition
+                currentArgs = baseConstructed.TypeArguments
+            } else if MetadataTypeSubstitution.TryGetMetadataDefinition(set, strippedBase) is {} builtInBase {
+                currentDef = builtInBase
+                currentArgs = ImmutableArray[TypeSymbol].Empty
+            } else {
+                break
+            }
+        }
+    }
+
+    private func AddMetadataMembersOf(
+        set ReferenceImageSet,
+        importContext CompilationImportContext,
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        declaringType TypeSymbol,
+        includeStatic bool,
+        name string?,
+        seenVirtualMethodSlots HashSet[MetadataMethodSymbol]?,
+        seenPropertyNames HashSet[string]?,
+        seenEventNames HashSet[string]?,
+        result ImmutableArray[Symbol].Builder
+    ) {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let module = definition.Module
+        var scopeNames List[string]? = nil
+        for property in definition.Properties {
+            if name != nil && !MetadataMemberNameMatches(definition, property.Name, name, &scopeNames) {
+                continue
+            }
+            let getter = if !property.Getter.IsNil {
+                module.GetMethodSymbol(property.Getter)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            let setter = if !property.Setter.IsNil {
+                module.GetMethodSymbol(property.Setter)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            let getterPublic = getter != nil && (getter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
+            let setterPublic = setter != nil && (setter.Flags & MethodAttributes.MemberAccessMask) ==
+            MethodAttributes.Public
+            if !getterPublic && !setterPublic {
+                continue
+            }
+            let accessor = getter ?? setter
+            let isStatic = accessor != nil && (accessor.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(property) || !property.Signature.Parameters.IsEmpty {
+                continue
+            }
+            if !isStatic && seenPropertyNames != nil && !seenPropertyNames.Add(property.Name) {
+                continue
+            }
+            let cachedProperty = metadataMembers.GetOrAdd(
+                (property, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    var propType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyPropertyType(property, typeArguments, importContext)
+                    )
+                    if propType is ByRefTypeSymbol byRef {
+                        propType = byRef.PointeeType
+                    }
+                    let returnRefKind = GetMetadataPropertyReturnRefKind(property, getter)
+                    let isInitOnly = setter != nil && MetadataMemberLookup.HasCompleteReadableSignature(setter) &&
+                        IsMetadataInitOnlySetter(setter)
+                    let getterAccessibility = if getter == nil {
+                        default(Accessibility?)
+                    } else {
+                        ClrAccessibility(getter.Flags)
+                    }
+                    let setterAccessibility = if setter == nil {
+                        default(Accessibility?)
+                    } else {
+                        ClrAccessibility(setter.Flags)
+                    }
+                    let symbol = PropertySymbol(
+                        property.Name,
+                        propType,
+                        Accessibility.Public,
+                        hasGetter: getter != nil,
+                        hasSetter: setter != nil,
+                        isAutoProperty: false,
+                        isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
+                        isOverride: accessor != nil && IsMetadataOverrideAccessor(accessor),
+                        isStatic: isStatic,
+                        isInitOnly: isInitOnly,
+                        getterAccessibility: getterAccessibility,
+                        setterAccessibility: setterAccessibility,
+                        metadataIsAbstract: accessor != nil && (accessor.Flags & MethodAttributes.Abstract) != 0
+                    ){ReturnRefKind = returnRefKind}
+                    symbol.MetadataMember = property
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
+            )
+            result.Add(cachedProperty)
+        }
+        for field in definition.Fields {
+            if (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
+                continue
+            }
+            let isStatic = (field.Flags & FieldAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if name != nil && !MetadataMemberNameMatches(definition, field.Name, name, &scopeNames) {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(field) {
+                continue
+            }
+            let cachedField = metadataMembers.GetOrAdd(
+                (field, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let fieldType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyFieldType(field, typeArguments, importContext)
+                    )
+                    var isConst = field.IsLiteral && field.TryGetRawConstantValue(out var constantValue)
+                    if !isConst &&
+                        isStatic &&
+                        (field.Flags & FieldAttributes.InitOnly) != 0 &&
+                        field.TryGetDecimalConstantValue(out var decimalValue) {
+                        isConst = true
+                        constantValue = decimalValue
+                    }
+                    let symbol = FieldSymbol(
+                        field.Name,
+                        fieldType,
+                        Accessibility.Public,
+                        isReadOnly: (field.Flags & FieldAttributes.InitOnly) != 0,
+                        isStatic: isStatic,
+                        isConst: isConst
+                    )
+                    symbol.MetadataMember = field
+                    if isConst {
+                        symbol.SetConstantValue(constantValue)
+                    }
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
+            )
+            result.Add(cachedField)
+        }
+        for method in definition.Methods {
+            if (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                (method.Flags & MethodAttributes.SpecialName) != 0 {
+                continue
+            }
+            let isStatic = (method.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if name != nil && !MetadataMemberNameMatches(definition, method.Name, name, &scopeNames) {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                continue
+            }
+            if !isStatic &&
+                seenVirtualMethodSlots != nil &&
+                (method.Flags & MethodAttributes.Virtual) != 0 &&
+                !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method, importContext)) {
+                continue
+            }
+            let cachedMethod = metadataMembers.GetOrAdd(
+                (method, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let (returnType, parameters) = MetadataNullability.ApplyMethodSignature(
+                        method,
+                        typeArguments,
+                        importContext
+                    )
+                    return cast[Symbol](ConstructedMetadataMethodSymbol(method, declaringType, returnType, parameters))
+                }
+            )
+            result.Add(cachedMethod)
+        }
+        for ev in definition.Events {
+            if name != nil && !MetadataMemberNameMatches(definition, ev.Name, name, &scopeNames) {
+                continue
+            }
+            let adder = if !ev.Adder.IsNil {
+                module.GetMethodSymbol(ev.Adder)
+            } else {
+                default(MetadataMethodSymbol?)
+            }
+            if adder == nil || (adder.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            let isStatic = (adder.Flags & MethodAttributes.Static) != 0
+            if isStatic && !includeStatic {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(ev) {
+                continue
+            }
+            if !isStatic && seenEventNames != nil && !seenEventNames.Add(ev.Name) {
+                continue
+            }
+            let cachedEvent = metadataMembers.GetOrAdd(
+                (ev, definition, typeArguments),
+                (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
+                    using let createScope = NullabilityOptions.Enter(
+                        compilation.Nullability,
+                        compilation.PlatformNilChecks
+                    )
+                    let handlerType = MetadataMemberLookup.StripModifiers(
+                        MetadataNullability.ApplyEventHandlerType(ev, typeArguments, importContext)
+                    )
+                    let symbol = EventSymbol(
+                        ev.Name,
+                        handlerType,
+                        Accessibility.Public,
+                        isFieldLike: false,
+                        isVirtual: (adder.Flags & MethodAttributes.Virtual) != 0,
+                        isOverride: IsMetadataOverrideAccessor(adder),
+                        isStatic: isStatic
+                    )
+                    symbol.MetadataMember = ev
+                    symbol.AnchorContainingType(declaringType)
+                    return cast[Symbol](symbol)
+                }
+            )
+            result.Add(cachedEvent)
+        }
+    }
+
+    private func IsMetadataOverrideAccessor(accessor MetadataMethodSymbol) bool -> (
+        accessor.Flags & MethodAttributes.Virtual
+    ) != 0 &&
+        (accessor.Flags & MethodAttributes.NewSlot) == 0
+
+    private func MetadataMemberNameMatches(
+        definition MetadataTypeSymbol,
+        rawName string,
+        emittedName string,
+        ref scopeNames List[string]?
+    ) bool {
+        if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
+            return true
+        }
+        if !SyntaxFacts.IsReservedIdentifier(rawName, IdentifierNameContext.General) {
+            return false
+        }
+        scopeNames ??= MetadataExtensionMethodIndex.BuildReadableScopeNames(definition)
+        return string.Equals(
+            SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
+            emittedName,
+            StringComparison.Ordinal
+        )
+    }
+
+    private func GetMetadataPropertyReturnRefKind(
+        property MetadataPropertySymbol,
+        getter MetadataMethodSymbol?
+    ) RefKind {
+        let rawPropType = property.Signature.ReturnType
+        let getterReadable = getter != nil && MetadataMemberLookup.HasCompleteReadableSignature(getter)
+        let isByRef = MetadataModifiers.Strip(rawPropType) is ByRefTypeSymbol ||
+            (getterReadable && MetadataModifiers.Strip(getter!!.Signature.ReturnType) is ByRefTypeSymbol)
+        if !isByRef {
+            return RefKind.None
+        }
+        let reader = property.Owner.Module.Reader
+        if HasRequiredMetadataModifier(rawPropType, "System.Runtime.InteropServices.InAttribute") ||
+            MetadataAttributes.HasAttribute(
+            reader,
+            property.Handle,
+            MetadataAttributes.CompilerServicesNamespace,
+            MetadataAttributes.IsReadOnlyName
+        ) {
+            return RefKind.RefReadOnly
+        }
+        if getter != nil {
+            if getterReadable &&
+                HasRequiredMetadataModifier(getter.Signature.ReturnType, "System.Runtime.InteropServices.InAttribute") {
+                return RefKind.RefReadOnly
+            }
+            let getterDef = reader.GetMethodDefinition(getter.Handle)
+            for paramHandle in getterDef.GetParameters() {
+                if reader.GetParameter(paramHandle).SequenceNumber == 0 {
+                    if MetadataAttributes.HasAttribute(
+                        reader,
+                        paramHandle,
+                        MetadataAttributes.CompilerServicesNamespace,
+                        MetadataAttributes.IsReadOnlyName
+                    ) {
+                        return RefKind.RefReadOnly
+                    }
+                    break
+                }
+            }
+        }
+        return RefKind.Ref
+    }
+
+    private func IsMetadataInitOnlySetter(setter MetadataMethodSymbol) bool -> HasRequiredMetadataModifier(
+        setter.Signature.ReturnType,
+        "System.Runtime.CompilerServices.IsExternalInit"
+    )
+
+    private func HasRequiredMetadataModifier(type TypeSymbol, modifierFullName string) bool {
+        for modifier in MetadataModifiers.Of(type) {
+            if modifier.IsRequired && IsMetadataModifierNamed(modifier.Type, modifierFullName) {
+                return true
+            }
+        }
+        if MetadataModifiers.Strip(type) is ByRefTypeSymbol byRef {
+            for modifier in MetadataModifiers.Of(byRef.PointeeType) {
+                if modifier.IsRequired && IsMetadataModifierNamed(modifier.Type, modifierFullName) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsMetadataModifierNamed(type TypeSymbol, fullName string) bool -> switch type {
+        case def is MetadataTypeSymbol: string.Equals(def.FullName, fullName, StringComparison.Ordinal)
+        case missing is MissingTypeSymbol: string.Equals(missing.FullName, fullName, StringComparison.Ordinal)
+        default: false
+    }
+
     private func AddClrMembers(
         receiver TypeSymbol,
         clrType Type,
@@ -1208,8 +2195,7 @@ partial class SemanticModel {
         overridden ImportedOverrides? = nil
     ) {
         for property in ClrTypeUtilities.SafeGetProperties(clrType, flags) {
-            if property.GetIndexParameters()
-                .Length == 0 &&
+            if property.GetIndexParameters().Length == 0 &&
                 (name == nil || ClrTypeUtilities.EmittedMemberNameMatches(property, name)) &&
                 !(overridden?.Covers(property.GetMethod) ?? false) &&
                 !(overridden?.Covers(property.SetMethod) ?? false) {
@@ -1259,6 +2245,7 @@ partial class SemanticModel {
     // The type of each member goes through the ADR-0193 readers at the receiver, never through the
     // CLR type, so that `[Nullable]` metadata and the receiver's type arguments apply.
     private func CreateImportedMemberSymbol(receiver TypeSymbol?, member MemberInfo) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let owner = receiver ?? ImportedTypeSymbol.GetWithoutNullability(
             member.DeclaringType ?? typeof(object),
             NullabilityFreeReason.TypeStructure
@@ -1449,12 +2436,7 @@ partial class SemanticModel {
             }
             for location in declaration.PartialPartLocations {
                 if SourcePathIdentity.AreSame(location.FileName, declared.SyntaxTree.Text?.FileName) &&
-                    location
-                    .Span
-                    .Start == declared
-                    .Identifier
-                    .Span
-                    .Start {
+                    location.Span.Start == declared.Identifier.Span.Start {
                     return true
                 }
             }

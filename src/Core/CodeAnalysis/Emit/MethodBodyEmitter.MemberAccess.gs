@@ -12,7 +12,6 @@ import GSharp.Core.CodeAnalysis.Lowering.Iterators
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
@@ -27,11 +26,9 @@ import System.Reflection.Metadata.Ecma335
 /// statement/expression dispatch, and small shared helpers).
 internal partial class MethodBodyEmitter {
     private func IsHeapPromotedFixedBufferVariable(variable VariableSymbol) bool -> this.asyncFieldMap != nil ||
+        this.isRuntimeAsync ||
         this.iteratorEmitCtx != nil ||
-        this
-        .enclosingClosure
-        ?.CaptureFields
-        .ContainsKey(variable) == true ||
+        this.enclosingClosure?.CaptureFields.ContainsKey(variable) == true ||
         object.ReferenceEquals(variable, this.structThisParameter)
 
     private func EmitLoadVariable(variable VariableSymbol) {
@@ -81,11 +78,7 @@ internal partial class MethodBodyEmitter {
         // <Program>; load via ldsfld so cross-method access (and reads
         // from other assemblies) share storage.
         if variable is GlobalVariableSymbol gv &&
-            this
-            .outer
-            .cache
-            .GlobalFieldDefs
-            .TryGetValue(gv, out var fieldHandle) {
+            this.outer.cache.GlobalFieldDefs.TryGetValue(gv, out var fieldHandle) {
             this.il.OpCode(ILOpCode.Ldsfld)
             this.il.Token(fieldHandle)
             return
@@ -124,15 +117,8 @@ internal partial class MethodBodyEmitter {
         // closure receiver UNDER it. Use a temp local of the value type
         // to swap stack order without spawning a scratch local field.
         if this.enclosingClosure == nil ||
-            !this
-            .enclosingClosure
-            .CaptureFields
-            .TryGetValue(variable, out var capField) ||
-            !this
-            .outer
-            .cache
-            .StructFieldDefs
-            .TryGetValue(capField, out var capFieldHandle) {
+            !this.enclosingClosure.CaptureFields.TryGetValue(variable, out var capField) ||
+            !this.outer.cache.StructFieldDefs.TryGetValue(capField, out var capFieldHandle) {
             return false
         }
         return false
@@ -183,11 +169,7 @@ internal partial class MethodBodyEmitter {
         // the entry-point method body).
         if variable is GlobalVariableSymbol gv &&
             (!gv.IsConst || this.outer.emitCtx.CurrentStaticConstructorOwner is PackageSymbol) &&
-            this
-            .outer
-            .cache
-            .GlobalFieldDefs
-            .TryGetValue(gv, out var fieldHandle) {
+            this.outer.cache.GlobalFieldDefs.TryGetValue(gv, out var fieldHandle) {
             this.il.OpCode(ILOpCode.Stsfld)
             this.il.Token(fieldHandle)
             return
@@ -232,7 +214,7 @@ internal partial class MethodBodyEmitter {
             // honors), structs, etc. `ldelem <token>` works for these
             // because the verifier matches the static element type.
             this.il.OpCode(ILOpCode.Ldelem)
-            this.il.Token(this.outer.memberRefs.GetExactTypeToken(elementType))
+            this.il.Token(this.ResolveExactTypeToken(elementType))
         }
     }
 
@@ -260,51 +242,17 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Stelem_ref)
         } else {
             this.il.OpCode(ILOpCode.Stelem)
-            this.il.Token(this.outer.memberRefs.GetExactTypeToken(elementType))
+            this.il.Token(this.ResolveExactTypeToken(elementType))
         }
     }
 
     private func EmitMapIndexRead(idx BoundIndexExpression) {
-        // Phase 3.A.4 emit: `m[k]` lowers to `Dictionary<K,V>::TryGetValue(K, out V)`
-        // — we then pop the returned bool and load the out value. TryGetValue
-        // zero-initialises the out parameter when the key is missing, matching
-        // the interpreter's Go zero-value semantics rather than throwing as
-        // `get_Item` would.
         let mapType = cast[MapTypeSymbol](idx.Target.Type)
-        let dictType Type? = mapType.ClrType
-        // Issue #3301: a map keyed or valued by a same-compilation user
-        // struct has no erased CLR Dictionary<,> to reflect on
-        // (MapTypeSymbol.ClrType is null until after emission — the #409
-        // symbol-only value types), so the reflection lookup below would
-        // NRE. Route the call through the reified TypeSpec-parented
-        // MemberRef instead, mirroring the #1481 symbolic map-literal path.
-        //
-        // Issue #4015: the closed `Dictionary<K, V>` can also EXIST and still
-        // refuse to answer. `MapTypeSymbol.MakeClrType` builds it with
-        // `typeof(Dictionary<,>).MakeGenericType(…)`, which hands back a
-        // `TypeBuilderInstantiation` whenever a type argument is not itself a
-        // host `RuntimeType` — true of every CLR type resolved through the
-        // reference load context, so `map[string, DateTime]` as much as
-        // `map[string, ImportedBase]`. Its `GetMethod` throws
-        // `NotSupportedException`, which surfaced as the internal-error GS9998.
-        // The symbolic MemberRef is the right answer in that case too.
         var tryGetRef MemberReferenceHandle
-        if dictType == nil {
-            tryGetRef = this.outer.memberRefs.GetMapTryGetValueReference(mapType)
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(mapType) ||
+            !MetadataTypeSymbolQueries.TryGetLegacyClrType(mapType, out var dictType) {
+            tryGetRef = this.ResolveMapMemberRef(mapType, "TryGetValue")
         } else {
-            // Issue #4023: take the overload's parameter types from the
-            // dictionary's OWN generic arguments rather than from the map
-            // symbol's key/value ClrTypes. Now that a map over an imported
-            // key or value carries a context-correct closed
-            // `Dictionary<K, V>` (MapTypeSymbol.TryMakeClrTypeInReferenceContext),
-            // the two can disagree about reflection context — a
-            // MetadataLoadContext `Dictionary<string, ImportedBase>` asked for
-            // an overload described by the HOST `typeof(string)` answers
-            // `ArgumentException: Type must be a type provided by the
-            // MetadataLoadContext`, which surfaced as GS9998 on a plain
-            // `m[k]`. The carrier's own arguments are in the carrier's context
-            // by construction. The catch keeps both cross-context shapes on
-            // the symbolic MemberRef rather than crashing.
             var tryGet MethodInfo?
             try {
                 let dictionaryArguments = if dictType.IsGenericType && !dictType.IsGenericTypeDefinition {
@@ -335,7 +283,7 @@ internal partial class MethodBodyEmitter {
                 tryGet = nil
             }
             tryGetRef = if tryGet == nil {
-                this.outer.memberRefs.GetMapTryGetValueReference(mapType)
+                this.ResolveMapMemberRef(mapType, "TryGetValue")
             } else {
                 this.outer.memberRefs.GetMethodReference(tryGet)
             }
@@ -377,14 +325,9 @@ internal partial class MethodBodyEmitter {
         // local, then push it back as the expression result.
         let targetType = ixa.TargetExpression?.Type ?? BoundNodeForm.VariableTarget(ixa).Type
         let mapType = cast[MapTypeSymbol](targetType)
-        let dictType Type? = mapType.ClrType
-        // Issue #3301: same-compilation user-struct key/value — no erased
-        // CLR Dictionary<,> to reflect on; use the #1481 symbolic MemberRef.
-        // Issue #4015: and the same when the closed type EXISTS but is a
-        // `TypeBuilderInstantiation` that refuses to resolve members — see
-        // `EmitMapIndexRead`.
         var setItem MethodInfo? = nil
-        if dictType != nil {
+        if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(mapType) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(mapType, out var dictType) {
             try {
                 setItem = dictType.GetMethod("set_Item")
             } catch (NotSupportedException) {
@@ -393,7 +336,7 @@ internal partial class MethodBodyEmitter {
             }
         }
         let setItemRef = if setItem == nil {
-            this.outer.memberRefs.GetMapSetItemReference(mapType)
+            this.ResolveMapMemberRef(mapType, "set_Item")
         } else {
             this.outer.memberRefs.GetMethodReference(setItem)
         }
@@ -438,7 +381,7 @@ internal partial class MethodBodyEmitter {
             fa.Field
         )
         if this.enclosingClosure?.CaptureFields.ContainsValue(fa.Field) == true {
-            fieldContainer = this.enclosingClosure!!.ConstructedClassSym
+            fieldContainer = this.enclosingClosure.ConstructedClassSym
         }
         var fieldHandle EntityHandle
         if fa.InterfaceType is {} interfaceType {
@@ -471,7 +414,7 @@ internal partial class MethodBodyEmitter {
         if fa.Receiver.Type is TypeParameterSymbol fieldReceiverTp {
             this.EmitExpression(fa.Receiver!!)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(fieldReceiverTp))
+            this.il.Token(this.ResolveElementTypeToken(fieldReceiverTp))
             this.il.OpCode(ILOpCode.Ldfld)
             this.il.Token(fieldHandle)
             this.EmitNarrowingCastIfNeeded(GetEffectiveFieldType(fa), fa.NarrowedType)
@@ -483,10 +426,7 @@ internal partial class MethodBodyEmitter {
         // back to value form otherwise (CLI permits ldfld on a value-type
         // value on stack).
         let receiverIsClass = (fa.Receiver!!.Type is StructSymbol rs && rs.IsClass) ||
-            fa.Receiver!!
-            .Type
-            ?.ClrType
-            ?.IsValueType == false
+            MethodBodyHandleQueries.IsImportedReferenceType(fa.Receiver!!.Type)
         if !receiverIsClass && fa.Receiver is BoundDereferenceExpression deref && TypeSymbol.IsUnmanagedPointer(
             deref.Operand.Type
         ) {
@@ -534,7 +474,7 @@ internal partial class MethodBodyEmitter {
             fas.Field
         )
         if this.enclosingClosure?.CaptureFields.ContainsValue(fas.Field) == true {
-            fieldContainer = this.enclosingClosure!!.ConstructedClassSym
+            fieldContainer = this.enclosingClosure.ConstructedClassSym
         }
         var fieldHandle EntityHandle
         if fas.InterfaceType is {} interfaceType {
@@ -574,8 +514,7 @@ internal partial class MethodBodyEmitter {
             // the write. The field is re-read through the address afterwards to
             // leave the assigned value as the expression result.
             let addressReceiver BoundExpression? = if fas.ReceiverExpression is BoundDereferenceExpression drefRecv &&
-                !BoundNodeForm
-                .DeclaringType(fas).IsClass && TypeSymbol.IsUnmanagedPointer(drefRecv.Operand.Type) {
+                !BoundNodeForm.DeclaringType(fas).IsClass && TypeSymbol.IsUnmanagedPointer(drefRecv.Operand.Type) {
                 drefRecv.Operand
             } else {
                 default(BoundExpression?)
@@ -610,17 +549,15 @@ internal partial class MethodBodyEmitter {
             // the read/variable-receiver-write paths.
             if addressReceiver == nil && fas.ReceiverExpression!!.Type is TypeParameterSymbol fieldExprAssnTp {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(fieldExprAssnTp))
+                this.il.Token(this.ResolveElementTypeToken(fieldExprAssnTp))
             }
             this.EmitExpression(fas.Value)
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(valueSlot)
             let exprDeclaringStruct = BoundNodeForm.DeclaringType(fas)
-            if !exprDeclaringStruct.IsClass &&
-                fas
-                .Field
-                .IsReadOnly &&
-                exprDeclaringStruct.ClrType == nil &&
+            if !exprDeclaringStruct.IsClass && fas.Field.IsReadOnly && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                exprDeclaringStruct
+            ) &&
                 this
                 .outer
                 .userTokens
@@ -678,13 +615,13 @@ internal partial class MethodBodyEmitter {
         if fieldReceiver.Type is TypeParameterSymbol fieldAssnTp {
             this.EmitLoadVariable(fieldReceiver)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(fieldAssnTp))
+            this.il.Token(this.ResolveElementTypeToken(fieldAssnTp))
             this.EmitExpression(fas.Value)
             this.il.OpCode(ILOpCode.Stfld)
             this.il.Token(fieldHandle)
             this.EmitLoadVariable(fieldReceiver)
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(fieldAssnTp))
+            this.il.Token(this.ResolveElementTypeToken(fieldAssnTp))
             this.il.OpCode(ILOpCode.Ldfld)
             this.il.Token(fieldHandle)
             return
@@ -704,7 +641,7 @@ internal partial class MethodBodyEmitter {
             return
         }
         if fas.Field.IsReadOnly && !object.ReferenceEquals(fieldReceiver, this.structThisParameter) &&
-            declaringStruct.ClrType == nil &&
+            !MetadataTypeSymbolQueries.IsImportedAggregate(declaringStruct) &&
             this
             .outer
             .userTokens
@@ -754,9 +691,7 @@ internal partial class MethodBodyEmitter {
         // ldflda + initobj instead of pushing a value + stfld. This avoids
         // the invalid ldnull;stfld<ValueType> pattern and removes the need
         // for a temp local.
-        if fas.Value is BoundDefaultExpression defaultExpr && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            defaultExpr.Type
-        ) {
+        if fas.Value is BoundDefaultExpression defaultExpr && MethodBodyHandleQueries.IsValueType(defaultExpr.Type) {
             // Emit: receiver-address; ldflda field; initobj T
             if !this.TryLoadVariableAddress(fieldReceiver) {
                 throw InvalidOperationException(
@@ -766,7 +701,7 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ldflda)
             this.il.Token(fieldHandle)
             this.il.OpCode(ILOpCode.Initobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(defaultExpr.Type))
+            this.il.Token(this.ResolveElementTypeToken(defaultExpr.Type))
             // Leave the assigned value on the stack as the expression result.
             if !this.TryLoadVariableAddress(fieldReceiver) {
                 throw InvalidOperationException(
@@ -827,15 +762,14 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .userTokens
                     .ResolveUserPropertyAccessorToken(getterContainer, access.Property, wantSetter: false)
-            } else if this
-                .outer
-                .cache
-                .PropertyAccessorHandles
-                .TryGetValue(access.Property, out var handles) &&
+            } else if this.outer.cache.PropertyAccessorHandles.TryGetValue(access.Property, out var handles) &&
                 (handles.Getter != nil) {
                 getterHandle = handles.Getter!!
             } else if access.StructType is StructSymbol importedGetterContainer &&
-                (importedGetterContainer.ClrType != nil || access.Property.ImportedMember != nil) {
+                (
+                MetadataTypeSymbolQueries.IsImportedAggregate(importedGetterContainer) ||
+                    access.Property.ImportedMember != nil
+            ) {
                 // Issue #2291: a property on an IMPORTED type (e.g. a C# record's
                 // auto-property) has no planned PropertyAccessorHandles entry —
                 // resolve its getter MethodRef directly off the imported CLR type.
@@ -859,7 +793,7 @@ internal partial class MethodBodyEmitter {
         if access.Receiver.Type is TypeParameterSymbol tpReceiver {
             this.EmitConstrainedTypeParameterReceiver(access.Receiver!!)
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(tpReceiver))
+            this.il.Token(this.ResolveElementTypeToken(tpReceiver))
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(getterHandle)
             this.EmitPropertyReadTail(access, addressOnly)
@@ -914,15 +848,11 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .userTokens
                     .ResolveUserPropertyAccessorToken(setterContainer, assn.Property, wantSetter: true)
-            } else if this
-                .outer
-                .cache
-                .PropertyAccessorHandles
-                .TryGetValue(assn.Property, out var handles) &&
+            } else if this.outer.cache.PropertyAccessorHandles.TryGetValue(assn.Property, out var handles) &&
                 (handles.Setter != nil) {
                 setterHandle = handles.Setter!!
             } else if assn.StructType is StructSymbol structType &&
-                (structType.ClrType != nil || assn.Property.ImportedMember != nil) {
+                (MetadataTypeSymbolQueries.IsImportedAggregate(structType) || assn.Property.ImportedMember != nil) {
                 // Issue #2291: mirrors the getter fallback above for IMPORTED
                 // properties with no planned PropertyAccessorHandles entry.
                 setterHandle = this
@@ -963,7 +893,7 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(valueSlot)
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(tpAssnReceiver))
+            this.il.Token(this.ResolveElementTypeToken(tpAssnReceiver))
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(setterHandle)
             this.il.LoadLocal(valueSlot)
@@ -989,19 +919,17 @@ internal partial class MethodBodyEmitter {
         property PropertyInfo,
         receiverType TypeSymbol?
     ) MemberReferenceHandle? {
-        let symbolicNullable = receiverType as NullableTypeSymbol
         let propertyOwner = property.DeclaringType
-        if symbolicNullable != nil && NullableLifting.IsAnyValueTypeNullable(symbolicNullable) &&
+        if receiverType != nil &&
+            receiverType.IsValueTypeNullable &&
             propertyOwner != nil &&
             propertyOwner.IsGenericType &&
-            propertyOwner
-            .GetGenericTypeDefinition()
-            .FullName == "System.Nullable`1" &&
+            propertyOwner.GetGenericTypeDefinition().FullName == "System.Nullable`1" &&
             (property.Name == "Value" || property.Name == "HasValue") {
             return if property.Name == "Value" {
-                this.GetNullableValueRef(symbolicNullable)
+                this.GetNullableValueRef(receiverType)
             } else {
-                this.GetNullableHasValueRef(symbolicNullable)
+                this.GetNullableHasValueRef(receiverType)
             }
         }
         return nil
@@ -1016,18 +944,27 @@ internal partial class MethodBodyEmitter {
                 constrainedProperty,
                 wantSetter: false
             ) ??
+                ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
+                constrainedProperty,
+                wantSetter: false,
+                nonPublic: true
+            ) ??
                 throw InvalidOperationException(
                 "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public getter."
             )
-            this.EmitConstrainedTypeParameterReceiver(
-                Invariant.Required(
-                    access.Receiver,
-                    "a constrained property access has a receiver",
-                    expression: "access.Receiver"
-                )
+            let constrainedReceiver = Invariant.Required(
+                access.Receiver,
+                "a constrained property access has a receiver",
+                expression: "access.Receiver"
             )
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(access.ConstrainedReceiverTypeParameter!!))
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(constrainedReceiver, access.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            }
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.ResolveElementTypeToken(access.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(
                 this.outer.memberRefs.GetMethodEntityHandle(constrainedGetter, access.ConstrainedInterfaceType)
@@ -1056,9 +993,21 @@ internal partial class MethodBodyEmitter {
         // EmitInstanceReceiver already loaded `ldloca` for them; emitting
         // `callvirt` against a value-type method with a managed-pointer
         // receiver produces invalid IL.
-        let receiverIsValueType = receiver != nil && ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type)
+        let receiverIsValueType = receiver != nil && MethodBodyHandleQueries.IsValueType(receiver.Type)
         switch access.Member {
             case property is PropertyInfo {
+                // Issue #6402: emit `ldlen; conv.i4` for `Length` on 1D SZ-arrays.
+                // This matches Roslyn and lets the JIT eliminate bounds checks.
+                if !isStatic && receiver != nil && property.Name == "Length" && ClrTypeUtilities.AreSame(
+                    property.DeclaringType,
+                    typeof(Array)
+                ) &&
+                    IsSzArrayType(receiver.Type) {
+                    this.il.OpCode(ILOpCode.Ldlen)
+                    this.il.OpCode(ILOpCode.Conv_i4)
+                    this.EmitNarrowingCastIfNeeded(access.EffectiveDeclaredType, access.NarrowedType)
+                    break
+                }
                 // Issue #1582: an inherited property from a metadata base may
                 // expose only a `protected` / `protected internal` getter. Try
                 // the public accessor first (unchanged IL for existing samples),
@@ -1214,7 +1163,7 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(valueSlot)
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(assn.ConstrainedReceiverTypeParameter!!))
+            this.il.Token(this.ResolveElementTypeToken(assn.ConstrainedReceiverTypeParameter!!))
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(constrainedSetter, assn.ConstrainedInterfaceType))
             this.il.LoadLocal(valueSlot)
@@ -1226,7 +1175,7 @@ internal partial class MethodBodyEmitter {
         this.EmitExpression(assn.Value)
         this.il.OpCode(ILOpCode.Dup)
         this.il.StoreLocal(valueSlot)
-        let receiverIsValueType = receiver != nil && ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type)
+        let receiverIsValueType = receiver != nil && MethodBodyHandleQueries.IsValueType(receiver.Type)
         switch assn.Member {
             case property is PropertyInfo {
                 // Issue #1582: fall back to a non-public setter for an inherited
@@ -1298,71 +1247,31 @@ internal partial class MethodBodyEmitter {
                 idx.Indexer,
                 wantSetter: false
             ) ??
+                ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
+                idx.Indexer,
+                wantSetter: false,
+                nonPublic: true
+            ) ??
                 throw InvalidOperationException(
                 "Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no public getter."
             )
-            this.EmitConstrainedTypeParameterReceiver(idx.Target)
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(idx.Target, idx.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(idx.Target)
+            }
             for arg in idx.Arguments {
                 this.EmitExpression(arg)
             }
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(idx.ConstrainedReceiverTypeParameter!!))
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.ResolveElementTypeToken(idx.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(constrainedGetter, idx.ConstrainedInterfaceType))
             return
         }
-        // #313: indexing an erased generic over a type parameter (e.g.
-        // `items[0]` where `items: List[T]`, or `map["k"]` where
-        // `map: Dictionary[string, T]`). At runtime the receiver is a closed
-        // generic (e.g. `List<int32>`) but is typed as the erased
-        // `List<object>`; a `callvirt List<object>::get_Item` would fail.
-        // Route the read through the non-generic System.Collections.IList /
-        // IDictionary interfaces, which return the element as System.Object —
-        // exactly the erased shape of the type parameter.
-        if idx
-            .Target
-            .Type is ImportedTypeSymbol erasedGen &&
-            erasedGen.HasTypeParameterArgument &&
-            idx
-            .Target
-            .Type
-            .ClrType is Type erasedClr &&
-            idx
-            .Arguments
-            .Length == 1 {
-            // Issue #3705 (family 3): `erasedClr` is an imported type, so it is
-            // a MetadataLoadContext type on every `/reference:` compile — a
-            // host `typeof(IList).IsAssignableFrom(...)` is silently false
-            // there and the erasure below is skipped, emitting a
-            // `callvirt List<object>::get_Item` that cannot bind at runtime.
-            if ClrLoadContext.Satisfies(erasedClr, typeof(IList)) && idx.Arguments[0].Type == TypeSymbol.Int32 {
-                this.EmitInstanceReceiver(idx.Target)
-                this.il.OpCode(ILOpCode.Castclass)
-                this.il.Token(EntityHandle(this.outer.memberRefs.GetTypeReference(typeof(IList))))
-                this.EmitExpression(idx.Arguments[0])
-                let iListGetter = BclMember.Getter(typeof(IList), "Item")
-                this.il.OpCode(ILOpCode.Callvirt)
-                this.il.Token(this.outer.memberRefs.GetMethodReference(iListGetter))
-                this.EmitErasedObjectReturnWidening(TypeSymbol.Object, idx.Type)
-                return
-            }
-            if ClrLoadContext.Satisfies(erasedClr, typeof(IDictionary)) {
-                this.EmitInstanceReceiver(idx.Target)
-                this.il.OpCode(ILOpCode.Castclass)
-                this.il.Token(EntityHandle(this.outer.memberRefs.GetTypeReference(typeof(IDictionary))))
-                this.EmitExpression(idx.Arguments[0])
-                if ReflectionMetadataEmitter.IsValueTypeSymbol(idx.Arguments[0].Type) {
-                    this.il.OpCode(ILOpCode.Box)
-                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(idx.Arguments[0].Type))
-                }
-                let iDictGetter = BclMember.Getter(typeof(IDictionary), "Item")
-                this.il.OpCode(ILOpCode.Callvirt)
-                this.il.Token(this.outer.memberRefs.GetMethodReference(iDictGetter))
-                this.EmitErasedObjectReturnWidening(TypeSymbol.Object, idx.Type)
-                return
-            }
-        }
-        // Phase 4 emit parity: indexer read. `d[k]` -> `callvirt get_Item(k)`.
+        // ADR-0087: generic receivers are reified. Keep the selected accessor
+        // and receiver storage instead of erasing dispatch through IList/IDictionary.
         this.EmitInstanceReceiver(
             idx.Target,
             isReadOnlyCall: idx.Indexer.GetMethod is {} readGetter && RefCapabilities.IsReadOnlyMethod(readGetter)
@@ -1380,14 +1289,7 @@ internal partial class MethodBodyEmitter {
             nonPublic: true
         ) ??
             throw InvalidOperationException("Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no getter.")
-        let receiverIsValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(idx.Target.Type)
-        this.il.OpCode(
-            if receiverIsValueType {
-                ILOpCode.Call
-            } else {
-                ILOpCode.Callvirt
-            }
-        )
+        this.il.OpCode(this.InstanceAccessorOpCode(idx.Target))
         // Issue #671: route through the receiver-aware overload so the indexer
         // getter MemberRef parent is the constructed symbolic type when the
         // target is a generic with G# user-defined type arguments.
@@ -1426,15 +1328,20 @@ internal partial class MethodBodyEmitter {
             let constrainedReceiver = ixa.TargetExpression ??
                 BoundVariableExpression(nil, BoundNodeForm.VariableTarget(ixa))
             let constrainedValueSlot = this.indexAssignmentValueSlots[ixa]
-            this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(constrainedReceiver, ixa.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            }
             for arg in ixa.Arguments {
                 this.EmitExpression(arg)
             }
             this.EmitExpression(ixa.Value)
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(constrainedValueSlot)
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(ixa.ConstrainedReceiverTypeParameter!!))
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.ResolveElementTypeToken(ixa.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(setter, ixa.ConstrainedInterfaceType))
             this.il.LoadLocal(constrainedValueSlot)
@@ -1469,7 +1376,7 @@ internal partial class MethodBodyEmitter {
             // Span-like value types require a direct call; ref-returning
             // interface indexers still dispatch virtually (#2525).
             this.il.OpCode(
-                if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) {
+                if MethodBodyHandleQueries.IsValueType(receiver.Type) {
                     ILOpCode.Call
                 } else {
                     ILOpCode.Callvirt
@@ -1495,7 +1402,7 @@ internal partial class MethodBodyEmitter {
         // re-evaluate every index argument).
         let writeReceiver = ixa.TargetExpression ?? BoundVariableExpression(nil, BoundNodeForm.VariableTarget(ixa))
         let targetType = ixa.TargetExpression?.Type ?? BoundNodeForm.VariableTarget(ixa).Type
-        let targetIsValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(targetType)
+        let targetIsValueType = MethodBodyHandleQueries.IsValueType(targetType)
         let slot = this.indexAssignmentValueSlots[ixa]
         this.EmitInstanceReceiver(writeReceiver)
         for arg in ixa.Arguments {
@@ -1530,7 +1437,7 @@ internal partial class MethodBodyEmitter {
     /// @param receiver The bound receiver the accessor is invoked on.
     /// @returns `call` for a value-type receiver, `callvirt` otherwise.
     private func InstanceAccessorOpCode(receiver BoundExpression) ILOpCode {
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) {
+        if MethodBodyHandleQueries.IsValueType(receiver.Type) {
             return ILOpCode.Call
         }
         return ILOpCode.Callvirt
@@ -1549,7 +1456,7 @@ internal partial class MethodBodyEmitter {
         // load (`ldsfld`/`ldloc`) and pass garbage as `this` to the
         // instance call (SIGSEGV at runtime). IsValueTypeSymbol recognises
         // these symbol-only value types alongside enums and built-ins.
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) {
+        if MethodBodyHandleQueries.IsValueType(receiver.Type) {
             // ADR-0184 amendment: the defensive-copy rule now lives in ONE
             // place, shared with the binder's ref-safe-scope walk, so the two
             // cannot disagree about which receivers get copied (they did, and
@@ -1769,24 +1676,14 @@ internal partial class MethodBodyEmitter {
     private func TryEmitBoxedTypeParameterReceiver(receiver BoundExpression, referenceOwner TypeSymbol?) bool {
         // Interface or base dispatch preserves boxed value storage without constructing a generic managed pointer.
         if referenceOwner == nil ||
-            !GSharp
-            .Core
-            .CodeAnalysis
-            .Binding
-            .Binder
-            .IsReferenceTypeForConstraint(referenceOwner.StripToBareShape()) {
+            !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(referenceOwner.StripToBareShape()) {
             return false
         }
         let receiverType = receiver.Type.StripToBareShape()
         let storage = if GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.IsBoxedTypeParameterReceiver(receiver) {
             GSharp.Core.CodeAnalysis.Lowering.SideEffectSpiller.GetReceiverStorageView(receiver)
         } else if receiverType is not TypeParameterSymbol &&
-            GSharp
-            .Core
-            .CodeAnalysis
-            .Binding
-            .Binder
-            .IsReferenceTypeForConstraint(receiverType) {
+            GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(receiverType) {
             receiver
         } else {
             default(BoundExpression?)
@@ -1798,7 +1695,7 @@ internal partial class MethodBodyEmitter {
         let storageType = storage.Type.StripToBareShape()
         if storageType is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(storageType))
+            this.il.Token(this.ResolveElementTypeToken(storageType))
         }
         let castTarget = if receiverType is TypeParameterSymbol && Binder.IsReferenceTypeForConstraint(receiverType) {
             receiverType
@@ -1806,7 +1703,7 @@ internal partial class MethodBodyEmitter {
             referenceOwner
         }
         this.il.OpCode(ILOpCode.Castclass)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(castTarget))
+        this.il.Token(this.ResolveElementTypeToken(castTarget))
         return true
     }
 
@@ -1892,20 +1789,13 @@ internal partial class MethodBodyEmitter {
     private func TryLoadStructVariableAddress(bve BoundVariableExpression) bool {
         let declaredType = bve.Variable.Type
         let effectiveType = bve.Type
-        if bve.NarrowedType == nil || ReflectionMetadataEmitter.IsValueTypeSymbol(declaredType) ||
-            declaredType
-            ?.ClrType
-            ?.IsValueType == true ||
-            !(
-            ReflectionMetadataEmitter.IsValueTypeSymbol(effectiveType) || effectiveType?.ClrType?.IsValueType == true
-        ) {
-            // No boxing narrowing involved (or the variable's own slot is
-            // already a value type) — safe to take the variable's own address.
+        if bve.NarrowedType == nil || MethodBodyHandleQueries.IsValueType(declaredType) ||
+            !MethodBodyHandleQueries.IsValueType(effectiveType) {
             return this.TryLoadVariableAddress(bve.Variable)
         }
         this.EmitLoadVariable(bve.Variable)
         this.il.OpCode(ILOpCode.Unbox)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(effectiveType))
+        this.il.Token(this.ResolveElementTypeToken(effectiveType))
         return true
     }
 
@@ -1916,7 +1806,7 @@ internal partial class MethodBodyEmitter {
         if receiver is BoundVariableExpression bve {
             return this.TryLoadStructVariableAddress(bve)
         }
-        if !ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) && receiver.Type?.ClrType?.IsValueType != true {
+        if !MethodBodyHandleQueries.IsValueType(receiver.Type) {
             return false
         }
         let storage = SideEffectSpiller.GetReceiverStorageView(receiver)
@@ -1927,7 +1817,7 @@ internal partial class MethodBodyEmitter {
         }
         this.EmitExpression(storage)
         this.il.OpCode(ILOpCode.Unbox)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
+        this.il.Token(this.ResolveElementTypeToken(receiver.Type))
         return true
     }
 
@@ -1966,11 +1856,7 @@ internal partial class MethodBodyEmitter {
         // Issue #408 / #191: top-level globals are emitted as static fields
         // on <Program>; their address is taken with ldsflda.
         if variable is GlobalVariableSymbol{IsConst: false} gv &&
-            this
-            .outer
-            .cache
-            .GlobalFieldDefs
-            .TryGetValue(gv, out var fieldHandle) {
+            this.outer.cache.GlobalFieldDefs.TryGetValue(gv, out var fieldHandle) {
             this.il.OpCode(ILOpCode.Ldsflda)
             this.il.Token(fieldHandle)
             return true
@@ -2002,10 +1888,7 @@ internal partial class MethodBodyEmitter {
         }
         // Load receiver address, then ldflda.
         let receiverIsClass = (fa.Receiver.Type is StructSymbol rs && rs.IsClass) ||
-            fa.Receiver!!
-            .Type
-            ?.ClrType
-            ?.IsValueType == false
+            MethodBodyHandleQueries.IsImportedReferenceType(fa.Receiver!!.Type)
         if preserveStorage {
             this.EmitExplicitFieldReceiver(fa.Receiver!!)
         } else if !receiverIsClass && fa.Receiver is BoundDereferenceExpression deref && TypeSymbol.IsUnmanagedPointer(
@@ -2025,15 +1908,13 @@ internal partial class MethodBodyEmitter {
             this.EmitFieldAddress(nested)
         } else if !receiverIsClass &&
             fa.Receiver is BoundClrPropertyAccessExpression clrChainReceiver &&
-            this
-            .TryEmitAddressableClrFieldAddress(clrChainReceiver) {
+            this.TryEmitAddressableClrFieldAddress(clrChainReceiver) {
             // Issue #3185: the receiver is a prior-cell submission global (or
             // a CLR field chain rooted at one); its address is on the stack.
 
         } else if !receiverIsClass &&
             fa.Receiver is BoundIndexExpression elementReceiver &&
-            elementReceiver
-            .IsArrayBackedElementAccess {
+            elementReceiver.IsArrayBackedElementAccess {
             // Issue #3292: the receiver is an array/slice element — root the
             // address chain at the element (`ldelema`) so the field write
             // mutates the stored element in place.
@@ -2069,12 +1950,12 @@ internal partial class MethodBodyEmitter {
             return
         }
         let storage = SideEffectSpiller.GetReceiverStorageView(receiver)
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) && Binder.IsReferenceTypeForConstraint(
+        if MethodBodyHandleQueries.IsValueType(receiver.Type) && Binder.IsReferenceTypeForConstraint(
             storage.Type.StripToBareShape()
         ) {
             this.EmitExpression(storage)
             this.il.OpCode(ILOpCode.Unbox)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
+            this.il.Token(this.ResolveElementTypeToken(receiver.Type))
             return
         }
         if Binder.IsReferenceTypeForConstraint(receiver.Type) || !ExpressionBinder.IsLvalue(receiver) {
@@ -2107,24 +1988,14 @@ internal partial class MethodBodyEmitter {
     }
 
     private func TryGetEmittedFieldDefHandle(field FieldSymbol, out handle FieldDefinitionHandle) bool ->
-    this
-        .outer
-        .cache
-        .StructFieldDefs
-        .TryGetValue(field, out handle) ||
-        this
-        .outer
-        .cache
-        .DeclaredFieldDefs
-        .TryGetValue(field, out handle)
+    this.outer.cache.StructFieldDefs.TryGetValue(field, out handle) ||
+        this.outer.cache.DeclaredFieldDefs.TryGetValue(field, out handle)
+
+    private func IsSzArrayType(type TypeSymbol) bool -> MethodBodyHandleQueries.IsSzArrayType(type)
 
     /// ADR-0039: Emits ldelema for array element address.
     private func EmitLoadElementAddress(elementType TypeSymbol) {
-        let clrType = elementType?.ClrType ?? typeof(object)
-        let token = this
-            .outer
-            .memberRefs
-            .GetExactTypeToken(
+        let token = this.ResolveExactTypeToken(
             elementType ?? TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
         )
         this.il.OpCode(ILOpCode.Ldelema)
@@ -2169,59 +2040,34 @@ internal partial class MethodBodyEmitter {
 
     /// ADR-0039: Emits ldind.* or ldobj for loading a value through a managed pointer.
     private func EmitLoadIndirect(pointeeType TypeSymbol) {
-        // Issue #3501: a value-type `T?` pointee (e.g. an `out x int32?`
-        // parameter) stores/loads the full Nullable<T> struct, but
-        // NullableTypeSymbol borrows the UNDERLYING type's ClrType, so the
-        // primitive arms below would pick the bare-T ldind/stind form and
-        // desynchronize the stack from the Nullable<T> slot (ilverify
-        // StackUnexpected). Route through ldobj/stobj with the wrapper token.
-        if pointeeType is NullableTypeSymbol loadNullable && NullableLifting.IsAnyValueTypeNullable(loadNullable) {
+        if pointeeType.IsValueTypeNullable ||
+            (pointeeType.TryGetStatedNullableUnderlying(out var loadOpenTp) && loadOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(pointeeType))
             return
         }
-        // Issue #4236: `T?` over an OPEN, unconstrained type parameter (e.g.
-        // an `out value T?` parameter inside a `class C[T]` with no `struct`
-        // constraint) is neither caught by the `IsAnyValueTypeNullable` arm
-        // above (T's value-type-ness isn't provable) nor by the bare
-        // `TypeParameterSymbol` arm below (pointeeType is the NullableTypeSymbol
-        // wrapper, not the parameter itself) — it fell through to `ldind.ref`,
-        // which is invalid IL once T is JIT-instantiated as a real value type
-        // (InvalidProgramException at runtime, past ILVerify). GetElementTypeToken
-        // already resolves this shape correctly (ADR-0084 §L5 / issue #814):
-        // `Nullable<T>` when T is struct-constrained, bare `T` otherwise. Route
-        // through ldobj with that token exactly like the provable-value-type arm.
-        if pointeeType is NullableTypeSymbol loadOpenTp && loadOpenTp.UnderlyingType is TypeParameterSymbol {
-            this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
-            return
-        }
-        let clrType = pointeeType.ClrType
-        if clrType.IsSameAs(typeof(int32)) || clrType.IsSameAs(typeof(uint32)) {
+        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(pointeeType)
+        if special == SpecialType.Int32 || special == SpecialType.UInt32 {
             this.il.OpCode(ILOpCode.Ldind_i4)
-        } else if clrType.IsSameAs(typeof(int64)) || clrType.IsSameAs(typeof(uint64)) {
+        } else if special == SpecialType.Int64 || special == SpecialType.UInt64 {
             this.il.OpCode(ILOpCode.Ldind_i8)
-        } else if clrType.IsSameAs(typeof(float32)) {
+        } else if special == SpecialType.Single {
             this.il.OpCode(ILOpCode.Ldind_r4)
-        } else if clrType.IsSameAs(typeof(float64)) {
+        } else if special == SpecialType.Double {
             this.il.OpCode(ILOpCode.Ldind_r8)
-        } else if clrType.IsSameAs(typeof(int16)) {
+        } else if special == SpecialType.Int16 {
             this.il.OpCode(ILOpCode.Ldind_i2)
-        } else if clrType.IsSameAs(typeof(uint16)) || clrType.IsSameAs(typeof(char)) {
-            // Issue #1613: ldind.i2 sign-extends to int32. ushort/char are
-            // unsigned pointees — mirror EmitLoadElement (issue #520) and use
-            // the unsigned form so values >= 0x8000 don't come back negative.
+        } else if special == SpecialType.UInt16 || special == SpecialType.Char {
             this.il.OpCode(ILOpCode.Ldind_u2)
-        } else if clrType.IsSameAs(typeof(int8)) {
+        } else if special == SpecialType.SByte {
             this.il.OpCode(ILOpCode.Ldind_i1)
-        } else if clrType.IsSameAs(typeof(uint8)) || clrType.IsSameAs(typeof(bool)) {
-            // Issue #1613: same fix for byte/bool — ldind.u1 zero-extends.
+        } else if special == SpecialType.Byte || special == SpecialType.Boolean {
             this.il.OpCode(ILOpCode.Ldind_u1)
-        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol {
+        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             this.il.OpCode(ILOpCode.Ldind_i)
-        } else if pointeeType is TypeParameterSymbol || ReflectionMetadataEmitter.IsValueTypeSymbol(pointeeType) {
+        } else if pointeeType is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(pointeeType) {
             this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(pointeeType))
         } else {
             this.il.OpCode(ILOpCode.Ldind_ref)
         }
@@ -2229,47 +2075,30 @@ internal partial class MethodBodyEmitter {
 
     /// ADR-0056 §2: Emits stind.* or stobj to store a value through a managed pointer.
     private func EmitStoreIndirect(pointeeType TypeSymbol) {
-        // Issue #3501: see EmitLoadIndirect — a value-type `T?` pointee needs
-        // the Nullable<T> stobj, not the underlying primitive's stind.
-        if pointeeType is NullableTypeSymbol storeNullable && NullableLifting.IsAnyValueTypeNullable(storeNullable) {
+        if pointeeType.IsValueTypeNullable ||
+            (pointeeType.TryGetStatedNullableUnderlying(out var storeOpenTp) && storeOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(pointeeType))
             return
         }
-        // Issue #4236: mirror of the EmitLoadIndirect arm above — `T?` over an
-        // OPEN, unconstrained type parameter falls through both the
-        // provable-value-type check and the bare-TypeParameterSymbol check, so
-        // storing through the pointer used `stind.ref` (a reference-slot store)
-        // for what can be an exact value-type instantiation at runtime, which
-        // is invalid IL the JIT rejects (InvalidProgramException) even though
-        // ILVerify's abstract-over-open-T checking does not catch it. Reproduced
-        // via `Gsharp.Concurrency.Chan<T>.ReceiveOrPark`'s `out T? value`
-        // parameter self-hosted with T a non-primitive struct.
-        if pointeeType is NullableTypeSymbol storeOpenTp && storeOpenTp.UnderlyingType is TypeParameterSymbol {
-            this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
-            return
-        }
-        let clrType = pointeeType.ClrType
-        if clrType.IsSameAs(typeof(int32)) || clrType.IsSameAs(typeof(uint32)) {
+        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(pointeeType)
+        if special == SpecialType.Int32 || special == SpecialType.UInt32 {
             this.il.OpCode(ILOpCode.Stind_i4)
-        } else if clrType.IsSameAs(typeof(int64)) || clrType.IsSameAs(typeof(uint64)) {
+        } else if special == SpecialType.Int64 || special == SpecialType.UInt64 {
             this.il.OpCode(ILOpCode.Stind_i8)
-        } else if clrType.IsSameAs(typeof(float32)) {
+        } else if special == SpecialType.Single {
             this.il.OpCode(ILOpCode.Stind_r4)
-        } else if clrType.IsSameAs(typeof(float64)) {
+        } else if special == SpecialType.Double {
             this.il.OpCode(ILOpCode.Stind_r8)
-        } else if clrType.IsSameAs(typeof(int16)) || clrType.IsSameAs(typeof(uint16)) || clrType.IsSameAs(
-            typeof(char)
-        ) {
+        } else if special == SpecialType.Int16 || special == SpecialType.UInt16 || special == SpecialType.Char {
             this.il.OpCode(ILOpCode.Stind_i2)
-        } else if clrType.IsSameAs(typeof(uint8)) || clrType.IsSameAs(typeof(int8)) || clrType.IsSameAs(typeof(bool)) {
+        } else if special == SpecialType.Byte || special == SpecialType.SByte || special == SpecialType.Boolean {
             this.il.OpCode(ILOpCode.Stind_i1)
-        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol {
+        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             this.il.OpCode(ILOpCode.Stind_i)
-        } else if pointeeType is TypeParameterSymbol || ReflectionMetadataEmitter.IsValueTypeSymbol(pointeeType) {
+        } else if pointeeType is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(pointeeType) {
             this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(pointeeType))
         } else {
             this.il.OpCode(ILOpCode.Stind_ref)
         }

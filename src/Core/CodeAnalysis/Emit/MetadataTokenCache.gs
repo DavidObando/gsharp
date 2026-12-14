@@ -104,6 +104,53 @@ internal class MetadataTokenCache {
         DataClassCopyConstructorHandles = Dictionary[StructSymbol, MethodDefinitionHandle]()
         DataClassCloneHandles = Dictionary[StructSymbol, MethodDefinitionHandle]()
         StructLetFieldCtorHandles = Dictionary[FieldSymbol, (Handle MethodDefinitionHandle, MarkerCount int32)]()
+        SymbolAssemblyRefs = Dictionary[AssemblyIdentity, AssemblyReferenceHandle]()
+        SymbolTypeRefs = Dictionary[MetadataTypeSymbol, TypeReferenceHandle](ReferenceEqualityComparer.Instance)
+        SymbolTypeSpecs = Dictionary[SymbolTypeSpecKey, TypeSpecificationHandle]()
+        SymbolMethodRefs = Dictionary[SymbolMethodRefKey, MemberReferenceHandle]()
+        SymbolMethodSpecs = Dictionary[SymbolMethodSpecKey, MethodSpecificationHandle]()
+        SymbolFieldRefs = Dictionary[SymbolFieldRefKey, MemberReferenceHandle]()
+    }
+
+    /// Gets the symbol-keyed cache mapping an (cref:AssemblyIdentity) to its
+    /// (cref:AssemblyReferenceHandle) (ADR-0209 PR 5).
+    prop SymbolAssemblyRefs Dictionary[AssemblyIdentity, AssemblyReferenceHandle] {
+        get;
+    }
+
+    /// Gets or sets the handle-backed (cref:AssemblyReferenceHandle) for the
+    /// `System.Runtime` facade assembly resolved from the reference set (ADR-0209 §7d D2).
+    prop SymbolSystemRuntimeAssemblyRef AssemblyReferenceHandle
+
+    /// Gets the symbol-keyed cache mapping a (cref:MetadataTypeSymbol) to its
+    /// (cref:TypeReferenceHandle) by reference identity (ADR-0209 §9).
+    prop SymbolTypeRefs Dictionary[MetadataTypeSymbol, TypeReferenceHandle] {
+        get;
+    }
+
+    /// Gets the symbol-keyed cache mapping a composite (cref:TypeSymbol) and active
+    /// (cref:RemapScope) to its (cref:TypeSpecificationHandle) (ADR-0209 §7d D1, §9).
+    prop SymbolTypeSpecs Dictionary[SymbolTypeSpecKey, TypeSpecificationHandle] {
+        get;
+    }
+
+    /// Gets the symbol-keyed cache mapping a (cref:MetadataMethodSymbol), parent type,
+    /// and active (cref:RemapScope) to its (cref:MemberReferenceHandle) (ADR-0209 PR 5).
+    prop SymbolMethodRefs Dictionary[SymbolMethodRefKey, MemberReferenceHandle] {
+        get;
+    }
+
+    /// Gets the symbol-keyed cache mapping a constructed generic (cref:MetadataMethodSymbol),
+    /// parent type, type arguments, and active (cref:RemapScope) to its
+    /// (cref:MethodSpecificationHandle) (ADR-0209 PR 5).
+    prop SymbolMethodSpecs Dictionary[SymbolMethodSpecKey, MethodSpecificationHandle] {
+        get;
+    }
+
+    /// Gets the symbol-keyed cache mapping a (cref:MetadataFieldSymbol), parent type,
+    /// and active (cref:RemapScope) to its (cref:MemberReferenceHandle) (ADR-0209 PR 5).
+    prop SymbolFieldRefs Dictionary[SymbolFieldRefKey, MemberReferenceHandle] {
+        get;
     }
 
     /// Gets the planned self-typed equality slots for native data classes.
@@ -546,6 +593,127 @@ internal class MetadataTokenCache {
             for var i = 0; i < this.typeArgs.Length; i++ {
                 hash = unchecked((hash * 31) + RuntimeHelpers.GetHashCode(this.typeArgs[i]))
             }
+            return hash
+        }
+    }
+
+    /// ADR-0209 PR 5: symbol-keyed cache key for `TypeSpec` rows.
+    /// Carries the active (cref:RemapScope) so type-parameter VAR/MVAR ordinals stay distinct (GSA0004).
+    internal struct SymbolTypeSpecKey : IEquatable[SymbolTypeSpecKey] {
+        private let type TypeSymbol
+        private let $scope RemapScope
+
+        init(type TypeSymbol, $scope RemapScope) {
+            this.type = type
+            this.$scope = $scope
+        }
+
+        func Equals(other SymbolTypeSpecKey) bool -> object.ReferenceEquals(this.type, other.type) &&
+            this.$scope.Equals(other.$scope)
+
+        override func Equals(obj object?) bool -> obj is SymbolTypeSpecKey other && this.Equals(other)
+
+        override func GetHashCode() int32 -> unchecked(
+            (RuntimeHelpers.GetHashCode(this.type) * 31) + this.$scope.GetHashCode()
+        )
+    }
+
+    /// ADR-0209 PR 5: symbol-keyed cache key for method and constructor `MemberRef` rows.
+    /// Carries the active (cref:RemapScope) so constructed parent TypeSpecs keep distinct VAR/MVAR ordinals (GSA0004).
+    internal struct SymbolMethodRefKey : IEquatable[SymbolMethodRefKey] {
+        private let parent TypeSymbol
+        private let method MetadataMethodSymbol
+        private let $scope RemapScope
+
+        init(parent TypeSymbol, method MetadataMethodSymbol, $scope RemapScope) {
+            this.parent = parent
+            this.method = method
+            this.$scope = $scope
+        }
+
+        func Equals(other SymbolMethodRefKey) bool -> object.ReferenceEquals(this.parent, other.parent) &&
+            object.ReferenceEquals(this.method, other.method) && this.$scope.Equals(other.$scope)
+
+        override func Equals(obj object?) bool -> obj is SymbolMethodRefKey other && this.Equals(other)
+
+        override func GetHashCode() int32 {
+            var hash = RuntimeHelpers.GetHashCode(this.parent)
+            hash = unchecked((hash * 31) + RuntimeHelpers.GetHashCode(this.method))
+            hash = unchecked((hash * 31) + this.$scope.GetHashCode())
+            return hash
+        }
+    }
+
+    /// ADR-0209 PR 5: symbol-keyed cache key for constructed generic `MethodSpec` rows.
+    /// Carries the active (cref:RemapScope) so method and parent type-parameter ordinals stay distinct (GSA0004).
+    internal struct SymbolMethodSpecKey : IEquatable[SymbolMethodSpecKey] {
+        private let parent TypeSymbol
+        private let method MetadataMethodSymbol
+        private let typeArgs ImmutableArray[TypeSymbol]
+        private let $scope RemapScope
+
+        init(parent TypeSymbol, method MetadataMethodSymbol, typeArgs ImmutableArray[TypeSymbol], $scope RemapScope) {
+            this.parent = parent
+            this.method = method
+            this.typeArgs = if typeArgs.IsDefault {
+                ImmutableArray[TypeSymbol].Empty
+            } else {
+                typeArgs
+            }
+            this.$scope = $scope
+        }
+
+        func Equals(other SymbolMethodSpecKey) bool {
+            if !object.ReferenceEquals(this.parent, other.parent) || !object.ReferenceEquals(
+                this.method,
+                other.method
+            ) ||
+                !this.$scope.Equals(other.$scope) || this.typeArgs.Length != other.typeArgs.Length {
+                return false
+            }
+            for var i = 0; i < this.typeArgs.Length; i++ {
+                if !object.ReferenceEquals(this.typeArgs[i], other.typeArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        override func Equals(obj object?) bool -> obj is SymbolMethodSpecKey other && this.Equals(other)
+
+        override func GetHashCode() int32 {
+            var hash = RuntimeHelpers.GetHashCode(this.parent)
+            hash = unchecked((hash * 31) + RuntimeHelpers.GetHashCode(this.method))
+            hash = unchecked((hash * 31) + this.$scope.GetHashCode())
+            for var i = 0; i < this.typeArgs.Length; i++ {
+                hash = unchecked((hash * 31) + RuntimeHelpers.GetHashCode(this.typeArgs[i]))
+            }
+            return hash
+        }
+    }
+
+    /// ADR-0209 PR 5: symbol-keyed cache key for field `MemberRef` rows.
+    /// Carries the active (cref:RemapScope) so constructed parent TypeSpecs keep distinct VAR/MVAR ordinals (GSA0004).
+    internal struct SymbolFieldRefKey : IEquatable[SymbolFieldRefKey] {
+        private let parent TypeSymbol
+        private let field MetadataFieldSymbol
+        private let $scope RemapScope
+
+        init(parent TypeSymbol, field MetadataFieldSymbol, $scope RemapScope) {
+            this.parent = parent
+            this.field = field
+            this.$scope = $scope
+        }
+
+        func Equals(other SymbolFieldRefKey) bool -> object.ReferenceEquals(this.parent, other.parent) &&
+            object.ReferenceEquals(this.field, other.field) && this.$scope.Equals(other.$scope)
+
+        override func Equals(obj object?) bool -> obj is SymbolFieldRefKey other && this.Equals(other)
+
+        override func GetHashCode() int32 {
+            var hash = RuntimeHelpers.GetHashCode(this.parent)
+            hash = unchecked((hash * 31) + RuntimeHelpers.GetHashCode(this.field))
+            hash = unchecked((hash * 31) + this.$scope.GetHashCode())
             return hash
         }
     }

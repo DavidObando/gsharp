@@ -60,9 +60,19 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
     private var counter int32
     private var stringFormat MethodInfo?
 
-    private init(references ReferenceResolver) {
+    private init(
+        references ReferenceResolver,
+        consumerAssemblyName string? = nil,
+        hasExplicitConsumerAssemblyName bool = false
+    ) {
         this.references = references
-        if DefaultInterpolatedStringHandlerShape.TryResolve(references, out var shape, out _) {
+        if DefaultInterpolatedStringHandlerShape.TryResolve(
+            references,
+            out var shape,
+            out _,
+            consumerAssemblyName,
+            hasExplicitConsumerAssemblyName
+        ) {
             this.handler = shape
         }
     }
@@ -101,15 +111,9 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         for part in node.Parts {
             if part.IsHole && TypeSymbol.IsByRefLike(part.Value!!.Type) &&
                 FindByRefLikeToString(part.Value!!.Type) == nil {
-                let location = part
-                    .HoleSyntax
-                    ?.Location ??
-                    part.Value!!
-                    .Syntax
-                    ?.Location ??
-                    node
-                    .Syntax
-                    ?.Location ??
+                let location = part.HoleSyntax?.Location ??
+                    part.Value!!.Syntax?.Location ??
+                    node.Syntax?.Location ??
                     default(TextLocation)
                 this.diagnostics.ReportByRefLikeInterpolationUnsupported(location, part.Value!!.Type)
             }
@@ -232,15 +236,9 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 let toString MethodInfo? = FindByRefLikeToString(value.Type)
                 if toString == nil {
                     this.diagnostics.ReportByRefLikeInterpolationUnsupported(
-                        part
-                            .HoleSyntax
-                            ?.Location ??
-                            value
-                            .Syntax
-                            ?.Location ??
-                            node
-                            .Syntax
-                            ?.Location ??
+                        part.HoleSyntax?.Location ??
+                            value.Syntax?.Location ??
+                            node.Syntax?.Location ??
                             default(TextLocation),
                         value.Type
                     )
@@ -294,9 +292,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             return this.stringFormat!!
         }
         if !this.references.TryResolveType("System.String", requireExternalVisibility: false, out var stringType) ||
-            !this
-            .references
-            .TryResolveType("System.Object", requireExternalVisibility: false, out var objectType) {
+            !this.references.TryResolveType("System.Object", requireExternalVisibility: false, out var objectType) {
             throw InvalidOperationException("String.Format cannot be resolved from the target reference set.")
         }
         this.stringFormat = stringType.GetMethod(
@@ -596,7 +592,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         continueLocal LocalVariableSymbol?,
         holeLeading ImmutableArray[BoundStatement] = default(ImmutableArray[BoundStatement])
     ) BoundStatement {
-        let returnsBool = appendCall.Type?.ClrType.IsSameAs(typeof(bool)) == true
+        let returnsBool = MetadataTypeSymbolQueries.IsBoolType(appendCall.Type)
         let leading = if holeLeading.IsDefault {
             ImmutableArray[BoundStatement].Empty
         } else {
@@ -701,16 +697,9 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             method = nil
             typeArguments = default(ImmutableArray[TypeSymbol])
             this.diagnostics.ReportInterpolatedStringHandlerUnavailable(
-                part
-                    .HoleSyntax
-                    ?.Location ??
-                    part
-                    .Value
-                    ?.Syntax
-                    ?.Location ??
-                    node
-                    .Syntax
-                    ?.Location ??
+                part.HoleSyntax?.Location ??
+                    part.Value?.Syntax?.Location ??
+                    node.Syntax?.Location ??
                     default(TextLocation),
                 signature
             )
@@ -740,6 +729,10 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         return true
     }
 
+    private func FindByRefLikeToString(
+        type TypeSymbol
+    ) MethodInfo? -> MetadataTypeSymbolQueries.FindParameterlessToString(type, this.references)
+
     shared {
         /// Lowers one body for the canonical async lifetime proof.
         /// @param body The body after suspending-call rewriting.
@@ -757,7 +750,11 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
         /// being compiled against rather than the SDK hosting `gsc`.
         /// @returns The lowered program.
         func Lower(program BoundProgram, references ReferenceResolver) BoundProgram {
-            let lowerer = InterpolatedStringHandlerLowerer(references)
+            let lowerer = InterpolatedStringHandlerLowerer(
+                references,
+                program.ConsumerAssemblyName,
+                program.HasExplicitConsumerAssemblyName
+            )
             var changed = false
             let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
             // Issue #4663: deterministic order, never identity-hash order.
@@ -816,6 +813,8 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,
                 ModuleAttributes = program.ModuleAttributes,
+                ConsumerAssemblyName = program.ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
                 NativeProtocols = program.NativeProtocols
             }
             return result
@@ -852,11 +851,6 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
             }
             return false
         }
-
-        private func FindByRefLikeToString(type TypeSymbol) MethodInfo? -> type?.ClrType?.GetMethodSafe(
-            "ToString",
-            Type.EmptyTypes
-        )
 
         private func ToNullableTypeArguments(typeArguments ImmutableArray[TypeSymbol]) ImmutableArray[
             TypeSymbol?

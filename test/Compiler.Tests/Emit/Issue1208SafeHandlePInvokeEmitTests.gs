@@ -81,7 +81,7 @@ unsafe class C {
     /// Minimal (cref:ISignatureTypeProvider{TType, TGenericContext}) that
     /// renders each referenced type as its full CLR name so the test can assert
     /// the emitted P/Invoke signature points at the real SafeHandle types.
-    private class NameSignatureProvider : ISignatureTypeProvider[string, object] {
+    private class NameSignatureProvider : ISignatureTypeProvider[string, object?] {
         private let reader MetadataReader
 
         init(reader MetadataReader) {
@@ -97,9 +97,9 @@ unsafe class C {
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<...>"
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
 
@@ -139,7 +139,7 @@ unsafe class C {
 
         func GetTypeFromSpecification(
             metadataReader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> "spec"

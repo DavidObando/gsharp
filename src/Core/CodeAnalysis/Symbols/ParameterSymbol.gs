@@ -25,6 +25,7 @@ internal enum ParameterValueScope {
 class ParameterSymbol : LocalVariableSymbol {
     private var hasUnscopedRef bool
     private var usesUpdatedEscapeRules bool = true
+    private var callerInfo CallerInfoAttributes
 
     /// Initializes a new instance of the (cref:ParameterSymbol) class.
     /// @param name The parameter name.
@@ -70,6 +71,7 @@ class ParameterSymbol : LocalVariableSymbol {
         init(name ?? source.Name, type, source.IsVariadic, declaringSyntax, source.IsScoped, source.RefKind)
         hasUnscopedRef = source.HasUnscopedRef
         usesUpdatedEscapeRules = source.UsesUpdatedEscapeRules
+        callerInfo = source.callerInfo
         IsReceiverParameter = source.IsReceiverParameter
         IsUnscopedRefReceiver = source.IsUnscopedRefReceiver
     }
@@ -171,6 +173,22 @@ class ParameterSymbol : LocalVariableSymbol {
         private set;
     }
 
+    /// Gets the caller-info attributes attached to this parameter, preserved
+    /// across cloned parameter symbols (issue #6478).
+    internal prop CallerInfo CallerInfoAttributes -> callerInfo
+
+    internal override func SetAttributes(attributes ImmutableArray[BoundAttribute]) {
+        base.SetAttributes(attributes)
+        let parsed = GSharp.Core.CodeAnalysis.Binding.CallerInfo.FromBoundAttributes(attributes)
+        if parsed.HasAny {
+            callerInfo = parsed
+        }
+    }
+
+    internal func SetCallerInfo(info CallerInfoAttributes) {
+        callerInfo = info
+    }
+
     /// Gets a value indicating whether this parameter carries the
     /// `@UnscopedRef` contract, including on a source parameter clone
     /// whose attributes are intentionally not re-emitted.
@@ -250,6 +268,15 @@ class ParameterSymbol : LocalVariableSymbol {
     } else {
         ParameterValueScope.Caller
     }
+
+    /// Returns whether a callee with this by-ref-like parameter may return its incoming
+    /// encapsulated referent to the caller under C# 11 / CLR ref-safety rules.
+    /// `[ScopedRef]` on a by-ref parameter (`scoped ref` / `scoped in`) restricts only
+    /// ref-safe-to-escape (descriptor storage), not safe-to-escape (encapsulated value);
+    /// only a by-value `scoped` parameter (`RefKind.None && IsScoped`) or an unreadable
+    /// `out` parameter guarantees the incoming referent cannot escape.
+    internal func CanEscapeIncomingValueToCaller() bool -> RefKind != RefKind.Out &&
+        !(RefKind == RefKind.None && IsScoped)
 
     /// Returns whether another parameter has the same effective ref-safety contract.
     /// @param other The parameter to compare.

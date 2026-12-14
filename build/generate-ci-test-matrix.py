@@ -102,6 +102,13 @@ SHARDED_PROJECTS = {
         # without changing the 30-minute job budget or the original coverage.
         "issue47": ["Cs2Gs.Tests.Issue47"],
         "issue5": ["Cs2Gs.Tests.Issue5"],
+        # Issue #6383: the serial Issue5 shard grew to 1,315 cases / 46m42s
+        # (run 47974684329 TRX; 50m57s on PR #6380), leaving insufficient
+        # headroom for artifact-download variance under the 60-minute limit.
+        # Issue56 (462 cases / 15m08s) and Issue59 (247 cases / 16m18s) leave
+        # the remaining Issue5 band at 606 cases / 15m13s.
+        "issue56": ["Cs2Gs.Tests.Issue56"],
+        "issue59": ["Cs2Gs.Tests.Issue59"],
         "managed-ref": ["Cs2Gs.Tests.ManagedReference"],
         "remainder": [],
     },

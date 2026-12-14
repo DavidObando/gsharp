@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System
+import System.Collections.Immutable
 import System.Reflection
 import System.Reflection.Metadata
 
@@ -44,5 +45,8 @@ internal data struct PendingGenericParameter(
     InterfaceConstraintType TypeSymbol?,
     HasUnmanagedConstraint bool = false,
     PreResolvedConstraintHandle EntityHandle? = nil,
-    ParameterSymbol TypeParameterSymbol? = nil
+    ParameterSymbol TypeParameterSymbol? = nil,
+    AdditionalConstraints ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)] = default(
+        ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)]
+    )
 ) : IEquatable[PendingGenericParameter] { }

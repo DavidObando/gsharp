@@ -44,8 +44,11 @@ open class Issue5960GenericLocalStorageTests {
     @InlineData("ref-choose-projected")
     @InlineData("extension-receiver")
     @InlineData("nullable-alias-assignment")
+    @InlineData("extension-cycle-alias")
+    @InlineData("projected-tuple-local")
     @InlineData("projected-indexer")
     @InlineData("deep-projected-depth")
+    @InlineData("unrestricted")
     async func ExplicitGenericStorage_PreservesNativeRuntimeBytes(shape string) {
         let effectful = shape == "effectful"
         let fixedConsumers = shape == "fixed-consumers"
@@ -94,10 +97,16 @@ open class Issue5960GenericLocalStorageTests {
                 ExtensionReceiverSource
             } else if shape == "nullable-alias-assignment" {
                 NullableAliasAssignmentSource
+            } else if shape == "extension-cycle-alias" {
+                ExtensionCycleAliasSource
+            } else if shape == "projected-tuple-local" {
+                ProjectedTupleLocalSource
             } else if shape == "projected-indexer" {
                 ProjectedIndexerSource
             } else if shape == "deep-projected-depth" {
                 DeepProjectedDepthSource
+            } else if shape == "unrestricted" {
+                Source
             } else if shape == "fixed-loop" {
                 ConstrainedSource
                     .Replace(
@@ -179,9 +188,13 @@ open class Issue5960GenericLocalStorageTests {
             } else if shape == "extension-receiver" {
                 Assert.Equal("True:True:True:True:0" + Environment.NewLine, expected)
             } else if shape == "nullable-alias-assignment" {
-                Assert.Equal("keep:ok:True:True" + Environment.NewLine, expected)
+                Assert.Equal("keep:ok:True:True:True:True" + Environment.NewLine, expected)
+            } else if shape == "extension-cycle-alias" {
+                Assert.Equal("True:True:True:True" + Environment.NewLine, expected)
+            } else if shape == "projected-tuple-local" {
+                Assert.Equal("True:True:True:True:True:True" + Environment.NewLine, expected)
             } else if shape == "projected-indexer" {
-                Assert.Equal("True:True:True:True:True" + Environment.NewLine, expected)
+                Assert.Equal("True:True:True:True:True:True:True:True:True" + Environment.NewLine, expected)
             } else if shape == "deep-projected-depth" {
                 Assert.Equal("True" + Environment.NewLine, expected)
             } else {
@@ -265,6 +278,7 @@ open class Issue5960GenericLocalStorageTests {
             } else if shape == "projected-containers" ||
                 shape == "async-projected" ||
                 shape == "ref-choose-projected" ||
+                shape == "projected-tuple-local" ||
                 shape == "projected-indexer" {
                 Assert.Contains("let kept T? = default(T)", printed)
                 Assert.DoesNotContain("value T?", printed)
@@ -285,6 +299,14 @@ open class Issue5960GenericLocalStorageTests {
                 Assert.Contains("alias = input", printed)
                 Assert.DoesNotContain("value T?", printed)
                 Assert.DoesNotContain("input!!", printed)
+            } else if shape == "extension-cycle-alias" {
+                Assert.Contains("var a T?", printed)
+                Assert.Contains("var b T?", printed)
+                Assert.DoesNotContain("value T?", printed)
+                Assert.DoesNotContain("!!", printed)
+            } else if shape == "unrestricted" {
+                Assert.DoesNotContain("T?", printed)
+                Assert.DoesNotContain("!!", printed)
             } else if loopCase && shape != "fixed-loop" {
                 Assert.Contains("var seed T?", printed)
                 Assert.DoesNotContain("seed!!", printed)
@@ -297,21 +319,18 @@ open class Issue5960GenericLocalStorageTests {
     }
 
     @Fact
-    func UnrestrictedGenericLocalStorage_PreservesContractAndReceivesGS0641() {
+    func UnrestrictedGenericLocalStorage_LowersToBareTypeParameterUnderAdr0224() {
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", Source)})
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let translator = CSharpToGSharpTranslator()
         let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
-        Assert.Contains("var seed T? = replacement", printed)
-        Assert.Contains("let a T? = seed", printed)
-        Assert.Contains("let b T? = seed", printed)
-        Assert.Contains("let joined T? = if flag { a } else { b }", printed)
-        Assert.Contains("var storage T? = default(T)", printed)
-        Assert.Contains("let empty T? = if flag { storage } else { storage }", printed)
+        Assert.Contains("var seed = replacement", printed)
+        Assert.Contains("var storage = default(T)", printed)
+        Assert.DoesNotContain("T?", printed)
         Assert.DoesNotContain("!!", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
+        TranslationTestValidation.AssertBinds(printed)
     }
 
     @Theory
@@ -322,21 +341,19 @@ open class Issue5960GenericLocalStorageTests {
         for count in[]int32{64, 128, 256} {
             let declarations = StringBuilder()
             let observations = StringBuilder()
+            observations.AppendLine("string result = \"\";")
             for var i = 0; i < count; i++ {
                 declarations.AppendLine("T value$i = ${if hasDefault { "default(T)" } else { "replacement" }};")
                 if hasDefault {
                     declarations.AppendLine("var alias$i = value$i; value$i = alias$i;")
                 }
-                if i > 0 {
-                    observations.Append(" + ")
-                }
-                observations.Append("IsNull(value$i)")
+                observations.AppendLine("result += IsNull(value$i);")
             }
             let source = "#nullable enable\npublic static class P {\n" +
                 "static string IsNull<T>(T value) => (value is null).ToString();\n" +
                 "public static string Run<T>(T replacement) where T : class {\n" +
-                declarations.ToString() + "System.Func<string> observe = () => " + observations.ToString() +
-                ";\nreturn observe();\n} }"
+                declarations.ToString() + "System.Func<string> observe = () => {\n" + observations.ToString() +
+                "return result;\n};\nreturn observe();\n} }"
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Scale.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)
@@ -366,7 +383,7 @@ open class Issue5960GenericLocalStorageTests {
             let declarations = StringBuilder()
             declarations.AppendLine("var x0 = replacement;")
             let observations = StringBuilder()
-            observations.Append("Id<T>(x0)")
+            observations.AppendLine("string result = Id<T>(x0);")
             for var i = 1; i < count; i++ {
                 let previousName = "x${i - 1}"
                 if branching {
@@ -374,12 +391,12 @@ open class Issue5960GenericLocalStorageTests {
                 } else {
                     declarations.AppendLine("var x$i = $previousName;")
                 }
-                observations.Append(" + \":\" + Id<T>(x$i)")
+                observations.AppendLine("result += \":\" + Id<T>(x$i);")
             }
             let source = "#nullable enable\npublic static class P {\n" +
                 "static string Id<U>(U value) => (value is null).ToString();\n" +
                 "public static string Run<T>(T replacement, bool flag) where T : class {\n" +
-                declarations.ToString() + "return " + observations.ToString() + ";\n} }"
+                declarations.ToString() + observations.ToString() + "return result;\n} }"
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("AliasChain.cs", source)})
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             let document = Assert.Single(project.Documents)
@@ -395,6 +412,43 @@ open class Issue5960GenericLocalStorageTests {
                 Assert.True(
                     work <= previous * 3,
                     "Doubling alias chain length must retain linear contract work: $previous -> $work."
+                )
+            }
+            previous = work
+        }
+    }
+
+    @Fact
+    func CyclicBranchingInferredAliases_KeepLinearOriginScanWork() {
+        var previous int64 = 0
+        for count in[]int32{32, 64, 128} {
+            let declarations = StringBuilder()
+            declarations.AppendLine("T value = default(T);")
+            declarations.AppendLine("var x0 = value;")
+            for var i = 1; i <= count; i++ {
+                let previousName = "x${i - 1}"
+                declarations.AppendLine("var x$i = flag ? $previousName : $previousName;")
+            }
+            declarations.AppendLine("x0 = x$count;")
+            let source = "#nullable enable\npublic static class P {\n" +
+                "public static T Run<T>(bool flag) where T : class {\n" +
+                declarations.ToString() + "return value;\n} }"
+            let project = CSharpProjectLoader.LoadInMemory([](string, string){("CyclicBranch.cs", source)})
+            Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let translator = CSharpToGSharpTranslator()
+            let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
+            TranslationTestValidation.AssertBinds(printed)
+            Assert.DoesNotContain("value T?", printed)
+            Assert.DoesNotContain("!!", printed)
+            let work = translator.LastLocalStorageScanWork
+            this.output.WriteLine("$count cyclic branching aliases: $work origin scan steps")
+            Assert.True(work > 0, "The resource oracle must count cyclic origin traversal work.")
+            if previous > 0 {
+                Assert.True(
+                    work <= previous * 3,
+                    "Doubling cyclic branching aliases must retain linear origin scan work: $previous -> $work."
                 )
             }
             previous = work
@@ -823,6 +877,7 @@ public static class P
 #nullable enable
 public static class P
 {
+    static (int, (T?, int)) GetNestedPair<T>(T? input) where T : class => (1, (input, 2));
     static T Make<T>(T replacement, T? input, bool clear) where T : class
     {
         T x = clear ? default(T) : replacement;
@@ -844,13 +899,123 @@ public static class P
         alias = input;
         return value;
     }
+    static T MakeParenthesizedAliasWrite<T>(T? input) where T : class
+    {
+        T value = default(T);
+        var alias = value;
+        (alias) = input;
+        return value;
+    }
+    static T MakeNestedDeconstructionWrite<T>(T? input) where T : class
+    {
+        T value = default(T);
+        var alias = value;
+        int a = 0;
+        int b = 0;
+        (a, (alias, b)) = GetNestedPair(input);
+        return value;
+    }
     public static void Main()
     {
         System.Console.WriteLine(
             Make("keep", null, false) + ":" +
             Make("keep", "ok", true) + ":" +
             MakeUnfixed<string>(null) + ":" +
-            (MakeSubsequentAliasWrite<string>("ok") is null));
+            (MakeSubsequentAliasWrite<string>("ok") is null) + ":" +
+            (MakeParenthesizedAliasWrite<string>(null) is null) + ":" +
+            (MakeNestedDeconstructionWrite<string>(null) is null));
+    }
+}`
+
+        private const ExtensionCycleAliasSource string = `
+#nullable enable
+public static class ExtCycle
+{
+    public static U Id<U>(this U x) => x;
+}
+public static class P
+{
+    static T MakeCycleAFirst<T>(T? input) where T : class
+    {
+        T value = default(T);
+        var a = value;
+        var b = a.Id();
+        a = b;
+        a = input;
+        return value;
+    }
+    static T MakeCycleBFirst<T>(T? input) where T : class
+    {
+        T value = default(T);
+        var b = value;
+        var a = value;
+        b = a.Id();
+        a = b;
+        a = input;
+        return value;
+    }
+    public static void Main()
+    {
+        System.Console.WriteLine(
+            (MakeCycleAFirst<string>(null) is null) + ":" +
+            (MakeCycleAFirst<string>("ok") is null) + ":" +
+            (MakeCycleBFirst<string>(null) is null) + ":" +
+            (MakeCycleBFirst<string>("ok") is null));
+    }
+}`
+
+        private const ProjectedTupleLocalSource string = `
+#nullable enable
+public static class P
+{
+    static bool IsNull<U>(U x) => x is null;
+    static bool MakeTupleLocalConsumer<T>() where T : class
+    {
+        T value = default(T);
+        var pair = (value, 0);
+        return IsNull<T>(pair.Item1);
+    }
+    static bool MakeNamedTupleLocalConsumer<T>() where T : class
+    {
+        T value = default(T);
+        var pair = (first: value, count: 0);
+        return IsNull<T>(pair.first);
+    }
+    static bool MakeNestedTupleLocalConsumer<T>() where T : class
+    {
+        T value = default(T);
+        var outer = (0, (value, 1));
+        return IsNull<T>(outer.Item2.Item1);
+    }
+    static bool MakeAliasedTupleLocalConsumer<T>() where T : class
+    {
+        T value = default(T);
+        var pair = (value, 0);
+        var copy = pair;
+        return IsNull<T>(copy.Item1);
+    }
+    static bool MakeExtractedTupleElementConsumer<T>() where T : class
+    {
+        T value = default(T);
+        var pair = (value, 0);
+        var item = pair.Item1;
+        return IsNull<T>(item);
+    }
+    static bool MakeNullableTupleLocalControl<T>() where T : class
+    {
+        T kept = default(T);
+        var pair = (kept, 0);
+        return IsNull(pair.Item1);
+    }
+    public static void Main()
+    {
+        System.Console.WriteLine(
+            MakeTupleLocalConsumer<string>() + ":" +
+            MakeNamedTupleLocalConsumer<string>() + ":" +
+            MakeNestedTupleLocalConsumer<string>() + ":" +
+            MakeAliasedTupleLocalConsumer<string>() + ":" +
+            MakeExtractedTupleElementConsumer<string>() + ":" +
+            MakeNullableTupleLocalControl<string>());
     }
 }`
 
@@ -862,6 +1027,9 @@ public static class P
     {
         public B Value { get; }
         public Boxed(B value) { Value = value; }
+        public B Get<X>(X ignored) => Value;
+        public (B, X) Pair<X>(X other) => (Value, other);
+        public B? GetNullable<X>(X ignored) => Value;
     }
     static System.Collections.Generic.List<U> Wrap<U>(U x) => new System.Collections.Generic.List<U> { x };
     static Boxed<U> Box<U>(U x) => new Boxed<U>(x);
@@ -889,6 +1057,26 @@ public static class P
         var box = Box(value);
         return box.Value;
     }
+    static T MakeBoxGenericMethod<T>() where T : class
+    {
+        T value = default(T);
+        return Box(value).Get(0);
+    }
+    static T MakeBoxGenericMethodExplicit<T>() where T : class
+    {
+        T value = default(T);
+        return Box(value).Get<int>(0);
+    }
+    static T MakeBoxGenericPairMethod<T>() where T : class
+    {
+        T value = default(T);
+        return Box(value).Pair(0).Item1;
+    }
+    static T? MakeBoxGenericNullableMethod<T>() where T : class
+    {
+        T kept = default(T);
+        return Box(kept).GetNullable(0);
+    }
     static T? MakeNullableIndexer<T>() where T : class
     {
         T kept = default(T);
@@ -902,6 +1090,10 @@ public static class P
             (MakeDirectIndexer<string>() is null) + ":" +
             (MakeItemAliasIndexer<string>() is null) + ":" +
             (MakeBoxMember<string>() is null) + ":" +
+            (MakeBoxGenericMethod<string>() is null) + ":" +
+            (MakeBoxGenericMethodExplicit<string>() is null) + ":" +
+            (MakeBoxGenericPairMethod<string>() is null) + ":" +
+            (MakeBoxGenericNullableMethod<string>() is null) + ":" +
             (MakeNullableIndexer<string>() is null));
     }
 }`

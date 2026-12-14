@@ -102,9 +102,9 @@ result = int32(rows.Length) * 1000 + int32(rows[1].A) * 100 + int32(items[0].A) 
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             return int32(resultField!!.GetValue(nil)!!)

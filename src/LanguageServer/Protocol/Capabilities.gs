@@ -42,6 +42,9 @@ class SignatureHelpOptions {
 class CodeActionOptions {
     @JsonPropertyName("codeActionKinds")
     prop CodeActionKinds IReadOnlyList[CodeActionKind]
+
+    @JsonPropertyName("resolveProvider")
+    prop ResolveProvider bool
 }
 
 class CodeLensOptions {
@@ -163,4 +166,12 @@ class ServerCapabilities {
 
     @JsonPropertyName("diagnosticProvider")
     prop DiagnosticProvider DiagnosticOptions
+
+    @JsonPropertyName("executeCommandProvider")
+    prop ExecuteCommandProvider ExecuteCommandOptions?
+}
+
+class ExecuteCommandOptions {
+    @JsonPropertyName("commands")
+    prop Commands[]string
 }

@@ -80,7 +80,7 @@ internal shared class ConditionalNotNullPostcondition {
     // The parameter names carried by every `[return: NotNullIfNotNull]` on
     // the method. Read off the ORIGINAL DEFINITION so a constructed generic
     // or a reduced extension method still finds them.
-    private func NamedParameters(method IMethodSymbol) IReadOnlyList[string] {
+    internal func NamedParameters(method IMethodSymbol) IReadOnlyList[string] {
         let definition = (method.ReducedFrom ?? method).OriginalDefinition
         var names List[string]? = nil
         for attribute in definition.GetReturnTypeAttributes() {

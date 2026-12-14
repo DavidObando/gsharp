@@ -35,6 +35,17 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name
     )
 
+    /// Reports that an imported type or member depends on a type from an unreferenced assembly (#6425).
+    /// @param location The source location of the offending expression or declaration.
+    /// @param typeName The missing type name.
+    /// @param assemblyName The missing assembly identity.
+    internal func ReportMissingAssemblyReference(location TextLocation, typeName string, assemblyName string) -> Report(
+        location,
+        DiagnosticDescriptors.MissingAssemblyReference,
+        typeName,
+        assemblyName
+    )
+
     /// Issue #2455: reports that a bare simple type name collides between two
     /// or more different top-level packages that are EACH visible via an
     /// explicit `import` somewhere in the compilation, so its identity
@@ -110,9 +121,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that indexing was attempted on a non-array expression.
     /// @param location The text location.
     /// @param type The actual type.
-    func ReportTypeNotIndexable(location TextLocation, type TypeSymbol) -> Report(
+    /// @remarks ADR-0225 (#6179): a later indexer or `GetEnumerator` member can remove the report.
+    func ReportTypeNotIndexable(location TextLocation, type TypeSymbol) -> ReportFailedLookup(
         location,
         DiagnosticDescriptors.TypeNotIndexable,
+        PrefixLookupKind.Member,
         type
     )
 
@@ -175,7 +188,24 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that a variable doesn't exist.
     /// @param location The text location where the error was found.
     /// @param name The name of the variable.
-    func ReportUndefinedVariable(location TextLocation, name string) {
+    func ReportUndefinedVariable(location TextLocation, name string) -> ReportUndefinedVariable(
+        location,
+        name,
+        boundScope: nil,
+        currentFunction: nil
+    )
+
+    /// Reports that a variable doesn't exist with structured scope payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param name The name of the variable.
+    /// @param boundScope The lexical scope where lookup failed, when available.
+    /// @param currentFunction The enclosing function or method, when available.
+    internal func ReportUndefinedVariable(
+        location TextLocation,
+        name string,
+        boundScope BoundScope?,
+        currentFunction FunctionSymbol?
+    ) {
         // Issue #660 / #721: when the user writes 'null' (C# spelling) and no
         // symbol named `null` exists in scope, surface the GS0273 "did you
         // mean 'nil'?" diagnostic instead of the generic GS0125. The binder
@@ -186,7 +216,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             ReportUseNilInsteadOfNull(location)
             return
         }
-        ReportFailedLookup(location, DiagnosticDescriptors.UndefinedVariable, PrefixLookupKind.Name, name)
+        let properties = DiagnosticPayloads.ForUnknownNameInScope(name, location, boundScope, currentFunction)
+        ReportFailedLookupWithProperties(
+            location,
+            DiagnosticDescriptors.UndefinedVariable,
+            PrefixLookupKind.Name,
+            properties,
+            name
+        )
     }
 
     /// Reports that a name doesn't belong to a variable.
@@ -202,9 +239,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     /// @param operatorText The operator text.
     /// @param operandType The operand type.
-    func ReportUndefinedUnaryOperator(location TextLocation, operatorText string, operandType TypeSymbol) -> Report(
+    /// @remarks ADR-0225 D6.5: a later receiver-form `operator` can declare the operator for any type.
+    func ReportUndefinedUnaryOperator(
+        location TextLocation,
+        operatorText string,
+        operandType TypeSymbol
+    ) -> ReportFailedLookup(
         location,
         DiagnosticDescriptors.UndefinedUnaryOperator,
+        PrefixLookupKind.Member,
         operatorText,
         operandType
     )
@@ -214,12 +257,20 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param operatorText The operator text.
     /// @param leftType The left operand type.
     /// @param rightType The right operand type.
+    /// @remarks ADR-0225 D6.5: a later receiver-form `operator` can declare the operator for any type.
     func ReportUndefinedBinaryOperator(
         location TextLocation,
         operatorText string,
         leftType TypeSymbol,
         rightType TypeSymbol
-    ) -> Report(location, DiagnosticDescriptors.UndefinedBinaryOperator, operatorText, leftType, rightType)
+    ) -> ReportFailedLookup(
+        location,
+        DiagnosticDescriptors.UndefinedBinaryOperator,
+        PrefixLookupKind.Member,
+        operatorText,
+        leftType,
+        rightType
+    )
 
     /// Issue #3501: reports that tuple equality (`==` / `!=`) was
     /// applied to tuple operands of different arities.
@@ -307,12 +358,33 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that the function doesn't exist.
     /// @param location The text location where the error was found.
     /// @param name The function name.
-    func ReportUndefinedFunction(location TextLocation, name string) -> ReportFailedLookup(
+    func ReportUndefinedFunction(location TextLocation, name string) -> ReportUndefinedFunction(
         location,
-        DiagnosticDescriptors.UndefinedFunction,
-        PrefixLookupKind.Name,
-        name
+        name,
+        boundScope: nil,
+        currentFunction: nil
     )
+
+    /// Reports that the function doesn't exist with structured scope payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param name The function name.
+    /// @param boundScope The lexical scope where lookup failed, when available.
+    /// @param currentFunction The enclosing function or method, when available.
+    internal func ReportUndefinedFunction(
+        location TextLocation,
+        name string,
+        boundScope BoundScope?,
+        currentFunction FunctionSymbol?
+    ) {
+        let properties = DiagnosticPayloads.ForUnknownNameInScope(name, location, boundScope, currentFunction)
+        ReportFailedLookupWithProperties(
+            location,
+            DiagnosticDescriptors.UndefinedFunction,
+            PrefixLookupKind.Name,
+            properties,
+            name
+        )
+    }
 
     /// Reports that the name doesn't belong to a function.
     /// @param location The text location where the error was found.
@@ -337,13 +409,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param name The function name.
     /// @param expectedCount The expected argument count.
     /// @param actualCount The actual argument count.
-    func ReportWrongArgumentCount(location TextLocation, name string, expectedCount int32, actualCount int32) -> Report(
-        location,
-        DiagnosticDescriptors.WrongArgumentCount,
-        name,
-        expectedCount,
-        actualCount
-    )
+    func ReportWrongArgumentCount(
+        location TextLocation,
+        name string,
+        expectedCount int32,
+        actualCount int32
+    ) -> ReportCallResolution(location, DiagnosticDescriptors.WrongArgumentCount, name, expectedCount, actualCount)
 
     /// Reports a call to a variadic function with too few fixed arguments (Phase 4.8).
     /// @param location The text location of the call.
@@ -355,19 +426,39 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name string,
         minimumCount int32,
         actualCount int32
-    ) -> Report(location, DiagnosticDescriptors.TooFewArgumentsForVariadic, name, minimumCount, actualCount)
+    ) -> ReportCallResolution(
+        location,
+        DiagnosticDescriptors.TooFewArgumentsForVariadic,
+        name,
+        minimumCount,
+        actualCount
+    )
 
     /// Reports a generic call whose explicit type-argument list has the wrong arity (Phase 4.1 / ADR-0020).
+    /// An expected count of 0 tells that the callee or the type is not generic. For that count, this
+    /// reports (cref:ReportTypeArgumentsOnNonGeneric) instead of GS0148 (#6203).
     /// @param location The text location of the type-argument list.
     /// @param name The callee name.
     /// @param expectedCount The expected number of type arguments.
     /// @param actualCount The actual number of type arguments.
-    func ReportWrongTypeArgumentCount(
-        location TextLocation,
-        name string,
-        expectedCount int32,
-        actualCount int32
-    ) -> Report(location, DiagnosticDescriptors.WrongTypeArgumentCount, name, expectedCount, actualCount)
+    func ReportWrongTypeArgumentCount(location TextLocation, name string, expectedCount int32, actualCount int32) {
+        if expectedCount == 0 {
+            ReportTypeArgumentsOnNonGeneric(location, name)
+            return
+        }
+        ReportCallResolution(location, DiagnosticDescriptors.WrongTypeArgumentCount, name, expectedCount, actualCount)
+    }
+
+    /// Reports a type-argument list on a function, method or type that declares no type parameters
+    /// (#6203, C# CS0308). A later declaration can add a generic overload or member, so the report
+    /// uses the call-resolution premise (ADR-0225).
+    /// @param location The text location of the type-argument list.
+    /// @param name The name of the function, method or type.
+    internal func ReportTypeArgumentsOnNonGeneric(location TextLocation, name string) -> ReportCallResolution(
+        location,
+        DiagnosticDescriptors.TypeArgumentsOnNonGeneric,
+        name
+    )
 
     /// Reports a type-clause type-argument list applied to a non-generic type (Phase 4.3c / ADR-0020).
     /// @param location The text location of the offending identifier.
@@ -390,7 +481,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the call.
     /// @param name The callee name.
     /// @param typeParameterName The unresolved type-parameter name.
-    func ReportTypeArgumentInferenceFailed(location TextLocation, name string, typeParameterName string) -> Report(
+    func ReportTypeArgumentInferenceFailed(
+        location TextLocation,
+        name string,
+        typeParameterName string
+    ) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.TypeArgumentInferenceFailed,
         typeParameterName,
@@ -404,12 +499,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param typeParameterName The type-parameter name (e.g. `T`).
     /// @param typeArgument The supplied type argument.
     /// @param constraintDescription A human-readable description of the constraint (e.g. `comparable`).
+    /// @remarks ADR-0225 D6.5: a later overload without the constraint can remove the report.
     func ReportTypeArgumentDoesNotSatisfyConstraint(
         location TextLocation,
         typeParameterName string,
         typeArgument TypeSymbol,
         constraintDescription string
-    ) -> Report(
+    ) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.TypeArgumentDoesNotSatisfyConstraint,
         typeArgument,
@@ -443,12 +539,51 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param name The parameter name.
     /// @param expectedType The expected type.
     /// @param actualType The actual type.
-    func ReportWrongArgumentType(
+    func ReportWrongArgumentType(location TextLocation, name string, expectedType TypeSymbol, actualType TypeSymbol) {
+        let context = TryGetActiveCallDiagnosticContext(location)
+        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context)
+    }
+
+    /// Reports that the parameter requires a value of a different type with an explicit call context.
+    /// @param location The text location where the error was found.
+    /// @param name The parameter name.
+    /// @param expectedType The expected type.
+    /// @param actualType The actual type.
+    /// @param context The explicit call diagnostic context.
+    internal func ReportWrongArgumentType(
         location TextLocation,
         name string,
         expectedType TypeSymbol,
-        actualType TypeSymbol
-    ) -> Report(location, DiagnosticDescriptors.WrongArgumentType, name, expectedType, actualType)
+        actualType TypeSymbol,
+        context CallDiagnosticContext
+    ) {
+        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context)
+    }
+
+    private func ReportWrongArgumentTypeWithContext(
+        location TextLocation,
+        name string,
+        expectedType TypeSymbol,
+        actualType TypeSymbol,
+        context CallDiagnosticContext?
+    ) {
+        let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
+            name,
+            expectedType,
+            actualType: actualType,
+            context: context
+        )
+        let explanation = NullabilityInvarianceDiagnostics.TryBuildExplanation(actualType, expectedType) ?? string.Empty
+        ReportCallResolutionWithProperties(
+            location,
+            DiagnosticDescriptors.WrongArgumentType,
+            properties,
+            name,
+            SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
+            SymbolDisplay.FormatTypeWithInnerNullability(actualType),
+            explanation
+        )
+    }
 
     /// Issue #4422: GS0154 for a by-reference argument whose storage is a
     /// value-type `V?` at a `V` parameter (or the reverse). The text
@@ -464,14 +599,32 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         parameterType TypeSymbol,
         storageType TypeSymbol
     ) {
-        let nullableSide = if storageType is NullableTypeSymbol storageNullable {
-            storageNullable
+        let underlying = if storageType.TryGetStatedNullableUnderlying(out var storageUnderlying) {
+            storageUnderlying
+        } else if parameterType.TryGetStatedNullableUnderlying(out var parameterUnderlying) {
+            parameterUnderlying
         } else {
-            parameterType as NullableTypeSymbol
+            storageType
         }
-        let underlying = nullableSide?.UnderlyingType ?? storageType
-        let reason = "$storageType' — '$underlying?' is a Nullable<$underlying>, a different runtime type from '$underlying"
-        ReportWrongArgumentType(location, name, parameterType, reason)
+        let storageDisplay = SymbolDisplay.FormatTypeWithInnerNullability(storageType)
+        let underlyingDisplay = SymbolDisplay.FormatTypeWithInnerNullability(underlying)
+        let reason = "$storageDisplay' — '$underlyingDisplay?' is a Nullable<$underlyingDisplay>, a different runtime type from '$underlyingDisplay"
+        let context = TryGetActiveCallDiagnosticContext(location)
+        let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
+            name,
+            parameterType,
+            actualType: storageType,
+            context: context
+        )
+        ReportCallResolutionWithProperties(
+            location,
+            DiagnosticDescriptors.WrongArgumentType,
+            properties,
+            name,
+            SymbolDisplay.FormatTypeWithInnerNullability(parameterType),
+            reason,
+            string.Empty
+        )
     }
 
     /// GS0154 with the given text in place of the argument type.
@@ -484,7 +637,24 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name string,
         expectedType TypeSymbol,
         actualDescription string
-    ) -> Report(location, DiagnosticDescriptors.WrongArgumentType, name, expectedType, actualDescription)
+    ) {
+        let context = TryGetActiveCallDiagnosticContext(location)
+        let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
+            name,
+            expectedType,
+            actualDescription: actualDescription,
+            context: context
+        )
+        ReportCallResolutionWithProperties(
+            location,
+            DiagnosticDescriptors.WrongArgumentType,
+            properties,
+            name,
+            SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
+            actualDescription,
+            string.Empty
+        )
+    }
 
     /// Issue #4422: GS0612 — a by-reference argument's storage type differs
     /// from the parameter type only in reference nullability.
@@ -501,13 +671,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         parameterType TypeSymbol,
         storageType TypeSymbol,
         reason string
-    ) -> Report(
+    ) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.ByRefArgumentNullabilityMismatch,
         refKind,
         name,
-        storageType,
-        parameterType,
+        SymbolDisplay.FormatTypeWithInnerNullability(storageType),
+        SymbolDisplay.FormatTypeWithInnerNullability(parameterType),
         reason
     )
 
@@ -526,11 +696,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     /// @param fromType From type.
     /// @param toType To type.
-    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) -> Report(
+    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) -> ReportConversion(
         location,
         DiagnosticDescriptors.CannotConvert,
         fromType,
-        toType
+        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
+        NullabilityInvarianceDiagnostics.TryBuildExplanation(fromType, toType) ?? string.Empty
     )
 
     /// Reports why a requested structural projection is unsafe or incomplete.
@@ -543,17 +716,31 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         fromType TypeSymbol,
         toType TypeSymbol,
         reason string
-    ) -> Report(location, DiagnosticDescriptors.StructuralProjectionFailure, fromType, toType, reason)
+    ) -> ReportConversion(
+        location,
+        DiagnosticDescriptors.StructuralProjectionFailure,
+        fromType,
+        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
+        reason
+    )
 
     /// Reports that there's no implicit conversion from one type to the other.
     /// @param location The text location where the error was found.
     /// @param fromType From type.
     /// @param toType To type.
-    func ReportCannotConvertImplicitly(location TextLocation, fromType TypeSymbol, toType TypeSymbol) -> Report(
+    func ReportCannotConvertImplicitly(
+        location TextLocation,
+        fromType TypeSymbol,
+        toType TypeSymbol
+    ) -> ReportConversion(
         location,
         DiagnosticDescriptors.CannotConvertImplicitly,
         fromType,
-        toType
+        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType)
     )
 
     /// Issue #337: reports that a CLR member method group cannot be converted to
@@ -566,7 +753,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location,
         DiagnosticDescriptors.CannotConvertMethodGroup,
         methodName,
-        toType
+        SymbolDisplay.FormatTypeWithInnerNullability(toType)
     )
 
     /// Reports that a method group escaped a call or delegate-conversion
@@ -627,10 +814,25 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that we couldn't find the specified member.
     /// @param location The text location where the error was found.
     /// @param text The text associated to the member.
-    func ReportUnableToFindMember(location TextLocation, text string) -> ReportFailedLookup(
+    func ReportUnableToFindMember(location TextLocation, text string) -> ReportUnableToFindMember(
+        location,
+        text,
+        DiagnosticPayloads.ForMissingMember(text)
+    )
+
+    /// Reports that we couldn't find the specified member with structured payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param text The missing member name.
+    /// @param properties Structured diagnostic properties for tooling.
+    internal func ReportUnableToFindMember(
+        location TextLocation,
+        text string,
+        properties ImmutableDictionary[string, string?]
+    ) -> ReportFailedLookupWithProperties(
         location,
         DiagnosticDescriptors.UnableToFindMember,
         PrefixLookupKind.Member,
+        properties,
         "Cannot find member $text."
     )
 
@@ -644,15 +846,36 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         memberName string,
         receiverName string,
         allowNullConditional bool = true
+    ) -> ReportUnableToFindMember(
+        location,
+        memberName,
+        receiverName,
+        allowNullConditional,
+        DiagnosticPayloads.ForMissingMember(memberName)
+    )
+
+    /// Reports a member access whose receiver lacks a valid non-null narrowing with structured payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param memberName The accessed member.
+    /// @param receiverName The nullable receiver spelling.
+    /// @param allowNullConditional Whether `?.` is valid for this access shape.
+    /// @param properties Structured diagnostic properties for tooling.
+    internal func ReportUnableToFindMember(
+        location TextLocation,
+        memberName string,
+        receiverName string,
+        allowNullConditional bool,
+        properties ImmutableDictionary[string, string?]
     ) {
         let advice = if allowNullConditional {
             "Use '?.' for null-safe access, '!!' to assert non-nil, or narrow it with 'if let' or a nil check."
         } else {
             "Use '!!' to assert non-nil, or narrow it with 'if let' or a nil check."
         }
-        Report(
+        ReportWithProperties(
             location,
             DiagnosticDescriptors.UnableToFindMember,
+            properties,
             "Cannot access member $memberName because receiver '$receiverName' may be nil. $advice"
         )
     }
@@ -680,10 +903,25 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// Reports that we couldn't find the specified function.
     /// @param location The text location where the error was found.
     /// @param text The text associated to the function.
-    func ReportUnableToFindFunction(location TextLocation, text string) -> ReportFailedLookup(
+    func ReportUnableToFindFunction(location TextLocation, text string) -> ReportUnableToFindFunction(
+        location,
+        text,
+        DiagnosticPayloads.ForMissingFunction(text)
+    )
+
+    /// Reports that we couldn't find the specified function with structured payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param text The missing function name.
+    /// @param properties Structured diagnostic properties for tooling.
+    internal func ReportUnableToFindFunction(
+        location TextLocation,
+        text string,
+        properties ImmutableDictionary[string, string?]
+    ) -> ReportFailedLookupWithProperties(
         location,
         DiagnosticDescriptors.UnableToFindFunction,
         PrefixLookupKind.Member,
+        properties,
         "Cannot find function $text."
     )
 
@@ -712,9 +950,28 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     /// @param functionName The called function.
     /// @param receiverName The nullable receiver spelling.
-    func ReportUnableToFindFunction(location TextLocation, functionName string, receiverName string) -> Report(
+    func ReportUnableToFindFunction(location TextLocation, functionName string, receiverName string) ->
+    ReportUnableToFindFunction(
+        location,
+        functionName,
+        receiverName,
+        DiagnosticPayloads.ForMissingFunction(functionName)
+    )
+
+    /// Reports a function call whose receiver lacks a valid non-null narrowing with structured payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param functionName The called function.
+    /// @param receiverName The nullable receiver spelling.
+    /// @param properties Structured diagnostic properties for tooling.
+    internal func ReportUnableToFindFunction(
+        location TextLocation,
+        functionName string,
+        receiverName string,
+        properties ImmutableDictionary[string, string?]
+    ) -> ReportWithProperties(
         location,
         DiagnosticDescriptors.UnableToFindFunction,
+        properties,
         "Cannot call function $functionName because receiver '$receiverName' may be nil. Use '?.' for a null-safe call or bind it with 'if let'."
     )
 
@@ -731,6 +988,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         functionName string,
         receiverName string
     ) -> ReportUnableToFindFunction(location, functionName, receiverName)
+
+    /// Reports GS0159 for a call on a nullable receiver with structured payload metadata.
+    /// @param location The text location where the error was found.
+    /// @param functionName The called function.
+    /// @param receiverName The nullable receiver spelling.
+    /// @param properties Structured diagnostic properties for tooling.
+    internal func ReportNilableReceiverCall(
+        location TextLocation,
+        functionName string,
+        receiverName string,
+        properties ImmutableDictionary[string, string?]
+    ) -> ReportUnableToFindFunction(location, functionName, receiverName, properties)
 
     /// Reports that an overloaded call (constructor, static method, or
     /// instance method) is ambiguous between two or more applicable
@@ -762,7 +1031,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         } else {
             string.Empty
         }
-        Report(location, DiagnosticDescriptors.AmbiguousOverload, name, candidateCount, candidateList)
+        ReportCallResolution(location, DiagnosticDescriptors.AmbiguousOverload, name, candidateCount, candidateList)
     }
 
     /// Reports that copy/with syntax was applied to a non-data-struct value.
@@ -856,12 +1125,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the argument.
     /// @param argumentIndex The 1-based argument position.
     /// @param methodName The target method name.
-    func ReportArgumentMustBePassedByRef(location TextLocation, argumentIndex int32, methodName string) -> Report(
-        location,
-        DiagnosticDescriptors.ArgumentMustBePassedByRef,
-        argumentIndex,
-        methodName
-    )
+    func ReportArgumentMustBePassedByRef(
+        location TextLocation,
+        argumentIndex int32,
+        methodName string
+    ) -> ReportCallResolution(location, DiagnosticDescriptors.ArgumentMustBePassedByRef, argumentIndex, methodName)
 
     /// GS9009: Readonly storage cannot satisfy a writable ref/out parameter.
     /// @param location The call location.
@@ -873,7 +1141,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         argumentIndex int32,
         methodName string,
         refKind string
-    ) -> Report(location, DiagnosticDescriptors.ReadOnlyArgumentForWritableRef, argumentIndex, methodName, refKind)
+    ) -> ReportCallResolution(
+        location,
+        DiagnosticDescriptors.ReadOnlyArgumentForWritableRef,
+        argumentIndex,
+        methodName,
+        refKind
+    )
 
     /// GS9004: By-ref value cannot escape its declaring scope.
     /// @param location The text location of the escape attempt.
@@ -973,18 +1247,17 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The location of the offending named argument.
     /// @param callee The callee name (for diagnostic context).
     /// @param name The argument name that did not match any parameter.
-    func ReportNamedArgumentParameterNotFound(location TextLocation, callee string, name string) -> Report(
-        location,
-        DiagnosticDescriptors.NamedArgumentParameterNotFound,
-        name,
-        callee
-    )
+    func ReportNamedArgumentParameterNotFound(
+        location TextLocation,
+        callee string,
+        name string
+    ) -> ReportCallResolution(location, DiagnosticDescriptors.NamedArgumentParameterNotFound, name, callee)
 
     /// Issue #343: reports a named call argument whose target parameter is
     /// already supplied by a positional argument earlier in the same call.
     /// @param location The location of the offending named argument.
     /// @param name The parameter name that was double-bound.
-    func ReportNamedArgumentAlsoSpecifiedPositionally(location TextLocation, name string) -> Report(
+    func ReportNamedArgumentAlsoSpecifiedPositionally(location TextLocation, name string) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.NamedArgumentAlsoSpecifiedPositionally,
         name,
@@ -1052,7 +1325,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// "fewest expanded defaults" tie-break.
     /// @param location The call-site location.
     /// @param name The callable name.
-    func ReportAmbiguousOverloadResolution(location TextLocation, name string) -> Report(
+    func ReportAmbiguousOverloadResolution(location TextLocation, name string) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.AmbiguousOverloadResolution,
         name
@@ -1074,7 +1347,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// and named-argument reordering).
     /// @param location The call-site location.
     /// @param name The callable name.
-    func ReportNoApplicableOverload(location TextLocation, name string) -> Report(
+    func ReportNoApplicableOverload(location TextLocation, name string) -> ReportCallResolution(
         location,
         DiagnosticDescriptors.NoApplicableOverload,
         name
@@ -1097,7 +1370,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         fromType TypeSymbol,
         toType TypeSymbol,
         explicitHint string
-    ) -> Report(location, DiagnosticDescriptors.CannotConvertViaAs, fromType, toType, explicitHint)
+    ) -> Report(
+        location,
+        DiagnosticDescriptors.CannotConvertViaAs,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
+        explicitHint
+    )
 
     /// Reports that `nil` was supplied as an attribute argument for a
     /// parameter whose type is not nullable. The user should make the
@@ -1510,11 +1789,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// construct a list/set/dictionary type that supports `Add`.
     /// @param location The source location of the initializer.
     /// @param type The non-collection target type.
-    func ReportTypeNotCollectionInitializable(location TextLocation, type TypeSymbol) -> Report(
-        location,
-        DiagnosticDescriptors.TypeNotCollectionInitializable,
-        type
-    )
+    func ReportTypeNotCollectionInitializable(location TextLocation, type TypeSymbol) {
+        let stack List[PrefixPremise]? = premises
+        let pushed = (stack == nil || stack.Count == 0) &&
+            PrefixBindingContext.Current is {} cut &&
+            cut.LaterOverloadsPossible &&
+            PushPremiseIf(PrefixBindingContext.CanHierarchyGrow(type), PrefixPremise.LaterMember)
+        Report(location, DiagnosticDescriptors.TypeNotCollectionInitializable, type)
+        PopPremiseIf(pushed)
+    }
 
     /// Issue #988: GS0389 — a type parameter is constructed (`T()`) but it
     /// carries no `init()` default-constructor constraint, so the compiler

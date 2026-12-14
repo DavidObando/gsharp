@@ -1,0 +1,43 @@
+changelog:
+  exclude:
+    labels:
+      - dependencies
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot
+      - dependabot[bot]
+  categories:
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Performance
+      labels:
+        - performance
+    - title: Compiler & Runtime
+      labels:
+        - cil-emit
+        - interpreter
+    - title: C# Migration (cs2gs)
+      labels:
+        - "gap:translate"
+        - "gap:compile"
+        - "gap:ilverify"
+        - "gap:parity"
+        - "gap:readability"
+        - cs2gs-nightly
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Maintenance & Testing
+      labels:
+        - testing
+        - technical-debt
+        - javascript
+    - title: Other Changes
+      labels:
+        - "*"

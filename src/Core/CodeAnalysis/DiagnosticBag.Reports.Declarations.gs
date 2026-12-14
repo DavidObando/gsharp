@@ -13,6 +13,30 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    /// Reports GS0644 when an imported CLR symbol requires an unsupported compiler feature (#6331).
+    /// @param location The source location referencing the symbol.
+    /// @param symbolName The display name of the imported symbol.
+    /// @param featureName The unsupported required feature name.
+    internal func ReportUnsupportedCompilerFeatureRequired(
+        location TextLocation,
+        symbolName string,
+        featureName string
+    ) -> Report(location, DiagnosticDescriptors.UnsupportedCompilerFeatureRequired, symbolName, featureName)
+
+    /// Reports GS0645 when Runtime Async is enabled against a target corlib without AsyncHelpers (ADR-0232, #6340).
+    /// @param location The diagnostic location.
+    internal func ReportRuntimeAsyncUnsupportedByTargetFramework(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.RuntimeAsyncUnsupportedByTargetFramework
+    )
+
+    /// Reports GS0646 when user source manually applies MethodImplOptions.Async (ADR-0232, #6340).
+    /// @param location The annotation location.
+    internal func ReportMethodImplAsyncNotAllowed(location TextLocation) -> Report(
+        location,
+        DiagnosticDescriptors.MethodImplAsyncNotAllowed
+    )
+
     internal func ReportNullableTypeParameterRequiresKind(location TextLocation, parameterName string) -> Report(
         location,
         DiagnosticDescriptors.NullableTypeParameterRequiresKind,
@@ -441,12 +465,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the base-constructor argument list.
     /// @param baseTypeName The base type name.
     /// @param argumentCount The number of supplied arguments.
-    func ReportNoMatchingBaseConstructor(location TextLocation, baseTypeName string, argumentCount int32) -> Report(
-        location,
-        DiagnosticDescriptors.NoMatchingBaseConstructor,
-        baseTypeName,
-        argumentCount
-    )
+    func ReportNoMatchingBaseConstructor(
+        location TextLocation,
+        baseTypeName string,
+        argumentCount int32
+    ) -> ReportCallResolution(location, DiagnosticDescriptors.NoMatchingBaseConstructor, baseTypeName, argumentCount)
 
     /// Reports a class that declares both a Kotlin-style primary constructor and an explicit `init(...)`
     /// constructor (issue #306).
@@ -949,11 +972,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         typeName
     )
 
-    /// Reports GS0330 — ADR-0089 / issue #755 (issue #865 revision): a
-    /// non-`func` member appears inside an interface `shared { … }`
-    /// block. Only static-virtual `func` members (abstract or default) are
-    /// allowed there; interface static state (`var` / `let` /
-    /// `const` / `prop` / `event`) is deferred to a future ADR.
+    /// Reports GS0330 when an unsupported member appears inside an interface
+    /// `shared { … }` block. Interface `shared` blocks accept `func`, `prop`,
+    /// `var`, `let`, and `const` members; `init` blocks and other members are
+    /// not supported.
     /// @param location The source location of the offending declaration.
     /// @param interfaceName The owning interface name.
     func ReportInterfaceSharedMemberMustBeFunc(location TextLocation, interfaceName string) -> Report(

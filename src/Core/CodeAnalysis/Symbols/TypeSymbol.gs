@@ -62,7 +62,7 @@ open partial class TypeSymbol : Symbol {
 
     /// Gets a value indicating whether this type is a value type — the
     /// Roslyn `IsValueType` analogue (ADR-0169).
-    open prop IsValueType bool -> ClrType?.IsValueType ?? false
+    open prop IsValueType bool -> ClrTypeUtilities.SafeIsValueType(ClrType)
 
     /// Gets a value indicating whether this is a tuple type — the Roslyn
     /// `IsTupleType` analogue (ADR-0169).
@@ -74,7 +74,7 @@ open partial class TypeSymbol : Symbol {
     open prop TupleElements ImmutableArray[FieldSymbol] -> ImmutableArray[FieldSymbol].Empty
 
     /// Gets the immediate base type, or `null` when none exists.
-    open prop BaseType TypeSymbol? -> if ClrType?.BaseType is {} baseType {
+    open prop BaseType TypeSymbol? -> if ClrTypeUtilities.SafeGetBaseType(ClrType) is {} baseType {
         FromClrTypeWithoutNullability(baseType, NullabilityFreeReason.TypeStructure)
     } else {
         default(TypeSymbol?)
@@ -321,15 +321,24 @@ open partial class TypeSymbol : Symbol {
         /// @param type The type to inspect.
         /// @returns `true` if the type is by-ref-like.
         func IsByRefLike(type TypeSymbol?) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let unwrapped = if type != nil && type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                nullableUnderlying
             } else {
                 type
             }
             if unwrapped is StructSymbol && unwrapped.IsRefStruct == true {
                 return true
             }
-            return unwrapped?.ClrType != nil && ClrTypeUtilities.IsByRefLike(unwrapped!!.ClrType)
+            if unwrapped is MetadataTypeSymbol metadataType {
+                return metadataType.IsByRefLike
+            }
+            if unwrapped is ConstructedMetadataTypeSymbol constructedMetadata {
+                return constructedMetadata.Definition.IsByRefLike
+            }
+            if unwrapped is MetadataModifiedTypeSymbol modified {
+                return IsByRefLike(modified.Unmodified)
+            }
+            return unwrapped?.ClrType != nil && ClrTypeUtilities.IsByRefLike(unwrapped.ClrType)
         }
 
         /// ADR-0122 / issue #1014. Returns the pointee (element) type when
@@ -430,19 +439,22 @@ open partial class TypeSymbol : Symbol {
             let originalMatch = match
             var visitedDelegates HashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]? = nil
             let AnyTypeParameter = func (type TypeSymbol, match(TypeParameterSymbol) -> bool) bool {
+                if type == nil {
+                    return false
+                }
+                if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    return AnyTypeParameter(nullableUnderlying, match)
+                }
+                if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    // ADR-0186 §1: `T!` wraps exactly as `T?` does.
+                    return AnyTypeParameter(platformUnderlying, match)
+                }
+                if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    return AnyTypeParameter(annotatedBase, match)
+                }
                 switch type {
-                    case nil {
-                        return false
-                    }
                     case tp is TypeParameterSymbol {
                         return match(tp)
-                    }
-                    case n is NullableTypeSymbol {
-                        return AnyTypeParameter(n.UnderlyingType, match)
-                    }
-                    case p is PlatformTypeSymbol {
-                        // ADR-0186 §1: `T!` wraps exactly as `T?` does.
-                        return AnyTypeParameter(p.UnderlyingType, match)
                     }
                     case s is SliceTypeSymbol {
                         return AnyTypeParameter(s.ElementType, match)
@@ -455,9 +467,6 @@ open partial class TypeSymbol : Symbol {
                     }
                     case pinned is PinnedTypeSymbol {
                         return AnyTypeParameter(pinned.UnderlyingType, match)
-                    }
-                    case annotated is NullabilityAnnotatedTypeSymbol {
-                        return AnyTypeParameter(annotated.BaseType, match)
                     }
                     case seq is SequenceTypeSymbol {
                         return AnyTypeParameter(seq.ElementType, match)
@@ -515,12 +524,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case st is StructSymbol when !st
-                        .EnclosingTypeArguments
-                        .IsDefaultOrEmpty ||
-                        !st
-                        .TypeArguments
-                        .IsDefaultOrEmpty {
+                    case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !st.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp.Core.CodeAnalysis.Binding.Conversion.GetEffectiveStructTypeArguments(st) {
                             if AnyTypeParameter(arg, match) {
                                 return true
@@ -528,12 +533,8 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
-                    case iface is InterfaceSymbol when !iface
-                        .EnclosingTypeArguments
-                        .IsDefaultOrEmpty ||
-                        !iface
-                        .TypeArguments
-                        .IsDefaultOrEmpty {
+                    case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !iface.TypeArguments.IsDefaultOrEmpty {
                         for arg in GSharp
                             .Core
                             .CodeAnalysis
@@ -581,6 +582,28 @@ open partial class TypeSymbol : Symbol {
                         }
                         return false
                     }
+                    case cmt is ConstructedMetadataTypeSymbol {
+                        for arg in cmt.TypeArguments {
+                            if AnyTypeParameter(arg, match) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    case ma is MetadataArrayTypeSymbol {
+                        return AnyTypeParameter(ma.ElementType, match)
+                    }
+                    case mm is MetadataModifiedTypeSymbol {
+                        return AnyTypeParameter(mm.Unmodified, match)
+                    }
+                    case mfp is MetadataFunctionPointerTypeSymbol {
+                        for parameterType in mfp.ParameterTypes {
+                            if AnyTypeParameter(parameterType, match) {
+                                return true
+                            }
+                        }
+                        return AnyTypeParameter(mfp.ReturnType, match)
+                    }
                     default {
                         return false
                     }
@@ -603,6 +626,109 @@ open partial class TypeSymbol : Symbol {
             }
         )
 
+        /// Returns `true` when [`type`](paramref) contains an unresolved CLR
+        /// generic parameter from an uninferred CLR generic type/method
+        /// definition, distinct from an already-known in-scope G#
+        /// (cref:TypeParameterSymbol).
+        internal func ContainsUnresolvedClrGenericParameter(type TypeSymbol?) bool {
+            var visited HashSet[TypeSymbol]? = nil
+            var visitedClr HashSet[Type]? = nil
+            return ContainsUnresolvedClrGenericParameterCore(type, ref visited, ref visitedClr)
+        }
+
+        private func ContainsUnresolvedClrGenericParameterCore(
+            type TypeSymbol?,
+            ref visited HashSet[TypeSymbol]?,
+            ref visitedClr HashSet[Type]?
+        ) bool {
+            if type == nil {
+                return false
+            }
+            let bare = type.StripReferenceNullability(deep: false)
+            if bare == nil || bare is TypeParameterSymbol {
+                return false
+            }
+            if bare.TryGetValueNullableUnderlying(out var valueUnderlying) {
+                return ContainsUnresolvedClrGenericParameterCore(valueUnderlying, ref visited, ref visitedClr)
+            }
+            if bare is ByRefTypeSymbol byRef {
+                return ContainsUnresolvedClrGenericParameterCore(byRef.PointeeType, ref visited, ref visitedClr)
+            }
+            if bare is PointerTypeSymbol ptr {
+                return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited, ref visitedClr)
+            }
+            if bare is ImportedTypeSymbol imported && imported.TypeArguments.IsDefaultOrEmpty {
+                return ClrTypeContainsGenericParameter(imported.ClrType, ref visitedClr)
+            }
+            if bare is FunctionPointerTypeSymbol fp {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
+                }
+                for p in fp.ParameterTypes {
+                    if ContainsUnresolvedClrGenericParameterCore(p, ref visited, ref visitedClr) {
+                        return true
+                    }
+                }
+                return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited, ref visitedClr)
+            }
+            let elements = bare.GetElementPositions()
+            if !elements.IsDefaultOrEmpty {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
+                }
+                for elem in elements {
+                    if ContainsUnresolvedClrGenericParameterCore(elem, ref visited, ref visitedClr) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if bare is StructSymbol or InterfaceSymbol or DelegateTypeSymbol {
+                return false
+            }
+            return ClrTypeContainsGenericParameter(bare.ClrType, ref visitedClr)
+        }
+
+        private func ClrTypeContainsGenericParameter(clrType Type?, ref visitedClr HashSet[Type]?) bool {
+            if clrType == nil {
+                return false
+            }
+            if clrType.IsGenericParameter || clrType.IsGenericTypeDefinition {
+                return true
+            }
+            if !clrType.HasElementType && !clrType.IsGenericType && !clrType.IsFunctionPointer {
+                return false
+            }
+            let seen = visitedClr ?? HashSet[Type](ReferenceEqualityComparer.Instance)
+            visitedClr = seen
+            if !seen.Add(clrType) {
+                return false
+            }
+            if clrType.HasElementType {
+                return ClrTypeContainsGenericParameter(clrType.GetElementType(), ref visitedClr)
+            }
+            if clrType.IsFunctionPointer {
+                for p in clrType.GetFunctionPointerParameterTypes() {
+                    if ClrTypeContainsGenericParameter(p, ref visitedClr) {
+                        return true
+                    }
+                }
+                return ClrTypeContainsGenericParameter(clrType.GetFunctionPointerReturnType(), ref visitedClr)
+            }
+            if clrType.IsGenericType {
+                for arg in clrType.GetGenericArguments() {
+                    if ClrTypeContainsGenericParameter(arg, ref visitedClr) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         /// Issue #4095: returns `true` when [`type`](paramref)
         /// denotes a CLR unbound generic definition rather than a construction
         /// whose identity depends on an in-scope type parameter.
@@ -617,19 +743,11 @@ open partial class TypeSymbol : Symbol {
                 return true
             }
             let isUnconstructedSourceType = switch type {
-                case structType is StructSymbol: structType
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty &&
-                    structType
-                    .TypeArguments
-                    .IsDefaultOrEmpty
+                case structType is StructSymbol: structType.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                    structType.TypeArguments.IsDefaultOrEmpty
                 case enumType is EnumSymbol: enumType.EnclosingTypeArguments.IsDefaultOrEmpty
-                case interfaceType is InterfaceSymbol: interfaceType
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty &&
-                    interfaceType
-                    .TypeArguments
-                    .IsDefaultOrEmpty
+                case interfaceType is InterfaceSymbol: interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                    interfaceType.TypeArguments.IsDefaultOrEmpty
                 case delegateType is DelegateTypeSymbol: delegateType.TypeArguments.IsDefaultOrEmpty
                 default: false
             }
@@ -656,25 +774,31 @@ open partial class TypeSymbol : Symbol {
         /// symbolically-required content.
         /// @param type The type to inspect.
         /// @returns `true` when any tuple position declares a name.
-        func ContainsNamedTupleElements(type TypeSymbol?) bool -> switch type {
-            case nil: false
-            case tuple is TupleTypeSymbol: tuple.HasNames || tuple.ElementTypes.Any(ContainsNamedTupleElements)
-            case nullable is NullableTypeSymbol: ContainsNamedTupleElements(nullable.UnderlyingType)
-            case array is ArrayTypeSymbol: ContainsNamedTupleElements(array.ElementType)
-            case slice is SliceTypeSymbol: ContainsNamedTupleElements(slice.ElementType)
-            case rectangular is RectangularArrayTypeSymbol: ContainsNamedTupleElements(rectangular.ElementType)
-            case map_ is MapTypeSymbol: ContainsNamedTupleElements(map_.KeyType) ||
-                ContainsNamedTupleElements(map_.ValueType)
-            case sequence_ is SequenceTypeSymbol: ContainsNamedTupleElements(sequence_.ElementType)
-            case asyncSequence is AsyncSequenceTypeSymbol: ContainsNamedTupleElements(asyncSequence.ElementType)
-            case channel is ChannelTypeSymbol: ContainsNamedTupleElements(channel.ElementType)
-            case byRef is ByRefTypeSymbol: ContainsNamedTupleElements(byRef.PointeeType)
-            case function is FunctionTypeSymbol: function.ParameterTypes.Any(ContainsNamedTupleElements) ||
-                ContainsNamedTupleElements(function.ReturnType)
-            case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported: imported.TypeArguments.Any(
-                ContainsNamedTupleElements
-            )
-            default: false
+        func ContainsNamedTupleElements(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return ContainsNamedTupleElements(nullableUnderlying)
+            }
+            return switch type {
+                case tuple is TupleTypeSymbol: tuple.HasNames || tuple.ElementTypes.Any(ContainsNamedTupleElements)
+                case array is ArrayTypeSymbol: ContainsNamedTupleElements(array.ElementType)
+                case slice is SliceTypeSymbol: ContainsNamedTupleElements(slice.ElementType)
+                case rectangular is RectangularArrayTypeSymbol: ContainsNamedTupleElements(rectangular.ElementType)
+                case map_ is MapTypeSymbol: ContainsNamedTupleElements(map_.KeyType) ||
+                    ContainsNamedTupleElements(map_.ValueType)
+                case sequence_ is SequenceTypeSymbol: ContainsNamedTupleElements(sequence_.ElementType)
+                case asyncSequence is AsyncSequenceTypeSymbol: ContainsNamedTupleElements(asyncSequence.ElementType)
+                case channel is ChannelTypeSymbol: ContainsNamedTupleElements(channel.ElementType)
+                case byRef is ByRefTypeSymbol: ContainsNamedTupleElements(byRef.PointeeType)
+                case function is FunctionTypeSymbol: function.ParameterTypes.Any(ContainsNamedTupleElements) ||
+                    ContainsNamedTupleElements(function.ReturnType)
+                case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported: imported.TypeArguments.Any(
+                    ContainsNamedTupleElements
+                )
+                default: false
+            }
         }
 
         /// Tests for source tuple identity, including unnamed tuples inside generic arguments.
@@ -949,7 +1073,7 @@ open partial class TypeSymbol : Symbol {
         /// @param type The type to inspect.
         /// @returns `true` when a nullable-reference wrapper is present.
         func ContainsReferenceNullableAnnotation(type TypeSymbol) bool {
-            if type is PlatformTypeSymbol {
+            if type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 // ADR-0186 §1: `T!` is reference-nullability information with no
                 // distinct runtime `Type`, which is exactly the property this
                 // predicate tests for. A gate that answered `false` here would let
@@ -957,11 +1081,11 @@ open partial class TypeSymbol : Symbol {
                 // `string!`, silently erasing the platform-ness.
                 return true
             }
-            if type is NullableTypeSymbol nullable {
-                if !NullableLifting.IsAnyValueTypeNullable(nullable) {
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                if !type.IsValueTypeNullable {
                     return true
                 }
-                return ContainsReferenceNullableAnnotation(nullable.UnderlyingType)
+                return ContainsReferenceNullableAnnotation(nullableUnderlying)
             }
             for inner in GetWrappedTypes(type) {
                 if ContainsReferenceNullableAnnotation(inner) {
@@ -1011,6 +1135,22 @@ open partial class TypeSymbol : Symbol {
             if !ContainsNeverType(type) {
                 return type
             }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                let underlying = MaterializeNeverFunctionReturns(nullableUnderlying)
+                return if !object.ReferenceEquals(underlying, nullableUnderlying) {
+                    cast[TypeSymbol](NullableTypeSymbol.Get(underlying))
+                } else {
+                    type
+                }
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                let underlying = MaterializeNeverFunctionReturns(platformUnderlying)
+                return if !object.ReferenceEquals(underlying, platformUnderlying) {
+                    PlatformTypeSymbol.Get(underlying)
+                } else {
+                    type
+                }
+            }
             switch type {
                 case fn is FunctionTypeSymbol {
                     let materializedReturn = if fn.ReturnType == Never {
@@ -1041,22 +1181,6 @@ open partial class TypeSymbol : Symbol {
                     }
                     return if changed {
                         cast[TypeSymbol](TupleTypeSymbol.Get(elements.MoveToImmutable(), tuple.ElementNames))
-                    } else {
-                        type
-                    }
-                }
-                case nullable is NullableTypeSymbol {
-                    let underlying = MaterializeNeverFunctionReturns(nullable.UnderlyingType)
-                    return if !object.ReferenceEquals(underlying, nullable.UnderlyingType) {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(underlying))
-                    } else {
-                        type
-                    }
-                }
-                case platform is PlatformTypeSymbol {
-                    let underlying = MaterializeNeverFunctionReturns(platform.UnderlyingType)
-                    return if !object.ReferenceEquals(underlying, platform.UnderlyingType) {
-                        cast[TypeSymbol](PlatformTypeSymbol.Get(underlying))
                     } else {
                         type
                     }
@@ -1101,37 +1225,6 @@ open partial class TypeSymbol : Symbol {
         func AreRuntimeEquivalentIgnoringReferenceNullability(left TypeSymbol?, right TypeSymbol?) bool {
             var left = left
             var right = right
-            // Issue #4932: nil passes through, so a nil operand compares as in the C#
-            // (equal only to nil) instead of throwing.
-            let StripReferenceNullabilityCore = func (type TypeSymbol?) TypeSymbol? {
-                var type = type
-                while true {
-                    switch type {
-                        case annotated is NullabilityAnnotatedTypeSymbol {
-                            type = annotated.BaseType
-                            continue
-                        }
-                        case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                            type = nullable.UnderlyingType
-                            continue
-                        }
-                        case platform is PlatformTypeSymbol {
-                            // ADR-0186 §1: `T!` is a reference-nullability
-                            // annotation with no runtime shape of its own — its
-                            // `ClrType` is the underlying's — so a method whose
-                            // whole purpose is comparing runtime signatures while
-                            // IGNORING reference nullability must strip it. Leaving
-                            // it would make `string!` and `string` compare as
-                            // different runtime signatures, which they are not.
-                            type = platform.UnderlyingType
-                            continue
-                        }
-                        default {
-                            return type
-                        }
-                    }
-                }
-            }
             let AreSameConstructedUserTypeCore = func (
                 leftDefinition TypeSymbol,
                 leftArguments ImmutableArray[TypeSymbol],
@@ -1143,9 +1236,7 @@ open partial class TypeSymbol : Symbol {
                         !(
                         leftDefinition.ClrType != nil &&
                             rightDefinition.ClrType != nil &&
-                            TypeIdentityComparer
-                            .Instance
-                            .Equals(leftDefinition.ClrType, rightDefinition.ClrType)
+                            TypeIdentityComparer.Instance.Equals(leftDefinition.ClrType, rightDefinition.ClrType)
                     )
                 ) ||
                     leftArguments.Length != rightArguments.Length {
@@ -1158,8 +1249,8 @@ open partial class TypeSymbol : Symbol {
                 }
                 return true
             }
-            left = StripReferenceNullabilityCore(left)
-            right = StripReferenceNullabilityCore(right)
+            left = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left)
+            right = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right)
             if object.ReferenceEquals(left, right) {
                 return true
             }
@@ -1196,15 +1287,45 @@ open partial class TypeSymbol : Symbol {
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftKeyType, rightKeyType) &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftValueType, rightValueType)
             }
-            if left is NullableTypeSymbol || right is NullableTypeSymbol {
-                let leftNullable NullableTypeSymbol? = left as NullableTypeSymbol
-                let rightNullable NullableTypeSymbol? = right as NullableTypeSymbol
-                return leftNullable != nil &&
-                    rightNullable != nil &&
-                    AreRuntimeEquivalentIgnoringReferenceNullability(
-                    leftNullable.UnderlyingType,
-                    rightNullable.UnderlyingType
-                )
+            let TryGetNullableShape = func (symbol TypeSymbol, out underlying TypeSymbol?) bool {
+                if symbol.TryGetStatedNullableUnderlying(out var stated) {
+                    underlying = stated
+                    return true
+                }
+                if symbol is ConstructedMetadataTypeSymbol con &&
+                    con.TypeArguments.Length == 1 &&
+                    con
+                    .Definition
+                    .Module
+                    .Set
+                    .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
+                    underlying = con.TypeArguments[0]
+                    return true
+                }
+                underlying = nil
+                return false
+            }
+            let leftIsNullable = TryGetNullableShape(left, out var leftUnderlying)
+            let rightIsNullable = TryGetNullableShape(right, out var rightUnderlying)
+            if leftIsNullable || rightIsNullable {
+                return leftIsNullable &&
+                    rightIsNullable &&
+                    AreRuntimeEquivalentIgnoringReferenceNullability(leftUnderlying, rightUnderlying)
+            }
+            if (left is TupleTypeSymbol || right is TupleTypeSymbol) && TupleTypeSymbol.TryGetTupleShape(
+                left,
+                out var leftTupleElements
+            ) &&
+                TupleTypeSymbol.TryGetTupleShape(right, out var rightTupleElements) {
+                if leftTupleElements.Length != rightTupleElements.Length {
+                    return false
+                }
+                for var i = 0; i < leftTupleElements.Length; i++ {
+                    if !AreRuntimeEquivalentIgnoringReferenceNullability(leftTupleElements[i], rightTupleElements[i]) {
+                        return false
+                    }
+                }
+                return true
             }
             // Compare the complete CLR identity, including nested arguments' assemblies.
             // Compare semantic arguments too: CLR erasure must not collapse distinct constructions.
@@ -1262,20 +1383,84 @@ open partial class TypeSymbol : Symbol {
                     rightIsNonSzRankOne &&
                     AreRuntimeEquivalentIgnoringReferenceNullability(leftNonSzElement, rightNonSzElement)
             }
+            if left is MetadataTypeSymbol leftMeta && right is MetadataTypeSymbol rightMeta {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
+            }
+            if left is MetadataTypeSymbol leftBuiltInMeta {
+                let leftSpecial = MetadataTypeSubstitution.TryGetSpecialType(
+                    leftBuiltInMeta.Module.Set,
+                    leftBuiltInMeta
+                )
+                if leftSpecial != SpecialType.None && leftSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(
+                    right
+                ) {
+                    return true
+                }
+            }
+            if right is MetadataTypeSymbol rightBuiltInMeta {
+                let rightSpecial = MetadataTypeSubstitution.TryGetSpecialType(
+                    rightBuiltInMeta.Module.Set,
+                    rightBuiltInMeta
+                )
+                if rightSpecial != SpecialType.None &&
+                    rightSpecial == MetadataTypeSubstitution.TryGetBuiltInSpecialType(left) {
+                    return true
+                }
+            }
+            if left is ConstructedMetadataTypeSymbol leftCon && right is ConstructedMetadataTypeSymbol rightCon {
+                return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
+                    leftCon.TypeArguments.Length == rightCon.TypeArguments.Length &&
+                    leftCon
+                    .TypeArguments
+                    .Zip(rightCon.TypeArguments)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
+            }
+            if left is MetadataArrayTypeSymbol leftMetaArr && right is MetadataArrayTypeSymbol rightMetaArr {
+                return leftMetaArr.IsVector == rightMetaArr.IsVector &&
+                    AreRuntimeEquivalentIgnoringReferenceNullability(leftMetaArr.ElementType, rightMetaArr.ElementType)
+            }
+            if left is MetadataFunctionPointerTypeSymbol leftMetaFp &&
+                right is MetadataFunctionPointerTypeSymbol rightMetaFp {
+                if leftMetaFp.Header.RawValue != rightMetaFp.Header.RawValue ||
+                    leftMetaFp.RequiredParameterCount != rightMetaFp.RequiredParameterCount ||
+                    leftMetaFp.ParameterTypes.Length != rightMetaFp.ParameterTypes.Length {
+                    return false
+                }
+                let leftConvs = leftMetaFp.UnmanagedConventions
+                let rightConvs = rightMetaFp.UnmanagedConventions
+                if leftConvs.Length != rightConvs.Length {
+                    return false
+                }
+                for var i = 0; i < leftConvs.Length; i++ {
+                    if !AreRuntimeEquivalentIgnoringReferenceNullability(leftConvs[i], rightConvs[i]) {
+                        return false
+                    }
+                }
+                return AreRuntimeEquivalentIgnoringReferenceNullability(
+                    leftMetaFp.ReturnType,
+                    rightMetaFp.ReturnType
+                ) &&
+                    leftMetaFp
+                    .ParameterTypes
+                    .Zip(rightMetaFp.ParameterTypes)
+                    .All(
+                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
+                        pair.First,
+                        pair.Second
+                    )
+                )
+            }
             if left is ImportedTypeSymbol{OpenDefinition: not nil} leftImported &&
-                !leftImported
-                .TypeArguments
-                .IsDefaultOrEmpty &&
+                !leftImported.TypeArguments.IsDefaultOrEmpty &&
                 right is ImportedTypeSymbol{OpenDefinition: not nil} rightImported &&
-                !rightImported
-                .TypeArguments
-                .IsDefaultOrEmpty {
+                !rightImported.TypeArguments.IsDefaultOrEmpty {
                 return ClrTypeUtilities.AreSame(leftImported.OpenDefinition, rightImported.OpenDefinition) &&
-                    leftImported
-                    .TypeArguments
-                    .Length == rightImported
-                    .TypeArguments
-                    .Length &&
+                    leftImported.TypeArguments.Length == rightImported.TypeArguments.Length &&
                     leftImported
                     .TypeArguments
                     .Zip(rightImported.TypeArguments)
@@ -1285,6 +1470,35 @@ open partial class TypeSymbol : Symbol {
                         pair.Second
                     )
                 )
+            }
+            // Issue #6395: `List[string]` binds to the closed metadata type, which has
+            // no symbolic type arguments, and `List[string?]` binds to a symbolic
+            // construction of the same definition. The two differ only in the
+            // annotations that the CLR type erases. When the symbolic side has no
+            // type parameter, same-compilation user type, function pointer or
+            // optional contract, its arguments are matched against the closed CLR
+            // arguments (see (cref:MatchesClosedClrType)): reference `?` erases and
+            // a value-type `T?` must be `Nullable<T>`.
+            if left is ImportedTypeSymbol leftMixed &&
+                right is ImportedTypeSymbol rightMixed &&
+                leftMixed.TypeArguments.IsDefaultOrEmpty != rightMixed.TypeArguments.IsDefaultOrEmpty {
+                let closed = if leftMixed.TypeArguments.IsDefaultOrEmpty {
+                    leftMixed
+                } else {
+                    rightMixed
+                }
+                let symbolic = if leftMixed.TypeArguments.IsDefaultOrEmpty {
+                    rightMixed
+                } else {
+                    leftMixed
+                }
+                return closed.ClrType is {} closedClr &&
+                    closedClr.IsConstructedGenericType &&
+                    !closedClr.ContainsGenericParameters &&
+                    !ContainsTypeParameter(symbolic) &&
+                    !ContainsSameCompilationUserType(symbolic) &&
+                    !ContainsFunctionPointer(symbolic) &&
+                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) && MatchesClosedClrType(symbolic, closedClr)
             }
             if left is ImportedTypeSymbol &&
                 right is ImportedTypeSymbol &&
@@ -1321,9 +1535,7 @@ open partial class TypeSymbol : Symbol {
             }
             if left is FunctionTypeSymbol leftFunction &&
                 right is FunctionTypeSymbol rightFunction &&
-                !leftFunction
-                .IsVariadic
-                .SequenceEqual(rightFunction.IsVariadic) {
+                !leftFunction.IsVariadic.SequenceEqual(rightFunction.IsVariadic) {
                 return false
             }
             let leftParts = GetWrappedTypes(left).ToArray()
@@ -1348,6 +1560,119 @@ open partial class TypeSymbol : Symbol {
             return left.ClrType != nil && right.ClrType != nil && ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
         }
 
+        /// Returns `true` when [`clr`](paramref) is exactly the CLR type of
+        /// [`symbolic`](paramref), position by position (issue #6395). One structural
+        /// rule covers every shape:
+        /// - Platform and reference-nullability wrappers erase, so they are removed first
+        ///   (see (cref:StripToBareShape)).
+        /// - A value-type `T?` must be `Nullable<T>`, because a symbolic CLR type can erase
+        ///   a substituted `T?` to `T` while G# keeps `int32?` and `int32` distinct.
+        /// - A tuple matches its `System.ValueTuple` arguments, through the `TRest` chain
+        ///   past seven elements.
+        /// - A shape with component types (see (cref:GetClrComponentTypes)) must have the
+        ///   same CLR form as [`clr`](paramref): the same generic definition, or the same
+        ///   array, by-ref or pointer kind and rank. Its components are then matched
+        ///   against the CLR arguments or element, so no component is judged by a CLR
+        ///   type that may have erased it.
+        /// - A leaf matches by its own CLR type.
+        /// @param symbolicType The symbolic type.
+        /// @param clr The closed CLR type.
+        /// @returns `true` when the two describe one runtime type.
+        private func MatchesClosedClrType(symbolicType TypeSymbol, clr Type) bool {
+            let symbolic = symbolicType.StripReferenceNullability(deep: false)
+            if symbolic.TryGetValueNullableUnderlying(out var underlying) {
+                return clr.IsConstructedGenericType && string.Equals(
+                    clr.GetGenericTypeDefinition().FullName,
+                    "System.Nullable`1",
+                    StringComparison.Ordinal
+                ) &&
+                    MatchesClosedClrType(underlying, clr.GetGenericArguments()[0])
+            }
+            if symbolic is TupleTypeSymbol tuple {
+                return MatchClosedClrTuple(tuple.ElementTypes, 0, clr)
+            }
+            let components = GetClrComponentTypes(symbolic)
+            if components.IsEmpty {
+                return symbolic.ClrType is {} leafClr && ClrTypeUtilities.AreSame(clr, leafClr)
+            }
+            if clr.IsConstructedGenericType {
+                let definition = if symbolic is ImportedTypeSymbol{OpenDefinition: {} openDefinition} {
+                    openDefinition
+                } else if symbolic.ClrType is {IsConstructedGenericType: true} shapeClr {
+                    shapeClr.GetGenericTypeDefinition()
+                } else {
+                    nil
+                }
+                return definition != nil && ClrTypeUtilities.AreSame(definition, clr.GetGenericTypeDefinition()) &&
+                    MatchClosedClrArguments(components, clr.GetGenericArguments())
+            }
+            if clr.HasElementType && components.Length == 1 && symbolic.ClrType is {HasElementType: true} shape {
+                return clr.IsArray == shape.IsArray &&
+                    clr.IsSZArray == shape.IsSZArray &&
+                    clr.IsByRef == shape.IsByRef &&
+                    clr.IsPointer == shape.IsPointer &&
+                    (!clr.IsArray || clr.GetArrayRank() == shape.GetArrayRank()) &&
+                    MatchesClosedClrType(components[0], clr.GetElementType()!!)
+            }
+            return false
+        }
+
+        /// The component types of [`type`](paramref) in the order of its CLR generic
+        /// arguments or element (issue #6395): (cref:GetWrappedTypes), without the `void`
+        /// return of a function type, which `System.Action` does not carry.
+        /// @param type A shape with its wrappers removed.
+        /// @returns The component types.
+        private func GetClrComponentTypes(type TypeSymbol) ImmutableArray[TypeSymbol] {
+            if type is FunctionTypeSymbol function && FunctionTypeSymbol.IsVoidReturn(function.ReturnType) {
+                return function.ParameterTypes
+            }
+            return GetWrappedTypes(type).ToImmutableArray()
+        }
+
+        /// Matches the tuple elements from [`start`](paramref) on against the closed
+        /// `System.ValueTuple` [`clr`](paramref) (issue #6395). Up to seven elements are
+        /// the type's own arguments; past seven, the eighth argument is `TRest`, the
+        /// `System.ValueTuple` of the remaining elements.
+        /// @param elements The symbolic tuple elements.
+        /// @param start The first element to match.
+        /// @param clr The closed CLR tuple type.
+        /// @returns `true` when the elements describe the CLR tuple.
+        private func MatchClosedClrTuple(elements ImmutableArray[TypeSymbol], start int32, clr Type) bool {
+            if !clr.IsConstructedGenericType ||
+                !(
+                clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                    false
+            ) {
+                return false
+            }
+            let arguments = clr.GetGenericArguments()
+            let remaining = elements.Length - start
+            if remaining <= 7 {
+                return MatchClosedClrArguments(elements.RemoveRange(0, start), arguments)
+            }
+            if arguments.Length != 8 {
+                return false
+            }
+            for var i = 0; i < 7; i++ {
+                if !MatchesClosedClrType(elements[start + i], arguments[i]) {
+                    return false
+                }
+            }
+            return MatchClosedClrTuple(elements, start + 7, arguments[7])
+        }
+
+        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr[]Type) bool {
+            if symbolic.Length != clr.Length {
+                return false
+            }
+            for var i = 0; i < clr.Length; i++ {
+                if !MatchesClosedClrType(symbolic[i], clr[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
         /// Returns `true` when a symbolic type projection contains information
         /// that its CLR (cref:Type) cannot faithfully represent.
         /// @param type The type to inspect.
@@ -1364,7 +1689,7 @@ open partial class TypeSymbol : Symbol {
         }
 
         private func ContainsFunctionPointerCore(type TypeSymbol, ref visited HashSet[TypeSymbol]?) bool {
-            if type is FunctionPointerTypeSymbol {
+            if type is FunctionPointerTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
                 return true
             }
             let aggregateArgs = switch type {
@@ -1440,21 +1765,17 @@ open partial class TypeSymbol : Symbol {
         /// @returns `true` if the unwrapped top-level type is a same-compilation
         /// user-defined type; otherwise `false`.
         func IsSameCompilationUserTypeTopLevel(type TypeSymbol) bool {
+            if type == nil {
+                return false
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return IsSameCompilationUserTypeTopLevel(nullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                // ADR-0186 §1: `T!` unwraps here for the same reason `T?` does.
+                return IsSameCompilationUserTypeTopLevel(platformUnderlying)
+            }
             switch type {
-                case nil {
-                    return false
-                }
-                case n is NullableTypeSymbol {
-                    return IsSameCompilationUserTypeTopLevel(n.UnderlyingType)
-                }
-                case p is PlatformTypeSymbol {
-                    // ADR-0186 §1: `T!` unwraps here for the same reason `T?` does.
-                    // Unreachable until ADR-0186 §9 makes an `@Oblivious` G# source
-                    // declaration platform-typed (today the only producer is the
-                    // metadata reader, whose results are always imported), but the
-                    // unwrap list must not be the one place the wrapper is missing.
-                    return IsSameCompilationUserTypeTopLevel(p.UnderlyingType)
-                }
                 case s is SliceTypeSymbol {
                     return IsSameCompilationUserTypeTopLevel(s.ElementType)
                 }
@@ -1486,32 +1807,36 @@ open partial class TypeSymbol : Symbol {
             out result TypeSymbol
         ) bool {
             result = type
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                let nullableInner = substitute(nullableUnderlying)
+                result = if object.ReferenceEquals(nullableInner, nullableUnderlying) {
+                    type
+                } else {
+                    cast[TypeSymbol](NullableTypeSymbol.Get(nullableInner))
+                }
+                return true
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                let platformInner = substitute(platformUnderlying)
+                result = if object.ReferenceEquals(platformInner, platformUnderlying) {
+                    type
+                } else {
+                    PlatformTypeSymbol.Get(platformInner)
+                }
+                return true
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+                out var annotatedFlags
+            ) {
+                let substitutedBase = substitute(annotatedBase)
+                result = if object.ReferenceEquals(substitutedBase, annotatedBase) {
+                    type
+                } else {
+                    cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(substitutedBase, annotatedFlags))
+                }
+                return true
+            }
             switch type {
-                case nullable is NullableTypeSymbol {
-                    let nullableInner = substitute(nullable.UnderlyingType)
-                    result = if object.ReferenceEquals(nullableInner, nullable.UnderlyingType) {
-                        type
-                    } else {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(nullableInner))
-                    }
-                    return true
-                }
-                case platform is PlatformTypeSymbol {
-                    // ADR-0186 §1: `T!` is a wrapper exactly like `T?`, and this is
-                    // the WRITER half of the walk `GetWrappedTypes` reads. Omitting
-                    // it here while the readers know about the wrapper is the worse
-                    // failure of the two: the readers would report that a `T!` over
-                    // a type parameter CONTAINS one, this method would answer "not a
-                    // composite shape", and the caller would keep the unsubstituted
-                    // type — a silently wrong answer rather than a missed one.
-                    let platformInner = substitute(platform.UnderlyingType)
-                    result = if object.ReferenceEquals(platformInner, platform.UnderlyingType) {
-                        type
-                    } else {
-                        PlatformTypeSymbol.Get(platformInner)
-                    }
-                    return true
-                }
                 case slice is SliceTypeSymbol {
                     let sliceElement = substitute(slice.ElementType)
                     result = if object.ReferenceEquals(sliceElement, slice.ElementType) {
@@ -1545,15 +1870,6 @@ open partial class TypeSymbol : Symbol {
                         type
                     } else {
                         cast[TypeSymbol](PinnedTypeSymbol(pinnedInner))
-                    }
-                    return true
-                }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    let annotatedBase = substitute(annotated.BaseType)
-                    result = if object.ReferenceEquals(annotatedBase, annotated.BaseType) {
-                        type
-                    } else {
-                        cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(annotatedBase, annotated.NullableFlags))
                     }
                     return true
                 }
@@ -1698,26 +2014,19 @@ open partial class TypeSymbol : Symbol {
         /// @param type The wrapper/constructed type to unwrap.
         /// @returns The type's immediate inner type(s); empty for a leaf kind.
         internal func GetWrappedTypes(type TypeSymbol) sequence[TypeSymbol] {
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                yield nullableUnderlying
+                return
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                yield platformUnderlying
+                return
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                yield annotatedBase
+                return
+            }
             switch type {
-                case n is NullableTypeSymbol {
-                    yield Invariant.Required(
-                        n.UnderlyingType,
-                        "a nullable type has an underlying type",
-                        expression: "n.UnderlyingType"
-                    )
-                }
-                case p is PlatformTypeSymbol {
-                    // ADR-0186 §1: `T!` is a wrapper exactly like `T?`, so it must
-                    // appear in the single canonical unwrap or every `Contains*`
-                    // walker that delegates here silently treats it as a leaf —
-                    // the "wrapper kinds falling through as no inner type" bug
-                    // #1790 centralised this switch to end.
-                    yield Invariant.Required(
-                        p.UnderlyingType,
-                        "a platform type has an underlying type",
-                        expression: "p.UnderlyingType"
-                    )
-                }
                 case s is SliceTypeSymbol {
                     yield s.ElementType
                 }
@@ -1729,9 +2038,6 @@ open partial class TypeSymbol : Symbol {
                 }
                 case p is PinnedTypeSymbol {
                     yield p.UnderlyingType
-                }
-                case na is NullabilityAnnotatedTypeSymbol {
-                    yield na.BaseType
                 }
                 case seq is SequenceTypeSymbol {
                     yield seq.ElementType
@@ -1778,6 +2084,31 @@ open partial class TypeSymbol : Symbol {
                         yield Invariant.Required(arg, "an imported generic type argument has a type", expression: "arg")
                     }
                 }
+                case cm is ConstructedMetadataTypeSymbol when !cm.TypeArguments.IsDefaultOrEmpty {
+                    for arg in cm.TypeArguments {
+                        yield Invariant.Required(arg, "a metadata generic type argument has a type", expression: "arg")
+                    }
+                }
+                case ma is MetadataArrayTypeSymbol {
+                    yield ma.ElementType
+                }
+                case mm is MetadataModifiedTypeSymbol {
+                    yield mm.Unmodified
+                }
+                case mfp is MetadataFunctionPointerTypeSymbol {
+                    for param in mfp.ParameterTypes {
+                        yield Invariant.Required(
+                            param,
+                            "a metadata function-pointer parameter has a type",
+                            expression: "param"
+                        )
+                    }
+                    yield Invariant.Required(
+                        mfp.ReturnType,
+                        "a metadata function pointer has a return type",
+                        expression: "mfp.ReturnType"
+                    )
+                }
             }
         }
 
@@ -1800,25 +2131,24 @@ open partial class TypeSymbol : Symbol {
                 visitParameter((TypeParameterSymbol) -> void)?,
                 signaturePath ImmutableHashSet[(Definition DelegateTypeSymbol, BoundParameters int32)]
             ) {
+                if type == nil {
+                    return
+                }
+                if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    CollectReferencedTypeParameters(nullableUnderlying, visitParameter, signaturePath)
+                    return
+                }
+                if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    CollectReferencedTypeParameters(platformUnderlying, visitParameter, signaturePath)
+                    return
+                }
                 switch type {
-                    case nil {
-                        return
-                    }
                     case tp is TypeParameterSymbol {
                         if visitParameter is {} visit {
                             visit(tp)
                         } else {
                             AddParameter(tp)
                         }
-                        return
-                    }
-                    case n is NullableTypeSymbol {
-                        CollectReferencedTypeParameters(n.UnderlyingType, visitParameter, signaturePath)
-                        return
-                    }
-                    case p is PlatformTypeSymbol {
-                        // ADR-0186 §1: `T!` wraps exactly as `T?` does.
-                        CollectReferencedTypeParameters(p.UnderlyingType, visitParameter, signaturePath)
                         return
                     }
                     case s is SliceTypeSymbol {

@@ -69,6 +69,18 @@ pe = _load("selfhost_pe", "selfhost_pe.py")
 
 BenchError = bench.BenchError
 METRICS = bench.METRICS
+INPROCESS_BIND_METRICS = (
+    "wallSeconds",
+    "bindWallSeconds",
+    "cpuSeconds",
+    "maxRssMb",
+    "peakManagedMb",
+    "peakGcHeapMb",
+    "liveManagedMb",
+    "allocatedMb",
+    "afterDisposeManagedMb",
+)
+INPROCESS_BIND_PHASES = ("references", "parse", "declarations", "bodies", "dispose")
 KIND_BY_OPTION = {"/out:": "out", "/pdb:": "pdb", "/refout:": "refout", "/doc:": "doc"}
 
 
@@ -442,6 +454,155 @@ def run_cell(name: str, rsp_text: str, cwd: Path, args: argparse.Namespace, work
     return cell
 
 
+def run_inprocess_bind_once(compiler: str, rsp_text: str, work: Path, label: str, index: int, cwd: Path) -> dict:
+    run_dir = work / f"{label}-{index}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rsp = run_dir / "bench.rsp"
+    rsp.write_text(rsp_text, encoding="utf-8")
+    report_path = run_dir / "bind-report.json"
+    phases = run_dir / "phases.json"
+    command = [bench.gnu_time(), "-o", str(run_dir / "time.txt"), "-f", "BENCH %e %U %S %M",
+               *bench.command_for(compiler),
+               "--bench-inprocess-bind", "--report", str(report_path), f"@{rsp}"]
+    env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1",
+               DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1", LC_ALL="C",
+               GSHARP_MEASURE_PHASES=str(phases), TMPDIR=str(work))
+    with (run_dir / "compile.log").open("w", encoding="utf-8") as log:
+        try:
+            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=cwd)
+        except OSError as error:
+            raise BenchError(f"{label} run {index} could not start: {error}") from error
+    if result.returncode != 0:
+        raise BenchError(f"{label} run {index} failed (exit {result.returncode}); see {run_dir / 'compile.log'}")
+    if not report_path.exists():
+        raise BenchError(f"{label} run {index} did not write {report_path}; see {run_dir / 'compile.log'}")
+    measured = bench.parse_time((run_dir / "time.txt").read_text(encoding="utf-8"))
+    bind_report = json.loads(report_path.read_text(encoding="utf-8-sig"))
+    measured["bindWallSeconds"] = round(float(bind_report["wallMs"]) / 1000.0, 3)
+    measured["peakManagedMb"] = round(int(bind_report["peakManagedBytes"]) / 1048576.0, 1)
+    measured["peakGcHeapMb"] = round(int(bind_report["peakGcHeapSizeBytes"]) / 1048576.0, 1)
+    measured["liveManagedMb"] = round(int(bind_report["liveManagedBytes"]) / 1048576.0, 1)
+    measured["allocatedMb"] = round(int(bind_report["allocatedBytes"]) / 1048576.0, 1)
+    measured["afterDisposeManagedMb"] = round(int(bind_report["afterFullDisposeManagedBytes"]) / 1048576.0, 1)
+    measured["counts"] = {
+        "sourceCount": int(bind_report["sourceCount"]),
+        "referenceCount": int(bind_report["referenceCount"]),
+        "methodCount": int(bind_report["methodCount"]),
+        "errorCount": int(bind_report["errorCount"]),
+        "warningCount": int(bind_report["warningCount"]),
+    }
+    iterations = bind_report.get("iterations", [])
+    measured["bindPhases"] = iterations[-1].get("phases", {}) if iterations else {}
+    measured["phases"] = read_phases(phases)
+    return measured
+
+
+def summarize_inprocess_bind(runs: list[dict]) -> dict:
+    summary = {
+        metric: {"median": statistics.median(run[metric] for run in runs),
+                 "min": min(run[metric] for run in runs),
+                 "max": max(run[metric] for run in runs)}
+        for metric in INPROCESS_BIND_METRICS
+    }
+    summary["bindPhases"] = {
+        phase: {
+            "wallMs": round(statistics.median(
+                float(r["bindPhases"].get(phase, {}).get("wallMs", 0.0)) for r in runs), 1),
+            "allocMiB": round(statistics.median(
+                int(r["bindPhases"].get(phase, {}).get("allocatedBytes", 0)) for r in runs) / 1048576.0, 1),
+        }
+        for phase in INPROCESS_BIND_PHASES
+        if any(phase in r["bindPhases"] for r in runs)
+    }
+    summary["counts"] = runs[0]["counts"]
+    names = sorted({name for run in runs for name in run["phases"]["phases"]})
+    summary["phases"] = {
+        name: {"count": statistics.median(r["phases"]["phases"].get(name, {}).get("count", 0) for r in runs),
+               "wallMs": statistics.median(r["phases"]["phases"].get(name, {}).get("wallMs", 0.0) for r in runs),
+               "allocMiB": round(statistics.median(
+                   r["phases"]["phases"].get(name, {}).get("allocBytes", 0) for r in runs) / 1048576, 1)}
+        for name in names}
+    counters = sorted({name for run in runs for name in run["phases"]["counters"]})
+    summary["counters"] = {name: statistics.median(r["phases"]["counters"].get(name, 0) for r in runs)
+                           for name in counters}
+    return summary
+
+
+def compare_inprocess_bind_runs(first: dict, second: dict) -> list[str]:
+    problems: list[str] = []
+    if second["counts"]["errorCount"] != 0:
+        problems.append(f"errorCount is {second['counts']['errorCount']} (expected 0)")
+    for key in ("sourceCount", "referenceCount", "methodCount", "errorCount", "warningCount"):
+        if first["counts"][key] != second["counts"][key]:
+            problems.append(f"{key} differs ({first['counts'][key]} vs {second['counts'][key]})")
+    return problems
+
+
+def print_inprocess_bind_cell(name: str, cell: dict) -> None:
+    base, cand = cell["baseline"], cell["candidate"]
+    print(f"\n== {name} (in-process bind) ==")
+    print(f"{'metric':22} {'baseline median (min-max)':>34} {'candidate median (min-max)':>34} ratio")
+    for metric in INPROCESS_BIND_METRICS:
+        b, c = base[metric], cand[metric]
+        print(f"{metric:22} {b['median']:>12} ({b['min']}-{b['max']}) {c['median']:>12} ({c['min']}-{c['max']})"
+              f" {ratio(c['median'], b['median'])}")
+    bind_phases = [p for p in INPROCESS_BIND_PHASES if p in base["bindPhases"] or p in cand["bindPhases"]]
+    if bind_phases:
+        print(f"{'bind phase':22} {'base ms':>10} {'cand ms':>10} {'ratio':>7} {'base MiB':>10} {'cand MiB':>10}")
+        for phase in bind_phases:
+            b = base["bindPhases"].get(phase, {"wallMs": 0.0, "allocMiB": 0.0})
+            c = cand["bindPhases"].get(phase, {"wallMs": 0.0, "allocMiB": 0.0})
+            print(f"{phase:22} {b['wallMs']:>10.1f} {c['wallMs']:>10.1f} {ratio(c['wallMs'], b['wallMs']):>7}"
+                  f" {b['allocMiB']:>10.1f} {c['allocMiB']:>10.1f}")
+    names = sorted(set(base["phases"]) | set(cand["phases"]))
+    if names:
+        print(f"{'phase':36} {'count':>6} {'base ms':>10} {'cand ms':>10} ratio")
+        for phase in names:
+            b = base["phases"].get(phase, {"wallMs": 0.0})
+            c = cand["phases"].get(phase, {"count": 0, "wallMs": 0.0})
+            print(f"{phase:36} {c.get('count', 0):>6} {b['wallMs']:>10.1f} {c['wallMs']:>10.1f} "
+                  f"{ratio(c['wallMs'], b['wallMs'])}")
+    counts = cand["counts"]
+    print(f"bound inputs: sources={counts['sourceCount']} references={counts['referenceCount']}"
+          f" methods={counts['methodCount']} errors={counts['errorCount']} warnings={counts['warningCount']}")
+    print("parity: " + ("OK" if not cell["problems"] else "FAILED - " + "; ".join(cell["problems"])))
+
+
+def run_inprocess_bind_cell(name: str, rsp_text: str, cwd: Path, args: argparse.Namespace, work: Path) -> dict:
+    cell_work = cell_directory(work, name)
+    runs: dict[str, list[dict]] = {"baseline": [], "candidate": []}
+    compilers = {"baseline": args.baseline, "candidate": args.candidate}
+    problems: list[str] = []
+    for index in range(args.warmup):
+        for label in ("baseline", "candidate"):
+            run_inprocess_bind_once(compilers[label], rsp_text, cell_work, f"warmup-{label}", index, cwd)
+            shutil.rmtree(cell_work / f"warmup-{label}-{index}", ignore_errors=True)
+    for index in range(args.runs):
+        order = ["baseline", "candidate"] if index % 2 == 0 else ["candidate", "baseline"]
+        for label in order:
+            runs[label].append(run_inprocess_bind_once(compilers[label], rsp_text, cell_work, label, index, cwd))
+        base0 = runs["baseline"][0]
+        if index == 0 and base0["counts"]["errorCount"] != 0:
+            problems.append(f"baseline run 0: errorCount is {base0['counts']['errorCount']} (expected 0)")
+        problems += [f"candidate run {index}: {p}"
+                     for p in compare_inprocess_bind_runs(base0, runs["candidate"][index])]
+        if index >= 1:
+            problems += [f"baseline control run {index}: {p}"
+                         for p in compare_inprocess_bind_runs(base0, runs["baseline"][index])]
+    cell = {
+        "kind": "inprocess-bind",
+        "cwd": str(cwd),
+        "baseline": summarize_inprocess_bind(runs["baseline"]),
+        "candidate": summarize_inprocess_bind(runs["candidate"]),
+        "problems": problems,
+        "baselineRuns": [{m: r[m] for m in INPROCESS_BIND_METRICS} for r in runs["baseline"]],
+        "candidateRuns": [{m: r[m] for m in INPROCESS_BIND_METRICS} for r in runs["candidate"]],
+    }
+    if not args.keep:
+        shutil.rmtree(cell_work, ignore_errors=True)
+    return cell
+
+
 def write_report(work: Path, report: dict) -> None:
     (work / "compiler-bench-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
@@ -452,6 +613,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--candidate", required=True, help="candidate gsc.dll (or an executable)")
     parser.add_argument("--cell", action="append", nargs=3, default=[], metavar=("NAME", "RSP", "CWD"),
                         help="an input: a response file and the project directory it resolves against")
+    parser.add_argument("--inprocess-bind", action="append", nargs=3, default=[], metavar=("NAME", "RSP", "CWD"),
+                        help="an in-process full-bind benchmark row: response file and project directory (#6274)")
     parser.add_argument("--hello", type=Path, help="a hello-world .gs file; its options come from the first --cell")
     parser.add_argument("--runs", type=int, default=5, help="measured runs per compiler, interleaved (default 5)")
     parser.add_argument("--warmup", type=int, default=1, help="unmeasured runs per compiler first (default 1)")
@@ -463,8 +626,10 @@ def main(argv: list[str]) -> int:
         parser.error("--runs must be at least 1")
     if args.warmup < 0:
         parser.error("--warmup must not be negative")
-    if not args.cell:
-        parser.error("at least one --cell is required")
+    if not args.cell and not args.inprocess_bind:
+        parser.error("at least one --cell or --inprocess-bind is required")
+    if args.hello and not args.cell:
+        parser.error("--hello requires at least one --cell")
     if args.hello and not args.hello.is_file():
         parser.error(f"--hello file not found: {args.hello}")
 
@@ -489,11 +654,14 @@ def main(argv: list[str]) -> int:
         cells = [(name, load_rsp(Path(rsp)), Path(cwd).resolve()) for name, rsp, cwd in args.cell]
         if args.hello:
             cells.insert(0, ("hello", hello_rsp(cells[0][1], args.hello), cells[0][2]))
-        names = [name for name, _, _ in cells]
+        bind_cells = [(name, load_rsp(Path(rsp)), Path(cwd).resolve()) for name, rsp, cwd in args.inprocess_bind]
+        names = [name for name, _, _ in cells] + [name for name, _, _ in bind_cells]
         if len(set(names)) != len(names):
             raise BenchError(f"cell names must be unique: {names}")
         for name, rsp_text, cwd in cells:
             report["cells"][name] = run_cell(name, rsp_text, cwd, args, work)
+        for name, rsp_text, cwd in bind_cells:
+            report["cells"][name] = run_inprocess_bind_cell(name, rsp_text, cwd, args, work)
     except BenchError as error:
         report["error"] = str(error)
         print(f"compiler-bench: {error}", file=sys.stderr)
@@ -502,7 +670,10 @@ def main(argv: list[str]) -> int:
         return 2
     report["loadAfter"] = bench.load_average()
     for name, cell in report["cells"].items():
-        print_cell(name, cell)
+        if cell.get("kind") == "inprocess-bind":
+            print_inprocess_bind_cell(name, cell)
+        else:
+            print_cell(name, cell)
     write_report(work, report)
     failed = [name for name, cell in report["cells"].items() if cell["problems"]]
     if failed:

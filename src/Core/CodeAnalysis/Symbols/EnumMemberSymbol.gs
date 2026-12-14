@@ -23,10 +23,19 @@ class EnumMemberSymbol : Symbol {
     /// Gets the owning enum type.
     prop EnumType EnumSymbol {
         get;
+        private set;
     }
 
     /// Gets the auto-numbered integer value.
     prop Value int32 {
         get;
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) EnumMemberSymbol {
+        let clone = cast[EnumMemberSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.EnumType = overlay.MaterializeSymbol_Locked(EnumType) as EnumSymbol ?? EnumType
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
     }
 }

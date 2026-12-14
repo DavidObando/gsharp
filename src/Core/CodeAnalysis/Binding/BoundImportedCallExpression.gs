@@ -58,6 +58,41 @@ class BoundImportedCallExpression : BoundCallOperationExpression {
         _type = ConditionalReturnNarrowing.Apply(function.Method, arguments, function.Type)
     }
 
+    private init(
+        syntax SyntaxNode?,
+        function ImportedFunctionSymbol,
+        arguments ImmutableArray[BoundExpression],
+        argumentRefKinds ImmutableArray[RefKind],
+        typeArgumentSymbols ImmutableArray[TypeSymbol?],
+        staticContainerType TypeSymbol?,
+        resolvedType TypeSymbol
+    ) : base(syntax) {
+        Function = function
+        _arguments = arguments
+        ArgumentRefKinds = argumentRefKinds
+        TypeArgumentSymbols = typeArgumentSymbols
+        StaticContainerType = staticContainerType
+        _type = resolvedType
+    }
+
+    internal prop RawType TypeSymbol -> _type
+
+    internal func WithMaterialized(
+        function ImportedFunctionSymbol,
+        arguments ImmutableArray[BoundExpression],
+        typeArgumentSymbols ImmutableArray[TypeSymbol?],
+        staticContainerType TypeSymbol?,
+        resolvedType TypeSymbol
+    ) BoundImportedCallExpression -> BoundImportedCallExpression(
+        Syntax,
+        function,
+        arguments,
+        ArgumentRefKinds,
+        typeArgumentSymbols,
+        staticContainerType,
+        resolvedType
+    )
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
@@ -73,7 +108,7 @@ class BoundImportedCallExpression : BoundCallOperationExpression {
     /// ```
     private var _type TypeSymbol
 
-    override prop Type TypeSymbol -> _type
+    override prop Type TypeSymbol -> GetConditionalCallType(_type)
 
     /// Gets the imported function symbol.
     prop Function ImportedFunctionSymbol {

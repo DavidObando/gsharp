@@ -193,12 +193,12 @@ class Issue2514ImportedInterfaceConstraintPipelineTests {
                 Assert.NotNull(booksProperty)
                 let books = Assert.IsAssignableFrom[IList[string]](booksProperty!!.GetValue(author))
                 Assert.Empty(books)
-                Assert.Equal("Ada", read!!.MakeGenericMethod(authorType!!).Invoke(nil, []object{author}))
-                write!!.MakeGenericMethod(authorType!!).Invoke(nil, []object{author, "Grace", "G# book"})
+                Assert.Equal("Ada", read!!.MakeGenericMethod(authorType!!).Invoke(nil, []object? {author}))
+                write!!.MakeGenericMethod(authorType!!).Invoke(nil, []object? {author, "Grace", "G# book"})
                 Assert.Equal("Grace", nameProperty!!.GetValue(author))
                 Assert.Equal("G# book", Assert.Single(books))
-                Assert.Equal("Grace", read!!.MakeGenericMethod(authorType!!).Invoke(nil, []object{author}))
-                Assert.Equal("Grace", test!!.Invoke(nil, []object{author}))
+                Assert.Equal("Grace", read!!.MakeGenericMethod(authorType!!).Invoke(nil, []object? {author}))
+                Assert.Equal("Grace", test!!.Invoke(nil, []object? {author}))
             } finally {
                 context.Unload()
             }

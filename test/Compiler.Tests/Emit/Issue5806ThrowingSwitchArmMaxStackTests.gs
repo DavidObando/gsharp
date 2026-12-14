@@ -221,9 +221,14 @@ Console.WriteLine(result.ToString())`
             )
             AssertNoUnreachableStoreOrBranchAfterThrow(instructions, exceptionRegions)
             Assert.Equal(0, minStack)
+            let expectedMinMaxStack = if RuntimeAsyncTestHarness.IsEnabled {
+                2
+            } else {
+                4
+            }
             Assert.True(
-                cecilMaxStack >= 4,
-                "Expected Cecil/ILLink linear maxstack >= 4 for '${name}' MoveNext, got ${cecilMaxStack}."
+                cecilMaxStack >= expectedMinMaxStack,
+                "Expected Cecil/ILLink linear maxstack >= ${expectedMinMaxStack} for '${name}', got ${cecilMaxStack}."
             )
 
             let (okExit, okStdout, okStderr) = RunExe(dllPath, "enabled")
@@ -243,7 +248,7 @@ Console.WriteLine(result.ToString())`
         }
     }
 
-    private class VoidMarkerProvider : ISignatureTypeProvider[int32, object] {
+    private class VoidMarkerProvider : ISignatureTypeProvider[int32, object?] {
         func GetPrimitiveType(typeCode PrimitiveTypeCode) int32 -> if typeCode == PrimitiveTypeCode.Void {
             0
         } else {
@@ -256,7 +261,7 @@ Console.WriteLine(result.ToString())`
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) int32 -> 1
@@ -271,9 +276,9 @@ Console.WriteLine(result.ToString())`
 
         func GetGenericInstantiation(genericType int32, typeArguments ImmutableArray[int32]) int32 -> 1
 
-        func GetGenericMethodParameter(genericContext object, index int32) int32 -> 1
+        func GetGenericMethodParameter(genericContext object?, index int32) int32 -> 1
 
-        func GetGenericTypeParameter(genericContext object, index int32) int32 -> 1
+        func GetGenericTypeParameter(genericContext object?, index int32) int32 -> 1
 
         func GetFunctionPointerType(signature MethodSignature[int32]) int32 -> 1
 
@@ -495,6 +500,23 @@ Console.WriteLine(result.ToString())`
                     return (instructions, body.ExceptionRegions, cecilMaxStack, minStack)
                 }
             }
+            if RuntimeAsyncTestHarness.IsEnabled {
+                for methodHandle in reader.MethodDefinitions {
+                    let method = reader.GetMethodDefinition(methodHandle)
+                    if reader.GetString(method.Name) == asyncMethodName &&
+                        (int32(method.ImplAttributes) & 0x2000) != 0 {
+                        let body = pe.GetMethodBody(method.RelativeVirtualAddress)
+                        let instructions = IlInstructionReader.Read(body.GetILBytes())
+                        let (cecilMaxStack, minStack) = ComputeCecilMaxStack(
+                            reader,
+                            method,
+                            body.ExceptionRegions,
+                            instructions
+                        )
+                        return (instructions, body.ExceptionRegions, cecilMaxStack, minStack)
+                    }
+                }
+            }
             throw InvalidOperationException(
                 "State machine MoveNext for '${asyncMethodName}' was not found in '${dllPath}'."
             )
@@ -564,9 +586,7 @@ Console.WriteLine(result.ToString())`
                 if opcode == OpCodes.Newobj {
                     return (sig.ParameterTypes.Length, 1)
                 }
-                let pop = sig
-                    .ParameterTypes
-                    .Length +
+                let pop = sig.ParameterTypes.Length +
                     (
                     if sig.Header.IsInstance {
                         1

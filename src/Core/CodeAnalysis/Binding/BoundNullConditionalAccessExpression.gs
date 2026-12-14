@@ -44,7 +44,8 @@ class BoundNullConditionalAccessExpression : BoundExpression {
         Capture = capture
         WhenNotNull = whenNotNull
         _type = type
-        ResultSlot = resultSlot ?? if type is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol} {
+        ResultSlot = resultSlot ?? if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying is TypeParameterSymbol {
             LocalVariableSymbol(capture.Name + "_result", isReadOnly: false, type)
         } else {
             default(VariableSymbol?)

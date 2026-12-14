@@ -94,18 +94,20 @@ class Issue5623TestProgramFileTests : IDisposable {
         let compiler = Path.Combine(RepoRoot.Path, "out", "bin", configuration, "Compiler", "gsc.dll")
         Assert.True(File.Exists(compiler), compiler)
         let runtime = RuntimeEnvironment.GetRuntimeDirectory()
+        let targetFramework = "net${Environment.Version.Major}.0"
         let packRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.NETCore.App.Ref"))
         let pack = Directory
             .GetDirectories(packRoot)
             .OrderByDescending((path string) -> path, StringComparer.Ordinal)
-            .FirstOrDefault((path string) -> Directory.Exists(Path.Combine(path, "ref", "net10.0"))) ??
-            throw InvalidOperationException("The net10.0 targeting pack was not found.")
+            .FirstOrDefault((path string) -> Directory.Exists(Path.Combine(path, "ref", targetFramework))) ??
+            throw InvalidOperationException("The $targetFramework targeting pack was not found.")
         let document = XDocument.Parse(Project)
         let root = document.Root ?? throw InvalidOperationException("The test project has no root.")
         let properties = root.Elements("PropertyGroup").Single()
+        properties.SetElementValue("TargetFramework", targetFramework)
         properties.SetElementValue("GsharpToolFullPath", typeof(BuildTask).Assembly.Location)
         properties.SetElementValue("GsharpCompilerFullPath", compiler)
-        properties.SetElementValue("FrameworkReferences", Path.Combine(pack, "ref", "net10.0", "*.dll"))
+        properties.SetElementValue("FrameworkReferences", Path.Combine(pack, "ref", targetFramework, "*.dll"))
         root
             .Elements("Import")
             .Single()

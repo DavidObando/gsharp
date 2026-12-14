@@ -460,7 +460,7 @@ internal data class AnonymousType8_11AF4E7CD5CA693D(
     FrameworkReferences IEnumerable[AnonymousType2_EF761F1D4BC46F08?]
 ) { }
 
-internal data class AnonymousType3_BB16DC1909CBBC88(Executable string, Argv[]string?, ExitCode int32) { }
+internal data class AnonymousType3_BB16DC1909CBBC88(Executable string, Argv[]string, ExitCode int32) { }
 
 internal data class AnonymousType3_0A6ED820ECE6A41A(Name string?, Type string, Attributes string) { }
 

@@ -26,8 +26,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
 
     protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
         if node.Expression is BoundFunctionLiteralExpression literal &&
-            MemberLookup
-            .TryGetExpressionTreeDelegateTypeFromSymbol(node.Type, out _) {
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(node.Type, out _) {
             return this.BuildExpressionTreeValue(node.Syntax, literal, node.Type)
         }
         return base.RewriteConversionExpression(node)
@@ -84,6 +83,9 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         expression BoundExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        if expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+            return this.TranslateExpression(BoundDefaultExpression(expression.Syntax, TypeSymbol.Void), parameterMap)
+        }
         switch expression {
             case literal is BoundLiteralExpression {
                 return BuildLiteralExpressionNode(literal)
@@ -284,7 +286,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 parameterMap,
                 out var objectInitializer
             ) {
-                return objectInitializer!!
+                return objectInitializer
             }
             default {
                 throw NotSupportedException("Unsupported expression-tree lowering node: ${expression.Kind}.")
@@ -752,12 +754,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         }
         if structLiteral.IsZeroInitialization ||
             (
-            !structLiteral
-                .StructType
-                .HasPrimaryConstructor &&
-                structLiteral
-                .StructType
-                .NeedsSynthesizedValueStructDefaultCtor
+            !structLiteral.StructType.HasPrimaryConstructor &&
+                structLiteral.StructType.NeedsSynthesizedValueStructDefaultCtor
         ) {
             return this.BuildOwningStructLiteralExpression(structLiteral, parameterMap)
         }
@@ -866,12 +864,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
     ) BoundExpression {
         let markerCount = literal.StructType.LiteralInitializerMarkerCount
         if literal.IsZeroInitialization &&
-            !literal
-            .StructType
-            .IsClass &&
-            !literal
-            .StructType
-            .UsesOwningZeroInitializerConstructor {
+            !literal.StructType.IsClass &&
+            !literal.StructType.UsesOwningZeroInitializerConstructor {
             return this.BuildZeroStorageStructLiteralExpression(literal, parameterMap)
         }
         var construction BoundExpression
@@ -913,9 +907,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         let bindings = ImmutableArray.CreateBuilder[BoundExpression](literal.Initializers.Length)
         for initializer in literal.Initializers {
             if literal.IsZeroInitialization &&
-                literal
-                .StructType
-                .ValueStructDefaultCtorIsZeroInitialization &&
+                literal.StructType.ValueStructDefaultCtorIsZeroInitialization &&
                 markerCount > 0 &&
                 initializer.Field is {} zeroField &&
                 MagicCollectionZeroValue.TrySynthesizeInTypeZeroField(
@@ -1063,13 +1055,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         } else {
             nil
         }
-        if constructor
-            .StructType
-            .ClrType != nil &&
-            importedConstructor == nil &&
-            constructor
-            .Arguments
-            .IsDefaultOrEmpty {
+        let isImportedAggregate = MetadataTypeSymbolQueries.IsImportedAggregate(constructor.StructType)
+        if isImportedAggregate && importedConstructor == nil && constructor.Arguments.IsDefaultOrEmpty {
             return BoundClrStaticCallExpression(
                 constructor.Syntax,
                 ExpressionNewTypeMethod,
@@ -1077,7 +1064,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 ImmutableArray.Create[BoundExpression](CreateTypeOf(constructor.StructType))
             )
         }
-        let ctorInfo = if constructor.StructType.ClrType == nil || importedConstructor != nil {
+        let ctorInfo = if !isImportedAggregate || importedConstructor != nil {
             cast[BoundExpression](
                 BoundLiteralExpression(constructor.Syntax, constructor, ReflectionConstructorInfoTypeSymbol)
             )
@@ -1147,8 +1134,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
         if conversion.Expression is BoundFunctionLiteralExpression nestedLiteral &&
-            MemberLookup
-            .TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _) {
+            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _) {
             return this.BuildExpressionTreeValue(conversion.Syntax, nestedLiteral, conversion.Type)
         }
         if conversion.Expression is BoundFunctionLiteralExpression ||
@@ -1196,10 +1182,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(UnaryExpression),
             NullabilityFreeReason.TypeLiteral
         )
-        let conversionTarget = if !conversion.IsLifted &&
-            conversion.Type is NullableTypeSymbol targetNullable &&
-            NullableLifting.IsAnyValueTypeNullable(targetNullable) && !ReturnsValueTypeNullable(conversion) {
-            targetNullable.UnderlyingType
+        let conversionTarget = if !conversion.IsLifted && conversion.Type.TryGetValueNullableUnderlying(
+            out var targetUnderlying
+        ) &&
+            !ReturnsValueTypeNullable(conversion) {
+            targetUnderlying
         } else {
             conversion.Type
         }
@@ -1340,26 +1327,55 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         call BoundImportedCallExpression,
         parameterMap Dictionary[VariableSymbol, LocalVariableSymbol]
     ) BoundExpression {
+        let parameters = call.Function.Method.GetParameters()
+        let translatedArguments = if call.StaticContainerType is ImportedTypeSymbol symbolicOwner &&
+            symbolicOwner.OpenDefinition != nil &&
+            !symbolicOwner.TypeArguments.IsDefaultOrEmpty {
+            let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
+            for var i = 0; i < parameters.Length; i++ {
+                paramTypes.Add(
+                    MemberLookup.GetClrMethodParameterTypeSymbol(symbolicOwner, call.Function.Method, i)
+                        .StripToBareShape()
+                )
+            }
+            TranslateArguments(call.Arguments, paramTypes.MoveToImmutable(), parameterMap)
+        } else {
+            TranslateArguments(call.Arguments, parameters, parameterMap)
+        }
+        if call.StaticContainerType != nil {
+            // Preserve both the symbolic container and the exact selected method handle
+            // so generic factory overloads (such as ProviderUnion<T>.IUnionMembers.Create(T)
+            // when T collides with another case) do not fail lookup at run time (#6366).
+            return BoundClrStaticCallExpression(
+                call.Syntax,
+                ExpressionCallStaticMethodInfoMethod,
+                TypeSymbol.FromClrTypeWithoutNullability(
+                    typeof(MethodCallExpression),
+                    NullabilityFreeReason.TypeLiteral
+                ),
+                ImmutableArray.Create[BoundExpression](
+                    BoundLiteralExpression(nil, call, ReflectionMethodInfoTypeSymbol),
+                    BuildExpressionArray(translatedArguments)
+                )
+            )
+        }
+        let ownerType = TypeSymbol.FromClrTypeWithoutNullability(
+            Invariant.Required(
+                call.Function.Method.DeclaringType,
+                "a CLR method has a declaring type",
+                expression: "call.Function.Method.DeclaringType"
+            ),
+            NullabilityFreeReason.TypeStructure
+        )
         return BoundClrStaticCallExpression(
             call.Syntax,
             ExpressionCallStaticMethod,
             TypeSymbol.FromClrTypeWithoutNullability(typeof(MethodCallExpression), NullabilityFreeReason.TypeLiteral),
             ImmutableArray.Create[BoundExpression](
-                CreateTypeOf(
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        Invariant.Required(
-                            call.Function.Method.DeclaringType,
-                            "a CLR method has a declaring type",
-                            expression: "call.Function.Method.DeclaringType"
-                        ),
-                        NullabilityFreeReason.TypeStructure
-                    )
-                ),
+                CreateTypeOf(ownerType),
                 BoundLiteralExpression(nil, call.Function.Method.Name, TypeSymbol.String),
                 BuildTypeArray(GetNullableTypeSymbols(call.TypeArgumentSymbols)),
-                BuildExpressionArray(
-                    TranslateArguments(call.Arguments, call.Function.Method.GetParameters(), parameterMap)
-                )
+                BuildExpressionArray(translatedArguments)
             )
         )
     }
@@ -1701,8 +1717,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 case field is BoundFieldAssignmentExpression when field.Receiver != nil && receivers.Contains(
                     field.Receiver
                 ) ||
-                    ReferencesReceiver(field.ReceiverExpression, receivers): this
-                    .BuildFieldAccessExpression(
+                    ReferencesReceiver(field.ReceiverExpression, receivers): this.BuildFieldAccessExpression(
                     BoundFieldAccessExpression(
                         field.Syntax,
                         field.ReceiverExpression ?? BoundVariableExpression(field.Syntax, field.Receiver ?? receiver),
@@ -2045,6 +2060,12 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof([]Type),
             typeof([]Expression)
         )
+        private let ExpressionCallStaticMethodInfoMethod MethodInfo = GetRequiredMethod(
+            typeof(Expression),
+            "Call",
+            typeof(MethodInfo),
+            typeof([]Expression)
+        )
         private let ExpressionLambdaMethod MethodInfo = GetRequiredMethod(
             typeof(Expression),
             "Lambda",
@@ -2247,6 +2268,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,
                 ModuleAttributes = program.ModuleAttributes,
+                ConsumerAssemblyName = program.ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
                 NativeProtocols = program.NativeProtocols
             }
         }
@@ -2275,14 +2298,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             }
         }
 
-        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol {
-            let bare = type.StripToBareShape()
-            return if bare is NullableTypeSymbol nullable {
-                nullable.UnderlyingType.StripToBareShape()
-            } else {
-                bare
-            }
-        }
+        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
+            .StripReferenceNullability(deep: false)
 
         private func ReturnsValueTypeNullable(
             conversion BoundClrConversionCallExpression

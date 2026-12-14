@@ -173,7 +173,7 @@ Console.WriteLine(v)`
 import System
 
 func Pick(b bool) object {
-    return if b { 42 } else { "hi" as object }
+    return if b { 42 } else { cast[object]("hi") }
 }
 Console.WriteLine(Pick(true))
 Console.WriteLine(Pick(false))`

@@ -141,21 +141,19 @@ shared class AsyncExceptionHandlerRewriter {
                 }
             }
             let finallyHasAwait = rewrittenFinally != nil && HasAwait(rewrittenFinally)
-            // The finally must be lifted out of the protected region in either
-            // of two cases:
-            //   1) The finally itself contains an await (the CLR forbids await
-            //      inside a finally handler).
-            //   2) The try body contains an await. Without lifting, the IL
-            //      `leave` emitted for async suspension would execute the
-            //      finally on every yield, which is semantically wrong (the
-            //      finally should run only when the try completes normally,
-            //      exceptionally, or via early exit — not on async suspension).
+            // Lift finally out of the protected region in two cases:
+            //   1) The finally contains an await (CLR forbids await in finally).
+            //   2) The try contains an await and the caller does not guard native
+            //      finally blocks across suspension.
+            // A sync finally paired with an awaited catch stays a native CLR finally
+            // wrapping both the inner try/catch and the lifted catch handlers so
+            // first-pass outer `when` filters still run before finally (#6476).
             let tryBodyHasAwait = HasAwait(rewrittenTry)
             // The finally to lift, or null when this try keeps its finally in
             // place. Holding the block rather than a bool keeps the
             // non-nullness that RewriteFinallyWithAwait requires visible.
-            let finallyToLift BoundStatement? = if finallyHasAwait ||
-                (tryBodyHasAwait && !preserveFinallyAcrossSuspension) {
+            let finallyToLift BoundStatement? = if rewrittenFinally != nil &&
+                (finallyHasAwait || (tryBodyHasAwait && !preserveFinallyAcrossSuspension)) {
                 rewrittenFinally
             } else {
                 default(BoundStatement?)
@@ -286,8 +284,17 @@ shared class AsyncExceptionHandlerRewriter {
                     newClauses.Add(rawClause)
                 }
             }
-            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock)
-            statements.Add(tryStmt)
+            // When a sync finally is present, wrap both the inner try/catch and
+            // the lifted catch handlers inside a native try/finally. This runs
+            // finally after the lifted catch without synthesizing a catch-all,
+            // preserving first-pass outer `when` filter dispatch (#6476).
+            let tryStmt = BoundTryStatement(nil, tryBody, newClauses.ToImmutable(), finallyBlock: nil)
+            let targetStatements = if finallyBlock != nil {
+                ImmutableArray.CreateBuilder[BoundStatement]()
+            } else {
+                statements
+            }
+            targetStatements.Add(tryStmt)
             // After the try: for each lifted clause emit
             //   if (capture_i == null) goto endLabel;
             //   T e = capture_i;
@@ -312,19 +319,29 @@ shared class AsyncExceptionHandlerRewriter {
                     ),
                     nullLit
                 )
-                statements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
+                targetStatements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
                 // Rebind the original catch variable: T e = capture_i;
                 let rebind = BoundVariableDeclaration(nil, caughtVariable, BoundVariableExpression(nil, captureLocal))
-                statements.Add(rebind)
+                targetStatements.Add(rebind)
                 // Emit the handler body
                 if body is BoundBlockStatement block {
                     for stmt in block.Statements {
-                        statements.Add(stmt)
+                        targetStatements.Add(stmt)
                     }
                 } else {
-                    statements.Add(body)
+                    targetStatements.Add(body)
                 }
-                statements.Add(BoundLabelStatement(nil, endLabel))
+                targetStatements.Add(BoundLabelStatement(nil, endLabel))
+            }
+            if finallyBlock != nil {
+                statements.Add(
+                    BoundTryStatement(
+                        nil,
+                        BoundBlockStatement(nil, targetStatements.ToImmutable()),
+                        ImmutableArray[BoundCatchClause].Empty,
+                        finallyBlock
+                    )
+                )
             }
         }
 
@@ -350,6 +367,102 @@ shared class AsyncExceptionHandlerRewriter {
             // the finally body and the pending-exception rethrow.
             let funneler = AsyncExceptionHandlerRewriter.Rewriter.ExitFunneler(this, LabelCollector.Collect(tryBody))
             tryBody = funneler.Funnel(tryBody)
+            // Build inner try: original try body + original catches.
+            // Typed catches with await KEEP their original type (issue #419)
+            // and capture into a per-clause local plus pendingException so the
+            // post-finally lifted body can dispatch only when the typed catch
+            // actually fired. A final catch-all (Exception) captures any
+            // remaining exceptions into pendingException so the finally can
+            // run regardless.
+            let innerClauses = ImmutableArray.CreateBuilder[BoundCatchClause]()
+            let liftedCatchHandlers = List[
+                (Variable VariableSymbol, Body BoundStatement, Capture LocalVariableSymbol)
+            ]()
+            let captureDeclarations = ImmutableArray.CreateBuilder[BoundStatement]()
+            for rawClause in catchClauses {
+                if HasAwait(rawClause.Body) {
+                    // ADR-0177: an unbound `catch (Type)` / bare `catch` has no
+                    // variable, but every lift path below copies the caught
+                    // exception into a capture local and rebinds it after the
+                    // try. Give such a clause a synthesized variable to read.
+                    let clause = EnsureCatchVariable(rawClause)
+                    let caught = Invariant.Required(
+                        clause.Variable,
+                        "EnsureCatchVariable guarantees a bound catch variable",
+                        expression: "clause.Variable"
+                    )
+                    // Per-clause capture local of nullable-of-original-type.
+                    let captureType = NullableTypeSymbol.Get(clause.ExceptionType)
+                    let captureLocal = LocalVariableSymbol(
+                        "<>catch_capture_${localOrdinal++}",
+                        isReadOnly: false,
+                        captureType
+                    )
+                    captureDeclarations.Add(
+                        BoundVariableDeclaration(nil, captureLocal, BoundLiteralExpression(nil, nil, TypeSymbol.Null))
+                    )
+                    // Capture into per-clause local and into pending; lift body after finally.
+                    let assignCapture = BoundExpressionStatement(
+                        nil,
+                        BoundAssignmentExpression(nil, captureLocal, BoundVariableExpression(nil, caught))
+                    )
+                    let assignPending = BoundExpressionStatement(
+                        nil,
+                        BoundAssignmentExpression(nil, pendingExLocal, BoundVariableExpression(nil, caught))
+                    )
+                    // The trampoline keeps the clause's ADR-0177 `when` filter, so
+                    // the CLR still runs it in the first pass and a false filter
+                    // still declines to the next sibling handler.
+                    let typedCatchClause = BoundCatchClause(
+                        clause.ExceptionType,
+                        caught,
+                        clause.Filter,
+                        BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](assignCapture, assignPending)),
+                        clause.ExitsThroughFinally
+                    )
+                    innerClauses.Add(typedCatchClause)
+                    let liftedBody = LiftRethrows(caught, clause)
+                    let funneledLiftedBody = funneler.FunnelWithLabels(liftedBody, LabelCollector.Collect(liftedBody))
+                    liftedCatchHandlers.Add((caught, funneledLiftedBody, captureLocal))
+                } else {
+                    // Guard synchronous catch bodies so rethrow, throw, or callee exceptions
+                    // are captured into pendingExLocal before the lifted finally runs (#6476).
+                    let syncClause = EnsureCatchVariable(rawClause)
+                    let syncCaught = Invariant.Required(
+                        syncClause.Variable,
+                        "EnsureCatchVariable guarantees a bound catch variable",
+                        expression: "syncClause.Variable"
+                    )
+                    let syncBody = LiftRethrows(syncCaught, syncClause)
+                    let funneledCatchBody = funneler.FunnelWithLabels(syncBody, LabelCollector.Collect(syncBody))
+                    let syncCatchEx = LocalVariableSymbol(
+                        "<>ex_sync_catch_${localOrdinal++}",
+                        isReadOnly: false,
+                        exceptionType
+                    )
+                    let captureSyncEx = BoundExpressionStatement(
+                        nil,
+                        BoundAssignmentExpression(nil, pendingExLocal, BoundVariableExpression(nil, syncCatchEx))
+                    )
+                    let guardedSyncBody = BoundTryStatement(
+                        nil,
+                        funneledCatchBody,
+                        ImmutableArray.Create(
+                            BoundCatchClause(
+                                exceptionType,
+                                syncCatchEx,
+                                BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](captureSyncEx))
+                            )
+                        ),
+                        finallyBlock: nil
+                    )
+                    innerClauses.Add(
+                        syncClause.WithBody(
+                            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](guardedSyncBody))
+                        )
+                    )
+                }
+            }
             if funneler.HasCapturedExits {
                 statements.Add(
                     BoundVariableDeclaration(
@@ -376,64 +489,7 @@ shared class AsyncExceptionHandlerRewriter {
                     )
                 }
             }
-            // Build inner try: original try body + original catches.
-            // Typed catches with await KEEP their original type (issue #419)
-            // and capture into a per-clause local plus pendingException so the
-            // post-finally lifted body can dispatch only when the typed catch
-            // actually fired. A final catch-all (Exception) captures any
-            // remaining exceptions into pendingException so the finally can
-            // run regardless.
-            let innerClauses = ImmutableArray.CreateBuilder[BoundCatchClause]()
-            let liftedCatchHandlers = List[
-                (Variable VariableSymbol, Body BoundStatement, Capture LocalVariableSymbol)
-            ]()
-            for rawClause in catchClauses {
-                if HasAwait(rawClause.Body) {
-                    // ADR-0177: an unbound `catch (Type)` / bare `catch` has no
-                    // variable, but every lift path below copies the caught
-                    // exception into a capture local and rebinds it after the
-                    // try. Give such a clause a synthesized variable to read.
-                    let clause = EnsureCatchVariable(rawClause)
-                    let caught = Invariant.Required(
-                        clause.Variable,
-                        "EnsureCatchVariable guarantees a bound catch variable",
-                        expression: "clause.Variable"
-                    )
-                    // Per-clause capture local of nullable-of-original-type.
-                    let captureType = NullableTypeSymbol.Get(clause.ExceptionType)
-                    let captureLocal = LocalVariableSymbol(
-                        "<>catch_capture_${localOrdinal++}",
-                        isReadOnly: false,
-                        captureType
-                    )
-                    statements.Add(
-                        BoundVariableDeclaration(nil, captureLocal, BoundLiteralExpression(nil, nil, TypeSymbol.Null))
-                    )
-                    // Capture into per-clause local and into pending; lift body after finally.
-                    let assignCapture = BoundExpressionStatement(
-                        nil,
-                        BoundAssignmentExpression(nil, captureLocal, BoundVariableExpression(nil, caught))
-                    )
-                    let assignPending = BoundExpressionStatement(
-                        nil,
-                        BoundAssignmentExpression(nil, pendingExLocal, BoundVariableExpression(nil, caught))
-                    )
-                    // The trampoline keeps the clause's ADR-0177 `when` filter, so
-                    // the CLR still runs it in the first pass and a false filter
-                    // still declines to the next sibling handler.
-                    let typedCatchClause = BoundCatchClause(
-                        clause.ExceptionType,
-                        caught,
-                        clause.Filter,
-                        BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](assignCapture, assignPending)),
-                        clause.ExitsThroughFinally
-                    )
-                    innerClauses.Add(typedCatchClause)
-                    liftedCatchHandlers.Add((caught, LiftRethrows(caught, clause), captureLocal))
-                } else {
-                    innerClauses.Add(rawClause)
-                }
-            }
+            statements.AddRange(captureDeclarations)
             // Add catch-all for the finally pattern:
             // catch (Exception ex) { pendingException = ex; }
             let catchAllVar = LocalVariableSymbol("<>ex_finally_${localOrdinal++}", isReadOnly: false, exceptionType)
@@ -472,14 +528,9 @@ shared class AsyncExceptionHandlerRewriter {
                 liftedHandlerStatements.Add(BoundConditionalGotoStatement(nil, endLabel, condition, jumpIfTrue: true))
                 let rebind = BoundVariableDeclaration(nil, caughtVariable, BoundVariableExpression(nil, captureLocal))
                 liftedHandlerStatements.Add(rebind)
-                if body is BoundBlockStatement block {
-                    for stmt in block.Statements {
-                        liftedHandlerStatements.Add(stmt)
-                    }
-                } else {
-                    liftedHandlerStatements.Add(body)
-                }
-                // Clear pendingException after handling so the rethrow below doesn't fire
+                // Clear pendingException before running the handler body so an early return/goto
+                // funneled to finallyTail does not rethrow the already-caught exception. Any
+                // rethrow or new exception thrown by the body is captured by the enclosing catch.
                 liftedHandlerStatements.Add(
                     BoundExpressionStatement(
                         nil,
@@ -490,6 +541,13 @@ shared class AsyncExceptionHandlerRewriter {
                         )
                     )
                 )
+                if body is BoundBlockStatement block {
+                    for stmt in block.Statements {
+                        liftedHandlerStatements.Add(stmt)
+                    }
+                } else {
+                    liftedHandlerStatements.Add(body)
+                }
                 liftedHandlerStatements.Add(BoundLabelStatement(nil, endLabel))
             }
             if liftedHandlerStatements.Count > 0 {
@@ -714,7 +772,7 @@ shared class AsyncExceptionHandlerRewriter {
         /// machinery.
         private class ExitFunneler : BoundTreeRewriter {
             private let owner AsyncExceptionHandlerRewriter.Rewriter
-            private let innerLabels HashSet[BoundLabel]
+            private var innerLabels HashSet[BoundLabel]
             private let gotoDiscriminators Dictionary[BoundLabel, int32] = Dictionary[BoundLabel, int32]()
             private let dispatchArms List[AsyncExceptionHandlerRewriter.Rewriter.DispatchArm] = List[
                 AsyncExceptionHandlerRewriter.Rewriter.DispatchArm
@@ -749,6 +807,16 @@ shared class AsyncExceptionHandlerRewriter {
             prop DispatchArms IReadOnlyList[AsyncExceptionHandlerRewriter.Rewriter.DispatchArm] -> dispatchArms
 
             func Funnel(body BoundStatement) BoundStatement -> RewriteStatement(body)
+
+            func FunnelWithLabels(body BoundStatement, labels HashSet[BoundLabel]) BoundStatement {
+                let previous = this.innerLabels
+                this.innerLabels = labels
+                try {
+                    return RewriteStatement(body)
+                } finally {
+                    this.innerLabels = previous
+                }
+            }
 
             protected override func RewriteReturnStatement(node BoundReturnStatement) BoundStatement {
                 // A `return` always leaves the try (and the method), so it is

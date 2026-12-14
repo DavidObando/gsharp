@@ -64,6 +64,7 @@ internal class ImportedMemberRefFactory {
     private let cache MetadataTokenCache
     private let remaps GenericRemapState
     private let signatures SignatureEncoder
+    private var symbolEmitter MetadataSymbolEmitter?
 
     init(outer ReflectionMetadataEmitter) {
         this.outer = outer ?? throw ArgumentNullException("outer")
@@ -72,6 +73,79 @@ internal class ImportedMemberRefFactory {
         this.remaps = outer.remaps
         this.signatures = outer.signatures ?? throw ArgumentNullException("outer")
     }
+
+    /// Returns the lazily initialized handle-backed symbol emitter when the compilation's
+    /// reference resolver carries a (cref:ReferenceImageSet), or `null` otherwise (ADR-0209 PR 5).
+    internal func TryGetSymbolEmitter() MetadataSymbolEmitter? -> this.TryGetSymbolEmitter(nil)
+
+    /// Returns the lazily initialized handle-backed symbol emitter, falling back to
+    /// [`fallbackSet`](paramref) when `EmitContext.References.ImageSet` is absent.
+    internal func TryGetSymbolEmitter(fallbackSet ReferenceImageSet?) MetadataSymbolEmitter? {
+        if this.symbolEmitter != nil {
+            return this.symbolEmitter
+        }
+        let imageSet = this.emitCtx.References.ImageSet ?? fallbackSet
+        if imageSet == nil {
+            return nil
+        }
+        let created = MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            imageSet,
+            this.remaps,
+            this.outer.userTokens,
+            legacyModifierParity: true
+        )
+        this.symbolEmitter = created
+        return created
+    }
+
+    /// Returns the handle-backed symbol emitter, throwing when no (cref:ReferenceImageSet) is loaded.
+    internal func GetSymbolEmitter(
+        fallbackSet ReferenceImageSet? = nil
+    ) MetadataSymbolEmitter -> this.TryGetSymbolEmitter(fallbackSet) ??
+        throw InvalidOperationException(
+        "Handle-backed symbol emission requires a ReferenceImageSet on EmitContext.References."
+    )
+
+    /// Symbol-keyed `AssemblyRef` resolution from an (cref:AssemblyIdentity) (ADR-0209 PR 5).
+    internal func GetAssemblyReference(identity AssemblyIdentity) AssemblyReferenceHandle -> this.GetSymbolEmitter()
+        .GetAssemblyReference(identity)
+
+    /// Symbol-keyed `TypeRef` resolution from a (cref:MetadataTypeSymbol) (ADR-0209 PR 5).
+    internal func GetTypeReference(definition MetadataTypeSymbol) TypeReferenceHandle -> this.GetSymbolEmitter(
+        definition.Module.Set
+    )
+        .GetTypeReference(definition)
+
+    /// Symbol-keyed parent token (`TypeRef` / `TypeDef` / `TypeSpec`) for a member reference (ADR-0209 PR 5).
+    internal func GetSymbolTypeHandleForMember(type TypeSymbol) EntityHandle -> this.GetSymbolEmitter(
+        MetadataSymbolEmitter.TryGetOwnerImageSet(type)
+    )
+        .GetTypeHandleForMember(type)
+
+    /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataMethodSymbol) (including `.ctor`) (ADR-0209 PR 5).
+    internal func GetMethodReference(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodReference(method, containingType)
+
+    /// Symbol-keyed callable handle (`MemberRef` or `MethodSpec`) for a (cref:MetadataMethodSymbol) (ADR-0209 PR 5).
+    internal func GetMethodEntityHandle(
+        method MetadataMethodSymbol,
+        containingType TypeSymbol? = nil,
+        methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+    ) EntityHandle -> this
+        .GetSymbolEmitter(method.Owner.Module.Set).GetMethodEntityHandle(method, containingType, methodTypeArguments)
+
+    /// Symbol-keyed `MemberRef` resolution for a (cref:MetadataFieldSymbol) (ADR-0209 PR 5).
+    internal func GetFieldReference(
+        field MetadataFieldSymbol,
+        containingType TypeSymbol? = nil
+    ) MemberReferenceHandle -> this
+        .GetSymbolEmitter(field.Owner.Module.Set).GetFieldReference(field, containingType)
 
     /// Issue #4938: the token for an opcode that names a type's exact
     /// identity rather than a value's runtime type: the array-element opcodes
@@ -87,10 +161,12 @@ internal class ImportedMemberRefFactory {
     /// @param element The type to name.
     /// @returns The type token.
     internal func GetExactTypeToken(element TypeSymbol) EntityHandle {
-        if element is PlatformTypeSymbol platformElement {
-            return this.GetExactTypeToken(platformElement.UnderlyingType)
+        if element.TryGetPlatformUnderlying(out var platformElement) {
+            return this.GetExactTypeToken(platformElement)
         }
-        if element is FunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
+            element.UnwrapAnyNullability()
+        ) is MetadataFunctionPointerTypeSymbol {
             let sigBlob = BlobBuilder()
             this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -104,72 +180,47 @@ internal class ImportedMemberRefFactory {
         // for a G#-declared type, which has no `ClrType` for the fallback
         // below to use — and ADR-0186 §9 makes a platform-wrapped G# class
         // routine (`var t Tag` in an oblivious scope is `Tag!`).
-        if element is PlatformTypeSymbol platformElement {
-            return this.GetElementTypeToken(platformElement.UnderlyingType)
+        if element.TryGetPlatformUnderlying(out var platformElement) {
+            return this.GetElementTypeToken(platformElement)
         }
         // P2-7 / Issue #421: nullable over a value type tokenises as
         // System.Nullable<T>. NullableTypeSymbol over a reference type
-        // continues to share the underlying CLR type (handled below by
-        // the `element.ClrType != null` branch via the NullableTypeSymbol
-        // ctor that copies `underlying.ClrType`).
-        if element is NullableTypeSymbol nullableElement && !NullableLifting.RequiresSymbolicNullableGetValue(
-            nullableElement
-        ) &&
-            nullableElement
-            .UnderlyingType
-            ?.ClrType is {IsValueType: true} nullableInnerClr {
-            // Issue #571: route Nullable<T> through the ReferenceResolver so the
-            // open definition and the (possibly MLC-backed) inner come from the
-            // same load context. The host `typeof(System.Nullable<>)` mixes
-            // contexts and trips GS9998 inside the TypeBuilder/MetadataBuilder
-            // ctor/member-reference paths.
-            if !NullableLifting.TryConstructNullable(this.emitCtx.References, nullableInnerClr, out var nullableClr) {
-                throw InvalidOperationException(
-                    "Cannot construct Nullable<${nullableInnerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-                )
-            }
-            return this.GetTypeHandleForMember(nullableClr)
-        }
-        // Issue #814 / ADR-0084 §L5: `T?` over an open type parameter.
-        // For `[T struct]` the storage shape is `Nullable<!!T>`, encoded
-        // as a TypeSpec naming the generic instantiation; this is the
-        // token consumed by `initobj` when zero-initialising the slot.
-        // For `[T class]` the storage shape is the bare `!!T` (a reference
-        // slot that holds `null`), so we forward to the existing
-        // TypeParameterSymbol branch by recursing on the underlying.
-        if element is NullableTypeSymbol nullableTpElement &&
-            nullableTpElement.UnderlyingType is TypeParameterSymbol nullableTpInner {
-            if nullableTpInner.HasValueTypeConstraint {
+        // continues to share the underlying CLR type.
+        if element.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if MetadataSymbolEmitter.IsHandleBackedValueType(nullableUnderlying) {
                 let sigBlob = BlobBuilder()
-                this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), nullableTpElement)
+                this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
                 return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
             }
-            return this.GetElementTypeToken(nullableTpInner)
-        }
-        // Issue #1298: `E?` over a user-declared enum tokenises as a TypeSpec
-        // naming the generic instantiation `System.Nullable<E>`. This is the
-        // token consumed by `box Nullable<E>` in the lifted enum-equality emit
-        // (and by `initobj` when zero-initialising such a slot).
-        //
-        // Issues #1475/#3088: the same TypeSpec form applies to any symbolic
-        // value-type underlying, including a tuple whose nullable-reference
-        // elements suppress its direct ClrType.
-        if element is NullableTypeSymbol nullableUserVtElement && NullableLifting.RequiresSymbolicNullableGetValue(
-            nullableUserVtElement
-        ) &&
-            !(nullableUserVtElement.UnderlyingType is TypeParameterSymbol) {
-            let sigBlob = BlobBuilder()
-            this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), nullableUserVtElement)
-            return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
-        }
-        // Issue #2498: nullable-reference annotations do not change the CLR
-        // element token. Forward same-compilation classes/interfaces/delegates
-        // through their underlying symbol just as imported nullable references
-        // already flow through the shared CLR Type.
-        if element is NullableTypeSymbol nullableReferenceElement && !NullableLifting.IsAnyValueTypeNullable(
-            nullableReferenceElement
-        ) {
-            return this.GetElementTypeToken(nullableReferenceElement.UnderlyingType)
+            if !NullableLifting.RequiresSymbolicNullableGetValue(element) &&
+                nullableUnderlying.ClrType is {IsValueType: true} nullableInnerClr {
+                if !NullableLifting.TryConstructNullable(
+                    this.emitCtx.References,
+                    nullableInnerClr,
+                    out var nullableClr
+                ) {
+                    throw InvalidOperationException(
+                        "Cannot construct Nullable<${nullableInnerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
+                    )
+                }
+                return this.GetTypeHandleForMember(nullableClr)
+            }
+            if nullableUnderlying is TypeParameterSymbol nullableTpInner {
+                if nullableTpInner.HasValueTypeConstraint {
+                    let sigBlob = BlobBuilder()
+                    this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
+                    return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+                }
+                return this.GetElementTypeToken(nullableTpInner)
+            }
+            if NullableLifting.RequiresSymbolicNullableGetValue(element) {
+                let sigBlob = BlobBuilder()
+                this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
+                return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+            }
+            if !element.IsValueTypeNullable {
+                return this.GetElementTypeToken(nullableUnderlying)
+            }
         }
         if element == TypeSymbol.Int32 {
             return this.GetTypeReference(this.emitCtx.CoreInt32Type)
@@ -196,8 +247,19 @@ internal class ImportedMemberRefFactory {
         // (unmanaged[CC] () -> R)?` silently yielded nil and `x is …` false.
         // Only the opcodes that name a type's identity (array elements,
         // `typeof`) need the exact FNPTR type; they use GetExactTypeToken.
-        if element is FunctionPointerTypeSymbol {
+        if element is FunctionPointerTypeSymbol || MetadataModifiers.Strip(
+            element
+        ) is MetadataFunctionPointerTypeSymbol {
             return this.GetElementTypeToken(TypeSymbol.NInt)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(element) {
+            let stripped = MetadataModifiers.Strip(element)
+            if stripped is MetadataTypeSymbol mdDef {
+                return this.GetTypeReference(mdDef)
+            }
+            let sigBlob = BlobBuilder()
+            this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), element)
+            return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
         }
         if element is ArrayTypeSymbol nestedArr {
             let sigBlob = BlobBuilder()
@@ -223,13 +285,9 @@ internal class ImportedMemberRefFactory {
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
         }
         if element is ImportedTypeSymbol symbolicImported &&
-            !symbolicImported
-            .TypeArguments
-            .IsDefaultOrEmpty &&
+            !symbolicImported.TypeArguments.IsDefaultOrEmpty &&
             !symbolicImported.HasTypeParameterArgument &&
-            symbolicImported
-            .TypeArguments
-            .Any(TypeSymbol.RequiresSymbolicProjection) {
+            symbolicImported.TypeArguments.Any(TypeSymbol.RequiresSymbolicProjection) {
             let sigBlob = BlobBuilder()
             this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), symbolicImported)
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
@@ -293,31 +351,17 @@ internal class ImportedMemberRefFactory {
             let encoder = BlobEncoder(sigBlob).TypeSpecificationSignature()
             // Issue #810: inside an iterator state-machine member,
             // source TPs are remapped to the SM class's own TPs.
-            if this
-                .remaps
-                .ActiveIteratorStateMachineRemap != nil &&
-                this
-                .remaps
-                .ActiveIteratorStateMachineRemap!!.TryGetValue(tpSym, out var smClassOrd) {
+            if this.remaps.ActiveIteratorStateMachineRemap != nil &&
+                this.remaps.ActiveIteratorStateMachineRemap!!.TryGetValue(tpSym, out var smClassOrd) {
                 encoder.GenericTypeParameter(smClassOrd)
-            } else if this
-                .remaps
-                .ActiveLambdaMethodTypeParamRemap != nil &&
-                this
-                .remaps
-                .ActiveLambdaMethodTypeParamRemap!!
-                .TryGetValue(tpSym, out var lambdaMethodOrd) {
+            } else if this.remaps.ActiveLambdaMethodTypeParamRemap != nil &&
+                this.remaps.ActiveLambdaMethodTypeParamRemap!!.TryGetValue(tpSym, out var lambdaMethodOrd) {
                 // Issue #2118: reference to an enclosing type parameter inside a
                 // generic-promoted non-capturing lambda's signature/body maps to
                 // the lambda method's own MVar(idx) slot.
                 encoder.GenericMethodTypeParameter(lambdaMethodOrd)
-            } else if this
-                .remaps
-                .ActiveIteratorStateMachineRemap != nil &&
-                this
-                .remaps
-                .ActiveIteratorStateMachineRemap!!
-                .TryGetValue(tpSym, out var smClassOrd2) {
+            } else if this.remaps.ActiveIteratorStateMachineRemap != nil &&
+                this.remaps.ActiveIteratorStateMachineRemap!!.TryGetValue(tpSym, out var smClassOrd2) {
                 // Issue #1477: synthesized closure, capture-box, and nested-type
                 // remaps still map class type parameters to their own VAR slots.
                 encoder.GenericTypeParameter(smClassOrd2)
@@ -385,10 +429,9 @@ internal class ImportedMemberRefFactory {
         // value type must surface as `System.Nullable<T>` to match C# semantics
         // (binder/evaluator collapse the wrapper to its underlying type for
         // every other purpose — ADR-0001).
-        if type is NullableTypeSymbol nullable && !NullableLifting.RequiresSymbolicNullableGetValue(nullable) &&
-            nullable
-            .UnderlyingType
-            .ClrType is {IsValueType: true} valueClr {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            !NullableLifting.RequiresSymbolicNullableGetValue(type) &&
+            nullableUnderlying.ClrType is {IsValueType: true} valueClr {
             // Issue #571: see GetElementTypeToken for rationale.
             if !NullableLifting.TryConstructNullable(this.emitCtx.References, valueClr, out var nullableType) {
                 throw InvalidOperationException(
@@ -703,8 +746,7 @@ internal class ImportedMemberRefFactory {
                 if !typeArgSymbols.IsDefaultOrEmpty &&
                     i < typeArgSymbols.Length &&
                     typeArgSymbols[i] is {} symbolicTypeArgument &&
-                    TypeSymbol
-                    .RequiresSymbolicProjection(symbolicTypeArgument) {
+                    TypeSymbol.RequiresSymbolicProjection(symbolicTypeArgument) {
                     this.signatures.EncodeTypeSymbol(symbolicArgsEncoder.AddArgument(), symbolicTypeArgument)
                 } else {
                     this.signatures.EncodeClrType(symbolicArgsEncoder.AddArgument(), symbolicClosedArgs[i])
@@ -751,8 +793,7 @@ internal class ImportedMemberRefFactory {
             if !typeArgSymbols.IsDefaultOrEmpty &&
                 i < typeArgSymbols.Length &&
                 typeArgSymbols[i] is {} symbolicTypeArgument &&
-                TypeSymbol
-                .RequiresSymbolicProjection(symbolicTypeArgument) {
+                TypeSymbol.RequiresSymbolicProjection(symbolicTypeArgument) {
                 this.signatures.EncodeTypeSymbol(argsEncoder.AddArgument(), symbolicTypeArgument)
             } else {
                 this.signatures.EncodeClrType(argsEncoder.AddArgument(), closedArgs[i])
@@ -781,7 +822,12 @@ internal class ImportedMemberRefFactory {
     ) bool {
         handle = default(MemberReferenceHandle)
         if method == nil ||
-            !TryNormalizeToSymbolicContainer(containingTypeSymbol, out var openDefinition, out var typeArguments) ||
+            !TryNormalizeToSymbolicContainer(
+            containingTypeSymbol,
+            out var openDefinition,
+            out var typeArguments,
+            this.emitCtx.References
+        ) ||
             typeArguments.IsDefaultOrEmpty {
             return false
         }
@@ -800,7 +846,12 @@ internal class ImportedMemberRefFactory {
         if methodDecl != nil && methodDecl.IsGenericType && openDefinition != nil {
             let receiver = ImportedTypeSymbol.GetConstructed(openDefinition, openDefinition, typeArguments)
             let owner = MemberLookup.GetClrMemberDeclaringTypeSymbol(receiver, method)
-            if TryNormalizeToSymbolicContainer(owner, out var declaringDefinition, out var declaringArguments) {
+            if TryNormalizeToSymbolicContainer(
+                owner,
+                out var declaringDefinition,
+                out var declaringArguments,
+                this.emitCtx.References
+            ) {
                 openDefinition = declaringDefinition
                 typeArguments = declaringArguments
             }
@@ -947,12 +998,8 @@ internal class ImportedMemberRefFactory {
         if ctor == nil ||
             containingTypeSymbol is not ImportedTypeSymbol imported ||
             imported.OpenDefinition == nil ||
-            imported
-            .TypeArguments
-            .IsDefaultOrEmpty ||
-            !imported
-            .TypeArguments
-            .Any(TypeSymbol.RequiresSymbolicProjection) {
+            imported.TypeArguments.IsDefaultOrEmpty ||
+            !imported.TypeArguments.Any(TypeSymbol.RequiresSymbolicProjection) {
             return false
         }
         let cacheKey = MetadataTokenCache.CtorRefSymbolKey(ctor, imported.TypeArguments, this.remaps.CurrentScope)
@@ -999,8 +1046,9 @@ internal class ImportedMemberRefFactory {
     /// @param nullableOfTp A (cref:NullableTypeSymbol) whose underlying type is an open
     /// (cref:TypeParameterSymbol).
     /// @returns The MemberRef handle for `Nullable<!!T>::.ctor(!0)`.
-    internal func GetNullableCtorMemberRefForOpenTypeParameter(nullableOfTp NullableTypeSymbol) MemberReferenceHandle {
-        if nullableOfTp?.UnderlyingType is not TypeParameterSymbol tp {
+    internal func GetNullableCtorMemberRefForOpenTypeParameter(nullableOfTp TypeSymbol) MemberReferenceHandle {
+        if !nullableOfTp.TryGetStatedNullableUnderlying(out var underlying) ||
+            underlying is not TypeParameterSymbol tp {
             throw InvalidOperationException(
                 "GetNullableCtorMemberRefForOpenTypeParameter requires Nullable<TypeParameter>."
             )
@@ -1043,8 +1091,8 @@ internal class ImportedMemberRefFactory {
     /// (cref:GetNullableCtorMemberRefForOpenTypeParameter).
     /// @param nullableOfEnum A `Nullable<E>` over a user enum.
     /// @returns The constructor MemberRef.
-    internal func GetNullableCtorMemberRefForUserEnum(nullableOfEnum NullableTypeSymbol) MemberReferenceHandle {
-        if nullableOfEnum?.UnderlyingType is not EnumSymbol enumSym {
+    internal func GetNullableCtorMemberRefForUserEnum(nullableOfEnum TypeSymbol) MemberReferenceHandle {
+        if !nullableOfEnum.TryGetStatedNullableUnderlying(out var underlying) || underlying is not EnumSymbol enumSym {
             throw InvalidOperationException("GetNullableCtorMemberRefForUserEnum requires Nullable<EnumSymbol>.")
         }
         let enumKey = (enumSym, this.remaps.CurrentScope)
@@ -1081,20 +1129,23 @@ internal class ImportedMemberRefFactory {
     /// `!0`.
     /// @param nullableOfUserVt A nullable over a symbolically encoded value type.
     /// @returns The constructor MemberRef.
-    internal func GetNullableCtorMemberRefForUserValueType(nullableOfUserVt NullableTypeSymbol?) MemberReferenceHandle {
+    internal func GetNullableCtorMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
         // A user enum already has a dedicated cache + helper; reuse it so a
         // single MemberRef serves both the lift (issue #1298) and the
         // null-conditional (issue #1475) sites.
-        if nullableOfUserVt?.UnderlyingType is EnumSymbol {
-            return this.GetNullableCtorMemberRefForUserEnum(nullableOfUserVt!!)
-        }
-        if nullableOfUserVt == nil || !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) ||
-            nullableOfUserVt.UnderlyingType is TypeParameterSymbol {
+        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) {
             throw InvalidOperationException(
                 "GetNullableCtorMemberRefForUserValueType requires Nullable<symbolic value type>."
             )
         }
-        let underlying = nullableOfUserVt.UnderlyingType
+        if underlying is EnumSymbol {
+            return this.GetNullableCtorMemberRefForUserEnum(nullableOfUserVt)
+        }
+        if !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) || underlying is TypeParameterSymbol {
+            throw InvalidOperationException(
+                "GetNullableCtorMemberRefForUserValueType requires Nullable<symbolic value type>."
+            )
+        }
         let underlyingKey = (underlying, this.remaps.CurrentScope)
         if this.cache.NullableUserStructCtorMemberRefs.TryGetValue(underlyingKey, out var cached) {
             return cached
@@ -1137,15 +1188,13 @@ internal class ImportedMemberRefFactory {
     /// @param nullableOfUserVt A `Nullable<T>` over a user value type (enum or value struct) or a
     /// struct-constrained type parameter.
     /// @returns The `get_Value()` MemberRef.
-    internal func GetNullableGetValueMemberRefForUserValueType(
-        nullableOfUserVt NullableTypeSymbol?
-    ) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
+    internal func GetNullableGetValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
+        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+            !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetValueMemberRefForUserValueType requires Nullable<symbolic value type>."
             )
         }
-        let underlying = nullableOfUserVt.UnderlyingType
         let underlyingKey = (underlying, this.remaps.CurrentScope)
         if this.cache.NullableUserValueTypeGetValueMemberRefs.TryGetValue(underlyingKey, out var cached) {
             return cached
@@ -1184,15 +1233,13 @@ internal class ImportedMemberRefFactory {
     /// reflection-based (cref:WellKnownReferences.GetNullableGetHasValueReference).
     /// @param nullableOfUserVt A `Nullable<T>` over a user value type (enum or value struct).
     /// @returns The `get_HasValue()` MemberRef.
-    internal func GetNullableGetHasValueMemberRefForUserValueType(
-        nullableOfUserVt NullableTypeSymbol?
-    ) MemberReferenceHandle {
-        if nullableOfUserVt == nil || !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
+    internal func GetNullableGetHasValueMemberRefForUserValueType(nullableOfUserVt TypeSymbol?) MemberReferenceHandle {
+        if nullableOfUserVt == nil || !nullableOfUserVt.TryGetStatedNullableUnderlying(out var underlying) ||
+            !NullableLifting.RequiresSymbolicNullableGetValue(nullableOfUserVt) {
             throw InvalidOperationException(
                 "GetNullableGetHasValueMemberRefForUserValueType requires Nullable<symbolic value type>."
             )
         }
-        let underlying = nullableOfUserVt.UnderlyingType
         let underlyingKey = (underlying, this.remaps.CurrentScope)
         if this.cache.NullableUserValueTypeGetHasValueMemberRefs.TryGetValue(underlyingKey, out var cached) {
             return cached
@@ -1253,7 +1300,12 @@ internal class ImportedMemberRefFactory {
     }
 
     internal func GetFieldReference(field FieldInfo, containingTypeSymbol TypeSymbol) MemberReferenceHandle {
-        if !TryNormalizeToSymbolicContainer(containingTypeSymbol, out var openDefinition, out var typeArguments) {
+        if !TryNormalizeToSymbolicContainer(
+            containingTypeSymbol,
+            out var openDefinition,
+            out var typeArguments,
+            this.emitCtx.References
+        ) {
             return this.GetFieldReference(field)
         }
         let openField = openDefinition.GetField(
@@ -1878,7 +1930,20 @@ internal class ImportedMemberRefFactory {
     // needs symbolic encoding, return the MemberRef for its reified
     // `.ctor(object, IntPtr)` parented at the `Func<...,Task<T>>` TypeSpec;
     // otherwise return null so the caller keeps the reflection path.
-    internal func TryGetSymbolicAsyncDelegateCtorRef(fnType FunctionTypeSymbol, function FunctionSymbol) EntityHandle? {
+    internal func TryGetSymbolicAsyncDelegateShape(
+        fnType FunctionTypeSymbol,
+        function FunctionSymbol,
+        @NotNullWhen(true) out asyncFn FunctionTypeSymbol?
+    ) bool {
+        if this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var runtimePlan) {
+            let candidate = FunctionTypeSymbol.Get(fnType.ParameterTypes, runtimePlan.PhysicalReturnType)
+            if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(candidate) {
+                asyncFn = candidate
+                return true
+            }
+            asyncFn = nil
+            return false
+        }
         var plan AsyncStateMachinePlan? = nil
         for p in this.outer.stateMachines.AsyncStateMachinePlans {
             if p.KickoffMethod == function {
@@ -1887,26 +1952,25 @@ internal class ImportedMemberRefFactory {
             }
         }
         if plan == nil {
-            return nil
+            asyncFn = nil
+            return false
         }
         let builderInfo = plan.StateMachine.BuilderInfo
         // async void → Action shape (no Task<T> wrapping). Symbolic only when a
-        // parameter is itself user-defined / type-parameter-bearing.
+        // parameter is itself user-defined / type-parameter-bearing / handle-backed.
         if builderInfo.Kind == AsyncMethodBuilderKind.Void {
             let voidFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, TypeSymbol.Void)
-            return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(voidFn) {
-                this.GetFunctionDelegateCtorRef(voidFn)
-            } else {
-                default(EntityHandle?)
+            if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(voidFn) {
+                asyncFn = voidFn
+                return true
             }
+            asyncFn = nil
+            return false
         }
-        if builderInfo
-            .TaskProperty
-            ?.PropertyType is not Type taskClrType ||
-            plan
-            .StateMachine
-            .ResultTypeSymbol is not TypeSymbol resultSym {
-            return nil
+        if builderInfo.TaskProperty?.PropertyType is not Type taskClrType ||
+            plan.StateMachine.ResultTypeSymbol is not TypeSymbol resultSym {
+            asyncFn = nil
+            return false
         }
         let taskReturn TypeSymbol = if taskClrType.IsConstructedGenericType {
             ImportedTypeSymbol.GetConstructed(
@@ -1917,12 +1981,23 @@ internal class ImportedMemberRefFactory {
         } else {
             ImportedTypeSymbol.GetWithoutNullability(taskClrType, NullabilityFreeReason.EmitShape)
         }
-        let asyncFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, taskReturn)
-        return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(asyncFn) {
-            this.GetFunctionDelegateCtorRef(asyncFn)
-        } else {
-            default(EntityHandle?)
+        let candidate = FunctionTypeSymbol.Get(fnType.ParameterTypes, taskReturn)
+        if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(candidate) {
+            asyncFn = candidate
+            return true
         }
+        asyncFn = nil
+        return false
+    }
+
+    internal func TryGetSymbolicAsyncDelegateCtorRef(
+        fnType FunctionTypeSymbol,
+        function FunctionSymbol
+    ) EntityHandle? ->
+    if this.TryGetSymbolicAsyncDelegateShape(fnType, function, out var asyncFn) {
+        this.GetFunctionDelegateCtorRef(asyncFn)
+    } else {
+        default(EntityHandle?)
     }
 
     shared {
@@ -1948,20 +2023,68 @@ internal class ImportedMemberRefFactory {
             return definition != nil
         }
 
+        /// Writes one `AssemblyRef` row from a handle-backed (cref:AssemblyIdentity) through
+        /// the single TypeRef/AssemblyRef funnel (issue #3718, ADR-0209 PR 5).
+        internal func AddAssemblyReferenceRow(
+            metadata MetadataBuilder,
+            identity AssemblyIdentity
+        ) AssemblyReferenceHandle {
+            let publicKeyOrTokenBlob = if !identity.PublicKeyToken.IsEmpty {
+                metadata.GetOrAddBlob(identity.PublicKeyToken)
+            } else {
+                default(BlobHandle)
+            }
+            let cultureHandle = if identity.CultureName.Length > 0 {
+                metadata.GetOrAddString(identity.CultureName)
+            } else {
+                default(StringHandle)
+            }
+            return metadata.AddAssemblyReference(
+                name: metadata.GetOrAddString(identity.Name),
+                version: identity.Version,
+                culture: cultureHandle,
+                publicKeyOrToken: publicKeyOrTokenBlob,
+                flags: default(AssemblyFlags),
+                hashValue: default(BlobHandle)
+            )
+        }
+
+        /// Writes one `TypeRef` row from handle-backed metadata names through the single
+        /// TypeRef/AssemblyRef funnel (issue #3718, ADR-0209 PR 5).
+        internal func AddTypeReferenceRow(
+            metadata MetadataBuilder,
+            resolutionScope EntityHandle,
+            namespaceName string,
+            typeName string
+        ) TypeReferenceHandle {
+            let namespaceHandle = if namespaceName.Length > 0 {
+                metadata.GetOrAddString(namespaceName)
+            } else {
+                default(StringHandle)
+            }
+            return metadata.AddTypeReference(
+                resolutionScope: resolutionScope,
+                namespace: namespaceHandle,
+                name: metadata.GetOrAddString(typeName)
+            )
+        }
+
         /// Returns `true` if [`type`](paramref) is a core base type from
         /// `System.Private.CoreLib` that is publicly exposed through
         /// `System.Runtime`. These types are used as base types in TypeDef
         /// rows and must reference the public facade so external consumers can
         /// resolve them.
-        private func IsCoreLibBaseType(type Type) bool {
-            if !string.Equals(
-                type.Assembly.GetName().Name,
-                "System.Private.CoreLib",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+        private func IsCoreLibBaseType(type Type) bool -> IsCoreLibBaseType(
+            type.Assembly.GetName().Name ?? string.Empty,
+            type.FullName
+        )
+
+        /// Shared predicate deciding whether `(assemblyName, fullName)` is a core base type
+        /// from `System.Private.CoreLib` remapped to the `System.Runtime` facade (ADR-0209 Q25).
+        internal func IsCoreLibBaseType(assemblyName string, fullName string?) bool {
+            if !string.Equals(assemblyName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
                 return false
             }
-            let fullName = type.FullName
             return fullName == "System.Object" ||
                 fullName == "System.ValueType" ||
                 fullName == "System.Enum" ||
@@ -2013,9 +2136,7 @@ internal class ImportedMemberRefFactory {
             @NotNullWhen(true) out projected Type?
         ) bool {
             projected = nil
-            if type
-                .Assembly
-                .ReflectionOnly ||
+            if type.Assembly.ReflectionOnly ||
                 type.IsGenericParameter ||
                 type.HasElementType ||
                 type.IsConstructedGenericType {
@@ -2070,8 +2191,7 @@ internal class ImportedMemberRefFactory {
             ) {
                 if candidate.Name == method.Name &&
                     candidate.IsStatic == method.IsStatic &&
-                    candidate.IsGenericMethod == method
-                    .IsGenericMethod {
+                    candidate.IsGenericMethod == method.IsGenericMethod {
                     var parametersMatch = true
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length
@@ -2217,8 +2337,7 @@ internal class ImportedMemberRefFactory {
             let declaring Type? = property?.DeclaringType
             if !ContainsTypeBuilderGenericArgument(declaring) ||
                 declaring == nil ||
-                !declaring
-                .IsConstructedGenericType {
+                !declaring.IsConstructedGenericType {
                 return if wantSetter {
                     property?.GetSetMethod(nonPublic)
                 } else {
@@ -2272,19 +2391,49 @@ internal class ImportedMemberRefFactory {
         internal func TryNormalizeToSymbolicContainer(
             containingTypeSymbol TypeSymbol?,
             @NotNullWhen(true) out openDefinition Type?,
-            out typeArguments ImmutableArray[TypeSymbol]
+            out typeArguments ImmutableArray[TypeSymbol],
+            references ReferenceResolver? = nil
         ) bool {
             if MemberLookup.TryGetSymbolicOpenReceiverView(containingTypeSymbol, out var collectionView) {
-                return TryNormalizeToSymbolicContainer(collectionView, out openDefinition, out typeArguments)
+                return TryNormalizeToSymbolicContainer(
+                    collectionView,
+                    out openDefinition,
+                    out typeArguments,
+                    references
+                )
             }
             switch containingTypeSymbol {
+                case modified is MetadataModifiedTypeSymbol {
+                    return TryNormalizeToSymbolicContainer(
+                        modified.Unmodified,
+                        out openDefinition,
+                        out typeArguments,
+                        references
+                    )
+                }
+                case constructed is ConstructedMetadataTypeSymbol when !constructed.TypeArguments.IsDefaultOrEmpty {
+                    if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                        constructed.Definition,
+                        references,
+                        out var openClr
+                    ) &&
+                        openClr.IsGenericTypeDefinition {
+                        openDefinition = openClr
+                        typeArguments = constructed.TypeArguments
+                        return true
+                    }
+                    openDefinition = nil
+                    typeArguments = default(ImmutableArray[TypeSymbol])
+                    return false
+                }
                 case userType is StructSymbol {
                     for current in userType.GetHierarchy() {
                         if current.ImportedBaseType != nil &&
                             TryNormalizeToSymbolicContainer(
                             current.ImportedBaseType,
                             out openDefinition,
-                            out typeArguments
+                            out typeArguments,
+                            references
                         ) {
                             return true
                         }
@@ -2322,8 +2471,7 @@ internal class ImportedMemberRefFactory {
                 case map_ is MapTypeSymbol when map_.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(
                     map_.KeyType
                 ) ||
-                    TypeSymbol
-                    .RequiresSymbolicProjection(map_.ValueType) {
+                    TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
                     openDefinition = if map_.ClrType is {IsGenericType: true} mapClr {
                         mapClr.GetGenericTypeDefinition()
                     } else {
@@ -2332,36 +2480,44 @@ internal class ImportedMemberRefFactory {
                     typeArguments = ImmutableArray.Create[TypeSymbol](map_.KeyType, map_.ValueType)
                     return true
                 }
-                case nul is NullableTypeSymbol when NullableLifting.RequiresSymbolicNullableGetValue(nul) {
-                    // Issue #806 / #5001: a `T?` receiver whose underlying value
-                    // type has no runtime CLR type (a same-compilation struct
-                    // or enum, or a struct-constrained type parameter) has no
-                    // constructed CLR `Nullable<T>` here — route member-ref
-                    // encoding through the symbolic container path so the
-                    // MemberRef parent is the constructed `Nullable<T>` TypeSpec.
-                    openDefinition = typeof(System.Nullable[_])
-                    typeArguments = ImmutableArray.Create[TypeSymbol](nul.UnderlyingType)
-                    return true
-                }
-                case nullableReference is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(
-                    nullableReference
-                ) {
-                    // Issue #3501 (ilverify): a nullable REFERENCE receiver — e.g.
-                    // an iterator-hoisted `IEnumerable[Item]?` local narrowed
-                    // non-null before the loop — shares its underlying type's
-                    // runtime container; without the unwrap the member ref falls
-                    // back to the erased closed shape while sibling state-machine
-                    // fields reify, and the two disagree at verification.
-                    return TryNormalizeToSymbolicContainer(
-                        nullableReference.UnderlyingType,
-                        out openDefinition,
-                        out typeArguments
-                    )
-                }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    return TryNormalizeToSymbolicContainer(annotated.BaseType, out openDefinition, out typeArguments)
-                }
                 default {
+                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetStatedNullableUnderlying(
+                        out var nullableUnderlying
+                    ) {
+                        if NullableLifting.RequiresSymbolicNullableGetValue(containingTypeSymbol) {
+                            openDefinition = typeof(System.Nullable[_])
+                            typeArguments = ImmutableArray.Create[TypeSymbol](nullableUnderlying)
+                            return true
+                        }
+                        if !containingTypeSymbol.IsValueTypeNullable {
+                            return TryNormalizeToSymbolicContainer(
+                                nullableUnderlying,
+                                out openDefinition,
+                                out typeArguments,
+                                references
+                            )
+                        }
+                    }
+                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetPlatformUnderlying(
+                        out var platformUnderlying
+                    ) {
+                        return TryNormalizeToSymbolicContainer(
+                            platformUnderlying,
+                            out openDefinition,
+                            out typeArguments,
+                            references
+                        )
+                    }
+                    if containingTypeSymbol != nil && containingTypeSymbol.TryGetNullabilityAnnotationBase(
+                        out var annotatedBase
+                    ) {
+                        return TryNormalizeToSymbolicContainer(
+                            annotatedBase,
+                            out openDefinition,
+                            out typeArguments,
+                            references
+                        )
+                    }
                     openDefinition = nil
                     typeArguments = default(ImmutableArray[TypeSymbol])
                     return false
@@ -2397,8 +2553,7 @@ internal class ImportedMemberRefFactory {
             ) {
                 if candidate.Name == method.Name &&
                     candidate.IsStatic == method.IsStatic &&
-                    candidate.IsGenericMethod == method
-                    .IsGenericMethod {
+                    candidate.IsGenericMethod == method.IsGenericMethod {
                     var parametersMatch = true
                     try {
                         parametersMatch = candidate.GetParameters().Length == method.GetParameters().Length

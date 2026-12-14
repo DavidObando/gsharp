@@ -17,6 +17,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Diagnostics
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Execution
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -28,12 +29,12 @@ import GSharp.Workers
 
 /// Entry point to gsc, the GSharp command-line compiler.
 open class Program {
-    private enum OutputTarget {
+    internal enum OutputTarget {
         Exe,
         Library
     }
 
-    private class CommandLineArgs {
+    internal class CommandLineArgs {
         init() {
             SourceFiles = List[string]()
             References = List[string]()
@@ -43,9 +44,20 @@ open class Program {
             DiagnosticSeverityOverrides = Dictionary[string, DiagnosticSeverity?](StringComparer.OrdinalIgnoreCase)
             AdditionalFiles = List[string]()
             GlobalOptions = List[string]()
+            TargetingPacks = List[string]()
             NoWarnIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
             WarnAsErrorIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
             WarnNotAsErrorIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            ConditionalSymbols = HashSet[string](StringComparer.Ordinal)
+            InvalidConditionalSymbolNames = List[string]()
+        }
+
+        prop ConditionalSymbols HashSet[string] {
+            get;
+        }
+
+        prop InvalidConditionalSymbolNames List[string] {
+            get;
         }
 
         prop SourceFiles List[string] {
@@ -71,6 +83,35 @@ open class Program {
             get;
         }
 
+        /// Builds the shared (cref:DiagnosticSeverityOptions) matching these command-line switches.
+        internal func ToSeverityOptions() DiagnosticSeverityOptions {
+            let overrides = ImmutableDictionary.CreateBuilder[string, ReportDiagnostic](
+                StringComparer.OrdinalIgnoreCase
+            )
+            for pair in DiagnosticSeverityOverrides {
+                let report = if pair.Value == nil {
+                    ReportDiagnostic.Suppress
+                } else {
+                    switch pair.Value!! {
+                        case DiagnosticSeverity.Hidden: ReportDiagnostic.Hidden
+                        case DiagnosticSeverity.Info: ReportDiagnostic.Info
+                        case DiagnosticSeverity.Warning: ReportDiagnostic.Warn
+                        case DiagnosticSeverity.Error: ReportDiagnostic.Error
+                        default: ReportDiagnostic.Default
+                    }
+                }
+                overrides[pair.Key] = report
+            }
+            return DiagnosticSeverityOptions(
+                TreatAllWarningsAsErrors,
+                includeHidden: false,
+                overrides.ToImmutable(),
+                NoWarnIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                WarnAsErrorIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                WarnNotAsErrorIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+            )
+        }
+
         prop DiagnosticSeverityOverrides Dictionary[string, DiagnosticSeverity?] {
             get;
         }
@@ -84,6 +125,12 @@ open class Program {
         /// Gets the raw generator global options (from /globaloption:<key=value>) forwarded to gsgen (issue
         /// #2223).
         prop GlobalOptions List[string] {
+            get;
+        }
+
+        /// Gets the roots of the targeting packs that the build resolved (from /targetingpack:<dir>).
+        /// Framework effect trust for explicit references comes from these packs (ADR-0208, #6365).
+        prop TargetingPacks List[string] {
             get;
         }
 
@@ -210,6 +257,13 @@ open class Program {
             }
         }
 
+        /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
+        prop RuntimeAsync bool
+
+        /// Gets or sets a value indicating whether an explicit /runtime-async switch was observed on the
+        /// command line so test-harness defaults never override explicit switches (ADR-0232, #6400).
+        internal prop RuntimeAsyncFlagSeen bool
+
         /// Gets or sets a value indicating whether a /debug, /debug+, or /debug- switch was observed on the
         /// command line. Used so that a bare /pdb:<path> can default the format to Portable without overriding
         /// a later /debug-.
@@ -255,7 +309,7 @@ open class Program {
         }
     }
 
-    private class CommandLineException : Exception {
+    internal class CommandLineException : Exception {
         init(message string) : base(message) { }
     }
 
@@ -275,6 +329,9 @@ open class Program {
                     () -> workerCanReuse,
                     args[1]
                 )
+            }
+            if args.Length >= 1 && args[0] == "--bench-inprocess-bind" {
+                return InProcessBindBench.Run(args)
             }
             return Compile(args, requireOutput: false)
         }
@@ -325,6 +382,7 @@ open class Program {
                 CompilationMeasurements.SetProperty("nullability", parsed.Nullability.ToString())
                 CompilationMeasurements.SetProperty("optimize", parsed.Optimize.ToString())
                 CompilationMeasurements.SetProperty("deterministic", parsed.Deterministic.ToString())
+                CompilationMeasurements.SetProperty("runtime-async", parsed.RuntimeAsync.ToString())
                 // Issue #2215: when /analyzer: paths are supplied, spawn gsgen (a
                 // sibling process — ADR-0027 keeps Roslyn out of gsc) to run the
                 // project's source generators and fold the generated .gs into this
@@ -407,6 +465,23 @@ open class Program {
                 )
                 CompilationMeasurements.Count("parse.workers.active", workBudget.LastObservedWorkers)
                 parsePhase?.Dispose()
+                let symbolWarnings = ApplySuppressPromote(
+                    parsed.InvalidConditionalSymbolNames.Select(
+                        (name string) -> Diagnostic.Create(
+                            DiagnosticDescriptors.InvalidConditionalSymbolName,
+                            syntaxTrees[0].Root.Location,
+                            name
+                        )
+                            .WithSeverity(DiagnosticSeverity.Warning)
+                    ),
+                    parsed
+                )
+                if symbolWarnings.Count > 0 {
+                    DiagnosticWriter.WriteDiagnostics(Console.Out, symbolWarnings)
+                }
+                if symbolWarnings.Any((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error) {
+                    return Error
+                }
                 using let referencePhase = CompilationMeasurements.BeginPhase("references.setup")
                 if !ReferenceResolver.TryValidateDriverReferencePaths(parsed.References, out var referenceError) {
                     Console.Error.WriteLine(referenceError)
@@ -423,7 +498,7 @@ open class Program {
                 } else {
                     (
                         if parsed.References.Count > 0 {
-                            ReferenceResolver.WithReferences(referencePaths)
+                            ReferenceResolver.WithTargetingPackReferences(referencePaths, parsed.TargetingPacks)
                         } else {
                             ReferenceResolver.WithRuntimeReferences(referencePaths, hostSnapshot)
                         }
@@ -435,6 +510,13 @@ open class Program {
                 } else {
                     cast[ILogger](NullLogger.Instance)
                 }
+                let runtimeAsync = parsed.RuntimeAsync ||
+                    (
+                    !parsed.RuntimeAsyncFlagSeen &&
+                        IsRuntimeAsyncTestModeEnabled() &&
+                        RuntimeAsyncCapabilities.TryProbe(references, parsed.AssemblyName) != nil
+                )
+                CompilationMeasurements.SetProperty("runtime-async", runtimeAsync.ToString())
                 try {
                     logger.LogInfo(
                         "Starting compiler. Sources: ${parsed.SourceFiles.Count}; Output: ${parsed.OutputPath ?? "<none>"}"
@@ -448,8 +530,10 @@ open class Program {
                         ImplicitSystemImport = parsed.ImplicitSystemImport,
                         Nullability = parsed.Nullability,
                         PlatformNilChecks = parsed.PlatformNilChecks,
+                        PreprocessorSymbols = parsed.ConditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal),
                         IsLibrary = parsed.Target == OutputTarget.Library,
                         Optimize = parsed.Optimize,
+                        RuntimeAsync = runtimeAsync,
                         Logger = logger,
                         AssemblyName = parsed.AssemblyName,
                         EmbeddedResources = parsed
@@ -477,7 +561,7 @@ open class Program {
                         // preserving the historical evaluate-mode driver protocol.
                         return ExecuteInMemory(compilation, parsed, referencePaths)
                     }
-                    return Emit(compilation, parsed, outputPath)
+                    return Emit(compilation, parsed, outputPath, referencePaths)
                 } finally {
                     (logger as IDisposable)?.Dispose()
                 }
@@ -616,68 +700,70 @@ open class Program {
             return Success
         }
 
-        /// Emitted channels and native slices reference their SDK runtime assemblies.
-        /// Under the SDK, MSBuild's
-        /// copy-local puts that assembly beside the app; a direct `gsc /out:`
-        /// invocation has no such step, so gsc copies each referenced runtime itself.
+        /// Emitted extensions, channels, and native slices reference their SDK
+        /// runtime assemblies. Under the SDK, MSBuild's copy-local puts those
+        /// assemblies beside the app; a direct `gsc /out:` invocation has no
+        /// such step, so gsc copies each transitively referenced runtime itself.
+        /// Explicit `/reference:` overrides take precedence over SDK-bundled
+        /// runtimes so override-only APIs are preserved at run time.
         /// A program whose PE has no corresponding AssemblyRef gets nothing extra.
-        /// A destination copy is refreshed only when the bundled runtime is newer.
+        /// A destination copy is refreshed whenever its contents differ from the
+        /// selected runtime.
         /// @param outputPath The emitted assembly.
         /// @param runtimeDirectory The bundled runtime directory from (cref:ResolveRuntimeDirectory).
-        private func CopyBundledRuntimesBeside(outputPath string, runtimeDirectory string?) {
-            CopyBundledRuntimeBeside(
-                outputPath,
+        /// @param referencePaths The resolved compilation reference paths (explicit `/r:` first).
+        private func CopyBundledRuntimesBeside(
+            outputPath string,
+            runtimeDirectory string?,
+            referencePaths IReadOnlyList[string]
+        ) {
+            let candidates = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
+            AddBundledCandidate(
+                candidates,
+                ReferenceResolver.FindBundledExtensionPath(AppContext.BaseDirectory, runtimeDirectory, false)
+            )
+            AddBundledCandidate(
+                candidates,
                 ReferenceResolver.FindBundledChannelsRuntimePath(AppContext.BaseDirectory, runtimeDirectory, false)
             )
-            CopyBundledRuntimeBeside(
-                outputPath,
+            AddBundledCandidate(
+                candidates,
                 ReferenceResolver.FindBundledValuesRuntimePath(AppContext.BaseDirectory, runtimeDirectory, false)
             )
-        }
-
-        /// Gives the bundled runtime directory of one request (ADR-0223 D4): the /sdktoolsdir: switch, else
-        /// the GSHARP_SDK_TOOLS_DIR variable. The resolver searches it before the folder beside gsc, and
-        /// gsc turns off the resolver's own variable fallback, so the order of ADR-0207 does not change: a
-        /// switch hides the variable. Each request has its own value, so a compiler worker
-        /// keeps no directory from an earlier request.
-        /// @param parsed The parsed command line.
-        /// @returns The folder, or `null` when neither input gives one.
-        private func ResolveRuntimeDirectory(parsed CommandLineArgs) string? ->
-        parsed.SdkToolsDir ?? Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
-
-        private func CopyBundledRuntimeBeside(outputPath string, bundled string?) {
+            if candidates.Count == 0 {
+                return
+            }
+            let overridden = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            for refPath in referencePaths {
+                OverrideBundledCandidate(candidates, overridden, refPath)
+                if overridden.Count == candidates.Count {
+                    break
+                }
+            }
             try {
                 let outputDir = Path.GetDirectoryName(Path.GetFullPath(outputPath))
-                if bundled == nil || string.IsNullOrEmpty(outputDir) {
+                if string.IsNullOrEmpty(outputDir) {
                     return
                 }
-                let destination = Path.Combine(outputDir, Path.GetFileName(bundled))
-                if string.Equals(Path.GetFullPath(bundled), destination, StringComparison.OrdinalIgnoreCase) {
-                    return
-                }
-                // A copy from an earlier compile into the same folder is refreshed
-                // when the bundled runtime is newer — a stale runtime beside a fresh
-                // program fails at run time with a missing member.
-                if File.Exists(destination) && File.GetLastWriteTimeUtc(destination) >= File.GetLastWriteTimeUtc(
-                    bundled
-                ) {
-                    return
-                }
-                using let peStream = File.OpenRead(outputPath)
-                using let pe = PEReader(peStream)
-                if !pe.HasMetadata {
-                    return
-                }
-                let reader = pe.GetMetadataReader()
-                let runtimeName = Path.GetFileNameWithoutExtension(bundled)
-                for handle in reader.AssemblyReferences {
-                    if string.Equals(
-                        reader.GetString(reader.GetAssemblyReference(handle).Name),
-                        runtimeName,
-                        StringComparison.Ordinal
-                    ) {
-                        File.Copy(bundled, destination, overwrite: true)
-                        return
+                let copied = HashSet[string](StringComparer.OrdinalIgnoreCase)
+                let queue = Queue[string]()
+                queue.Enqueue(outputPath)
+                while queue.Count > 0 {
+                    let currentPath = queue.Dequeue()
+                    using let peStream = File.OpenRead(currentPath)
+                    using let pe = PEReader(peStream)
+                    if !pe.HasMetadata {
+                        continue
+                    }
+                    let reader = pe.GetMetadataReader()
+                    for handle in reader.AssemblyReferences {
+                        let refName = reader.GetString(reader.GetAssemblyReference(handle).Name)
+                        if copied.Contains(refName) || !candidates.TryGetValue(refName, out var runtimePath) {
+                            continue
+                        }
+                        copied.Add(refName)
+                        queue.Enqueue(runtimePath)
+                        CopyBundledFileIfDifferent(runtimePath, outputDir, refName + ".dll")
                     }
                 }
             } catch (IOException) {
@@ -687,7 +773,111 @@ open class Program {
             } catch (UnauthorizedAccessException) { }
         }
 
-        private func Emit(compilation Compilation, args CommandLineArgs, outputPath string) int32 {
+        /// Gives the bundled runtime directory of one request (ADR-0223 D4): the /sdktoolsdir: switch, else
+        /// the GSHARP_SDK_TOOLS_DIR variable. The resolver searches it before the folder beside gsc, and
+        /// gsc turns off the resolver's own variable fallback, so the order of ADR-0207 does not change: a
+        /// switch hides the variable. Each request has its own value, so a compiler worker
+        /// keeps no directory from an earlier request.
+        /// @param parsed The parsed command line.
+        /// @returns The folder, or `null` when neither input gives one.
+        internal func ResolveRuntimeDirectory(parsed CommandLineArgs) string? ->
+        parsed.SdkToolsDir ?? Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
+
+        private func IsRuntimeAsyncTestModeEnabled() bool ->
+        Environment.GetEnvironmentVariable("GSHARP_TEST_RUNTIME_ASYNC") == "1"
+
+        private func IsReferenceAssembly(reader MetadataReader) bool {
+            for attrHandle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                let attr = reader.GetCustomAttribute(attrHandle)
+                var ns = ""
+                var name = ""
+                if attr.Constructor.Kind == HandleKind.MemberReference {
+                    let memberRef = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                    if memberRef.Parent.Kind == HandleKind.TypeReference {
+                        let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
+                        ns = reader.GetString(typeRef.Namespace)
+                        name = reader.GetString(typeRef.Name)
+                    }
+                } else if attr.Constructor.Kind == HandleKind.MethodDefinition {
+                    let methodDef = reader.GetMethodDefinition(cast[MethodDefinitionHandle](attr.Constructor))
+                    let typeDef = reader.GetTypeDefinition(methodDef.GetDeclaringType())
+                    ns = reader.GetString(typeDef.Namespace)
+                    name = reader.GetString(typeDef.Name)
+                }
+                if ns == "System.Runtime.CompilerServices" && name == "ReferenceAssemblyAttribute" {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func OverrideBundledCandidate(
+            candidates Dictionary[string, string],
+            overridden HashSet[string],
+            candidatePath string
+        ) {
+            if string.IsNullOrEmpty(candidatePath) || !File.Exists(candidatePath) {
+                return
+            }
+            try {
+                using let peStream = File.OpenRead(candidatePath)
+                using let pe = PEReader(peStream)
+                if !pe.HasMetadata {
+                    return
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly || IsReferenceAssembly(reader) {
+                    return
+                }
+                let asmName = reader.GetString(reader.GetAssemblyDefinition().Name)
+                if candidates.ContainsKey(asmName) && !overridden.Contains(asmName) {
+                    candidates[asmName] = candidatePath
+                    overridden.Add(asmName)
+                }
+            } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        private func AddBundledCandidate(candidates Dictionary[string, string], bundled string?) {
+            if bundled == nil {
+                return
+            }
+            let name = Path.GetFileNameWithoutExtension(bundled)
+            if !string.IsNullOrEmpty(name) && !candidates.ContainsKey(name) {
+                candidates[name] = bundled
+            }
+        }
+
+        private func CopyBundledFileIfDifferent(bundled string, outputDir string, targetFileName string) {
+            let destination = Path.Combine(outputDir, targetFileName)
+            if string.Equals(Path.GetFullPath(bundled), destination, StringComparison.OrdinalIgnoreCase) {
+                return
+            }
+            // Refresh whenever contents differ so switching /reference: overrides
+            // (including to an older-dated DLL) never leaves a stale runtime beside
+            // the newly compiled assembly.
+            if File.Exists(destination) && FilesHaveSameContents(bundled, destination) {
+                return
+            }
+            File.Copy(bundled, destination, overwrite: true)
+        }
+
+        private func FilesHaveSameContents(firstPath string, secondPath string) bool {
+            let firstInfo = FileInfo(firstPath)
+            let secondInfo = FileInfo(secondPath)
+            if firstInfo.Length != secondInfo.Length {
+                return false
+            }
+            let firstBytes = File.ReadAllBytes(firstPath)
+            let secondBytes = File.ReadAllBytes(secondPath)
+            return firstBytes.AsSpan().SequenceEqual(secondBytes)
+        }
+
+        private func Emit(
+            compilation Compilation,
+            args CommandLineArgs,
+            outputPath string,
+            referencePaths IReadOnlyList[string]
+        ) int32 {
             let outputDir = Path.GetDirectoryName(outputPath)
             if !string.IsNullOrEmpty(outputDir) {
                 Directory.CreateDirectory(outputDir)
@@ -763,12 +953,15 @@ open class Program {
                 }
                 rethrow
             }
+            let severityOptions = args.ToSeverityOptions()
             var mergedDiagnostics IEnumerable[Diagnostic] = result.Diagnostics
             // ADR-0169: run G# analyzers over the same compilation (BoundProgram
             // is cached, so this does not re-bind) and merge their diagnostics
             // into the post-hoc severity pass below.
             if args.GsAnalyzerPaths.Count > 0 {
-                mergedDiagnostics = mergedDiagnostics.Concat(GSharpAnalyzerHost.Run(compilation, args.GsAnalyzerPaths))
+                mergedDiagnostics = mergedDiagnostics.Concat(
+                    GSharpAnalyzerHost.Run(compilation, args.GsAnalyzerPaths, nil, severityOptions)
+                )
             }
             // Apply /gsdiag, /nowarn, /warnaserror filtering.
             var effectiveDiagnostics = ApplySuppressPromote(mergedDiagnostics, args)
@@ -808,7 +1001,7 @@ open class Program {
             if args.Target == OutputTarget.Exe {
                 WriteRuntimeConfig(outputPath, args.TargetFramework)
             }
-            CopyBundledRuntimesBeside(outputPath, ResolveRuntimeDirectory(args))
+            CopyBundledRuntimesBeside(outputPath, ResolveRuntimeDirectory(args), referencePaths)
             Console.WriteLine("Wrote $outputPath")
             if !string.IsNullOrEmpty(refOutputPath) {
                 Console.WriteLine("Wrote $refOutputPath")
@@ -850,46 +1043,8 @@ open class Program {
         /// Returns the filtered/promoted set.
         private func ApplySuppressPromote(diagnostics IEnumerable[Diagnostic], args CommandLineArgs) IReadOnlyList[
             Diagnostic
-        ] {
-            let result = List[Diagnostic]()
-            for d in diagnostics {
-                let id = d.Id
-                var severity = d.Severity
-                // /gsdiag:<ID>=<severity> overrides come first: "none" suppresses,
-                // and an explicit severity replaces the default (which can promote
-                // a Hidden diagnostic into visibility).
-                if args.DiagnosticSeverityOverrides.TryGetValue(id, out var overrideSeverity) {
-                    if overrideSeverity == nil {
-                        continue
-                    }
-                    severity = overrideSeverity
-                }
-                // Hidden diagnostics are never surfaced on the command line unless
-                // severity configuration promoted them above.
-                if severity == DiagnosticSeverity.Hidden {
-                    continue
-                }
-                // /nowarn suppresses warning-level diagnostics with the specified ID.
-                if severity == DiagnosticSeverity.Warning && args.NoWarnIds.Contains(id) {
-                    continue
-                }
-                // /warnaserror+:<id> promotes specific warnings to errors.
-                if severity == DiagnosticSeverity.Warning && args.WarnAsErrorIds.Contains(id) {
-                    severity = DiagnosticSeverity.Error
-                }
-                // GS9100 is advisory under global promotion. Explicit diagnostic promotion still applies.
-                if severity == DiagnosticSeverity.Warning &&
-                    args.TreatAllWarningsAsErrors &&
-                    id != "GS9100" &&
-                    !args
-                    .WarnNotAsErrorIds
-                    .Contains(id) {
-                    severity = DiagnosticSeverity.Error
-                }
-                result.Add(d.WithSeverity(severity))
-            }
-            return result
-        }
+        ] -> args
+            .ToSeverityOptions().Apply(diagnostics)
 
         private func CreateOutput(path string, createdOutputs List[string]) FileStream {
             try {
@@ -918,7 +1073,7 @@ open class Program {
 
         private func WriteRuntimeConfig(assemblyPath string, targetFramework string?) {
             let tfm = if string.IsNullOrEmpty(targetFramework) {
-                "net10.0"
+                "net${Environment.Version.Major}.${Environment.Version.Minor}"
             } else {
                 targetFramework
             }
@@ -1121,11 +1276,13 @@ Options:
                                Output type (default: exe).
   /targetframework:<tfm>        Target framework moniker (alias: /tfm:<tfm>).
   /r:<file>, /reference:<file>  Reference an assembly.
+  /define:<names>, /d:<names>  Define case-sensitive symbols (comma/semicolon separated; repeatable).
   /resource:<file>[,<name>[,public|private]]
                                 Embed a managed resource (alias: /res).
   /analyzer:<file>              Analyzer/generator assembly; runs gsgen before compiling (repeatable).
   /gsgentool:<file>             Override the resolved path to gsgen.dll (default: sibling of gsc.dll).
   /sdktoolsdir:<dir>            SDK package tools folder with gsgen/ and the portable runtime files.
+  /targetingpack:<dir>          Targeting-pack root whose FrameworkList.xml gives framework effect trust (repeatable, ADR-0208).
   /gsanalyzer:<file>            G# diagnostic analyzer assembly, run in-process after binding (repeatable, ADR-0169).
   /gsdiag:<ID>=<severity>       Per-diagnostic severity override: none, hidden, info, warning, or error (repeatable).
   /lib:<path>                   Accepted for csc compatibility (currently a no-op).
@@ -1136,6 +1293,7 @@ Options:
   /nowarn:<ids>                 Suppress the given diagnostic IDs (comma/semicolon separated).
   /warnaserror[+|-][:<ids>]     Treat warnings as errors, globally or for specific IDs.
   /optimize[+|-]                Enable/disable JIT optimization (default: enabled).
+  /runtime-async[+|-]           Enable/disable opt-in .NET 11 Runtime Async emission (default: disabled).
   /debug[+|-][:<value>]         Emit debug info: none, portable, full, pdbonly, embedded.
   /pdb:<file>                   Sidecar PDB path.
   /doc:<file>                   XML documentation output path.
@@ -1150,7 +1308,7 @@ Options:
   /?, /help                     Show this help message.`)
         }
 
-        private func ParseCommandLine(args[]string) CommandLineArgs {
+        internal func ParseCommandLine(args[]string) CommandLineArgs {
             let result = CommandLineArgs()
             let expanded = ExpandResponseFiles(args)
             for raw in expanded {
@@ -1213,6 +1371,19 @@ Options:
                             // declared in user-supplied assemblies in addition to the BCL.
                             result.References.Add(value!!)
                         }
+                        case "define", "d" {
+                            if value == nil || string.IsNullOrWhiteSpace(value) {
+                                throw CommandLineException("/define requires at least one conditional symbol.")
+                            }
+                            for entry in value.Split([]char{',', ';'}) {
+                                let symbol = entry.Trim()
+                                if GSharp.Core.CodeAnalysis.ConditionalSymbols.IsValidName(symbol) {
+                                    result.ConditionalSymbols.Add(symbol)
+                                } else {
+                                    result.InvalidConditionalSymbolNames.Add(symbol)
+                                }
+                            }
+                        }
                         case "resource", "res" {
                             if string.IsNullOrWhiteSpace(value) {
                                 throw CommandLineException("/resource requires a path: /resource:<file>[,<name>].")
@@ -1233,8 +1404,7 @@ Options:
                                 throw CommandLineException("/resource requires a non-empty path and name.")
                             }
                             if !string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase) &&
-                                !string
-                                .Equals(resourceAccess, "private", StringComparison.OrdinalIgnoreCase) {
+                                !string.Equals(resourceAccess, "private", StringComparison.OrdinalIgnoreCase) {
                                 throw CommandLineException("/resource access must be 'public' or 'private'.")
                             }
                             if result.Resources.Any(
@@ -1292,14 +1462,20 @@ Options:
                                 }
                                 let id = ParseIdList(pair[.. equalsIndex]).Single()
                                 let severityText = pair[(equalsIndex + 1) ..]
-                                let severity DiagnosticSeverity? = switch severityText.ToLowerInvariant() {
-                                    case "none": nil
-                                    case "hidden": DiagnosticSeverity.Hidden
-                                    case "info": DiagnosticSeverity.Info
-                                    case "warning": DiagnosticSeverity.Warning
-                                    case "error": DiagnosticSeverity.Error
+                                let parsed = DiagnosticSeverityOptions.ParseCommandLineSeverityValue(severityText)
+                                if parsed == nil {
+                                    throw CommandLineException(
+                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
+                                    )
+                                }
+                                let severity DiagnosticSeverity? = switch parsed {
+                                    case ReportDiagnostic.Suppress: nil
+                                    case ReportDiagnostic.Hidden: DiagnosticSeverity.Hidden
+                                    case ReportDiagnostic.Info: DiagnosticSeverity.Info
+                                    case ReportDiagnostic.Warn: DiagnosticSeverity.Warning
+                                    case ReportDiagnostic.Error: DiagnosticSeverity.Error
                                     default: throw CommandLineException(
-                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden, info, warning, or error."
+                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
                                     )
                                 }
                                 result.DiagnosticSeverityOverrides[id] = severity
@@ -1329,6 +1505,14 @@ Options:
                             // sibling tools/gsgen/gsgen.dll next to gsc.dll (the packaged SDK
                             // layout). Mainly useful for tests and non-packaged (cs2gs) callers.
                             result.GsgenToolPath = value
+                        }
+                        case "targetingpack" {
+                            // ADR-0208, #6365: the targeting-pack root that MSBuild resolved. Effect trust
+                            // for explicit references then does not depend on the packs of the host.
+                            if string.IsNullOrEmpty(value) {
+                                throw CommandLineException("/targetingpack requires a path: /targetingpack:<dir>.")
+                            }
+                            result.TargetingPacks.Add(value)
                         }
                         case "sdktoolsdir" {
                             // The SDK package tools folder (ADR-0207). Gives gsgen and the
@@ -1403,6 +1587,18 @@ Options:
                         }
                         case "optimize-" {
                             result.Optimize = false
+                        }
+                        case "runtime-async", "runtimeasync" {
+                            result.RuntimeAsync = ParseBoolFlag(value!!, defaultIfEmpty: true)
+                            result.RuntimeAsyncFlagSeen = true
+                        }
+                        case "runtime-async+", "runtimeasync+" {
+                            result.RuntimeAsync = true
+                            result.RuntimeAsyncFlagSeen = true
+                        }
+                        case "runtime-async-", "runtimeasync-" {
+                            result.RuntimeAsync = false
+                            result.RuntimeAsyncFlagSeen = true
                         }
                         case "debug" {
                             result.DebugFormat = ParseDebugValue(value!!)

@@ -230,7 +230,7 @@ public static class Driver
             if shape == "derived" {
                 let row = copy!!.ReturnType
                 let original = row.GetConstructor([]Type{typeof(string), typeof(int32), typeof(object)})!!.Invoke(
-                    []object{"field", 7, SystemObject()}
+                    []object? {"field", 7, SystemObject()}
                 )
                 let baseClone object? = row.BaseType!!.GetMethod("<Clone>$$")!!.Invoke(original, nil)
                 Assert.Equal(row, baseClone!!.GetType())

@@ -153,9 +153,12 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("ForgiveInitializerElementValueCore")
             expected.Remove("RewriteRecordDeconstruction")
             expected.Remove("TranslateConversionCapturingAndPatternTest")
+            expected.Remove("TranslateLambda")
+            expected.Remove("TranslateStaticExtensionReceiver")
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
             expected["BuildPatternNarrowingReplacement"] = 4
+            expected["TranslateExpression"] = 1
             expected["TranslateRecursivePatternTest"] = 3
             expected["TryBuildNestedNegatedGuardHoist"] = 1
         }
@@ -216,16 +219,23 @@ open class Issue4612StoreBridgeInventoryTests {
             ["TranslateCoalescingAssignmentAsExpression"] = (1, "result of ??=, not a store"),
             ["TranslateConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateConversionCapturingAndPatternTest"] = (
-                3,
-                "two narrowed member receivers and a delayed pattern-binding read after successful conversion tests"
+                2,
+                "two narrowed member receivers after successful conversion tests"
             ),
-            ["TranslateExpression"] = (1, "the ??= hoisted assignment target"),
+            ["TranslateExpression"] = (
+                2,
+                "the ??= hoisted assignment target and deferred coordinated-handler receiver dereference"
+            ),
             ["TranslateExtendedPropertyLink"] = (
                 2,
                 "cached and local intermediate receivers after extended-property pattern guards"
             ),
             ["TranslateIdentifierName"] = (1, "recursive local function reference"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
+            ["TranslateLambda"] = (
+                1,
+                "EF Core expression-tree collection ThenInclude navigation assertion erased by ExpressionTreeLowerer"
+            ),
             ["TranslateListPatternTest"] = (1, "pattern subject narrowed by the test"),
             ["TranslateMemberAccess"] = (1, "member-access receiver"),
             ["TranslateNotPatternTest"] = (1, "pattern subject narrowed by the test"),
@@ -235,6 +245,7 @@ open class Issue4612StoreBridgeInventoryTests {
                 5,
                 "pattern bindings and member receivers narrowed by type or nil guards, including cached record receivers"
             ),
+            ["TranslateStaticExtensionReceiver"] = (1, "deferred coordinated-handler extension receiver dereference"),
             ["TranslateVoidConditionalAccessWithLocalAssignmentSeam"] = (1, "receiver of a ?. access"),
             ["TranslateYieldStatement"] = (1, "C# flow analysis proved the yielded value non-null"),
             ["TryBridgeTupleValue"] = (1, "nullable value-tuple unwrap before rebuilding elements"),
@@ -319,11 +330,8 @@ open class Issue4612StoreBridgeInventoryTests {
             } else {
                 site
             }
-            for var node GSharpSyntaxNode? = expression.Parent;
-                node != nil &&
-                !(node is GSharpStatementSyntax);
-                node = node!!
-                .Parent {
+            for var node GSharpSyntaxNode? = expression.Parent; node != nil &&
+                !(node is GSharpStatementSyntax); node = node!!.Parent {
                 if node is GSharpCallExpressionSyntax invocation &&
                     (invocation.Identifier.Text is "ReportStoreBridge" or "ReportForgivenStoreBridge") {
                     return invocation.Arguments.Count > 2 && invocation.Arguments[2] == expression

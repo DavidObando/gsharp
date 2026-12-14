@@ -75,12 +75,8 @@ class TranslateStage : IMigrationStage {
         let projectPath = Path.GetFullPath(context.App.ProjectPath)
         let workspaceConfig string? = DeclaredProjectItems.WorkspaceConfiguration(projectPath, context.Options.Config)
         var repositoryProject LoadedCSharpProject? = nil
-        let usedRepositoryLoadedProject = context
-            .Options
-            .RepositoryLoadedProjects != nil &&
-            context
-            .Options
-            .RepositoryLoadedProjects!!.TryGetValue(projectPath, out repositoryProject)
+        let usedRepositoryLoadedProject = context.Options.RepositoryLoadedProjects != nil &&
+            context.Options.RepositoryLoadedProjects!!.TryGetValue(projectPath, out repositoryProject)
         let projects IReadOnlyList[LoadedCSharpProject] = if usedRepositoryLoadedProject {
             []LoadedCSharpProject{repositoryProject!!}
         } else {
@@ -142,6 +138,7 @@ class TranslateStage : IMigrationStage {
         // uses for non-fatal, informational events (test-parity.log).
         NoteNuGetAuditAdvisories(context, project)
         NoteCSharpBindingErrors(context, project)
+        let supportsScopedConditionalSymbols = SdkCompilerCapabilities.SupportsScopedConditionalSymbols(context)
         let usedOutputPaths = HashSet[string](StringComparer.OrdinalIgnoreCase)
         if context.Options.OutputLayout == MigrationOutputLayout.DiagnosticRun {
             CopyProjectFiles(project.ProjectDirectory!!, context.ProjectOutputDir, usedOutputPaths)
@@ -401,9 +398,7 @@ class TranslateStage : IMigrationStage {
                         throw InvalidOperationException(
                             "Could not resolve a local GSharp.CodeAnalysis.Analyzers.Testing " +
                                 "package for the mirrored analyzer test project '" +
-                                context
-                                .App
-                                .ProjectPath +
+                                context.App.ProjectPath +
                                 "'."
                         )
                     }
@@ -443,7 +438,10 @@ class TranslateStage : IMigrationStage {
                 projectDirectory: currentProject.ProjectDirectory,
                 emitPartialMethodPairs: true,
                 translatedFilePaths: translatedFilePaths
-            ){ConditionalCompilation = context.Options.ConditionalCompilation}
+            ){
+                ConditionalCompilation = context.Options.ConditionalCompilation,
+                SupportsScopedConditionalSymbols = supportsScopedConditionalSymbols
+            }
             PreserveGeneratedFriendAssemblyAnnotations(context, currentProject, isReferencedProject, usedOutputPaths)
             // ADR-0143 2026-09-23 amendment / ADR-0192: translate EVERY unit of
             // the project first, reconciling the tentative partial method pairs
@@ -494,7 +492,10 @@ class TranslateStage : IMigrationStage {
                             projectDirectory: currentProject.ProjectDirectory,
                             emitPartialMethodPairs: true,
                             translatedFilePaths: translatedFilePaths
-                        ){ConditionalCompilation = context.Options.ConditionalCompilation}
+                        ){
+                            ConditionalCompilation = context.Options.ConditionalCompilation,
+                            SupportsScopedConditionalSymbols = translator.SupportsScopedConditionalSymbols
+                        }
                     }
                     translatedDocument.Units.Add(TranslatedUnit(document, unitIndex, package_, unitTranslator))
                 }
@@ -526,7 +527,10 @@ class TranslateStage : IMigrationStage {
                     // compiles them as G#. The snippet translator needs a C#
                     // project loader, so it lives one assembly above the
                     // translator and is injected here.
-                    translationContext.TranslateAnalyzerSnippet = SnippetTranslator.Translate
+                    translationContext.TranslateAnalyzerSnippet = (source string) -> SnippetTranslator.Translate(
+                        source,
+                        pending.Translator.SupportsScopedConditionalSymbols
+                    )
                     pending.Context = translationContext
                     try {
                         return pending.Translator.TranslateDocument(
@@ -653,8 +657,7 @@ class TranslateStage : IMigrationStage {
                         let fullSourcePath = Path.GetFullPath(document.FilePath)
                         if context.Options.RepositoryEmittedOutputs!!.TryGetValue(fullGsPath, out var prior) {
                             if !string.Equals(prior.Source, fullSourcePath, StringComparison.OrdinalIgnoreCase) ||
-                                !string
-                                .Equals(prior.Text, printed, StringComparison.Ordinal) {
+                                !string.Equals(prior.Text, printed, StringComparison.Ordinal) {
                                 throw InvalidOperationException(
                                     "Migration output collision: '${document.FilePath}' and '${prior.Source}' both emit '$gsPath'."
                                 )
@@ -675,20 +678,14 @@ class TranslateStage : IMigrationStage {
                     let emitted = EmittedGsFile(gsPath, relativeGsPath, document.FilePath, printed){
                         IsFromReferencedProject = isReferencedProject
                     }
-                    if context
-                        .Options
-                        .OutputLayout == MigrationOutputLayout.Repository &&
-                        RepositoryFileInventory
-                        .IsBuildOutputPath(
+                    if context.Options.OutputLayout == MigrationOutputLayout.Repository &&
+                        RepositoryFileInventory.IsBuildOutputPath(
                         Path.GetRelativePath(
                             CanonicalRootPath.Resolve(context.Options.SourceRoot)!!,
                             CanonicalRootPath.Resolve(document.FilePath)!!
                         )
                     ) &&
-                        context
-                        .Options
-                        .RepositorySourceFiles
-                        ?.Contains(Path.GetFullPath(document.FilePath)) == false {
+                        context.Options.RepositorySourceFiles?.Contains(Path.GetFullPath(document.FilePath)) == false {
                         emitted.GeneratedSource = GeneratedValidationSource.Capture(
                             document.SyntaxTree.GetText().ToString(),
                             Path.GetRelativePath(
@@ -915,6 +912,7 @@ class TranslateStage : IMigrationStage {
                     siblingCompilations,
                     repositoryCompilations,
                     context,
+                    supportsScopedConditionalSymbols,
                     cancellationToken
                 ) {
                     referencedDependencyFailed = true
@@ -1103,12 +1101,8 @@ class TranslateStage : IMigrationStage {
                 .GetAttributes()
                 .Where(
                 (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() == attributeName &&
-                    attribute
-                    .ConstructorArguments
-                    .Length == 1 &&
-                    attribute
-                    .ConstructorArguments[0]
-                    .Value is string &&
+                    attribute.ConstructorArguments.Length == 1 &&
+                    attribute.ConstructorArguments[0].Value is string &&
                     !handAuthoredTrees.Contains((attribute.ApplicationSyntaxReference?.SyntaxTree)!!)
             )
                 .Select((attribute AttributeData) -> cast[string](attribute.ConstructorArguments[0].Value))
@@ -1246,9 +1240,10 @@ class TranslateStage : IMigrationStage {
             .CodeAnalysis
             .DiagnosticSeverity
             .Error &&
-            diagnostic
-            .Id
-            .StartsWith("CS", StringComparison.Ordinal) && !diagnostic.Id.StartsWith("CS2GS", StringComparison.Ordinal)
+            diagnostic.Id.StartsWith("CS", StringComparison.Ordinal) && !diagnostic.Id.StartsWith(
+            "CS2GS",
+            StringComparison.Ordinal
+        )
 
         /// A best-effort, append-only per-app text log — the Translate-stage
         /// counterpart of (cref:TestParityStage)'s identical `Note`
@@ -1274,8 +1269,7 @@ class TranslateStage : IMigrationStage {
                     StringComparison.OrdinalIgnoreCase
                 ) ||
                     IsResxDesignerCodebehind(sourcePath) ||
-                    Path
-                    .GetExtension(sourcePath).Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetExtension(sourcePath).Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
                     IsUnderDirectory(sourcePath, outputDirectory) {
                     continue
                 }
@@ -1571,9 +1565,9 @@ class TranslateStage : IMigrationStage {
             return options.ExcludedProjectPaths.Any(
                 (p string) -> string.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase)
             ) ||
-                options
-                .PassthroughProjectPaths
-                .Any((p string) -> string.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase))
+                options.PassthroughProjectPaths.Any(
+                (p string) -> string.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase)
+            )
         }
 
         private func IsUnselectedReferencedProjectValid(
@@ -1581,16 +1575,12 @@ class TranslateStage : IMigrationStage {
             siblingCompilations IReadOnlyList[CSharpCompilation],
             repositoryCompilations IReadOnlyList[CSharpCompilation]?,
             context StageExecutionContext,
+            supportsScopedConditionalSymbols bool,
             cancellationToken CancellationToken
         ) bool {
             let referencedPath = Path.GetFullPath(referencedProject.ProjectPath!!)
-            if context
-                .Options
-                .ValidatedReferencedProjects != nil &&
-                context
-                .Options
-                .ValidatedReferencedProjects!!
-                .TryGetValue(referencedPath, out var cached) {
+            if context.Options.ValidatedReferencedProjects != nil &&
+                context.Options.ValidatedReferencedProjects!!.TryGetValue(referencedPath, out var cached) {
                 if !cached {
                     Note(
                         context,
@@ -1632,7 +1622,10 @@ class TranslateStage : IMigrationStage {
                     projectDirectory: referencedProject.ProjectDirectory,
                     emitPartialMethodPairs: true,
                     translatedFilePaths: translatedFilePaths
-                ){ConditionalCompilation = context.Options.ConditionalCompilation}
+                ){
+                    ConditionalCompilation = context.Options.ConditionalCompilation,
+                    SupportsScopedConditionalSymbols = supportsScopedConditionalSymbols
+                }
                 for document in referencedProject.Documents {
                     cancellationToken.ThrowIfCancellationRequested()
                     if IsResxDesignerCodebehind(document.FilePath) {
@@ -1646,7 +1639,10 @@ class TranslateStage : IMigrationStage {
                         repositoryCompilations,
                         cancellationToken
                     )
-                    translationContext.TranslateAnalyzerSnippet = SnippetTranslator.Translate
+                    translationContext.TranslateAnalyzerSnippet = (source string) -> SnippetTranslator.Translate(
+                        source,
+                        translator.SupportsScopedConditionalSymbols
+                    )
                     let unit = translator.TranslateDocument(document, translationContext)
                     for diagnostic in translationContext.Diagnostics.Where(
                         (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported

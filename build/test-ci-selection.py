@@ -115,7 +115,9 @@ class SelectionTests(unittest.TestCase):
              ["vscode-extension", "vsix", "visual-studio-extension"]),
             ("src/Repl/Program.gs", ["interpreter", "compiler"], ["tests"]),
             ("src/Sdk/Gsharp.NET.Sdk/BuildTask.gs", ["sdk", "core", "compiler", "cs2gs"],
-             ["build", "e2e", "desktop-msbuild-sdk-smoke", "vscode-extension"]),
+             ["build", "e2e", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke", "runtime-async-conformance", "vscode-extension"]),
+            ("e2etests/r2r-compiler-e2e.sh", ["sdk", "core", "compiler", "cs2gs"],
+             ["build", "e2e", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke"]),
             ("tools/gsgen/Gsgen.Cli/Program.gs", ["generators", "compiler", "cs2gs"],
              ["build", "e2e"]),
             ("samples/Trail/README.md", ["compiler", "formatting", "language-server"],
@@ -685,6 +687,75 @@ class WorkflowTests(unittest.TestCase):
         harness_block = job((ROOT / ".github/workflows/build.yml").read_text(), "harness")
         self.assertIn("waikiki-hover-audit)", harness_block)
         self.assertIn("python3 build/test-waikiki-hover-audit.py", harness_block)
+
+    def test_artifact_handoffs_write_and_verify_manifests(self):
+        text = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("python3 build/test-artifact-manifest.py", job(text, "select"))
+        self.assertIn("bash build/artifact-manifest.sh write out/bin/Release/nupkgs --require-r2r-packages",
+                      job(text, "build"))
+        self.assertIn('bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs"',
+                      job(text, "test-partition"))
+        self.assertIn('bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs-csharp"',
+                      job(text, "test-partition"))
+        self.assertIn('bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs"', job(text, "tests"))
+        self.assertIn('bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs-csharp"',
+                      job(text, "tests"))
+        self.assertIn("bash build/artifact-manifest.sh verify ./nupkgs-smoke --require-r2r-packages",
+                      job(text, "r2r-compiler-smoke"))
+        self.assertIn("bash build/artifact-manifest.sh verify ./.nugs --require-r2r-packages",
+                      job(text, "desktop-msbuild-sdk-smoke"))
+        for name in ("publish-verify", "publish-github-release", "publish-nuget-compiler", "publish-nuget-sdk"):
+            self.assertIn("bash build/artifact-manifest.sh verify ./nupkgs --require-r2r-packages",
+                          job(text, name), name)
+
+    def test_test_build_outputs_excludes_pack_staging_and_isolates_csharp_artifact(self):
+        text = (ROOT / ".github/workflows/build.yml").read_text()
+        partition_block = job(text, "test-partition")
+        tests_block = job(text, "tests")
+        runtime_async_block = job(text, "runtime-async-conformance")
+        for exclusion in (
+            "--exclude='out/obj/Gsharp.NET.Sdk.Compiler/Release/compiler-rid*'",
+            "--exclude='out/obj/Gsharp.NET.Sdk/Release/*-staging*'",
+            "--exclude='out/obj/Gsharp.NET.Sdk/Release/*-publish'",
+            "--exclude='out/obj/*/Release/sdk-publish'",
+            "--exclude='out/bin/Release/*/publish'",
+        ):
+            self.assertEqual(partition_block.count(exclusion), 2, exclusion)
+        self.assertIn("name: test-build-outputs-csharp", partition_block)
+        self.assertIn("if-no-files-found: error", partition_block)
+        download_csharp = re.search(
+            r"      - name: Download built C# test outputs\n(.*?)(?=^      -|\Z)",
+            tests_block, re.M | re.S)
+        self.assertIsNotNone(download_csharp)
+        self.assertIn("if: contains(matrix.project, 'Cs2Gs.Tests')", download_csharp.group(0))
+        self.assertIn("name: test-build-outputs-csharp", download_csharp.group(0))
+        self.assertNotIn("test-build-outputs-csharp", runtime_async_block)
+
+    def test_cs2gs_corpus_jobs_install_dotnet_10_targeting_pack_alongside_global_json(self):
+        # #6449: MSBuildWorkspace loads the net10.0 cs2gs corpus without a NuGet restore.
+        # Jobs that run `cs2gs migrate` under .NET 11 must install the .NET 10.0.x SDK.
+        main_sdk = re.compile(
+            r"      - name: [^\n]+\n"
+            r"        uses: actions/setup-dotnet@v5\n"
+            r"        with:\n"
+            r"          global-json-file: global\.json\n"
+        )
+        net10_sdk = re.compile(
+            r"      - name: [^\n]+\n"
+            r"        uses: actions/setup-dotnet@v5\n"
+            r"        with:\n"
+            r"          dotnet-version: '10\.0\.x'\n"
+        )
+        for filename, job_name in (("build.yml", "cs2gs-corpus"), ("cs2gs-nightly.yml", "nightly")):
+            with self.subTest(workflow=filename, job=job_name):
+                block = job((ROOT / ".github/workflows" / filename).read_text(), job_name)
+                main_match = main_sdk.search(block)
+                net10_match = net10_sdk.search(block)
+                self.assertIsNotNone(main_match, f"{filename}:{job_name} must set up global.json SDK")
+                self.assertIsNotNone(net10_match, f"{filename}:{job_name} must install dotnet-version: '10.0.x'")
+                migrate_index = block.index("cs2gs.dll migrate")
+                self.assertLess(main_match.start(), net10_match.start())
+                self.assertLess(net10_match.start(), migrate_index)
 
 
 class RulesTests(unittest.TestCase):

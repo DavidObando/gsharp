@@ -119,7 +119,7 @@ func Run() string {
                 IlVerifier.Verify(output.Path)
                 let assembly = EmittedFixture.Load(output.Path)
                 Assert.NotNull(assembly.EntryPoint)
-                assembly.EntryPoint!!.Invoke(nil, []object{Array.Empty[string]()})
+                assembly.EntryPoint!!.Invoke(nil, []object? {Array.Empty[string]()})
                 let program = assembly.GetTypes().Single((type Type) -> type.Name == "<Program>")
                 let consume MethodInfo? = program.GetMethod(
                     "consume",

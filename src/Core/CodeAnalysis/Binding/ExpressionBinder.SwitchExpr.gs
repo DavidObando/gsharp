@@ -69,7 +69,9 @@ internal partial class ExpressionBinder {
                 syntax.Location,
                 "native protocol switch patterns require an explicit is/as intermediate view"
             )
-            return BoundErrorExpression(syntax)
+            let error = BoundErrorExpression(syntax)
+            error.KeepOperands(discriminant)
+            return error
         }
         ApplyConditionEffectsAndHeaderAliases(syntax.Expression, discriminant)
         let materializedSwitchType = TypeSymbol.MaterializeNeverFunctionReturns(discriminant.Type)
@@ -78,26 +80,34 @@ internal partial class ExpressionBinder {
         }
         let switchType = discriminant.Type
         if switchType == TypeSymbol.Error {
-            ReportUnresolvedBareDefaults(discriminant)
-            return BoundErrorExpression(nil)
+            let _ = ReportUnresolvedTargetlessValues(discriminant)
+            return BoundErrorExpression.WithFailedOperands(discriminant)
         }
         if TypeSymbol.ContainsNeverType(switchType) {
             Diagnostics.ReportExpressionMustHaveValue(syntax.Expression.Location)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(discriminant)
         }
         if syntax.Arms.Length == 0 {
+            // ADR-0225: a switch expression that is open at the cut can still get its arms.
+            let emptyPushed = Diagnostics.PushPremiseIf(
+                PrefixBindingContext.IsOpen(syntax),
+                PrefixPremise.RestOfStatement
+            )
             if ExhaustivenessAnalyzer.IsExhaustiveDiscriminant(switchType) {
                 ExhaustivenessAnalyzer.AnalyzeSwitchExpression(
                     syntax.SwitchKeyword.Location,
                     switchType,
                     ImmutableArray[BoundSwitchExpressionArm].Empty,
                     $scope.GetDeclaredStructs(),
-                    Diagnostics
+                    Diagnostics,
+                    $scope.ConsumerAssemblyName,
+                    CanAccessProtectedClrNestedType
                 )
             } else {
                 Diagnostics.ReportSwitchExpressionMissingDefault(syntax.SwitchKeyword.Location)
             }
-            return BoundErrorExpression(nil)
+            Diagnostics.PopPremiseIf(emptyPushed)
+            return BoundErrorExpression.WithFailedOperands(discriminant)
         }
         var hasDefault = false
         var hasCatchAll = false
@@ -134,7 +144,20 @@ internal partial class ExpressionBinder {
                 let postHeaderSnapshot = CaptureNarrowingBindSnapshot()
                 var defaultExitSnapshot StatementBinder.NarrowingBindSnapshot? = nil
                 let bindDefaultResult = func () BoundExpression {
-                    let boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    var unwrappedDefault = armSyntax.Result
+                    while unwrappedDefault is ParenthesizedExpressionSyntax parenthesizedDefault {
+                        unwrappedDefault = parenthesizedDefault.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedDefault) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var boundDefault BoundExpression
+                    try {
+                        boundDefault = BindExpressionWithNarrowing(armSyntax.Result, nil, targetType, canBeVoid)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(armSyntax.Result, boundDefault)
                     defaultExitSnapshot = CaptureNarrowingBindSnapshot()
                     TruncateBranchSiblingExpressions(beforeDefaultArm)
@@ -238,7 +261,25 @@ internal partial class ExpressionBinder {
             let armResult = BindWithPatternVariables(
                 guardWhenTrue,
                 () -> {
-                    return BindExpressionWithNarrowing(armSyntax.Result, frame, out armExitFrame, targetType, canBeVoid)
+                    var unwrappedArm = armSyntax.Result
+                    while unwrappedArm is ParenthesizedExpressionSyntax parenthesizedArm {
+                        unwrappedArm = parenthesizedArm.Expression
+                    }
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil && IsTargetTypedBranchyArgumentSyntax(unwrappedArm) {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    try {
+                        return BindExpressionWithNarrowing(
+                            armSyntax.Result,
+                            frame,
+                            out armExitFrame,
+                            targetType,
+                            canBeVoid
+                        )
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                 },
                 armSyntax.Result
             )
@@ -278,7 +319,9 @@ internal partial class ExpressionBinder {
                     )
                 ) -> a.Pattern
             ),
-            $scope.GetDeclaredStructs()
+            $scope.GetDeclaredStructs(),
+            $scope.ConsumerAssemblyName,
+            CanAccessProtectedClrNestedType
         )
         JoinSwitchArmExpressionNarrowingFrames(armExits, boundArmBuilders, unmatchedExit, includeUnmatched)
         if armExitSnapshots.Count > 0 {
@@ -314,21 +357,39 @@ internal partial class ExpressionBinder {
             }
             return BoundSwitchExpression(nil, discriminant, voidArms.MoveToImmutable(), TypeSymbol.Void)
         }
+        if deferOnFailure && armResults.Any(
+            (arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) &&
+            armResults.All(
+            (arm BoundExpression) -> arm is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(arm, out _)
+        ) {
+            Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
+        }
+        // ADR-0225: a switch expression that is open at the cut can still get the missing arms. Without a
+        // target type, a later arm can also change the result type of the arms.
+        let isOpen = PrefixBindingContext.IsOpen(syntax)
+        let missingPushed = Diagnostics.PushPremiseIf(isOpen, PrefixPremise.RestOfStatement)
         if !hasCatchAll && !ExhaustivenessAnalyzer.IsExhaustiveDiscriminant(switchType) {
             Diagnostics.ReportSwitchExpressionMissingDefault(syntax.SwitchKeyword.Location)
         }
+        Diagnostics.PopPremiseIf(missingPushed)
+        let resultTypePushed = Diagnostics.PushPremiseIf(isOpen && targetType == nil, PrefixPremise.RestOfStatement)
         var resultType = ComputeSwitchExpressionResultType(boundArmBuilders, targetType)
+
         if !binderCtx.ValidateSourceNullableResult(
             resultType,
             syntax.SwitchKeyword.Location,
             boundArmBuilders.Select((arm) -> arm.Result.Type).Append(targetType ?? TypeSymbol.Error)
         ) {
+            Diagnostics.PopPremiseIf(resultTypePushed)
             if deferOnFailure {
                 Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
             }
-            return BoundErrorExpression(nil)
+            return FailedSwitch(discriminant, boundArmBuilders)
         }
         if targetType == nil {
             resultType = MaterializeSynthesizedRefDelegateResultType(
@@ -356,8 +417,7 @@ internal partial class ExpressionBinder {
             if result is BoundDefaultExpression bareDefault &&
                 bareDefault.Type == TypeSymbol.Error &&
                 resultType != TypeSymbol.Error &&
-                resultType != TypeSymbol
-                .Void {
+                resultType != TypeSymbol.Void {
                 RestoreExpressionNarrowingFrames(armExits[armIndex], truncateSiblings: false)
                 result = BindExpression(arm.Syntax.Result, resultType)
                 armExits[armIndex] = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
@@ -376,7 +436,11 @@ internal partial class ExpressionBinder {
                     )
                     anyArmFailed = true
                 }
-                result = BoundErrorExpression(nil)
+                result = if result is BoundErrorExpression {
+                    result
+                } else {
+                    BoundErrorExpression.WithFailedOperands(result)
+                }
             } else if !conversion.IsIdentity {
                 // Issue #1151: route the materialised conversion through
                 // BindConversion so value-type `nil → T?` arms are lowered to a
@@ -401,19 +465,41 @@ internal partial class ExpressionBinder {
         // unify without a target — suppress the GS0179 diagnostics and return a
         // syntax-carrying placeholder so the caller can re-bind against the
         // resolved parameter type.
+        Diagnostics.PopPremiseIf(resultTypePushed)
         if anyArmFailed && deferOnFailure {
             Diagnostics.TruncateTo(diagMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)
         }
+        let exhaustivenessPushed = Diagnostics.PushPremiseIf(isOpen, PrefixPremise.RestOfStatement)
         ExhaustivenessAnalyzer.AnalyzeSwitchExpression(
             syntax.SwitchKeyword.Location,
             switchType,
             boundArms,
             $scope.GetDeclaredStructs(),
-            Diagnostics
+            Diagnostics,
+            $scope.ConsumerAssemblyName,
+            CanAccessProtectedClrNestedType
         )
+        Diagnostics.PopPremiseIf(exhaustivenessPushed)
         return BoundSwitchExpression(nil, discriminant, boundArms, resultType)
+    }
+
+    private func FailedSwitch(
+        discriminant BoundExpression,
+        armBuilders IReadOnlyList[
+            (Syntax SwitchExpressionArmSyntax, Pattern BoundPattern?, Guard BoundExpression?, Result BoundExpression)
+        ]
+    ) BoundErrorExpression {
+        let error = BoundErrorExpression.WithFailedOperands(discriminant)
+        for arm in armBuilders {
+            error.KeepPattern(arm.Pattern)
+            if arm.Guard is {} armGuard {
+                error.KeepOperands(armGuard)
+            }
+            error.KeepOperands(arm.Result)
+        }
+        return error
     }
 
     private func JoinSwitchArmExpressionNarrowingFrames(
@@ -550,18 +636,12 @@ internal partial class ExpressionBinder {
                 if t == TypeSymbol.Null {
                     hasNullArm = true
                 } else if t != TypeSymbol.Never {
-                    if t is NullableTypeSymbol nullableArm {
+                    if t.TryGetStatedNullableUnderlying(out var nullableArm) {
                         hasNullableArm = true
-                        significant.Add(nullableArm.UnderlyingType)
-                    } else if t is PlatformTypeSymbol platformArm {
-                        // ADR-0186 §3: lub(`T!`, `T`) is `T!`. The arm's wrapper
-                        // is stripped here for the same reason the `T?` arm's is
-                        // — the common-type search runs over underlyings — and
-                        // re-applied below, where `T?` deliberately wins over
-                        // `T!` because an explicit statement beats the absence of
-                        // one.
+                        significant.Add(nullableArm)
+                    } else if t.TryGetPlatformUnderlying(out var platformArm) {
                         hasPlatformArm = true
-                        significant.Add(platformArm.UnderlyingType)
+                        significant.Add(platformArm)
                     } else {
                         significant.Add(t)
                     }
@@ -602,6 +682,8 @@ internal partial class ExpressionBinder {
                 }
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
+                } else if common is TupleTypeSymbol commonTuple {
+                    common = MergeUnconflictingTupleElementNames(commonTuple, significant)
                 }
             }
             // Issue #1151: when a `nil` arm was present and the common type of the
@@ -610,28 +692,70 @@ internal partial class ExpressionBinder {
             if common != nil && hasNullArm && (!hasPlatformArm || hasNullableArm) {
                 common = LiftForNilArm(common)
             }
-            // Issue #2202: when at least one arm was itself a nullable `T?`, the
-            // unified result must stay nullable too, mirroring the two-arm
-            // `UnionArmNullability` conditional-expression behavior.
-            if common != nil && hasNullableArm && !(common is NullableTypeSymbol) {
-                common = NullableTypeSymbol.Get(common)
-            }
-            // ADR-0186 §3, the same unification rule the two-arm conditional
-            // applies in `UnionArmNullability`, and in the same order: an
-            // explicit `T?` arm wins outright (handled just above), and a `T!`
-            // arm only reaches this point when no arm was explicitly nullable.
-            // It must NOT be symmetric absorption — a plain `T` arm asserts
-            // non-nullness for itself alone and says nothing about the platform
-            // arm, so the union stays `T!` rather than silently promoting an
-            // unknown to a guarantee that §4 would then never check.
-            if common != nil &&
-                hasPlatformArm &&
-                !((common is NullableTypeSymbol || common is PlatformTypeSymbol)) &&
-                common != TypeSymbol.Error &&
-                common != TypeSymbol.Never {
-                common = PlatformTypeSymbol.Get(common)
+            if common != nil {
+                common = TypeSymbol.JoinReferenceNullability(common, armTypes)
             }
             return common
+        }
+
+        private func MergeUnconflictingTupleElementNames(
+            common TupleTypeSymbol,
+            arms IReadOnlyList[TypeSymbol]
+        ) TypeSymbol {
+            var anyNamedArm = false
+            for arm in arms {
+                if arm is not TupleTypeSymbol tuple || tuple.Arity != common.Arity {
+                    return common
+                }
+                anyNamedArm |= tuple.HasNames
+            }
+            if !anyNamedArm {
+                return common
+            }
+            let names = [common.Arity]string?
+            let counts = Dictionary[string, int32](StringComparer.Ordinal)
+            for var i = 0; i < common.Arity; i++ {
+                var agreed string? = nil
+                var conflict = false
+                for arm in arms {
+                    let tuple = cast[TupleTypeSymbol](arm)
+                    if !tuple.HasNames || tuple.ElementNames[i] is not{} candidate {
+                        continue
+                    }
+                    if agreed == nil {
+                        agreed = candidate
+                    } else if agreed != candidate {
+                        conflict = true
+                        break
+                    }
+                }
+                if !conflict && agreed != nil {
+                    names[i] = agreed
+                    counts[agreed] = if counts.TryGetValue(agreed, out var existing) {
+                        existing + 1
+                    } else {
+                        1
+                    }
+                }
+            }
+            let builder = ImmutableArray.CreateBuilder[string?](common.Arity)
+            var anyKept = false
+            for var i = 0; i < common.Arity; i++ {
+                let slotName string? = if names[i] is {} chosen && counts[chosen] == 1 {
+                    chosen
+                } else {
+                    nil
+                }
+                anyKept |= slotName != nil
+                builder.Add(slotName)
+            }
+            return if anyKept {
+                TupleTypeSymbol.Get(common.ElementTypes, builder.MoveToImmutable())
+            } else if common.HasNames {
+                TupleTypeSymbol.Get(common.ElementTypes)
+            } else {
+                common
+            }
         }
 
         /// Issue #4316: tuple arms that hold a `nil` element join element by element, with the same
@@ -717,19 +841,64 @@ internal partial class ExpressionBinder {
                 // Issue #1274: a user class's transitive base chain may end in an
                 // imported/BCL base class (e.g. `MyStream : System.IO.Stream`),
                 // recorded as `ImportedBaseType` rather than in the `BaseClass`
-                // chain. Surface that imported base as a candidate so two sibling
-                // subclasses of the same imported base unify to it. Walk the
-                // user-base chain to find the first class carrying an imported base.
+                // chain. Surface that imported base and its non-trivial CLR base
+                // chain so sibling subclasses unify to their shared imported base.
                 for c in baseClassChain {
                     if c.ImportedBaseType != nil {
                         yield c.ImportedBaseType!!
+                        for importedAncestor in EnumerateImportedBaseClassCandidates(c.ImportedBaseType!!) {
+                            yield importedAncestor
+                        }
                         break
                     }
                 }
                 for iface in structSymbol.Interfaces {
                     yield iface
                 }
+            } else if MemberLookup.GetImportedTypeSymbol(type) != nil {
+                // Issue #6480: walk the imported CLR class base chain (stopping
+                // before System.Object/ValueType/Enum/Delegate) so sibling
+                // imported classes sharing a concrete base class unify to it,
+                // preserving generic type arguments and declared nullability.
+                for importedAncestor in EnumerateImportedBaseClassCandidates(type) {
+                    yield importedAncestor
+                }
             }
         }
+
+        private func EnumerateImportedBaseClassCandidates(type TypeSymbol) sequence[TypeSymbol] {
+            let startClr = type.ClrType
+            if startClr == nil || startClr.IsInterface || startClr.IsValueType || startClr.IsEnum {
+                yield break
+            }
+            var current TypeSymbol? = type
+            for var depth = 0; current != nil && depth < 64; depth++ {
+                var nextBase TypeSymbol? = nil
+                for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
+                    if relationship.ClrType is {IsInterface: false} {
+                        nextBase = relationship
+                        break
+                    }
+                }
+                if nextBase == nil {
+                    break
+                }
+                if nextBase.ClrType is {} nextClr && IsExcludedImportedCommonBase(nextClr) {
+                    break
+                }
+                yield nextBase
+                current = nextBase
+            }
+        }
+
+        private func IsExcludedImportedCommonBase(clrType Type) bool -> ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(object)
+        ) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(ValueType)) || ClrTypeUtilities.AreSame(clrType, typeof(Enum)) ||
+            ClrTypeUtilities.AreSame(clrType, typeof(Delegate)) || ClrTypeUtilities.AreSame(
+            clrType,
+            typeof(MulticastDelegate)
+        )
     }
 }

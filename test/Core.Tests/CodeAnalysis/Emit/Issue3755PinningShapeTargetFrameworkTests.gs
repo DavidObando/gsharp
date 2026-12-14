@@ -350,9 +350,9 @@ Console.WriteLine(FirstChar("gsharp"))
                     entry.Invoke(
                         nil,
                         if entry.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {
@@ -460,11 +460,7 @@ Console.WriteLine(FirstChar("gsharp"))
                 throw XunitException("prerequisite missing: host runtime directory not resolvable")
                 default(string)
             } else {
-                Directory
-                    .GetParent(runtimeDirectory)
-                    ?.Parent
-                    ?.Parent
-                    ?.FullName ??
+                Directory.GetParent(runtimeDirectory)?.Parent?.Parent?.FullName ??
                     throw XunitException("prerequisite missing: dotnet root not resolvable")
             }
         }

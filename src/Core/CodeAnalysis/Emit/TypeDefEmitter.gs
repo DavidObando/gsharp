@@ -121,6 +121,7 @@ internal class TypeDefEmitter {
         EntityHandle
     ) -> int32
     private let emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32
+    private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
 
     init(
         emitCtx EmitContext,
@@ -166,13 +167,15 @@ internal class TypeDefEmitter {
             BaseConstructorInitializer?,
             EntityHandle
         ) -> int32,
-        emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32
+        emitClassDeinitializerBodyBytes(StructSymbol, DeinitSymbol, BoundBlockStatement, EntityHandle) -> int32,
+        getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.cache = cache ?? throw ArgumentNullException("cache")
         this.wellKnown = wellKnown ?? throw ArgumentNullException("wellKnown")
         this.encodeTypeSymbol = encodeTypeSymbol ?? throw ArgumentNullException("encodeTypeSymbol")
         this.encodeReturnSymbol = encodeReturnSymbol ?? throw ArgumentNullException("encodeReturnSymbol")
+        this.getSymbolEmitter = getSymbolEmitter
         this.getTypeReference = getTypeReference ?? throw ArgumentNullException("getTypeReference")
         this.getImportedTypeHandle = getImportedTypeHandle ?? throw ArgumentNullException("getImportedTypeHandle")
         this.getUserStructTypeSpec = getUserStructTypeSpec ?? throw ArgumentNullException("getUserStructTypeSpec")
@@ -231,6 +234,7 @@ internal class TypeDefEmitter {
         this.EmitStructInstanceFields(structSym, &firstField)
         this.EmitStructAutoPropertyBackingFields(structSym, &firstField)
         this.EmitStructEventBackingFields(structSym, &firstField)
+        let hasInstanceFields = !firstField.IsNil
         this.EmitStructStaticFields(structSym, &firstField)
         this.EmitStructConstFields(structSym, &firstField)
         this.EmitStructStaticPropertyBackingFields(structSym, &firstField)
@@ -247,7 +251,7 @@ internal class TypeDefEmitter {
             firstField,
             methodListRow
         )
-        this.EmitStructClassLayout(handle2, structSym)
+        this.EmitStructClassLayout(handle2, structSym, hasInstanceFields)
         this.EmitStructTypeAttributes(handle2, structSym)
     }
 
@@ -566,16 +570,14 @@ internal class TypeDefEmitter {
                 // self-instantiation TypeSpec, not the bare open TypeDef.
                 baseType = this.getUserStructTypeSpec(structSym.BaseClass!!)
             } else if structSym.BaseClass != nil &&
-                this
-                .cache
-                .StructTypeDefs
-                .TryGetValue(structSym.BaseClass!!, out var baseHandle) {
+                this.cache.StructTypeDefs.TryGetValue(structSym.BaseClass!!, out var baseHandle) {
                 baseType = baseHandle
-            } else if structSym.ImportedBaseType?.ClrType != nil {
+            } else if structSym.ImportedBaseType is {} importedBase &&
+                (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
                 // Issue #296: the class inherits from an imported CLR base
                 // class; reference it as the TypeDef's base type so the emitted
                 // metadata extends the imported base.
-                baseType = this.GetImportedBaseTypeHandle(structSym.ImportedBaseType!!)
+                baseType = this.GetImportedBaseTypeHandle(importedBase)
             } else {
                 baseType = this.wellKnown.ObjectTypeRef
             }
@@ -633,6 +635,9 @@ internal class TypeDefEmitter {
             // Issue #367: mark user-declared `ref struct` types as by-ref-like.
             this.EmitIsByRefLikeAttribute(handle2)
         }
+        if this.ShouldEmitClosedHierarchyInterop(structSym) {
+            this.EmitIsClosedTypeAttribute(handle2, structSym)
+        }
         // ADR-0122 §10 / issue #1035: a fixed-size buffer backing struct is
         // compiler-generated and stamped with [CompilerGenerated] and
         // [UnsafeValueType], matching how C# / Roslyn lowers a fixed buffer.
@@ -642,10 +647,18 @@ internal class TypeDefEmitter {
         return handle2
     }
 
-    private func EmitStructClassLayout(handle2 TypeDefinitionHandle, structSym StructSymbol) {
+    private func EmitStructClassLayout(handle2 TypeDefinitionHandle, structSym StructSymbol, hasInstanceFields bool) {
         // ADR-0093 §5: when @StructLayout supplies Pack or Size, write the
         // matching ClassLayout row. A null/0 pack with a 0 size results in
         // no ClassLayout row at all — the runtime defaults apply.
+        // Issue #5765: for an ordinary value type with no instance fields and
+        // no explicit @StructLayout, emit ClassLayout(PackingSize=0, Size=1)
+        // matching Roslyn/C# (and avoiding a .NET 11 RyuJIT crash in
+        // GenTreeFieldList::SoleFieldOrThis on zero-size unannotated structs).
+        if !structSym.IsClass && !hasInstanceFields && structSym.LayoutMetadata == nil {
+            this.emitCtx.Metadata.AddTypeLayout(type: handle2, packingSize: uint16(0), size: uint32(1))
+            return
+        }
         EmitClassLayout(this.emitCtx, handle2, structSym.LayoutMetadata)
     }
 
@@ -694,6 +707,7 @@ internal class TypeDefEmitter {
             // rows on the nested FieldDef as well.
             this.emitUserAttributes(handle, field, AttributeTargetKind.Field)
         }
+        let hasInstanceFields = !firstField.IsNil
         if firstField.IsNil {
             firstField = MetadataTokens.FieldDefinitionHandle(firstFieldRow)
         }
@@ -715,14 +729,16 @@ internal class TypeDefEmitter {
                 // the enclosing generic's reified TypeParameters.
                 baseType = this.getUserStructTypeSpec(structSym.BaseClass!!)
             } else if structSym.BaseClass != nil &&
-                this
-                .cache
-                .StructTypeDefs
-                .TryGetValue(structSym.BaseClass!!, out var baseHandle) {
+                this.cache.StructTypeDefs.TryGetValue(structSym.BaseClass!!, out var baseHandle) {
                 baseType = baseHandle
-            } else if structSym.ImportedBaseType?.ClrType != nil {
+            } else if structSym.ImportedBaseType is {} nestedImportedBase &&
+                (
+                nestedImportedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(
+                    nestedImportedBase
+                )
+            ) {
                 // Issue #296: nested class inheriting an imported CLR base.
-                baseType = this.GetImportedBaseTypeHandle(structSym.ImportedBaseType!!)
+                baseType = this.GetImportedBaseTypeHandle(nestedImportedBase)
             } else {
                 baseType = this.wellKnown.ObjectTypeRef
             }
@@ -758,6 +774,12 @@ internal class TypeDefEmitter {
         if structSym.IsRefStruct {
             // Issue #367: nested user-declared `ref struct` types are by-ref-like too.
             this.EmitIsByRefLikeAttribute(handle2)
+        }
+        if this.ShouldEmitClosedHierarchyInterop(structSym) {
+            this.EmitIsClosedTypeAttribute(handle2, structSym)
+        }
+        if !structSym.IsClass && !hasInstanceFields && structSym.LayoutMetadata == nil {
+            this.emitCtx.Metadata.AddTypeLayout(type: handle2, packingSize: uint16(0), size: uint32(1))
         }
     }
 
@@ -1504,7 +1526,7 @@ internal class TypeDefEmitter {
                 }
             )
         }
-        return this
+        let ctorHandle = this
             .emitCtx
             .Metadata
             .AddMethodDefinition(
@@ -1515,6 +1537,8 @@ internal class TypeDefEmitter {
             bodyOffset: bodyOffset,
             parameterList: this.nextParameterHandle()
         )
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
+        return ctorHandle
     }
 
     /// Issue #3219: emits the synthesized owning initializer `.ctor`
@@ -1634,8 +1658,7 @@ internal class TypeDefEmitter {
             // ResolveFieldToken; the inline path below uses bare
             // FieldDefs which fail ilverify on a self-instantiation).
             if ConstructorBodyEmitter.NeedsInstanceFieldInitializerStatements(classSym) ||
-                ReflectionMetadataEmitter
-                .IsUserGenericTypeReference(classSym) {
+                ReflectionMetadataEmitter.IsUserGenericTypeReference(classSym) {
                 bodyOffset = this.emitClassPrimaryConstructorBodyBytes(classSym, baseCtorToken)
             } else {
                 let il = InstructionEncoder(BlobBuilder())
@@ -1700,6 +1723,7 @@ internal class TypeDefEmitter {
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
         this.StampConstructorParameters(ctorHandle, paramHandles, parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -1774,6 +1798,7 @@ internal class TypeDefEmitter {
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
         this.StampConstructorParameters(ctorHandle, paramHandles, parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -1906,6 +1931,7 @@ internal class TypeDefEmitter {
         // annotations same as the class-method path (bug B1 — this was
         // dropped even after the binder-level #1913 fix).
         this.StampConstructorParameters(ctorHandle, ctorParamHandles, function.Parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -1999,10 +2025,7 @@ internal class TypeDefEmitter {
             return this.resolveConstructedBaseCtorToken(classSym.BaseClass!!)
         }
         if classSym.BaseClass != nil &&
-            this
-            .cache
-            .ClassCtorHandles
-            .TryGetValue(classSym.BaseClass!!, out var baseCtor) {
+            this.cache.ClassCtorHandles.TryGetValue(classSym.BaseClass!!, out var baseCtor) {
             return baseCtor
         }
         if classSym.IsAttributeClass {
@@ -2010,16 +2033,26 @@ internal class TypeDefEmitter {
             // since the base type was overridden away from System.Object.
             return this.wellKnown.GetSystemAttributeCtorRef()
         }
-        if classSym.ImportedBaseType?.ClrType is Type importedBaseClr {
+        if classSym.ImportedBaseType is {} importedBase &&
+            (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
             // Issue #296: chain the generated ctor to the imported CLR base's
             // accessible parameterless constructor.
-            return this.GetImportedBaseDefaultCtorReference(classSym.ImportedBaseType!!)
+            return this.GetImportedBaseDefaultCtorReference(importedBase)
         }
         return this.wellKnown.ObjectCtorRef
     }
 
     /// Returns a TypeRef or symbolic TypeSpec for an imported base class.
     private func GetImportedBaseTypeHandle(importedBaseType TypeSymbol) EntityHandle {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(importedBaseType) {
+            let stripped = MetadataModifiers.Strip(importedBaseType.UnwrapAnyNullability())
+            if stripped is MetadataTypeSymbol mdBase && mdBase.TypeParameters.IsEmpty {
+                return this.RequireSymbolEmitter(mdBase.Module.Set).GetTypeReference(mdBase)
+            }
+            let signature = BlobBuilder()
+            this.encodeTypeSymbol(BlobEncoder(signature).TypeSpecificationSignature(), importedBaseType)
+            return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(signature))
+        }
         if importedBaseType is ImportedTypeSymbol &&
             importedBaseType.OpenDefinition != nil &&
             importedBaseType.HasSubstitutableTypeArgument == true {
@@ -2042,6 +2075,44 @@ internal class TypeDefEmitter {
     /// MetadataLoadContext). Falls back to a synthesized parameterless ctor
     /// reference when no explicit parameterless ctor is discoverable.
     private func GetImportedBaseDefaultCtorReference(importedBaseType TypeSymbol) EntityHandle {
+        if importedBaseType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+            importedBaseType,
+            out var mdBaseDef,
+            out _
+        ) {
+            var mdCtor MetadataMethodSymbol? = nil
+            for ctor in mdBaseDef.Methods {
+                if ctor.Name != ".ctor" ||
+                    (ctor.Flags & MethodAttributes.Static) != 0 ||
+                    !ctor.Signature.Parameters.IsEmpty {
+                    continue
+                }
+                let access = ctor.Flags & MethodAttributes.MemberAccessMask
+                if access == MethodAttributes.Public ||
+                    access == MethodAttributes.Family ||
+                    access == MethodAttributes.FamORAssem {
+                    mdCtor = ctor
+                    break
+                }
+            }
+            if mdCtor != nil {
+                return this.RequireSymbolEmitter(mdBaseDef.Module.Set).GetMethodReference(mdCtor, importedBaseType)
+            }
+            let mdSigBlob = BlobBuilder()
+            BlobEncoder(mdSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            return this
+                .emitCtx
+                .MetadataRows
+                .AddMemberReference(
+                parent: this.GetImportedBaseTypeHandle(importedBaseType),
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(mdSigBlob)
+            )
+        }
         let importedBaseClr = Invariant.Required(
             importedBaseType.ClrType,
             "an imported base type has a CLR representation",
@@ -2128,21 +2199,13 @@ internal class TypeDefEmitter {
         // constructor's metadata handle (pre-registered for every non-SM class
         // before any body is emitted), not just the base's primary/first ctor.
         if init.GSharpConstructor != nil &&
-            this
-            .cache
-            .ExplicitCtorHandles
-            .TryGetValue(init.GSharpConstructor, out var explicitHandle) {
+            this.cache.ExplicitCtorHandles.TryGetValue(init.GSharpConstructor, out var explicitHandle) {
             return explicitHandle
         }
-        if init
-            .Arguments
-            .Length > 0 &&
+        if init.Arguments.Length > 0 &&
             gsharpBase != nil &&
             gsharpBase.HasPrimaryConstructor &&
-            this
-            .cache
-            .ClassPrimaryCtorHandles
-            .TryGetValue(gsharpBase, out var primaryHandle) {
+            this.cache.ClassPrimaryCtorHandles.TryGetValue(gsharpBase, out var primaryHandle) {
             return primaryHandle
         }
         if gsharpBase != nil && this.cache.ClassCtorHandles.TryGetValue(gsharpBase, out var defaultHandle) {
@@ -2192,6 +2255,98 @@ internal class TypeDefEmitter {
             this.getCtorReference(constructor),
             this.emitCtx.Metadata.GetOrAddBlob(blob)
         )
+    }
+
+    /// Reports whether the type emits C# 15 closed-hierarchy interop metadata (#6361).
+    /// Only abstract closed hierarchies emit `[IsClosedType]` and `[CompilerFeatureRequired("ClosedClasses")]`
+    /// so concrete `sealed class` types remain directly constructible across assemblies.
+    private func ShouldEmitClosedHierarchyInterop(structSym StructSymbol) bool -> structSym.IsClass &&
+        structSym.IsSealedHierarchy &&
+        structSym.IsAbstract &&
+        !this.wellKnown.GetIsClosedTypeAttributeCtorRef().IsNil
+
+    /// Emits `System.Runtime.CompilerServices.IsClosedTypeAttribute(DerivedTypes = ...)` on an abstract sealed hierarchy (#6361).
+    private func EmitIsClosedTypeAttribute(typeHandle TypeDefinitionHandle, structSym StructSymbol) {
+        let ctorRef = this.wellKnown.GetIsClosedTypeAttributeCtorRef()
+        if ctorRef.IsNil {
+            return
+        }
+        let derivedNames = List[string]()
+        let seen = HashSet[string](StringComparer.Ordinal)
+        for candidate in this.emitCtx.Program.Structs {
+            if !candidate.IsClass || candidate.BaseClass == nil {
+                continue
+            }
+            let baseDef = candidate.BaseClass!!.Definition ?? candidate.BaseClass!!
+            if !object.ReferenceEquals(baseDef, structSym) {
+                continue
+            }
+            let metadataName = FormatEmittedTypeMetadataName(candidate)
+            if seen.Add(metadataName) {
+                derivedNames.Add(metadataName)
+            }
+        }
+        derivedNames.Sort(StringComparer.Ordinal)
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001)
+        valueBlob.WriteUInt16(1)
+        // Property kind (0x54), SZARRAY (0x1D), System.Type (0x50), "DerivedTypes".
+        valueBlob.WriteByte(0x54)
+        valueBlob.WriteByte(0x1D)
+        valueBlob.WriteByte(0x50)
+        valueBlob.WriteSerializedString(ClosedTypeMetadata.DerivedTypesPropertyName)
+        valueBlob.WriteInt32(derivedNames.Count)
+        for derivedName in derivedNames {
+            valueBlob.WriteSerializedString(derivedName)
+        }
+        this
+            .emitCtx
+            .Metadata
+            .AddCustomAttribute(
+            parent: typeHandle,
+            constructor: ctorRef,
+            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    /// Emits `[CompilerFeatureRequired("ClosedClasses")]` on constructors of an abstract sealed hierarchy (#6361).
+    private func EmitClosedClassesConstructorFeature(ctorHandle MethodDefinitionHandle, classSym StructSymbol) {
+        if !this.ShouldEmitClosedHierarchyInterop(classSym) {
+            return
+        }
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001)
+        valueBlob.WriteSerializedString(ClosedTypeMetadata.ClosedClassesFeatureName)
+        valueBlob.WriteUInt16(0)
+        this
+            .emitCtx
+            .Metadata
+            .AddCustomAttribute(
+            parent: ctorHandle,
+            constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    private func FormatEmittedTypeMetadataName(structSym StructSymbol) string {
+        let ownArity = if structSym.Declaration == nil {
+            structSym.TypeParameters.Length
+        } else {
+            structSym.Declaration!!.TypeParameterList?.Parameters.Count ?? 0
+        }
+        let ownName = if ownArity == 0 {
+            structSym.Name
+        } else {
+            structSym.Name + "`" + ownArity.ToString(CultureInfo.InvariantCulture)
+        }
+        if structSym.ContainingType is StructSymbol enclosing {
+            return FormatEmittedTypeMetadataName(enclosing) + "+" + ownName
+        }
+        return if string.IsNullOrEmpty(structSym.PackageName) {
+            ownName
+        } else {
+            structSym.PackageName + "." + ownName
+        }
     }
 
     private func EmitIsByRefLikeAttribute(typeHandle TypeDefinitionHandle) {
@@ -2263,7 +2418,10 @@ internal class TypeDefEmitter {
         if field.FixedBufferElementType is not{} elementType {
             throw InvalidOperationException("Fixed-buffer field is missing its element type.")
         }
-        valueBlob.WriteSerializedString(elementType.ClrType?.FullName ?? elementType.Name)
+        valueBlob.WriteSerializedString(
+            elementType.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(elementType) ??
+                elementType.Name
+        )
         valueBlob.WriteInt32(field.FixedBufferLength)
         valueBlob.WriteUInt16(0)
         this
@@ -2273,6 +2431,19 @@ internal class TypeDefEmitter {
             parent: fieldHandle,
             constructor: this.wellKnown.GetFixedBufferAttributeCtorRef(),
             value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    private func RequireSymbolEmitter(fallbackSet ReferenceImageSet) MetadataSymbolEmitter {
+        if this.getSymbolEmitter?.Invoke(fallbackSet) is {} emitter {
+            return emitter
+        }
+        return MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            this.emitCtx.References.ImageSet ?? fallbackSet,
+            legacyModifierParity: true
         )
     }
 
@@ -2377,9 +2548,7 @@ internal class TypeDefEmitter {
             (classSym.Declaration?.HasPrimaryConstructor ?? false)
 
         private func IsExplicitlyAbstract(classSym StructSymbol) bool -> classSym.IsDeclaredAbstract ||
-            classSym
-            .Definition
-            ?.IsDeclaredAbstract == true
+            classSym.Definition?.IsDeclaredAbstract == true
 
         /// ADR-0087 §3 R1: emits one `GenericParam` row per supplied
         /// type parameter, in source order, owned by [`owner`](paramref)
@@ -2503,6 +2672,14 @@ internal class TypeDefEmitter {
                     )
                     if emitNullableOnConstraint != nil {
                         emitNullableOnConstraint(constraintHandle, constraintType)
+                    }
+                }
+                if !row.AdditionalConstraints.IsDefaultOrEmpty {
+                    for extra in row.AdditionalConstraints {
+                        let extraHandle = metadata.AddGenericParameterConstraint(gpHandle, extra.Handle)
+                        if emitNullableOnConstraint != nil {
+                            emitNullableOnConstraint(extraHandle, extra.ConstraintType)
+                        }
                     }
                 }
                 // Issue #1336: emit the `unmanaged` constraint as a

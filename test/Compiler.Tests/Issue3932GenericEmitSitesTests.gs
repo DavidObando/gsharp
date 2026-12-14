@@ -254,6 +254,12 @@ Console.WriteLine("done")
         using let stream = File.OpenRead(assemblyPath)
         using let pe = PEReader(stream)
         let reader = pe.GetMetadataReader()
+        if RuntimeAsyncTestHarness.IsEnabled {
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchShared"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchInstance"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Flat", "FetchShared"))
+            return
+        }
         Assert.Equal(1, StateMachineGenericParameterCount(reader, "FetchShared", "Holder`1"))
         Assert.Equal(1, StateMachineGenericParameterCount(reader, "FetchInstance", "Holder`1"))
         // Control, in metadata: the non-generic encloser's state machine must
@@ -320,12 +326,12 @@ Console.WriteLine("done")
     /// Minimal signature provider used only to count a constructor's
     /// parameters, so the chaining assertion can pick the parameterless
     /// overload without depending on a reflection context.
-    private class SignatureArity : ISignatureTypeProvider[string, object] {
+    private class SignatureArity : ISignatureTypeProvider[string, object?] {
         func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> typeCode.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
         func GetTypeFromDefinition(
             reader MetadataReader,
@@ -341,7 +347,7 @@ Console.WriteLine("done")
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
@@ -390,10 +396,7 @@ Console.WriteLine("done")
                 .Select(reader.GetMethodDefinition)
                 .Single(
                 (m MethodDefinition) -> reader.GetString(m.Name) == ".ctor" &&
-                    m
-                    .DecodeSignature(SignatureArity(), genericContext: nil)
-                    .ParameterTypes
-                    .Length == 0
+                    m.DecodeSignature(SignatureArity(), genericContext: nil).ParameterTypes.Length == 0
             )
             let body = pe.GetMethodBody(ctor.RelativeVirtualAddress)
             let il = body.GetILContent()

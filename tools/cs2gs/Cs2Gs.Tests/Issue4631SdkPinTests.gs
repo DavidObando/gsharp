@@ -325,7 +325,7 @@ class Issue4631SdkPinTests : IDisposable {
             BindingFlags.NonPublic | BindingFlags.Static
         )
         Assert.NotNull(parse)
-        let parameters[]object = []object{args.ToArray(), false}
+        let parameters[]object? = []object? {args.ToArray(), false}
         let result object? = parse!!.Invoke(nil, parameters)
         Assert.Null(result)
     }

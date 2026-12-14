@@ -43,7 +43,7 @@ open class Adr0169DiagnosticEnrichmentTests {
     @Fact
     func Create_WithAdditionalLocationsAndProperties_PreservesBoth() {
         let extra = ImmutableArray.Create(default(TextLocation))
-        let properties = ImmutableDictionary[string, string].Empty.Add("fixKind", "removeRead")
+        let properties = ImmutableDictionary[string, string?].Empty.Add("fixKind", "removeRead")
         let diagnostic = Diagnostic.Create(EnrichedRule, default(TextLocation), extra, properties, "x")
         Assert.Single(diagnostic.AdditionalLocations)
         Assert.Equal("removeRead", diagnostic.Properties["fixKind"])
@@ -51,7 +51,7 @@ open class Adr0169DiagnosticEnrichmentTests {
 
     @Fact
     func WithSeverity_PreservesDescriptorAndProperties() {
-        let properties = ImmutableDictionary[string, string].Empty.Add("k", "v")
+        let properties = ImmutableDictionary[string, string?].Empty.Add("k", "v")
         let diagnostic = Diagnostic.Create(
             EnrichedRule,
             default(TextLocation),

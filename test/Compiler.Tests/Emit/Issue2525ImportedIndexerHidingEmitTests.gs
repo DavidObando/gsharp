@@ -200,7 +200,7 @@ derived:write`.ReplaceLineEndings(Environment.NewLine) + Environment.NewLine, Ru
         // One context for both: the emitted API is invoked below with
         // instances of the contracts assembly's types, which requires a
         // single identity for them.
-        let loaded2525 = EmittedFixture.LoadTogether(result.ContractsPath, result.OutputPath)
+        let loaded2525 = EmittedFixture.LoadTogether(result.ContractsPath!!, result.OutputPath)
         let contracts = loaded2525[0]
         let derivedType = contracts.GetType("Issue2525.Contracts.IDerived", throwOnError: true)!!
         let baseType = contracts.GetType("Issue2525.Contracts.IBase", throwOnError: true)!!
@@ -271,7 +271,7 @@ public static class Consumer
             "Issue2525.AmbiguousConsumer",
             consumer,
             OutputKind.DynamicallyLinkedLibrary,
-            result.ContractsPath
+            result.ContractsPath!!
         )
         Assert.Contains(
             compilation.GetDiagnostics(),
@@ -897,7 +897,7 @@ namespace Issue2525.Contracts
             assemblyName string,
             source string,
             outputKind OutputKind,
-            additionalReferences ...string?
+            additionalReferences ...string
         ) CSharpCompilation {
             let references = TrustedPlatformAssemblies().Select(
                 (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
@@ -944,7 +944,7 @@ internal static class Program
                 source,
                 OutputKind.ConsoleApplication,
                 gsharpAssembly,
-                contractsAssembly
+                contractsAssembly!!
             )
             using let stream = File.Create(outputPath)
             let result = compilation.Emit(stream)

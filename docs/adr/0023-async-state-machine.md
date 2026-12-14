@@ -60,6 +60,7 @@ Key architectural choices:
 - Awaitable-shape resolution is duck-typed: any type exposing a compatible `GetAwaiter()` pattern (including `Task.Yield()`, `ValueTask`, and structural awaitables) is accepted.
 
 See `docs/emit-pipeline.md` for the full pass-ordering diagram and typedef layout.
+For the proposed opt-in `.NET 11` Runtime Async emission path (`MethodImplAttributes.Async` / `AsyncHelpers`) that coexists with this state-machine pipeline, see [ADR-0232](0232-runtime-async-emission.md).
 
 ## Implementation summary
 

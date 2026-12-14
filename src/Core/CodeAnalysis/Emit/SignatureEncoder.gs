@@ -82,6 +82,7 @@ internal class SignatureEncoder {
         }
     }
 
+    @NullabilityRepresentation("Encodes CLR metadata signatures from nullable and platform wrappers")
     internal func EncodeTypeSymbol(encoder SignatureTypeEncoder, type TypeSymbol?) {
         // ADR-0122 / issue #1014: an *unmanaged* pointer type (PointerTypeSymbol
         // → CLR ELEMENT_TYPE_PTR) is encoded by emitting the `*` element-type
@@ -128,14 +129,16 @@ internal class SignatureEncoder {
             this.EncodeTypeSymbol(encoder, platform.UnderlyingType)
             return
         }
+        if type != nil && type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            this.EncodeTypeSymbol(encoder, annotatedBase)
+            return
+        }
         // Phase 3 exit: `T?` for reference types is metadata-only (same CLR
         // signature as `T`). For value types it lowers to `Nullable<T>`.
         if type is NullableTypeSymbol nullable {
             let inner = nullable.UnderlyingType
             if inner is ImportedTypeSymbol symbolicValueType && symbolicValueType.OpenDefinition.IsValueTypeSafe() &&
-                !symbolicValueType
-                .TypeArguments
-                .IsDefaultOrEmpty {
+                !symbolicValueType.TypeArguments.IsDefaultOrEmpty {
                 let nullableOpen = typeof(System.Nullable[_])
                 let genericNullable = encoder.GenericInstantiation(
                     this.outer.memberRefs.GetTypeReference(nullableOpen),
@@ -228,7 +231,142 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(giNullableEnum.AddArgument(), nestedEnum)
                 return
             }
+            let strippedInner = MetadataSymbolEmitter.StripModifiersAndAnnotations(inner)
+            if strippedInner is MetadataFunctionPointerTypeSymbol {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
+                let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
+                let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
+                    SpecialType.Nullable,
+                    out var nullableRef
+                ) {
+                    nullableRef
+                } else {
+                    this.outer.memberRefs.GetTypeReference(typeof(System.Nullable[_]))
+                }
+                let giNullableFnPtr = encoder.GenericInstantiation(
+                    nullableHandle,
+                    genericArgumentCount: 1,
+                    isValueType: true
+                )
+                giNullableFnPtr.AddArgument().IntPtr()
+                return
+            }
+            if (strippedInner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType) ||
+                (strippedInner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType) {
+                let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(strippedInner)
+                let symEmitter = this.outer.memberRefs.GetSymbolEmitter(ownerSet)
+                let nullableHandle EntityHandle = if symEmitter.TryGetWellKnownTypeReference(
+                    SpecialType.Nullable,
+                    out var nullableRef
+                ) {
+                    nullableRef
+                } else {
+                    this.outer.memberRefs.GetTypeReference(typeof(System.Nullable[_]))
+                }
+                let giNullableMd = encoder.GenericInstantiation(
+                    nullableHandle,
+                    genericArgumentCount: 1,
+                    isValueType: true
+                )
+                this.EncodeTypeSymbol(giNullableMd.AddArgument(), inner)
+                return
+            }
             EncodeTypeSymbol(encoder, inner)
+            return
+        }
+        if type is ConstructedMetadataTypeSymbol constructedMd {
+            let defRef = this.outer.memberRefs.GetTypeReference(constructedMd.Definition)
+            let gi = encoder.GenericInstantiation(
+                defRef,
+                constructedMd.TypeArguments.Length,
+                isValueType: constructedMd.Definition.Kinds.IsValueType
+            )
+            for arg in constructedMd.TypeArguments {
+                this.EncodeTypeSymbol(gi.AddArgument(), arg)
+            }
+            return
+        }
+        if type is MetadataArrayTypeSymbol {
+            // Peel linear array prefixes iteratively so deep jagged handle-backed
+            // signatures stay stack-safe (matching MetadataSymbolEmitter.EncodeType).
+            var currentEncoder = encoder
+            var current TypeSymbol = type
+            var pendingShapes List[(Shape ArrayShapeEncoder, Rank int32)]? = nil
+            while true {
+                if current is PlatformTypeSymbol platformPrefix {
+                    current = platformPrefix.UnderlyingType
+                    continue
+                }
+                if current is NullabilityAnnotatedTypeSymbol annotatedPrefix {
+                    current = annotatedPrefix.BaseType
+                    continue
+                }
+                if current is NullableTypeSymbol nullablePrefix && !ReflectionMetadataEmitter.IsValueTypeSymbol(
+                    nullablePrefix.UnderlyingType
+                ) {
+                    current = nullablePrefix.UnderlyingType
+                    continue
+                }
+                if current is MetadataArrayTypeSymbol mdArray {
+                    if mdArray.IsVector {
+                        currentEncoder = currentEncoder.SZArray()
+                    } else {
+                        currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                        pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                        pendingShapes.Add((shapeEncoder, 1))
+                        currentEncoder = elementEncoder
+                    }
+                    current = mdArray.ElementType
+                    continue
+                }
+                if current is SliceTypeSymbol slicePrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = slicePrefix.ElementType
+                    continue
+                }
+                if current is ArrayTypeSymbol arrayPrefix {
+                    currentEncoder = currentEncoder.SZArray()
+                    current = arrayPrefix.ElementType
+                    continue
+                }
+                if current is RectangularArrayTypeSymbol rectPrefix {
+                    currentEncoder.Array(out var elementEncoder, out var shapeEncoder)
+                    pendingShapes ??= List[(Shape ArrayShapeEncoder, Rank int32)]()
+                    pendingShapes.Add((shapeEncoder, rectPrefix.Rank))
+                    currentEncoder = elementEncoder
+                    current = rectPrefix.ElementType
+                    continue
+                }
+                break
+            }
+            this.EncodeTypeSymbol(currentEncoder, current)
+            if pendingShapes != nil {
+                for var i = pendingShapes.Count - 1; i >= 0; i-- {
+                    let entry = pendingShapes[i]
+                    let lowerBounds = if entry.Rank == 1 {
+                        ImmutableArray[int32].Empty
+                    } else {
+                        Enumerable.Repeat(0, entry.Rank).ToImmutableArray()
+                    }
+                    entry.Shape.Shape(entry.Rank, ImmutableArray[int32].Empty, lowerBounds)
+                }
+            }
+            return
+        }
+        if type is MetadataModifiedTypeSymbol modifiedMd {
+            if MetadataSymbolEmitter.ContainsLegacyImportedType(modifiedMd.Unmodified) {
+                this.EncodeTypeSymbol(encoder, modifiedMd.Unmodified)
+            } else {
+                let ownerSet = modifiedMd.OwnerImageSet ?? MetadataSymbolEmitter.TryGetOwnerImageSet(
+                    modifiedMd.Unmodified
+                )
+                this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, modifiedMd, applyRemaps: true)
+            }
+            return
+        }
+        if type is MetadataTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
+            let ownerSet = MetadataSymbolEmitter.TryGetOwnerImageSet(type)
+            this.outer.memberRefs.GetSymbolEmitter(ownerSet).EncodeType(encoder, type, applyRemaps: true)
             return
         }
         if type == TypeSymbol.Bool {
@@ -248,26 +386,14 @@ internal class SignatureEncoder {
             // `!0` on the SM class. The remap is pushed by
             // EmitIteratorStateMachineMember and is keyed by the
             // source TP's instance identity.
-            if this
-                .remaps
-                .ActiveIteratorStateMachineRemap != nil &&
-                this
-                .remaps
-                .ActiveIteratorStateMachineRemap!!.TryGetValue(tp, out var classOrdinal) {
+            if this.remaps.ActiveIteratorStateMachineRemap != nil &&
+                this.remaps.ActiveIteratorStateMachineRemap!!.TryGetValue(tp, out var classOrdinal) {
                 encoder.GenericTypeParameter(classOrdinal)
-            } else if this
-                .remaps
-                .ActiveLambdaMethodTypeParamRemap != nil &&
-                this
-                .remaps
-                .ActiveLambdaMethodTypeParamRemap!!.TryGetValue(tp, out var lambdaMethodOrd) {
+            } else if this.remaps.ActiveLambdaMethodTypeParamRemap != nil &&
+                this.remaps.ActiveLambdaMethodTypeParamRemap!!.TryGetValue(tp, out var lambdaMethodOrd) {
                 encoder.GenericMethodTypeParameter(lambdaMethodOrd)
-            } else if this
-                .remaps
-                .ActiveIteratorStateMachineRemap != nil &&
-                this
-                .remaps
-                .ActiveIteratorStateMachineRemap!!.TryGetValue(tp, out var classOrdinal2) {
+            } else if this.remaps.ActiveIteratorStateMachineRemap != nil &&
+                this.remaps.ActiveIteratorStateMachineRemap!!.TryGetValue(tp, out var classOrdinal2) {
                 encoder.GenericTypeParameter(classOrdinal2)
             } else if tp.IsMethodTypeParameter {
                 encoder.GenericMethodTypeParameter(tp.Ordinal)
@@ -275,9 +401,7 @@ internal class SignatureEncoder {
                 encoder.GenericTypeParameter(tp.Ordinal)
             }
         } else if type is ImportedTypeSymbol constructedImported &&
-            !constructedImported
-            .TypeArguments
-            .IsDefaultOrEmpty &&
+            !constructedImported.TypeArguments.IsDefaultOrEmpty &&
             constructedImported.OpenDefinition != nil {
             // Issue #2666: the cached CLR projection may be object-erased even
             // when every symbolic argument is concrete (for example the
@@ -291,12 +415,8 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(genericInst.AddArgument(), arg)
             }
         } else if type is ImportedTypeSymbol arrayImported &&
-            !arrayImported
-            .TypeArguments
-            .IsDefaultOrEmpty &&
-            arrayImported
-            .TypeArguments
-            .Length == 1 &&
+            !arrayImported.TypeArguments.IsDefaultOrEmpty &&
+            arrayImported.TypeArguments.Length == 1 &&
             arrayImported.ClrType is {IsArray: true} arrayClr {
             if arrayClr.IsSZArray {
                 this.EncodeTypeSymbol(encoder.SZArray(), arrayImported.TypeArguments[0])
@@ -483,7 +603,7 @@ internal class SignatureEncoder {
             // The reified signature retains the original nested Var/MVar slots.
             this.EncodeFunctionTypeSymbol(encoder, fn)
         } else if type?.ClrType != nil {
-            this.EncodeClrType(encoder, type!!.ClrType)
+            this.EncodeClrType(encoder, type.ClrType)
         } else if type is MapTypeSymbol openMap {
             // Issue #1481: a `map[K, V]` whose erased CLR form is unavailable
             // because a key or value is (or structurally contains) an in-scope
@@ -919,13 +1039,88 @@ internal class SignatureEncoder {
     // TypeSpec. Any caller that still passes a type-parameter-bearing type
     // is a missed conversion site and worth surfacing.
     private func ResolveDelegateArgClrType(type TypeSymbol) Type {
-        // Issue #1518: a nullable value-type slot (T?) must materialise as
-        // Nullable<T> on the delegate shape, not the bare underlying T. The
-        // symbol's ClrType is the bare underlying, so lift through
-        // NullableLifting.GetEffectiveClrType (identity for everything else)
-        // to keep the emitted Func/Action delegate in agreement with the
-        // instantiation overload-resolution inferred.
-        return this.MapToReferenceClrType(NullableLifting.GetEffectiveClrType(type)) ?? this.emitCtx.CoreObjectType
+        // Issue #1518: lift nullable value-type slots (T?) to Nullable<T>.
+        // Issue #6386: reify constructed imported generics so delegate ctors and
+        // Invoke refs do not emit binding-time erased types such as Task<object>.
+        return this.MapToReferenceClrType(this.ResolveEffectiveDelegateArgClrType(type)) ?? this.emitCtx.CoreObjectType
+    }
+
+    private func ResolveEffectiveDelegateArgClrType(type TypeSymbol?) Type? {
+        if type == nil {
+            return default(Type?)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return this.ResolveNullableDelegateArgClrType(type, nullableUnderlying)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return this.ResolveEffectiveDelegateArgClrType(platformUnderlying)
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return this.ResolveEffectiveDelegateArgClrType(annotatedBase)
+        }
+        return switch type {
+            case imported is ImportedTypeSymbol: this.ResolveImportedDelegateArgClrType(imported)
+            case slice is SliceTypeSymbol: this.ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
+            case array is ArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(array.ElementType)?.MakeArrayType()
+            case rectangular is RectangularArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
+                rectangular.ElementType
+            )
+                ?.MakeArrayType(rectangular.Rank)
+            case fn is FunctionTypeSymbol when fn.ClrType != nil: this.ResolveDelegateClrType(fn)
+            default: NullableLifting.GetEffectiveClrType(type)
+        }
+    }
+
+    private func ResolveImportedDelegateArgClrType(imported ImportedTypeSymbol) Type {
+        if imported.OpenDefinition is {} openDef &&
+            !imported.TypeArguments.IsDefaultOrEmpty &&
+            !imported.HasTypeParameterArgument {
+            let openRef = this.MapToReferenceClrType(openDef) ?? openDef
+            let args = [imported.TypeArguments.Length]Type
+            var allResolved = true
+            for var i = 0; i < args.Length; i++ {
+                let argClr = this.MapToReferenceClrType(
+                    this.ResolveEffectiveDelegateArgClrType(imported.TypeArguments[i])
+                )
+                if argClr == nil {
+                    allResolved = false
+                    break
+                }
+                args[i] = argClr
+            }
+            if allResolved {
+                try {
+                    return openRef.MakeGenericType(args)
+                } catch (ex Exception) when ReferenceResolver.IsProjectionFailure(ex) { }
+            }
+        } else if imported.OpenDefinition == nil &&
+            imported.TypeArguments.Length == 1 &&
+            imported.ClrType is {IsArray: true} arrayClr {
+            let elementClr = this.ResolveEffectiveDelegateArgClrType(imported.TypeArguments[0])
+            if elementClr != nil {
+                return if arrayClr.IsSZArray {
+                    elementClr.MakeArrayType()
+                } else {
+                    elementClr.MakeArrayType(arrayClr.GetArrayRank())
+                }
+            }
+        }
+        return imported.ReifyClosedClrType()
+    }
+
+    private func ResolveNullableDelegateArgClrType(nullable TypeSymbol, underlying TypeSymbol) Type? {
+        if !underlying.IsValueType {
+            return this.ResolveEffectiveDelegateArgClrType(underlying)
+        }
+        let underlyingClr = this.ResolveEffectiveDelegateArgClrType(underlying)
+        if underlyingClr != nil && NullableLifting.TryConstructNullable(
+            this.emitCtx.References,
+            underlyingClr,
+            out var nullableClr
+        ) {
+            return nullableClr
+        }
+        return NullableLifting.GetEffectiveClrType(nullable)
     }
 
     /// ADR-0087 §3 R6: encodes a (cref:FunctionTypeSymbol) whose
@@ -970,37 +1165,37 @@ internal class SignatureEncoder {
     /// method signature: Task/Task<T> for ordinary async, or Action for
     /// explicit async void.
     internal func ResolveAsyncDelegateClrType(fnType FunctionTypeSymbol, function FunctionSymbol) Type {
-        // Find the async plan for this function.
-        var plan AsyncStateMachinePlan? = nil
-        for p in this.outer.stateMachines.AsyncStateMachinePlans {
-            if p.KickoffMethod == function {
-                plan = p
-                break
-            }
-        }
-        if plan == nil {
-            return this.ResolveDelegateClrType(fnType)
-        }
-        let builderInfo = plan.StateMachine.BuilderInfo
-        if builderInfo.Kind == AsyncMethodBuilderKind.Void {
-            return this.ResolveDelegateClrType(fnType)
-        }
         var taskClrType Type
-        if builderInfo.TaskProperty != nil {
-            taskClrType = builderInfo.TaskProperty.PropertyType
+        if this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var runtimePlan) {
+            taskClrType = runtimePlan.TaskClrType
         } else {
-            taskClrType = typeof(Task)
+            // Find the async plan for this function.
+            var plan AsyncStateMachinePlan? = nil
+            for p in this.outer.stateMachines.AsyncStateMachinePlans {
+                if p.KickoffMethod == function {
+                    plan = p
+                    break
+                }
+            }
+            if plan == nil {
+                return this.ResolveDelegateClrType(fnType)
+            }
+            let builderInfo = plan.StateMachine.BuilderInfo
+            if builderInfo.Kind == AsyncMethodBuilderKind.Void {
+                return this.ResolveDelegateClrType(fnType)
+            }
+            if builderInfo.TaskProperty != nil {
+                taskClrType = builderInfo.TaskProperty.PropertyType
+            } else {
+                taskClrType = typeof(Task)
+            }
         }
         let arity = fnType.ParameterTypes.Length
         let typeName = "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)
         let openDef = this.emitCtx.References.GetCoreType(typeName)
         let args = [arity + 1]Type
         for var i = 0; i < arity; i++ {
-            args[i] = this.MapToReferenceClrType(fnType.ParameterTypes[i].ClrType) ?? Invariant.Required(
-                fnType.ParameterTypes[i].ClrType,
-                "a function parameter has a CLR representation",
-                expression: "fnType.ParameterTypes[i].ClrType"
-            )
+            args[i] = this.ResolveDelegateArgClrType(fnType.ParameterTypes[i])
         }
         args[arity] = this.MapToReferenceClrType(taskClrType) ?? taskClrType
         return openDef.MakeGenericType(args)
@@ -1099,11 +1294,18 @@ internal class SignatureEncoder {
         }
         if hostType.IsConstructedGenericType {
             let openDef = hostType.GetGenericTypeDefinition()
-            if openDef.FullName != nil &&
-                this
-                .emitCtx
-                .References
-                .TryResolveType(openDef.FullName!!, requireExternalVisibility: false, out var openRef) {
+            let openRef = if this.emitCtx.References.OwnsType(openDef) {
+                openDef
+            } else if openDef.FullName != nil && this.emitCtx.TryResolveType(
+                openDef.FullName!!,
+                requireExternalVisibility: false,
+                out var resolvedOpen
+            ) {
+                resolvedOpen
+            } else {
+                default(Type?)
+            }
+            if openRef != nil {
                 let hostArgs = hostType.GetGenericArguments()
                 let refArgs = [hostArgs.Length]Type
                 for var i = 0; i < hostArgs.Length; i++ {
@@ -1113,17 +1315,21 @@ internal class SignatureEncoder {
             }
             return hostType
         }
-        if this
-            .emitCtx
-            .References
-            .TryResolveType(hostType.FullName ?? hostType.Name, requireExternalVisibility: false, out var mapped) {
+        if this.emitCtx.References.OwnsType(hostType) {
+            return hostType
+        }
+        if this.emitCtx.TryResolveType(
+            hostType.FullName ?? hostType.Name,
+            requireExternalVisibility: false,
+            out var mapped
+        ) {
             return mapped
         }
         return hostType
     }
 
     shared {
-        private func FunctionPointerCallingConvention(pointer FunctionPointerTypeSymbol) SignatureCallingConvention {
+        internal func FunctionPointerCallingConvention(pointer FunctionPointerTypeSymbol) SignatureCallingConvention {
             if pointer.IsManaged {
                 return SignatureCallingConvention.Default
             }

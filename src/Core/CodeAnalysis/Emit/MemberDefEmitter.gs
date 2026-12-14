@@ -81,6 +81,7 @@ internal class MemberDefEmitter {
     private let emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void
     private let emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void
     private let emitNativeProtocolFeature(EntityHandle) -> void
+    private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
 
     init(
         emitCtx EmitContext,
@@ -102,7 +103,8 @@ internal class MemberDefEmitter {
         ) -> void,
         emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void,
         emitUserAttributes(EntityHandle, Symbol, AttributeTargetKind) -> void,
-        emitNativeProtocolFeature(EntityHandle) -> void
+        emitNativeProtocolFeature(EntityHandle) -> void,
+        getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.cache = cache ?? throw ArgumentNullException("cache")
@@ -123,6 +125,7 @@ internal class MemberDefEmitter {
         this.emitUserAttributes = emitUserAttributes ?? throw ArgumentNullException("emitUserAttributes")
         this.emitNativeProtocolFeature = emitNativeProtocolFeature ??
             throw ArgumentNullException("emitNativeProtocolFeature")
+        this.getSymbolEmitter = getSymbolEmitter
     }
 
     func EmitPropertyAccessors(structSym StructSymbol) {
@@ -413,14 +416,8 @@ internal class MemberDefEmitter {
         if prop.IsAutoProperty &&
             prop.BackingField != nil &&
             (
-            this
-                .cache
-                .StructFieldDefs
-                .ContainsKey(prop.BackingField!!) ||
-                this
-                .cache
-                .DeclaredFieldDefs
-                .ContainsKey(prop.BackingField!!)
+            this.cache.StructFieldDefs.ContainsKey(prop.BackingField!!) ||
+                this.cache.DeclaredFieldDefs.ContainsKey(prop.BackingField!!)
         ) {
             // Issue #989: inside a generic type's own accessor body (or when the
             // backing field lives on a constructed generic base) the backing-field
@@ -587,8 +584,8 @@ internal class MemberDefEmitter {
         // explicit implementations sharing a plain property name would
         // otherwise also share the identical "get_Name" accessor name).
         let getterName = if prop.HasExplicitInterfaceClause {
-            "get_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
+            ExplicitInterfaceMetadataNaming.GetMetadataName(
+                "get_${prop.Name}",
                 Invariant.Required(
                     prop.ExplicitInterfaceClauseTarget,
                     "an explicit property implementation has a target",
@@ -709,8 +706,8 @@ internal class MemberDefEmitter {
         // parameter follows the index parameters).
         // ADR-0149: see the matching comment in EmitPropertyGetter.
         let setterName = if prop.HasExplicitInterfaceClause {
-            "set_" + ExplicitInterfaceMetadataNaming.GetMetadataName(
-                prop.Name,
+            ExplicitInterfaceMetadataNaming.GetMetadataName(
+                "set_${prop.Name}",
                 Invariant.Required(
                     prop.ExplicitInterfaceClauseTarget,
                     "an explicit property implementation has a target",
@@ -754,9 +751,7 @@ internal class MemberDefEmitter {
         }
         let sigBlob = BlobBuilder()
         BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            prop
-                .Parameters
-                .Length +
+            prop.Parameters.Length +
                 (
                 if isGetter {
                     0
@@ -1094,18 +1089,11 @@ internal class MemberDefEmitter {
         if !this.emitCtx.MetadataOnly {
             if ev.IsFieldLike &&
                 ev.BackingField != nil &&
-                this
-                .cache
-                .StructFieldDefs
-                .TryGetValue(ev.BackingField!!, out var backingHandle) {
+                this.cache.StructFieldDefs.TryGetValue(ev.BackingField!!, out var backingHandle) {
                 // Issue #256: thread-safe CAS loop using Interlocked.CompareExchange<T>.
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: true, isAdd: true)
             } else if ev.AddMethodSymbol != nil &&
-                this
-                .emitCtx
-                .Program
-                .Functions
-                .TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
+                this.emitCtx.Program.Functions.TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
                 let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false)
                 return handle
             } else {
@@ -1167,18 +1155,11 @@ internal class MemberDefEmitter {
         if !this.emitCtx.MetadataOnly {
             if ev.IsFieldLike &&
                 ev.BackingField != nil &&
-                this
-                .cache
-                .StructFieldDefs
-                .TryGetValue(ev.BackingField!!, out var backingHandle) {
+                this.cache.StructFieldDefs.TryGetValue(ev.BackingField!!, out var backingHandle) {
                 // Issue #256: thread-safe CAS loop using Interlocked.CompareExchange<T>.
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: true, isAdd: false)
             } else if ev.RemoveMethodSymbol != nil &&
-                this
-                .emitCtx
-                .Program
-                .Functions
-                .TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
+                this.emitCtx.Program.Functions.TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
                 let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false)
                 return handle
             } else {
@@ -1292,19 +1273,12 @@ internal class MemberDefEmitter {
 
     /// ADR-0052: resolves the EntityHandle for the event handler type used in the EventDef row.
     private func GetEventTypeHandle(type TypeSymbol) EntityHandle {
-        var type = type
         // Issue #4391: a field-like event is usually declared nullable
         // (`event E EventHandler[T]?`). The `?` / `!` wrapper is a G#
         // annotation only, so peel it before choosing the token; otherwise
         // none of the branches below match and the wrapper's erased ClrType
         // (`EventHandler<object>`) becomes the accessor's castclass token.
-        while type is NullableTypeSymbol || type is PlatformTypeSymbol {
-            type = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else {
-                (cast[PlatformTypeSymbol](type)).UnderlyingType
-            }
-        }
+        let type = type.UnwrapAnyNullability()
         // Issue #4391: a type that mentions an in-scope type parameter
         // (`EventHandler[T]` on `GB[T]`) has only an erased runtime ClrType;
         // encode it as a TypeSpec (`EventHandler`1<!T>`) so the castclass
@@ -1324,20 +1298,36 @@ internal class MemberDefEmitter {
             // EventDef type and the accessor-body castclass token agree with the CAS loop.
             return this.GetEventTypeSpecHandle(type)
         }
-        // Issue #2066: a user-declared named delegate (`type X = delegate
-        // func(...) ...`) has no runtime CLR Type — its TypeDef only exists
-        // in the assembly being emitted — so the `type.ClrType != null`
-        // branch below can't reach it and this previously fell through to
-        // the "encode as System.Delegate" fallback. That token mismatched
-        // the CAS-loop locals (typed as the named delegate itself), failing
-        // IL verification on the generated add_/remove_ accessor bodies.
-        // Route it through the same TypeSpec machinery the FunctionTypeSymbol
-        // branch above uses (valid for both non-generic and constructed
-        // generic named delegates).
-        if type is DelegateTypeSymbol {
-            return this.GetEventTypeSpecHandle(type)
+        // Issue #2066 / #6345: a user-declared named delegate has no runtime CLR
+        // Type because its TypeDef lives in the assembly being emitted.
+        // Non-generic delegates must use their TypeDef directly; ECMA-335 II.23.2.14
+        // forbids wrapping a bare TypeDef in a TypeSpec. Generic delegates use a
+        // GenericInst TypeSpec.
+        if type is DelegateTypeSymbol delegateSym {
+            let delegateDef = delegateSym.Definition ?? delegateSym
+            if !delegateDef.TypeParameters.IsDefaultOrEmpty {
+                return this.GetEventTypeSpecHandle(delegateSym)
+            }
+            if this.cache.DelegateTypeDefs.TryGetValue(delegateDef, out var delegateDefHandle) {
+                return delegateDefHandle
+            }
         }
         if type is ImportedTypeSymbol && type.OpenDefinition != nil && type.TypeArguments.IsDefaultOrEmpty == false {
+            return this.GetEventTypeSpecHandle(type)
+        }
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(type) {
+            let stripped = MetadataModifiers.Strip(type)
+            if stripped is MetadataTypeSymbol mdEvent && mdEvent.TypeParameters.IsEmpty {
+                let symEmitter = this.getSymbolEmitter?.Invoke(mdEvent.Module.Set) ??
+                    MetadataSymbolEmitter(
+                    this.emitCtx.Metadata,
+                    this.emitCtx.MetadataRows,
+                    this.cache,
+                    this.emitCtx.References.ImageSet ?? mdEvent.Module.Set,
+                    legacyModifierParity: true
+                )
+                return symEmitter.GetTypeReference(mdEvent)
+            }
             return this.GetEventTypeSpecHandle(type)
         }
         if type.ClrType != nil {
@@ -1347,10 +1337,7 @@ internal class MemberDefEmitter {
             return td
         }
         if type is InterfaceSymbol ifaceSym &&
-            this
-            .cache
-            .InterfaceTypeDefs
-            .TryGetValue(ifaceSym.Definition ?? ifaceSym, out var ifaceDef) {
+            this.cache.InterfaceTypeDefs.TryGetValue(ifaceSym.Definition ?? ifaceSym, out var ifaceDef) {
             return ifaceDef
         }
         // Fallback: encode as System.Delegate.
@@ -1481,18 +1468,11 @@ internal class MemberDefEmitter {
         if !this.emitCtx.MetadataOnly {
             if ev.IsFieldLike &&
                 ev.BackingField != nil &&
-                this
-                .cache
-                .StructFieldDefs
-                .TryGetValue(ev.BackingField!!, out var backingHandle) {
+                this.cache.StructFieldDefs.TryGetValue(ev.BackingField!!, out var backingHandle) {
                 // Issue #256: thread-safe CAS loop using Interlocked.CompareExchange<T>.
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: false, isAdd: true)
             } else if ev.AddMethodSymbol != nil &&
-                this
-                .emitCtx
-                .Program
-                .Functions
-                .TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
+                this.emitCtx.Program.Functions.TryGetValue(ev.AddMethodSymbol!!, out var addBody) {
                 // Explicit accessor with bound body: emit using EmitFunction infrastructure.
                 let handle = this.emitFunction(ev.AddMethodSymbol!!, addBody, false)
                 return handle
@@ -1576,18 +1556,11 @@ internal class MemberDefEmitter {
         if !this.emitCtx.MetadataOnly {
             if ev.IsFieldLike &&
                 ev.BackingField != nil &&
-                this
-                .cache
-                .StructFieldDefs
-                .TryGetValue(ev.BackingField!!, out var backingHandle) {
+                this.cache.StructFieldDefs.TryGetValue(ev.BackingField!!, out var backingHandle) {
                 // Issue #256: thread-safe CAS loop using Interlocked.CompareExchange<T>.
                 bodyOffset = this.EmitEventCasLoopBody(structSym, ev, backingHandle, isStatic: false, isAdd: false)
             } else if ev.RemoveMethodSymbol != nil &&
-                this
-                .emitCtx
-                .Program
-                .Functions
-                .TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
+                this.emitCtx.Program.Functions.TryGetValue(ev.RemoveMethodSymbol!!, out var removeBody) {
                 // Explicit accessor with bound body: emit using EmitFunction infrastructure.
                 let handle = this.emitFunction(ev.RemoveMethodSymbol!!, removeBody, false)
                 return handle
@@ -1663,11 +1636,7 @@ internal class MemberDefEmitter {
         var bodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             if ev.RaiseMethodSymbol != nil &&
-                this
-                .emitCtx
-                .Program
-                .Functions
-                .TryGetValue(ev.RaiseMethodSymbol!!, out var raiseBody) {
+                this.emitCtx.Program.Functions.TryGetValue(ev.RaiseMethodSymbol!!, out var raiseBody) {
                 let handle = this.emitFunction(ev.RaiseMethodSymbol!!, raiseBody, false)
                 return handle
             } else {
@@ -1871,11 +1840,7 @@ internal class MemberDefEmitter {
         // accessor order.
         if prop.GetterSymbol != nil &&
             !prop.GetterSymbol!!.IsAbstract &&
-            this
-            .emitCtx
-            .Program
-            .Functions
-            .TryGetValue(prop.GetterSymbol!!, out var getterBody) {
+            this.emitCtx.Program.Functions.TryGetValue(prop.GetterSymbol!!, out var getterBody) {
             emittedGetter = this.emitFunction(prop.GetterSymbol!!, getterBody, false)
         } else {
             let sigBlob = BlobBuilder()
@@ -1919,11 +1884,7 @@ internal class MemberDefEmitter {
         // (static-virtual or ordinary instance).
         if prop.SetterSymbol != nil &&
             !prop.SetterSymbol!!.IsAbstract &&
-            this
-            .emitCtx
-            .Program
-            .Functions
-            .TryGetValue(prop.SetterSymbol!!, out var setterBody) {
+            this.emitCtx.Program.Functions.TryGetValue(prop.SetterSymbol!!, out var setterBody) {
             emittedSetter = this.emitFunction(prop.SetterSymbol!!, setterBody, false)
         } else {
             let sigBlob = BlobBuilder()
@@ -2132,6 +2093,17 @@ internal class MemberDefEmitter {
                 for ifaceSym in structSym.ImplementedClrInterfaces {
                     let clrIface Type? = ifaceSym?.ClrType
                     if clrIface == nil {
+                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
+                            MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
+                            ifaceSym,
+                            ev,
+                            ev.Name,
+                            isStatic: false,
+                            out _,
+                            out _
+                        ) {
+                            return true
+                        }
                         continue
                     }
                     for clrEvent in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
@@ -2207,6 +2179,17 @@ internal class MemberDefEmitter {
                 for ifaceSym in structSym.ImplementedClrInterfaces {
                     let clrIface Type? = ifaceSym?.ClrType
                     if clrIface == nil {
+                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
+                            MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
+                            ifaceSym,
+                            prop,
+                            prop.Name,
+                            isStatic: false,
+                            out _,
+                            out _
+                        ) {
+                            return true
+                        }
                         continue
                     }
                     for clrProp in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
@@ -2222,8 +2205,7 @@ internal class MemberDefEmitter {
                             !hasMatchingAccessor ||
                             (clrProp.GetMethod?.IsAbstract == true && !prop.HasGetter) ||
                             (clrProp.SetMethod?.IsAbstract == true && !prop.HasSetter) ||
-                            !MemberLookup
-                            .PropertyMatchesClrInterfaceSignature(
+                            !MemberLookup.PropertyMatchesClrInterfaceSignature(
                             prop,
                             Invariant.Required(
                                 ifaceSym,
@@ -2254,16 +2236,11 @@ internal class MemberDefEmitter {
                 (interfaceProperty.SetterSymbol == nil || interfaceProperty.SetterSymbol!!.IsAbstract)
             if property.Name != interfaceProperty.Name ||
                 property.IsIndexer != interfaceProperty.IsIndexer ||
-                property
-                .Parameters
-                .Length != interfaceProperty
-                .Parameters
-                .Length ||
+                property.Parameters.Length != interfaceProperty.Parameters.Length ||
                 !hasMatchingAccessor ||
                 (requiresGetter && !property.HasGetter) ||
                 (requiresSetter && !property.HasSetter) ||
-                !DeclarationBinder
-                .IsInterfacePropertyTypeCompatible(
+                !DeclarationBinder.IsInterfacePropertyTypeCompatible(
                 property.Type,
                 interfaceProperty.Type,
                 property.HasSetter && interfaceProperty.HasSetter,
@@ -2272,13 +2249,8 @@ internal class MemberDefEmitter {
                 return false
             }
             for var i = 0; i < property.Parameters.Length; i++ {
-                if interfaceProperty
-                    .Parameters[i]
-                    .RefKind != property
-                    .Parameters[i]
-                    .RefKind ||
-                    !DeclarationBinder
-                    .ConformanceSignaturesEquivalent(
+                if interfaceProperty.Parameters[i].RefKind != property.Parameters[i].RefKind ||
+                    !DeclarationBinder.ConformanceSignaturesEquivalent(
                     interfaceProperty.Parameters[i].Type,
                     property.Parameters[i].Type,
                     typeParameterMap

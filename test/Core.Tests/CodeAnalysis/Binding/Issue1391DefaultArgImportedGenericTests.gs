@@ -41,8 +41,8 @@ class C { func A() Task[int32] -> Task.FromResult[int32](default) }`
         let source = `package p
 import System.Threading.Tasks
 
-class Box[T] { func Make() Task[T?] -> Task.FromResult[T](default) }`
-        SourceNullableKindAssertions.Reject(source, "T", 1)
+class Box[T] { func Make() Task[T?] -> Task.FromResult[T?](default) }`
+        SourceNullableKindAssertions.Reject(source, "T", 2)
         Assert.Empty(Bind(source.Replace("Box[T]", "Box[T class?]")))
     }
 

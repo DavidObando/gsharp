@@ -8,8 +8,11 @@ import GSharp.Core.CodeAnalysis.Compilation
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.ComponentModel
+import System.Globalization
 import System.IO
 import System.Linq
+import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Text
@@ -86,6 +89,10 @@ internal shared class MetadataModelComparison {
         CompareWellKnownTypes(resolver, set, result)
         CompareTypeDefinitions(resolver, set, result, skipHostFallback)
         MetadataMemberComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataMemberLookupComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataTypeOperationsComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataOverrideAndPatternComparison.Compare(resolver, set, result, skipHostFallback)
+        MetadataStructLayoutComparison.Compare(resolver, set, result, skipHostFallback)
         return result
     }
 
@@ -131,27 +138,58 @@ internal shared class MetadataModelComparison {
         skipHostFallback bool
     ) {
         let expected = resolver.ReadIndexedTypeNames()
-        if expected.Count != set.SearchedCount {
+        if !resolver.IsHostBacked && expected.Count != set.SearchedCount {
             result.Add(ModelDisagreement("Q1.modules", "reference set", "${expected.Count}", "${set.SearchedCount}"))
             return
         }
-        for var i = 0; i < expected.Count; i++ {
-            if !Includes(resolver, set.Modules[i], skipHostFallback) {
+        let pairs = List[(Expected List[string], ModuleIndex int32)](set.SearchedCount)
+        if expected.Count == set.SearchedCount {
+            for var i = 0; i < expected.Count; i++ {
+                pairs.Add((expected[i], i))
+            }
+        } else {
+            // Host-backed sets skip dynamic or in-memory assemblies that have no PE image on disk (ADR-0209 §5).
+            var asmIndex = 0
+            for var m = 0; m < set.SearchedCount; m++ {
+                let targetName = set.Modules[m].Identity.Name
+                while asmIndex < resolver.Assemblies.Length && !string.Equals(
+                    resolver.Assemblies[asmIndex].GetName().Name,
+                    targetName,
+                    StringComparison.OrdinalIgnoreCase
+                ) {
+                    asmIndex++
+                }
+                if asmIndex < expected.Count {
+                    pairs.Add((expected[asmIndex], m))
+                    asmIndex++
+                }
+            }
+        }
+        for (expectedNames, moduleIndex) in pairs {
+            if !Includes(resolver, set.Modules[moduleIndex], skipHostFallback) {
                 continue
             }
-            let actual = set.GetIndexedNames(i)
-            if expected[i].SequenceEqual(actual) {
+            let actual = set.GetIndexedNames(moduleIndex)
+            if expectedNames.SequenceEqual(actual) {
+                continue
+            }
+            // ADR-0209 §7d D3: RuntimeAssembly.GetTypes order is unspecified for host-backed resolvers.
+            if resolver.IsHostBacked && expectedNames.Count == actual.Count && expectedNames.OrderBy(
+                (n string) -> n,
+                StringComparer.Ordinal
+            )
+                .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
                 continue
             }
             var at = 0
-            while at < expected[i].Count && at < actual.Count && expected[i][at] == actual[at] {
+            while at < expectedNames.Count && at < actual.Count && expectedNames[at] == actual[at] {
                 at++
             }
             result.Add(
                 ModelDisagreement(
                     "Q1.names",
-                    set.Modules[i].Identity.Name,
-                    "${expected[i].Count} names; at ${at}: ${NameAt(expected[i], at)}",
+                    set.Modules[moduleIndex].Identity.Name,
+                    "${expectedNames.Count} names; at ${at}: ${NameAt(expectedNames, at)}",
                     "${actual.Count} names; at ${at}: ${NameAt(actual, at)}"
                 )
             )
@@ -276,8 +314,228 @@ internal shared class MetadataModelComparison {
                         ModelDisagreement("Q2.type-definition", module.Identity.Name + "!" + fullName, expected, actual)
                     )
                 }
+                if type != nil {
+                    let expectedClosed = DescribeClosedType(type)
+                    let actualClosed = DescribeClosedSymbol(symbol)
+                    if expectedClosed != actualClosed {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q2.closed-type",
+                                module.Identity.Name + "!" + fullName,
+                                expectedClosed,
+                                actualClosed
+                            )
+                        )
+                    }
+                    let expectedUnion = DescribeUnionType(type)
+                    let actualUnion = DescribeUnionSymbol(symbol)
+                    if expectedUnion != actualUnion {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q2.union-type",
+                                module.Identity.Name + "!" + fullName,
+                                expectedUnion,
+                                actualUnion
+                            )
+                        )
+                    }
+                    let expectedLayout = DescribeTypeLayout(type)
+                    let actualLayout = DescribeTypeLayout(symbol)
+                    if expectedLayout != actualLayout {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q20.type-layout",
+                                module.Identity.Name + "!" + fullName,
+                                expectedLayout,
+                                actualLayout
+                            )
+                        )
+                    }
+                    let expectedAttributes = DescribeTypeAttributes(type)
+                    if expectedAttributes != nil {
+                        let actualAttributes = DescribeTypeAttributes(symbol)
+                        if expectedAttributes != actualAttributes &&
+                            !MetadataMemberComparison.SameAttributesWhereOracleCannotRead(
+                            expectedAttributes,
+                            actualAttributes
+                        ) {
+                            result.Add(
+                                ModelDisagreement(
+                                    "Q16.type-attributes",
+                                    module.Identity.Name + "!" + fullName,
+                                    expectedAttributes,
+                                    actualAttributes
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    internal func DescribeTypeLayout(symbol MetadataTypeSymbol) string {
+        let layout = symbol.Layout
+        return if layout == nil {
+            "none"
+        } else {
+            "${layout.Kind}:${layout.PackingSize}:${layout.Size}:${layout.CharSet}"
+        }
+    }
+
+    internal func DescribeTypeLayout(type Type) string {
+        if type.IsInterface {
+            return "none"
+        }
+        let layout = type.StructLayoutAttribute
+        return if layout == nil {
+            "none"
+        } else {
+            "${layout.Value}:${layout.Pack}:${layout.Size}:${layout.CharSet}"
+        }
+    }
+
+    internal func DescribeTypeAttributes(symbol MetadataTypeSymbol) string {
+        let unsupported = if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
+            symbol.Module,
+            symbol.Handle,
+            out var feature
+        ) {
+            feature
+        } else {
+            ""
+        }
+        return string.Join(
+            "|",
+            "ref:" + symbol.IsByRefLike.ToString(),
+            "ro:" + symbol.IsReadOnly.ToString(),
+            "ext:" + symbol.IsExtension.ToString(),
+            "obs:" + MetadataMemberComparison.FormatObsolete(symbol.Obsolete),
+            "eb:" + MetadataMemberComparison.FormatEditorBrowsable(symbol.EditorBrowsable),
+            "cfr:" + unsupported
+        )
+    }
+
+    internal func DescribeTypeAttributes(type Type) string? {
+        try {
+            let attrs = type.GetCustomAttributesData()
+            let isByRefLike = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.IsByRefLikeAttribute"
+            )
+            let isReadOnly = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
+            let isExtension = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.ExtensionAttribute"
+            )
+            let obsolete = MetadataMemberComparison.ReadObsolete(attrs)
+            let browsable = MetadataMemberComparison.FormatEditorBrowsableOracle(attrs)
+            let unsupported = if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(type, out var feature) {
+                feature
+            } else {
+                ""
+            }
+            return string.Join(
+                "|",
+                "ref:" + isByRefLike.ToString(),
+                "ro:" + isReadOnly.ToString(),
+                "ext:" + isExtension.ToString(),
+                "obs:" + MetadataMemberComparison.FormatObsolete(obsolete),
+                "eb:" + browsable,
+                "cfr:" + unsupported
+            )
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    private func DescribeUnionType(type Type) string {
+        if !UnionTypeMetadata.TryGetUnionInfo(type, out var info) {
+            return "not-union"
+        }
+        let provider = if info.UsesMemberProvider {
+            "IUnionMembers"
+        } else {
+            "self"
+        }
+        let hasVal = if info.HasValueGetter != nil {
+            "1"
+        } else {
+            "0"
+        }
+        let cases = string.Join(
+            ",",
+            info.CreationMembers.Select(
+                (m UnionTypeMetadata.ReflectionUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
+        )
+        let tryGets = string.Join(
+            ",",
+            info.TryGetValueMethods.Select((m UnionTypeMetadata.ReflectionUnionTryGetMethod) -> m.OutPointeeTypeKey)
+        )
+        return "union:" + provider + "|cases=" + cases + "|hasValue=" + hasVal + "|tryGet=" + tryGets
+    }
+
+    private func DescribeUnionSymbol(symbol MetadataTypeSymbol) string {
+        if !UnionTypeMetadata.TryGetUnionInfo(symbol, out var info) {
+            return "not-union"
+        }
+        let provider = if info.UsesMemberProvider {
+            "IUnionMembers"
+        } else {
+            "self"
+        }
+        let hasVal = if info.HasValueProperty {
+            "1"
+        } else {
+            "0"
+        }
+        let cases = string.Join(
+            ",",
+            info.CreationMembers.Select(
+                (m UnionTypeMetadata.MetadataUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
+        )
+        let tryGets = string.Join(
+            ",",
+            info.TryGetValueMethods.Select((m UnionTypeMetadata.MetadataUnionTryGetMethod) -> m.OutPointeeTypeKey)
+        )
+        return "union:" + provider + "|cases=" + cases + "|hasValue=" + hasVal + "|tryGet=" + tryGets
+    }
+
+    private func DescribeClosedType(type Type) string {
+        if !ClosedTypeMetadata.TryGetDirectDerivedTypes(type, out var derived, out var isComplete) {
+            return "open"
+        }
+        let tag = if isComplete {
+            "closed:"
+        } else {
+            "closed-incomplete:"
+        }
+        return tag + string.Join(",", derived.Select((d Type) -> d.FullName ?? d.Name))
+    }
+
+    private func DescribeClosedSymbol(symbol MetadataTypeSymbol) string {
+        if !ClosedTypeMetadata.TryGetDirectDerivedTypes(symbol, out var derived, out var isComplete) {
+            return "open"
+        }
+        let tag = if isComplete {
+            "closed:"
+        } else {
+            "closed-incomplete:"
+        }
+        return tag + string.Join(",", derived.Select((d MetadataTypeSymbol) -> d.FullName))
     }
 
     // A description has two parts. The first part reads only the type's own row and always compares.
@@ -348,7 +606,7 @@ internal shared class MetadataModelComparison {
                 parts.Add(
                     string.Join(
                         "+",
-                        argument.GetGenericParameterConstraints().Select((c Type) -> MetadataTypeKeys.Of(c))
+                        argument.GetGenericParameterConstraints().Select((c Type) -> MetadataTypeKeys.OfSignature(c))
                     )
                 )
             } catch (ex Exception) when ex is FileNotFoundException ||
@@ -369,14 +627,21 @@ internal shared class MetadataModelComparison {
                 all[i].Name + ":" + i.ToString() + ":" + (cast[int32](all[i].GenericParameterAttributes)).ToString()
             )
         }
+        let isRuntime = type.IsRuntimeProvidedType()
+        let rawName = type.Name
+        let rawNamespace = if type.DeclaringType == nil {
+            type.Namespace ?? ""
+        } else {
+            ""
+        }
         let own = string.Join(
             "|",
             type.FullName ?? "",
-            type.Name,
-            if type.DeclaringType == nil {
-                type.Namespace ?? ""
+            rawName,
+            if isRuntime {
+                MetadataTypeNameReader.Escape(rawNamespace)
             } else {
-                ""
+                rawNamespace
             },
             string.Join(",", parameters),
             type.IsInterface,
@@ -385,12 +650,18 @@ internal shared class MetadataModelComparison {
             type.DeclaringType?.FullName ?? ""
         )
         try {
+            // Walk the full base chain directly so a missing grandparent normalizes to
+            // `base-missing` identically to `MetadataTypeSymbol.IsBaseChainComplete` (#5144, #6425).
+            var ancestor Type? = type.BaseType
+            while ancestor != nil {
+                ancestor = ancestor.BaseType
+            }
             // The raw properties answer false across reflection contexts (#3764); the safe forms answer from the base name.
             let valueType = type.IsValueTypeSafe()
             let isEnum = type.BaseType?.FullName == "System.Enum" && type.FullName != "System.Enum"
             let isDelegate = ClrTypeUtilities.IsDelegateType(type)
             // The key holds the defining assembly and the type arguments of the base.
-            let baseName = MetadataTypeKeys.Of(type.BaseType)
+            let baseName = MetadataTypeKeys.OfSignature(type.BaseType)
             return own + "|" + string.Join("|", valueType, isEnum, isDelegate, baseName, ConstraintsOf(type))
         } catch (ex Exception) when ex is FileNotFoundException ||
             ex is FileLoadException ||
@@ -406,12 +677,9 @@ internal shared class MetadataModelComparison {
         "missing"
     }
 
-    private func Subject(module MetadataModule, handle TypeReferenceHandle) string -> module
-        .Identity
-        .Name +
+    private func Subject(module MetadataModule, handle TypeReferenceHandle) string -> module.Identity.Name +
         " TypeRef#" +
-        MetadataTokens
-        .GetRowNumber(handle).ToString()
+        MetadataTokens.GetRowNumber(handle).ToString()
 
     // Spells a type reference as the context sees it: the simple name of the assembly that the outermost
     // scope names, and the full name with `+` between the enclosing types. Returns null for a scope

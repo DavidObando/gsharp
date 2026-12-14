@@ -19,7 +19,7 @@ In this tutorial, you will grow from one file to a project-shaped program. You w
 Keep the project file small and let the SDK include `.gs` files automatically:
 
 ```xml title="MyApp.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.5.212">
+<Project Sdk="Gsharp.NET.Sdk/0.6.85">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -74,11 +74,13 @@ import sys = System
 sys.Console.WriteLine("Hello from alias!")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello from alias!
 ```
+
+</CodeOutput>
 
 ## 4. Use packages with real .NET types
 
@@ -114,7 +116,7 @@ for k, v in counts {
 }
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 the: 3
@@ -126,6 +128,8 @@ over: 1
 lazy: 1
 dog: 1
 ```
+
+</CodeOutput>
 
 ## 5. Know when to add explicit `Compile` items
 

@@ -176,15 +176,17 @@ internal partial class DeclarationBinder {
                             out prerequisite,
                             nominalOnly: true
                         )
-                        if identity is StructSymbol sourceBase && sourceBase.IsClass && sourceBase.ClrType == nil {
+                        if identity is StructSymbol sourceBase &&
+                            sourceBase.IsClass &&
+                            !MetadataTypeSymbolQueries.IsImportedAggregate(sourceBase) {
                             symbol.SetBaseClass(sourceBase)
                         }
                     }
                 }
             )
-            if prerequisite != nil {
+            if prerequisite is {} next {
                 work.Push((symbol, true))
-                work.Push((prerequisite, false))
+                work.Push((next, false))
                 continue
             }
             active.Remove(symbol)
@@ -416,7 +418,12 @@ internal partial class DeclarationBinder {
         if !$scope.HasNestedTypeAliasCandidates(name) {
             return nil
         }
-        if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, arity, out _) {
+        let lookupArity = if arity < 0 {
+            0
+        } else {
+            arity
+        }
+        if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, lookupArity, out _) {
             found = true
             return nil
         }
@@ -424,14 +431,34 @@ internal partial class DeclarationBinder {
         var ownerLevel = -1
         for var level = 1; level < hierarchy.Count; level++ {
             let ancestor = hierarchy[level]
-            if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, arity, out _) {
+            if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, lookupArity, out _) {
                 ownerLevel = level
                 found = true
                 break
             }
             if TypeMemberModel.DeclaresAnyStaticMember(ancestor, name) {
+                break
+            }
+        }
+        if !found && arity < 0 {
+            if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, -1, out _) {
+                found = true
                 return nil
             }
+            for var level = 1; level < hierarchy.Count; level++ {
+                let ancestor = hierarchy[level]
+                if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, -1, out _) {
+                    ownerLevel = level
+                    found = true
+                    break
+                }
+                if TypeMemberModel.DeclaresAnyStaticMember(ancestor, name) {
+                    return nil
+                }
+            }
+        }
+        if !found {
+            return nil
         }
         for var level = 0; level < ownerLevel; level++ {
             let definition = hierarchy[level].Definition ?? hierarchy[level]
@@ -495,7 +522,7 @@ internal partial class DeclarationBinder {
             }
             var current TypeSymbol? = nil
             for var index = 0; index < segments.Length; index++ {
-                let name = string.Join(".", segments, 0, index + 1)
+                let name = string.Join(".", segments.Take(index + 1))
                 let arity = if index == 0 {
                     headArity
                 } else {
@@ -503,18 +530,11 @@ internal partial class DeclarationBinder {
                 }
                 var resolved TypeSymbol? = nil
                 if current is {} previous {
-                    let definition = switch previous {
-                        case aggregate is StructSymbol: aggregate.Definition ?? aggregate
-                        case contract is InterfaceSymbol: contract.Definition ?? contract
-                        default: previous
-                    }
-                    if $scope.TryLookupNestedTypeAlias(definition, segments[index], arity, out var nested) {
-                        resolved = nested
-                    } else if previous is StructSymbol container && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                        container,
+                    if $scope.TryLookupNestedTypeAliasInHierarchy(
+                        previous,
                         segments[index],
                         arity,
-                        out nested,
+                        out var nested,
                         out _
                     ) {
                         resolved = nested
@@ -525,9 +545,8 @@ internal partial class DeclarationBinder {
                     if nominalOnly &&
                         index == 0 &&
                         binderCtx.CurrentContainingType is {} containing &&
-                        binderCtx
-                        .CurrentTypeParameters
-                        ?.ContainsKey(name) != true && $scope.TryLookupLexicalNestedTypeAlias(
+                        binderCtx.CurrentTypeParameters?.ContainsKey(name) != true &&
+                        $scope.TryLookupLexicalNestedTypeAlias(
                         containing,
                         name,
                         arity,
@@ -543,8 +562,7 @@ internal partial class DeclarationBinder {
                 if resolved is StructSymbol container {
                     let definition = container.Definition ?? container
                     if !nominalOnly && index < segments.Length - 1 && activeHeaders.Contains(definition) &&
-                        !structBaseBindings
-                        .ContainsKey(definition) {
+                        !structBaseBindings.ContainsKey(definition) {
                         let inheritedPrerequisite = FindPendingInheritedTypeHeader(
                             container,
                             segments[index + 1],
@@ -567,7 +585,7 @@ internal partial class DeclarationBinder {
                         nominalOnly || index == segments.Length - 1 || !$scope.TryLookupNestedTypeAlias(
                             definition,
                             segments[index + 1],
-                            clause.GetSegmentTypeArguments(index + 1)?.Count ?? -1,
+                            clause.GetSegmentTypeArguments(index + 1)?.Count ?? 0,
                             out _
                         )
                     )
@@ -605,40 +623,40 @@ internal partial class DeclarationBinder {
         // Value types cannot be derived from, so they have no base class members
         // to override and keep the diagnostic.
         let overridesAllowed = syntax.IsClass
-        for field in syntax.Fields {
+        for field in $scope.ConditionalCompilation.Filter(syntax.Fields) {
             ReportProtectedToken(field.AccessibilityModifier)
         }
-        for method in syntax.Methods {
+        for method in $scope.ConditionalCompilation.Filter(syntax.Methods) {
             if !(overridesAllowed && method.IsOverride) {
                 ReportProtectedToken(method.AccessibilityModifier)
             }
         }
-        for prop in syntax.Properties {
+        for prop in $scope.ConditionalCompilation.Filter(syntax.Properties) {
             if !(overridesAllowed && prop.OverrideModifier != nil) {
                 ReportProtectedToken(prop.AccessibilityModifier)
             }
         }
-        for evt in syntax.Events {
+        for evt in $scope.ConditionalCompilation.Filter(syntax.Events) {
             if !(overridesAllowed && evt.OverrideModifier != nil) {
                 ReportProtectedToken(evt.AccessibilityModifier)
             }
         }
         if !syntax.Constructors.IsDefaultOrEmpty {
-            for ctor in syntax.Constructors {
+            for ctor in $scope.ConditionalCompilation.Filter(syntax.Constructors) {
                 ReportProtectedToken(ctor.AccessibilityModifier)
             }
         }
         if syntax.SharedBlock != nil {
-            for field in syntax.SharedBlock!!.Fields {
+            for field in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Fields) {
                 ReportProtectedToken(field.AccessibilityModifier)
             }
-            for method in syntax.SharedBlock!!.Methods {
+            for method in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Methods) {
                 ReportProtectedToken(method.AccessibilityModifier)
             }
-            for prop in syntax.SharedBlock!!.Properties {
+            for prop in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Properties) {
                 ReportProtectedToken(prop.AccessibilityModifier)
             }
-            for evt in syntax.SharedBlock!!.Events {
+            for evt in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Events) {
                 ReportProtectedToken(evt.AccessibilityModifier)
             }
         }
@@ -869,7 +887,7 @@ internal partial class DeclarationBinder {
         // machinery), so a bare `var items map[K, V]` field is never null.
         let pendingZeroValueInstanceFields = List[(Field FieldSymbol, Syntax SyntaxNode)]()
         let pendingZeroValueStaticFields = List[(Field FieldSymbol, Syntax SyntaxNode)]()
-        for fieldSyntax in syntax.Fields {
+        for fieldSyntax in $scope.ConditionalCompilation.Filter(syntax.Fields) {
             let fieldName = fieldSyntax.Identifier.ValueText
             if !seenFieldNames.Add(fieldName) {
                 Diagnostics.ReportSymbolAlreadyDeclared(fieldSyntax.Identifier.Location, fieldName)
@@ -1164,7 +1182,7 @@ internal partial class DeclarationBinder {
                     // dedicated diagnostic instead of silently dropping it.
                     if !syntax.IsClass {
                         let resolvedIsInterface = resolved is InterfaceSymbol ||
-                            (resolved.ClrType != nil && resolved.ClrType.IsInterface)
+                            MetadataTypeSymbolQueries.IsImportedInterface(resolved)
                         if !resolvedIsInterface {
                             Diagnostics.ReportStructCannotHaveBaseClass(baseLocation, name, baseName)
                             continue
@@ -1185,7 +1203,9 @@ internal partial class DeclarationBinder {
                     }
                     // Imported semantic aggregates still follow CLR inheritance
                     // eligibility and constructor binding, not source `open` policy.
-                    if resolved is StructSymbol baseStruct && baseStruct.IsClass && baseStruct.ClrType == nil {
+                    if resolved is StructSymbol baseStruct &&
+                        baseStruct.IsClass &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(baseStruct) {
                         // Issue #949: reject genuine self-inheritance
                         // (`class A : A`, or the generic `class A[T] : A[T]`)
                         // where the type names itself as its OWN base class.
@@ -1224,23 +1244,29 @@ internal partial class DeclarationBinder {
                         baseClassSymbol = baseStruct
                         continue
                     }
-                    if resolved.ClrType != nil {
-                        let clrType = resolved.ClrType
-                        if clrType.IsGenericTypeDefinition {
-                            Diagnostics.ReportWrongTypeArgumentCount(
+                    if DeclarationBinderHandleQueries.IsImportedBaseOrInterfaceCandidate(resolved) {
+                        if DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(
+                            resolved,
+                            $scope.References,
+                            out var missingBaseRef
+                        ) {
+                            Diagnostics.ReportMissingAssemblyReference(
                                 baseLocation,
-                                baseName,
-                                clrType.GetGenericArguments().Length,
-                                0
+                                missingBaseRef.TypeName,
+                                missingBaseRef.AssemblyName
                             )
                             continue
                         }
-                        if clrType.IsInterface {
+                        if DeclarationBinderHandleQueries.TryGetOpenGenericArity(resolved, out var openGenericArity) {
+                            Diagnostics.ReportWrongTypeArgumentCount(baseLocation, baseName, openGenericArity, 0)
+                            continue
+                        }
+                        if MetadataTypeSymbolQueries.IsImportedInterface(resolved) {
                             implementedClrInterfaces.Add(resolved)
                             continue
                         }
-                        if clrType.IsClass && !clrType.IsSealed {
-                            if !ImportedAssemblySemantics.IsInheritableClass(clrType) {
+                        if DeclarationBinderHandleQueries.IsImportedUnsealedClass(resolved) {
+                            if !DeclarationBinderHandleQueries.IsInheritableImportedClass(resolved, $scope.References) {
                                 Diagnostics.ReportBaseClassNotOpen(baseLocation, baseName)
                                 continue
                             }
@@ -1552,8 +1578,7 @@ internal partial class DeclarationBinder {
                     () -> {
                         if declaringDefault.HasExplicitDefaultValue &&
                             implementingParameter.HasExplicitDefaultValue &&
-                            !FunctionTypeSymbol
-                            .DefaultValuesEqual(
+                            !FunctionTypeSymbol.DefaultValuesEqual(
                             declaringDefault.ExplicitDefaultValue,
                             implementingParameter.ExplicitDefaultValue
                         ) {
@@ -1577,7 +1602,7 @@ internal partial class DeclarationBinder {
         let pendingConversionOperators = memberBinding.PendingConversionOperators
         if !syntax.Methods.IsDefaultOrEmpty {
             let methodsBuilder = ImmutableArray.CreateBuilder[FunctionSymbol]()
-            for methodSyntax in syntax.Methods {
+            for methodSyntax in $scope.ConditionalCompilation.Filter(syntax.Methods) {
                 let methodName = methodSyntax.Identifier.ValueText
                 // Issue #938 / ADR-0029: inline and data structs synthesize a
                 // fixed set of members (Equals, GetHashCode, ToString,
@@ -1765,7 +1790,7 @@ internal partial class DeclarationBinder {
                         (
                         isAsyncIteratorReturnType(returnType) &&
                             methodSyntax.Body is {} methodBody &&
-                            IteratorDetection.ContainsYield(methodBody)
+                            IteratorDetection.ContainsActiveYield(methodBody, $scope.ConditionalCompilation)
                     )
                     // Issue #2361: now that the parameter list/return type are
                     // bound, validate a data class/struct's ToString shape.
@@ -1872,11 +1897,23 @@ internal partial class DeclarationBinder {
                                 methodIsAsyncVoid,
                                 returnTypeIsValueTask,
                                 methodSyntax.IsSuspend,
-                                binderCtx.References
+                                binderCtx.References,
+                                binderCtx.RootScope.ConsumerAssemblyName
                             )
                             if externalMatch.Member != nil {
                                 externalOverriddenMethod = externalMatch.Member
                                 externalOverrideContainingType = externalMatch.ContainingType
+                                if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+                                    externalMatch.Member,
+                                    out var unsupportedOverride,
+                                    checkDeclaringType: false
+                                ) {
+                                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                        methodSyntax.Identifier.Location,
+                                        unsupportedOverride.SymbolName,
+                                        unsupportedOverride.FeatureName
+                                    )
+                                }
                             } else if externalMatch.IsSealed {
                                 Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
                             } else if externalMatch.SawName {
@@ -1994,7 +2031,7 @@ internal partial class DeclarationBinder {
                         (
                         isAsyncIteratorReturnType(returnType) &&
                             methodSyntax.Body is {} methodBodyForSymbol &&
-                            IteratorDetection.ContainsYield(methodBodyForSymbol)
+                            IteratorDetection.ContainsActiveYield(methodBodyForSymbol, $scope.ConditionalCompilation)
                     )
                     methodSymbol.IsAsyncVoid = methodIsAsyncVoid
                     methodSymbol.SuspendingKind = if methodSyntax.IsSuspend {
@@ -2027,17 +2064,11 @@ internal partial class DeclarationBinder {
                     // non-`open` class) is reported with GS0388.
                     Binder.AttachDocumentation(methodSymbol, methodSyntax)
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
-                        let methodAttributes = BindAttributes(
-                            methodSyntax.Annotations,
-                            AttributeTargetKind.Method,
-                            Binder.FunctionDeclarationAllowedTargets,
-                            "a method declaration",
-                            AttributeTargets.Method
-                        )
+                        let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
-                        ValidateUnscopedRefPlacement(methodSymbol)
                     }
+                    ValidateUnscopedRefPlacement(methodSymbol)
                     // Issue #4370: the CLR represents every P/Invoke as a
                     // static method, so `@DllImport` / `@LibraryImport` on an
                     // instance method is rejected with GS0326 (pointing at the
@@ -2187,19 +2218,23 @@ internal partial class DeclarationBinder {
                         "a data positional property has matching primary constructor syntax",
                         expression: "parameterSyntax"
                     )
-                    let hasExplicitReplacement = !syntax.Properties.IsDefaultOrEmpty && syntax.Properties.Any(
+                    let hasExplicitReplacement = !syntax.Properties.IsDefaultOrEmpty &&
+                        $scope
+                        .ConditionalCompilation
+                        .Filter(syntax.Properties)
+                        .Any(
                         (propSyntax PropertyDeclarationSyntax) -> !propSyntax.IsIndexer &&
                             !propSyntax.HasExplicitInterfaceClause &&
-                            propSyntax
-                            .Identifier
-                            .ValueText == parameter.Name
+                            propSyntax.Identifier.ValueText == parameter.Name
                     )
                     if !hasExplicitReplacement && TypeMemberModel.ResolveInheritedDataPositionalProperty(
                         structSymbol,
                         parameter,
                         binderCtx.References,
                         out var inheritedProperty,
-                        out var inheritedDeclaringType
+                        out var inheritedDeclaringType,
+                        binderCtx.RootScope.ConsumerAssemblyName,
+                        binderCtx.RootScope.HasExplicitConsumerAssemblyName
                     ) {
                         if inheritedProperty is {} resolvedInheritedProperty {
                             if !TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(
@@ -2212,7 +2247,9 @@ internal partial class DeclarationBinder {
                                     parameter.Type
                                 )
                             }
-                            if inheritedDeclaringType == nil || inheritedDeclaringType.ClrType != nil {
+                            if inheritedDeclaringType == nil || MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
+                                inheritedDeclaringType
+                            ) {
                                 inheritedPositionalBuilder.Add(resolvedInheritedProperty)
                             }
                         }
@@ -2254,7 +2291,7 @@ internal partial class DeclarationBinder {
             // `this[...]` with a different parameter list is accepted while an
             // exact duplicate still reports GS0102.
             let declaredIndexerSignatures = List[ImmutableArray[ParameterSymbol]]()
-            for propSyntax in syntax.Properties {
+            for propSyntax in $scope.ConditionalCompilation.Filter(syntax.Properties) {
                 // ADR-0118 / issue #944: an indexer member (`prop this[…] T`)
                 // is modelled as a property whose CLR name is `Item` carrying
                 // an index-parameter list.
@@ -2314,8 +2351,7 @@ internal partial class DeclarationBinder {
                 // indexer's signature.
                 let duplicatesPlainIndexer = isIndexer &&
                     !propSyntax.HasExplicitInterfaceClause &&
-                    declaredIndexerSignatures
-                    .Any(
+                    declaredIndexerSignatures.Any(
                     (declared ImmutableArray[ParameterSymbol]) -> HaveSameIndexerSignature(declared, indexerParameters)
                 )
                 let propExemptCollision = !duplicatesPlainIndexer &&
@@ -2378,10 +2414,10 @@ internal partial class DeclarationBinder {
                     }
                     let writeAccessor PropertyAccessorSyntax? = setAccessor ?? initAccessor
                     if getAccessor?.AccessibilityModifier != nil {
-                        getterAccessibility = resolveAccessibility(getAccessor!!.AccessibilityModifier)
+                        getterAccessibility = resolveAccessibility(getAccessor.AccessibilityModifier)
                     }
                     if writeAccessor?.AccessibilityModifier != nil {
-                        setterAccessibility = resolveAccessibility(writeAccessor!!.AccessibilityModifier)
+                        setterAccessibility = resolveAccessibility(writeAccessor.AccessibilityModifier)
                     }
                     hasGetter = getAccessor != nil || propSyntax.Accessors.IsDefaultOrEmpty
                     hasSetter = writeAccessor != nil
@@ -2392,9 +2428,7 @@ internal partial class DeclarationBinder {
                     // Auto-property if accessors have no bodies
                     isAutoProperty = (getAccessor == nil || getAccessor.Body == nil) &&
                         (writeAccessor == nil || writeAccessor.Body == nil) &&
-                        propSyntax
-                        .Accessors
-                        .All((a PropertyAccessorSyntax) -> a.Body == nil)
+                        propSyntax.Accessors.All((a PropertyAccessorSyntax) -> a.Body == nil)
                     // A bodyless accessor list on an open property declares an
                     // abstract slot; it must not acquire an auto-property field.
                     if propSyntax.OpenModifier != nil && propSyntax.OverrideModifier == nil && hasGetter && !hasSetter {
@@ -2435,12 +2469,8 @@ internal partial class DeclarationBinder {
                         (getterAccessibility == Accessibility.Private && hasGetter) ||
                         (setterAccessibility == Accessibility.Private && hasSetter) ||
                         propSyntax.OpenBraceToken == nil ||
-                        propSyntax
-                        .Accessors
-                        .IsDefaultOrEmpty ||
-                        propSyntax
-                        .Accessors
-                        .Any((accessor PropertyAccessorSyntax) -> accessor.Body != nil) {
+                        propSyntax.Accessors.IsDefaultOrEmpty ||
+                        propSyntax.Accessors.Any((accessor PropertyAccessorSyntax) -> accessor.Body != nil) {
                         Diagnostics.ReportInvalidAbstractProperty(propSyntax.Identifier.Location, propName)
                     }
                 }
@@ -2532,8 +2562,7 @@ internal partial class DeclarationBinder {
                         } else if !hasSetter &&
                             baseProp.HasGetter &&
                             !baseProp.HasSetter &&
-                            propReturnRefKind == RefKind
-                            .None {
+                            propReturnRefKind == RefKind.None {
                             // Issue #4481: a get-only override may narrow the
                             // type to one with an implicit reference conversion
                             // to the base type (C# 9 covariant returns). Its
@@ -2569,11 +2598,25 @@ internal partial class DeclarationBinder {
                             getterAccessibility,
                             setterAccessibility,
                             binderCtx.References,
-                            propReturnRefKind
+                            propReturnRefKind,
+                            binderCtx.RootScope.ConsumerAssemblyName
                         )
                         if externalMatch.Member != nil {
                             externalOverriddenProperty = externalMatch.Member
                             externalPropertyContainingType = externalMatch.ContainingType
+                            if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                                externalMatch.Member,
+                                checkGetter: hasGetter,
+                                checkSetter: hasSetter,
+                                out var unsupportedPropOverride,
+                                checkDeclaringType: false
+                            ) {
+                                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                    propSyntax.Identifier.Location,
+                                    unsupportedPropOverride.SymbolName,
+                                    unsupportedPropOverride.FeatureName
+                                )
+                            }
                         } else if externalMatch.IsSealed {
                             Diagnostics.ReportOverrideOfSealedMethod(propSyntax.Identifier.Location, propName)
                         } else if externalMatch.SawName {
@@ -2738,10 +2781,11 @@ internal partial class DeclarationBinder {
                             AttributeTargets.Property
                         )
                     )
-                    // ADR-0184: runs AFTER the accessor symbols are built above,
-                    // which is what lets it push @UnscopedRef down onto them.
-                    ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 }
+                // ADR-0184: runs AFTER the accessor symbols are built above,
+                // which is what lets it push @UnscopedRef down onto them and
+                // validate parameter @UnscopedRef override contracts.
+                ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 if replacesPositionalProperty {
                     propertiesBuilder[positionalPropertyIndex] = propertySymbol
                     positionalPropertyIndices.Remove(propName)
@@ -2769,7 +2813,7 @@ internal partial class DeclarationBinder {
         // ADR-0052: bind event declarations.
         if !syntax.Events.IsDefaultOrEmpty {
             let eventsBuilder = ImmutableArray.CreateBuilder[EventSymbol]()
-            for eventSyntax in syntax.Events {
+            for eventSyntax in $scope.ConditionalCompilation.Filter(syntax.Events) {
                 let eventName = eventSyntax.Identifier.ValueText
                 // Check for duplicate names.
                 // ADR-0149: mirrors the property collision exemption above —
@@ -2839,11 +2883,25 @@ internal partial class DeclarationBinder {
                             eventName,
                             handlerType,
                             eventAccessibility,
-                            binderCtx.References
+                            binderCtx.References,
+                            binderCtx.RootScope.ConsumerAssemblyName
                         )
                         if externalMatch.Member != nil {
                             externalOverriddenEvent = externalMatch.Member
                             externalEventContainingType = externalMatch.ContainingType
+                            if CompilerFeatureRequiredMetadata.TryGetUnsupportedEventFeature(
+                                externalMatch.Member,
+                                checkAdd: true,
+                                checkRemove: true,
+                                out var unsupportedEventOverride,
+                                checkDeclaringType: false
+                            ) {
+                                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                    eventSyntax.Identifier.Location,
+                                    unsupportedEventOverride.SymbolName,
+                                    unsupportedEventOverride.FeatureName
+                                )
+                            }
                         } else if externalMatch.IsSealed {
                             Diagnostics.ReportOverrideOfSealedMethod(eventSyntax.Identifier.Location, eventName)
                         } else if externalMatch.SawName {
@@ -2920,7 +2978,8 @@ internal partial class DeclarationBinder {
                     IsUnsafe = binderCtx.InUnsafeContext,
                     IsSpecialName = true,
                     OverriddenMethod = overriddenEvent?.AddMethodSymbol,
-                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenAddMethod
+                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenAddMethod,
+                    CallerMemberName = eventName
                 }
                 eventSymbol.RemoveMethodSymbol = FunctionSymbol(
                     "remove_$eventName",
@@ -2936,7 +2995,8 @@ internal partial class DeclarationBinder {
                     IsUnsafe = binderCtx.InUnsafeContext,
                     IsSpecialName = true,
                     OverriddenMethod = overriddenEvent?.RemoveMethodSymbol,
-                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenRemoveMethod
+                    ExternalOverriddenMethod = eventSymbol.ExternalOverriddenRemoveMethod,
+                    CallerMemberName = eventName
                 }
                 // Issue #257: create raise method symbol if raise accessor is present.
                 if eventSyntax.Accessors.Any((a EventAccessorSyntax) -> a.IsRaise) {
@@ -3018,7 +3078,7 @@ internal partial class DeclarationBinder {
     private func IsLiteralInitializerSyntax(initializer ExpressionSyntax, fieldType TypeSymbol) bool ->
     TryInferLiteralInitializerType(initializer) != nil &&
         IsBuiltInLiteralTarget(fieldType) ||
-        (IsParenthesizedNilLiteral(initializer) && (fieldType is NullableTypeSymbol || !fieldType.IsValueType))
+        (IsParenthesizedNilLiteral(initializer) && (fieldType.IsStatedNullable || !fieldType.IsValueType))
 
     private func IsParenthesizedNilLiteral(initializer ExpressionSyntax) bool {
         var current = initializer
@@ -3104,8 +3164,8 @@ internal partial class DeclarationBinder {
 
     /// Issue #5520: a built-in type, or `T?` of one, that a literal initializes without a user-defined conversion.
     private func IsBuiltInLiteralTarget(fieldType TypeSymbol) bool {
-        let target = if fieldType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let target = if fieldType.TryGetStatedNullableUnderlying(out var underlying) {
+            underlying
         } else {
             fieldType
         }
@@ -3144,7 +3204,7 @@ internal partial class DeclarationBinder {
             // Static fields
             let staticFieldsBuilder = ImmutableArray.CreateBuilder[FieldSymbol]()
             let sharedConstFieldsBuilder = ImmutableArray.CreateBuilder[FieldSymbol]()
-            for fieldSyntax in syntax.SharedBlock!!.Fields {
+            for fieldSyntax in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Fields) {
                 let fieldName = fieldSyntax.Identifier.ValueText
                 if methodNames.Contains(fieldName) || !existingNames.Add(fieldName) {
                     Diagnostics.ReportSymbolAlreadyDeclared(fieldSyntax.Identifier.Location, fieldName)
@@ -3262,8 +3322,7 @@ internal partial class DeclarationBinder {
                     // Issue #3310 / ADR-0159 channel carve-out: a bare
                     // `chan T` static field has no usable default.
                     if !ManagedReferenceTypes.TryGetElement(fieldType, out _, out _) &&
-                        !NativeProtocolMetadata
-                        .IsProtocol(fieldType) {
+                        !NativeProtocolMetadata.IsProtocol(fieldType) {
                         Diagnostics.ReportChannelRequiresInitializer(
                             fieldSyntax.Identifier.Location,
                             fieldName,
@@ -3293,7 +3352,7 @@ internal partial class DeclarationBinder {
         if syntax.SharedBlock != nil {
             // Static methods
             let staticMethodsBuilder = ImmutableArray.CreateBuilder[FunctionSymbol]()
-            for methodSyntax in syntax.SharedBlock!!.Methods {
+            for methodSyntax in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Methods) {
                 let methodName = methodSyntax.Identifier.ValueText
                 // ADR-0063: allow same-name overloads in a shared block; only reject
                 // collision with a non-method member of the same name (field/property/event).
@@ -3464,7 +3523,7 @@ internal partial class DeclarationBinder {
                         (
                         isAsyncIteratorReturnType(returnType) &&
                             methodSyntax.Body is {} methodBody &&
-                            IteratorDetection.ContainsYield(methodBody)
+                            IteratorDetection.ContainsActiveYield(methodBody, $scope.ConditionalCompilation)
                     )
                     methodSymbol.IsAsyncVoid = methodIsAsyncVoid
                     methodSymbol.SuspendingKind = if methodSyntax.IsSuspend {
@@ -3475,13 +3534,7 @@ internal partial class DeclarationBinder {
                     methodSymbol.AsyncReturnsValueTask = returnTypeIsValueTask || methodSyntax.IsSuspend
                     methodSymbol.IsUnsafe = binderCtx.InUnsafeContext
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
-                        let methodAttributes = BindAttributes(
-                            methodSyntax.Annotations,
-                            AttributeTargetKind.Method,
-                            Binder.FunctionDeclarationAllowedTargets,
-                            "a method declaration",
-                            AttributeTargets.Method
-                        )
+                        let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                         ValidateUnscopedRefPlacement(methodSymbol)
@@ -3575,7 +3628,7 @@ internal partial class DeclarationBinder {
         if syntax.SharedBlock != nil {
             // Static properties
             let staticPropertiesBuilder = ImmutableArray.CreateBuilder[PropertySymbol]()
-            for propSyntax in syntax.SharedBlock!!.Properties {
+            for propSyntax in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Properties) {
                 if propSyntax.AbstractModifier != nil {
                     Diagnostics.ReportInvalidAbstractProperty(
                         propSyntax.Identifier.Location,
@@ -3648,10 +3701,10 @@ internal partial class DeclarationBinder {
                     )
                     let writeAccessor = setAccessor ?? initAccessor
                     if getAccessor?.AccessibilityModifier != nil {
-                        getterAccessibility = resolveAccessibility(getAccessor!!.AccessibilityModifier)
+                        getterAccessibility = resolveAccessibility(getAccessor.AccessibilityModifier)
                     }
                     if writeAccessor?.AccessibilityModifier != nil {
-                        setterAccessibility = resolveAccessibility(writeAccessor!!.AccessibilityModifier)
+                        setterAccessibility = resolveAccessibility(writeAccessor.AccessibilityModifier)
                     }
                     // Issue #946: `init` is instance-only; reject it on a static
                     // property declared inside a `shared` block (ADR-0053).
@@ -3665,9 +3718,7 @@ internal partial class DeclarationBinder {
                     }
                     isAutoProperty = (getAccessor == nil || getAccessor.Body == nil) &&
                         (setAccessor == nil || setAccessor.Body == nil) &&
-                        propSyntax
-                        .Accessors
-                        .All((a PropertyAccessorSyntax) -> a.Body == nil)
+                        propSyntax.Accessors.All((a PropertyAccessorSyntax) -> a.Body == nil)
                 }
                 // Issue #3879 (ADR-0060 amendment): a `shared` (static) property
                 // may return by reference on exactly the same terms as an
@@ -3801,7 +3852,7 @@ internal partial class DeclarationBinder {
         if syntax.SharedBlock != nil {
             // Static events
             let staticEventsBuilder = ImmutableArray.CreateBuilder[EventSymbol]()
-            for eventSyntax in syntax.SharedBlock!!.Events {
+            for eventSyntax in $scope.ConditionalCompilation.Filter(syntax.SharedBlock!!.Events) {
                 let eventName = eventSyntax.Identifier.ValueText
                 let staticEventAlreadyDeclared = existingNames.Contains(eventName)
                 let staticEventExemptCollision = eventSyntax.HasExplicitInterfaceClause ||
@@ -3873,7 +3924,7 @@ internal partial class DeclarationBinder {
                     $package,
                     eventAccessibility,
                     receiverType: default(TypeSymbol?)
-                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext, CallerMemberName = eventName}
                 eventSymbol.AddMethodSymbol!!.IsStatic = true
                 eventSymbol.AddMethodSymbol!!.StaticOwnerType = structSymbol
                 eventSymbol.RemoveMethodSymbol = FunctionSymbol(
@@ -3884,7 +3935,7 @@ internal partial class DeclarationBinder {
                     $package,
                     eventAccessibility,
                     receiverType: default(TypeSymbol?)
-                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+                ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext, CallerMemberName = eventName}
                 eventSymbol.RemoveMethodSymbol!!.IsStatic = true
                 eventSymbol.RemoveMethodSymbol!!.StaticOwnerType = structSymbol
                 // Issue #257: create raise method symbol if raise accessor is present.
@@ -4223,8 +4274,7 @@ internal partial class DeclarationBinder {
                 // this closure runs.
                 if enclosingTypeParameters.Count > 0 ||
                     !ownTypeParameters.IsDefaultOrEmpty ||
-                    !methodTypeParameters
-                    .IsDefaultOrEmpty {
+                    !methodTypeParameters.IsDefaultOrEmpty {
                     let typeParameterScope = Dictionary[string, TypeParameterSymbol]()
                     for tp in enclosingTypeParameters {
                         typeParameterScope[tp.Name] = tp
@@ -4540,6 +4590,9 @@ internal partial class DeclarationBinder {
             )
             bound = BoundErrorExpression(initializer)
         }
+        if !(bound is BoundErrorExpression) {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, initializer, Diagnostics)
+        }
         return (constField, bound, initializer.Location)
     }
 
@@ -4695,7 +4748,7 @@ internal partial class DeclarationBinder {
         if containerSyntax.NestedTypes.IsDefaultOrEmpty {
             return
         }
-        for nested in containerSyntax.NestedTypes {
+        for nested in $scope.ConditionalCompilation.Filter(containerSyntax.NestedTypes) {
             // Issue #950: a `protected` nested type is only meaningful when the
             // container is an inheritable `open class`. Otherwise nothing can
             // derive from the container to reach the nested type.
@@ -4738,7 +4791,7 @@ internal partial class DeclarationBinder {
         if containerSyntax.NestedTypes.IsDefaultOrEmpty {
             return
         }
-        for nested in containerSyntax.NestedTypes {
+        for nested in $scope.ConditionalCompilation.Filter(containerSyntax.NestedTypes) {
             switch nested {
                 case nestedStruct is StructDeclarationSyntax {
                     let nestedStructSymbol StructSymbol? = DeclareStructShell(nestedStruct, $package, containerSymbol)
@@ -4965,7 +5018,9 @@ internal partial class DeclarationBinder {
     }
 
     private func EnsureStructClosureFieldInitializersBound(type TypeSymbol, visited HashSet[StructSymbol]? = nil) {
-        if type is not StructSymbol structType || structType.IsClass || structType.ClrType != nil {
+        if type is not StructSymbol structType || structType.IsClass || MetadataTypeSymbolQueries.IsImportedAggregate(
+            structType
+        ) {
             return
         }
         let definition = structType.Definition ?? structType
@@ -5019,8 +5074,7 @@ internal partial class DeclarationBinder {
             // reported when the initializer was bound or by the deferred check whose operand is constant now.
             ReportDeferredFloatingConstantChecks(constField)
             if !(bound is BoundErrorExpression) &&
-                !ConstantExpressionEvaluator
-                .ContainsCheckedOutOfRangeFloatingConstantConversion(bound) {
+                !ConstantExpressionEvaluator.ContainsCheckedOutOfRangeFloatingConstantConversion(bound) {
                 Diagnostics.ReportConstFieldInitializerNotConstant(location, constField.Name)
             }
         }
@@ -5051,6 +5105,9 @@ internal partial class DeclarationBinder {
             $scope.TryDeclareVariable(primaryCtorParameter)
         }
         try {
+            if getCurrentFunction() is {} currentInit {
+                currentInit.CallerMemberName = CallerInfo.GetFieldInitializerMemberName(fieldSym.Name)
+            }
             let targetTypedInit = initSyntax is BlockExpressionSyntax || conversions.ContainsNestedLambdaSyntax(
                 initSyntax
             )
@@ -5109,6 +5166,7 @@ internal partial class DeclarationBinder {
         try {
             let staticInitBuilder = ImmutableDictionary.CreateBuilder[FieldSymbol, BoundExpression]()
             for (fieldSym, initSyntax, fieldType) in staticFieldInitializers {
+                staticInitializerContext.CallerMemberName = CallerInfo.GetFieldInitializerMemberName(fieldSym.Name)
                 let targetTypedInit = initSyntax is BlockExpressionSyntax || conversions.ContainsNestedLambdaSyntax(
                     initSyntax
                 )
@@ -5237,8 +5295,7 @@ internal partial class DeclarationBinder {
             }: TypeSignaturesEquivalent(leftArgument.Type, rightArgument.Type) &&
                 BoundAttributeValuesEquivalent(leftArgument.Value, rightArgument.Value)
             case {Item1: leftArray is Array, Item2: rightArray is Array}: leftArray.Length == rightArray.Length &&
-                Enumerable
-                .Range(0, leftArray.Length).All(
+                Enumerable.Range(0, leftArray.Length).All(
                 (i int32) -> BoundAttributeValuesEquivalent(leftArray.GetValue(i), rightArray.GetValue(i))
             )
             default: object.Equals(left, right)
@@ -5272,25 +5329,11 @@ internal partial class DeclarationBinder {
                 }
             }
             for ifaceSymbol in baseBinding.ImplementedClrInterfaces {
-                let declaredInterface = ifaceSymbol.ClrType
-                if declaredInterface?.IsInterface != true {
-                    continue
-                }
-                let interfaces = List[Type]{declaredInterface}
-                interfaces.AddRange(declaredInterface.GetInterfaces())
-                for clrInterface in interfaces {
-                    let containingType = if object.ReferenceEquals(clrInterface, declaredInterface) {
-                        ifaceSymbol
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(clrInterface, NullabilityFreeReason.TypeStructure)
-                    }
-                    for interfaceEvent in clrInterface.GetEvents(
-                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    ) {
-                        if interfaceEvent.Name == eventName {
-                            Consider(MemberLookup.GetClrEventHandlerTypeSymbol(containingType, interfaceEvent))
-                        }
-                    }
+                for handler in DeclarationBinderHandleQueries.EnumerateImportedInterfaceEventHandlerTypes(
+                    ifaceSymbol,
+                    eventName
+                ) {
+                    Consider(handler)
                 }
             }
             return if ambiguous {
@@ -5307,10 +5350,7 @@ internal partial class DeclarationBinder {
             if left is DelegateTypeSymbol && right is DelegateTypeSymbol {
                 return TypeSignaturesEquivalent(left, right)
             }
-            return left?.ClrType != nil && right?.ClrType != nil && ClrTypeUtilities.AreSame(
-                left.ClrType,
-                right.ClrType
-            )
+            return DeclarationBinderHandleQueries.AreSameImportedType(left, right)
         }
 
         /// Issue #2111: builds the synthetic static function used as the

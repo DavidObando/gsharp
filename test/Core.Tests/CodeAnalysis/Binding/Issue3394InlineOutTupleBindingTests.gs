@@ -35,10 +35,7 @@ open class Issue3394InlineOutTupleBindingTests {
         let any = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
             (method MethodInfo) -> method.Name == "Any" && method.IsGenericMethodDefinition && method.GetParameters()
                 .Length == 2 &&
-                method
-                .GetParameters()[1]
-                .ParameterType
-                .IsGenericType
+                method.GetParameters()[1].ParameterType.IsGenericType
         )
         let closed = any.MakeGenericMethod(typeof(object))
         let inferred = MemberLookup.BuildSymbolicMethodTypeArgs(
@@ -64,18 +61,14 @@ open class Issue3394InlineOutTupleBindingTests {
             .Single(
             (method MethodInfo) -> method.Name == "Select" && method.IsGenericMethodDefinition && method.GetParameters()
                 .Length == 2 &&
-                method
-                .GetParameters()[1]
-                .ParameterType
-                .GetGenericArguments()
-                .Length == 2
+                method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
         )
             .MakeGenericMethod(typeof(object), typeof(Dictionary[string, string]))
         let parameterType = Assert.IsType[ImportedTypeSymbol](
             ConversionClassifier.TrySubstituteParameterTypeFromMethodTypeArgs(
                 select_,
                 1,
-                ImmutableArray.Create[TypeSymbol](item, TypeSymbol.Error)
+                ImmutableArray.Create[TypeSymbol?](item, TypeSymbol.Error)
             )
         )
         Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(parameterType, out var functionType))
@@ -101,8 +94,7 @@ open class Issue3394InlineOutTupleBindingTests {
         let orderBy = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
             (method MethodInfo) -> method.Name == "OrderBy" &&
                 method.IsGenericMethodDefinition &&
-                method
-                .GetParameters().Length == 2 && method.GetGenericArguments().Length == 2
+                method.GetParameters().Length == 2 && method.GetGenericArguments().Length == 2
         )
         let inferred = MemberLookup.BuildSymbolicMethodTypeArgs(
             orderBy.MakeGenericMethod(typeof(object), typeof(int32)),
@@ -136,7 +128,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         invariant,
-                        ImmutableArray.Create[TypeSymbol](listObject, listSourceType)
+                        ImmutableArray.Create[TypeSymbol?](listObject, listSourceType)
                     )
                 )
             )
@@ -150,7 +142,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         invariantParams,
-                        ImmutableArray.Create[TypeSymbol](listObject, listSourceType),
+                        ImmutableArray.Create[TypeSymbol?](listObject, listSourceType),
                         isExpanded: true
                     )
                 )
@@ -165,7 +157,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         byRef,
-                        ImmutableArray.Create[TypeSymbol](TypeSymbol.Object, sourceTypeParameter)
+                        ImmutableArray.Create[TypeSymbol?](TypeSymbol.Object, sourceTypeParameter)
                     )
                 )
             )
@@ -179,7 +171,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     direct,
-                    ImmutableArray.Create[TypeSymbol](sourceTypeParameter, TypeSymbol.Error)
+                    ImmutableArray.Create[TypeSymbol?](sourceTypeParameter, TypeSymbol.Error)
                 )
             )
         )
@@ -208,7 +200,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     upper,
-                    ImmutableArray.Create[TypeSymbol](baseAction, derivedAction)
+                    ImmutableArray.Create[TypeSymbol?](baseAction, derivedAction)
                 )
             )!!.ClrType
         )
@@ -219,7 +211,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     upper,
-                    ImmutableArray.Create[TypeSymbol](derivedAction, baseAction)
+                    ImmutableArray.Create[TypeSymbol?](derivedAction, baseAction)
                 )
             )!!.ClrType
         )
@@ -236,14 +228,8 @@ open class Issue3394InlineOutTupleBindingTests {
             .Single(
             (method MethodInfo) -> method.Name == "SelectMany" &&
                 method.IsGenericMethodDefinition &&
-                method
-                .GetGenericArguments().Length == 2 && method.GetParameters()
-                .Length == 2 &&
-                method
-                .GetParameters()[1]
-                .ParameterType
-                .GetGenericArguments()
-                .Length == 2
+                method.GetGenericArguments().Length == 2 && method.GetParameters().Length == 2 &&
+                method.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2
         )
             .MakeGenericMethod(typeof(object), typeof(object))
         let result = ClrOverloadResolution.Resolve(
@@ -718,14 +704,25 @@ cache.GetOrAdd(typeof(Item), create, "consumer").GetType().Name`)
     }
 
     @Fact
-    func SliceReferenceElementNullability_IsRuntimeIdentity() {
-        let result = EmittedOracle.Evaluate(`class Item {}
+    func SliceReferenceElementNullability_IsInvariant() {
+        let rejected = EmittedOracle.Evaluate(`class Item {}
 
 let values = [1]Item
 let nullableValues []Item? = values
 nullableValues.Length`)
-        Assert.Empty(result.Diagnostics.Where((d Diagnostic) -> d.IsError))
-        Assert.Equal(1, result.Value)
+        let error = Assert.Single(rejected.Diagnostics.Where((d Diagnostic) -> d.IsError))
+        Assert.Equal("GS0155", error.Id)
+
+        let covariant = EmittedOracle.Evaluate(`import System.Collections.Generic
+import System.Linq
+
+class Item {}
+
+let values = [1]Item
+let view IEnumerable[Item?] = values
+view.Count()`)
+        Assert.Empty(covariant.Diagnostics.Where((d Diagnostic) -> d.IsError))
+        Assert.Equal(1, covariant.Value)
     }
 
     @Fact

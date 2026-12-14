@@ -1152,8 +1152,9 @@ explicit capability revision, not edits to `V1` or automatic element adapters.
 Do not publish another owner assembly or move definitions by type forwarding
 in v1. Keep old definitions available when introducing a new ABI.
 
-F1 (#5236) freezes the measured owner as
-`Gsharp.Runtime.Values, Version=0.5.0.0, Culture=neutral, PublicKeyToken=null`,
+F1 (#5236) defines the canonical owner as
+`Gsharp.Runtime.Values, Version=<SDK assembly version>, Culture=neutral, PublicKeyToken=null`
+(matching the compiler's own assembly version — originally `0.5.0.0`, now `0.6.0.0`),
 with default sequential packing and no explicit layout size. The runtime
 advertises `AssemblyMetadata("GSharp.FixedArrayAbi", "1")`; a producer
 explicitly claiming fixed shapes advertises
@@ -1505,7 +1506,8 @@ The test helper and standalone gate use one shared, fail-closed policy.
 Its runtime certificate admits only the exact `ReturnPtrToStack` diagnostics
 at `Slice<T>.AsSpan`'s `ret` at `0x17` and
 `ReadOnlySlice<T>.AsSpan`'s `ret` at `0x10`.
-The certificate freezes the unsigned `Gsharp.Runtime.Values, Version=0.5.0.0`
+The certificate freezes the unsigned `Gsharp.Runtime.Values` (for each
+approved SDK assembly version)
 owner, full declaration/reference signatures and complete array-owner
 method closure emitted by the pinned released compiler.
 That closure consists of `Slice<T>.get_Owner`, `Slice<T>.AsSpan` and

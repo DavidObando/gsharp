@@ -171,10 +171,12 @@ class ImportedTypeSymbol : TypeSymbol {
         let args = [TypeArguments.Length]Type
         for var i = 0; i < args.Length; i++ {
             let arg = TypeArguments[i]
-            let argClr Type? = switch arg {
-                case nestedImported is ImportedTypeSymbol: nestedImported.ReifyClosedClrType()
-                case _ is NullableTypeSymbol: NullableLifting.GetEffectiveClrType(arg)
-                default: arg?.ClrType
+            let argClr Type? = if arg is ImportedTypeSymbol nestedImported {
+                nestedImported.ReifyClosedClrType()
+            } else if arg?.IsStatedNullable == true {
+                NullableLifting.GetEffectiveClrType(arg)
+            } else {
+                arg?.ClrType
             }
             if argClr == nil {
                 // Some argument still lacks a concrete CLR type (e.g. its own
@@ -256,6 +258,11 @@ class ImportedTypeSymbol : TypeSymbol {
         private let NoOpenDefinition object = SystemObject()
 
         private let Cache ConditionalWeakTable[Assembly, CacheBucket] = ConditionalWeakTable[Assembly, CacheBucket]()
+        // Reference-keyed fast path avoids bucket lock contention on repeated lookups of the same Type instance.
+        private let DirectCache ConditionalWeakTable[Type, ImportedTypeSymbol] = ConditionalWeakTable[
+            Type,
+            ImportedTypeSymbol
+        ]()
 
         /// Gets or creates the imported type symbol for the given CLR type.
         /// @param type The CLR type.
@@ -269,6 +276,9 @@ class ImportedTypeSymbol : TypeSymbol {
         func Get(type Type?) ImportedTypeSymbol {
             if type == nil {
                 throw ArgumentNullException("type")
+            }
+            if DirectCache.TryGetValue(type, out var direct) {
+                return direct
             }
             // Issue #3826: the comparer must be load-context sensitive. Keying on
             // the assembly-qualified name alone (TypeIdentityComparer) aliases two
@@ -305,11 +315,13 @@ class ImportedTypeSymbol : TypeSymbol {
                     if !symbols[i].TryGetTarget(out var symbol) {
                         symbols.RemoveAt(i)
                     } else if LoadContextSensitiveTypeComparer.Instance.Equals(symbol.Type, type) {
+                        DirectCache.TryAdd(type, symbol)
                         return symbol
                     }
                 }
                 let created = ImportedTypeSymbol(type)
                 symbols.Add(WeakReference[ImportedTypeSymbol](created))
+                DirectCache.TryAdd(type, created)
                 return created
             }
         }
@@ -397,10 +409,14 @@ class ImportedTypeSymbol : TypeSymbol {
         internal func TryCreateSemanticAggregate(
             type Type?,
             references ReferenceResolver?,
-            @NotNullWhen(true) out aggregate StructSymbol?
+            @NotNullWhen(true) out aggregate StructSymbol?,
+            consumerAssemblyName string? = nil,
+            hasExplicitConsumerAssemblyName bool = false
         ) bool {
             aggregate = nil
-            if type == nil || type.IsPrimitive || type.IsEnum || type.IsGenericParameter || type.IsInterface {
+            if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+                type.IsGenericParameter ||
+                type.IsInterface {
                 return false
             }
             // Issue #2291: an externally-referenced assembly that was compiled by
@@ -420,7 +436,8 @@ class ImportedTypeSymbol : TypeSymbol {
             // constructors and `with`/copy resolve consistently in EVERY position.
             // Guard the payload against a value/reference mismatch so a stale
             // marker can never mis-shape the aggregate.
-            if type.IsValueType != semantics.IsValueType {
+            let isValueType = ClrTypeUtilities.SafeIsValueType(type)
+            if isValueType != semantics.IsValueType {
                 return false
             }
             // Issue #2278: a generic type's OPEN definition (e.g. `Box<>`,
@@ -438,12 +455,16 @@ class ImportedTypeSymbol : TypeSymbol {
             if type.IsGenericTypeDefinition {
                 return false
             }
-            if !type.IsValueType && !semantics.IsData {
+            if !isValueType && !semantics.IsData {
                 // All classes carry GSharp.TypeSemantics for inheritance policy (#4808);
                 // non-data reference classes stay ordinary CLR imports and do not build a semantic aggregate.
                 return false
             }
-            let consumerAssemblyName = references?.CurrentAssemblyName ?? string.Empty
+            let consumerAssemblyName = if hasExplicitConsumerAssemblyName {
+                consumerAssemblyName ?? string.Empty
+            } else {
+                consumerAssemblyName ?? references?.CurrentAssemblyName ?? string.Empty
+            }
             // Issue #2263 / #2269: cache the aggregate on the resolver instance so
             // its lifetime is tied to the metadata load context that owns `type`.
             // A process-wide static cache would strongly pin these CLR Types (and
@@ -473,29 +494,39 @@ class ImportedTypeSymbol : TypeSymbol {
         internal func NormalizeSemanticAggregate(
             type TypeSymbol,
             clrType Type?,
-            references ReferenceResolver?
+            references ReferenceResolver?,
+            consumerAssemblyName string? = nil,
+            hasExplicitConsumerAssemblyName bool = false
         ) TypeSymbol {
             let type = ByRefStorageMatching.PreserveReferenceTupleIdentity(clrType, type)
-            let nullable = type is NullableTypeSymbol
+            let nullable = type.TryGetStatedNullableUnderlying(out var nullableUnderlying)
             let unwrapped = if nullable {
-                (cast[NullableTypeSymbol](type)).UnderlyingType
+                nullableUnderlying!!
             } else {
                 type
             }
-            let annotated NullabilityAnnotatedTypeSymbol? = unwrapped as NullabilityAnnotatedTypeSymbol
-            let baseType = annotated?.BaseType ?? unwrapped
+            let hasAnnotation = unwrapped.TryGetNullabilityAnnotationBase(out var annotatedBase)
+            let baseType = if hasAnnotation {
+                annotatedBase!!
+            } else {
+                unwrapped
+            }
             // The CLR-keyed aggregate cannot retain unreified generic arguments.
             if baseType is not ImportedTypeSymbol imported ||
-                !imported
-                .TypeArguments
-                .IsDefaultOrEmpty ||
-                !TryCreateSemanticAggregate(clrType, references, out var aggregate) {
+                !imported.TypeArguments.IsDefaultOrEmpty ||
+                !TryCreateSemanticAggregate(
+                clrType,
+                references,
+                out var aggregate,
+                consumerAssemblyName,
+                hasExplicitConsumerAssemblyName
+            ) {
                 return type
             }
-            let normalized TypeSymbol = if annotated == nil {
+            let normalized TypeSymbol = if !hasAnnotation || !unwrapped.TryGetAnnotatedNullableFlags(out var flags) {
                 cast[TypeSymbol](aggregate)
             } else {
-                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(aggregate, annotated.NullableFlags))
+                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(aggregate, flags))
             }
             return if nullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(normalized))
@@ -560,11 +591,8 @@ class ImportedTypeSymbol : TypeSymbol {
                     case field is FieldInfo: !field.IsStatic &&
                         IsVisible(field, GrantsInternalAccess(field.DeclaringType, consumerAssemblyName)) &&
                         !field.IsSpecialName &&
-                        !field
-                        .Name
-                        .StartsWith("<", StringComparison.Ordinal)
-                    case property is PropertyInfo: property.GetIndexParameters()
-                        .Length == 0 &&
+                        !field.Name.StartsWith("<", StringComparison.Ordinal)
+                    case property is PropertyInfo: property.GetIndexParameters().Length == 0 &&
                         (
                         property.GetMethod is {} getter &&
                             IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
@@ -760,12 +788,8 @@ class ImportedTypeSymbol : TypeSymbol {
                 let name = semantics.PrimaryConstructorParameterNames[i]
                 var parameter ParameterSymbol? = nil
                 // Foreign records retain property identity; G# metadata retains field-token ownership.
-                if !semantics
-                    .PrimaryConstructorProperties
-                    .IsDefaultOrEmpty &&
-                    i < semantics
-                    .PrimaryConstructorProperties
-                    .Length {
+                if !semantics.PrimaryConstructorProperties.IsDefaultOrEmpty &&
+                    i < semantics.PrimaryConstructorProperties.Length {
                     let selectedProperty = ClrTypeUtilities.FindMetadataDefinition(
                         type,
                         semantics.PrimaryConstructorProperties[i],
@@ -805,6 +829,10 @@ class ImportedTypeSymbol : TypeSymbol {
                 if TryGetOptionalDefault(clrParameters[i], out var defaultValue) {
                     parameters[i].SetExplicitDefaultValue(defaultValue)
                 }
+                let callerInfo = CallerInfo.FromClrParameter(clrParameters[i])
+                if callerInfo.HasAny {
+                    parameters[i].SetCallerInfo(callerInfo)
+                }
             }
         }
 
@@ -839,12 +867,8 @@ class ImportedTypeSymbol : TypeSymbol {
                         break
                     }
                     var member MemberInfo? = nil
-                    if !shape
-                        .PrimaryConstructorProperties
-                        .IsDefaultOrEmpty &&
-                        i < shape
-                        .PrimaryConstructorProperties
-                        .Length {
+                    if !shape.PrimaryConstructorProperties.IsDefaultOrEmpty &&
+                        i < shape.PrimaryConstructorProperties.Length {
                         member = shape.PrimaryConstructorProperties[i]
                     } else {
                         member = ImportedAssemblySemantics.GetPrimaryConstructorSignatureMember(definition, i)

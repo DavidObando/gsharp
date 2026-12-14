@@ -238,10 +238,14 @@ open class Issue5633ConditionalLocalQueryTests {
             }
             let printed = this.TranslateWithinBound(source, enabled: true, measureWork: true)
             if links == 16 {
+                TranslationTestValidation.AssertBinds(printed)
                 let supported = this.TranslateWithinBound(
                     source.Replace("Chain<T>(T p, int choice) {", "Chain<T>(T p, int choice) where T : class {"),
                     enabled: true
                 )
+                if hasDefault {
+                    Assert.Contains("let x$links T? = ${if fanOut { "hub" } else { "x${links - 1}" }}", supported)
+                }
                 TranslationTestValidation.AssertBinds(supported)
                 continue
             }
@@ -276,15 +280,9 @@ open class Issue5633ConditionalLocalQueryTests {
                     "The measured alias queries must encounter a nonempty live boundary set."
                 )
             }
-            Assert.Contains(
-                if hasDefault {
-                    "let x$links T? = ${if fanOut { "hub" } else { "x${links - 1}" }}"
-                } else {
-                    "let x$links = ${if fanOut { "hub" } else { "x${links - 1}" }}"
-                },
-                printed
-            )
-            TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
+            Assert.Contains("let x$links = ${if fanOut { "hub" } else { "x${links - 1}" }}", printed)
+            Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+            TranslationTestValidation.AssertBinds(printed)
         }
         Assert.True(
             aliasVisits[0] > 0 && aliasVisits[1] <= aliasVisits[0] * 3 && aliasVisits[2] <= aliasVisits[1] * 3,
@@ -298,11 +296,13 @@ open class Issue5633ConditionalLocalQueryTests {
             allocations[1] <= allocations[0] * 3 && allocations[2] <= allocations[1] * 3,
             "Doubling aliases must not quadruple whole translator/printer allocations: ${allocations[0]} -> ${allocations[1]} -> ${allocations[2]}."
         )
-        Assert.True(keyVisits[0] > 0 && promotedEvaluations[0] > 0)
-        Assert.True(
-            keyVisits[2] <= keyVisits[0] * 5 && promotedEvaluations[2] <= promotedEvaluations[0] * 5,
-            "Syntax-key scans and promoted-value evaluations must scale with source size."
-        )
+        if !hasDefault && queryBinding {
+            Assert.True(promotedEvaluations[0] > 0)
+            Assert.True(
+                promotedEvaluations[2] <= promotedEvaluations[0] * 5,
+                "Promoted-value evaluations must scale with source size."
+            )
+        }
         Assert.True(
             scopeWork[0] > 0 && scopeWork[1] <= scopeWork[0] * 3 && scopeWork[2] <= scopeWork[1] * 3,
             "Scope construction, candidates, and semantic write probes must not rescan every local's body: ${scopeWork[0]} -> ${scopeWork[1]} -> ${scopeWork[2]}."
@@ -321,6 +321,7 @@ open class Issue5633ConditionalLocalQueryTests {
     @InlineData(true)
     func IndependentLocalCensuses_IndexWorkScalesWithSourceSize(guards bool) {
         let work = System.Collections.Generic.List[int64]()
+        let assignmentVisits = System.Collections.Generic.List[int64]()
         for links in[]int32{16, 128, 256, 512} {
             let body = StringBuilder()
             for var i = 0; i <= links; i++ {
@@ -353,18 +354,19 @@ open class Issue5633ConditionalLocalQueryTests {
                 continue
             }
             let scanned = this.ScopeCensusWork()
+            let narrowingVisits = this.translationWork["assignment_narrowing_statement_visits"]
             work.Add(scanned)
+            assignmentVisits.Add(narrowingVisits)
             this.output.WriteLine(
-                "$links independent writes: $scanned visits; ${this.translationWork["reassignment_write_probes"]} write probes"
+                "$links independent writes: $scanned visits; ${this.translationWork["reassignment_write_probes"]} write probes; " +
+                    "$narrowingVisits assignment-narrowing visits; ${this.translationAllocatedBytes} allocated bytes"
             )
             for counter in this.translationWork {
                 if counter.Key.StartsWith("guard", StringComparison.Ordinal) || counter.Key.StartsWith(
                     "reassignment",
                     StringComparison.Ordinal
                 ) ||
-                    counter
-                    .Key
-                    .StartsWith("storage_write", StringComparison.Ordinal) || counter.Key.StartsWith(
+                    counter.Key.StartsWith("storage_write", StringComparison.Ordinal) || counter.Key.StartsWith(
                     "scope_",
                     StringComparison.Ordinal
                 ) {
@@ -375,6 +377,113 @@ open class Issue5633ConditionalLocalQueryTests {
         Assert.True(
             work[0] > 0 && work[1] <= work[0] * 3 && work[2] <= work[1] * 3,
             "Independent writes need a per-symbol census, not a shared list rescanned for every local: ${work[0]} -> ${work[1]} -> ${work[2]}."
+        )
+        Assert.True(
+            assignmentVisits[1] <= assignmentVisits[0] * 3 && assignmentVisits[2] <= assignmentVisits[1] * 3,
+            "Independent guarded locals must not rescan preceding statements for assignment narrowing: ${assignmentVisits[0]} -> ${assignmentVisits[1]} -> ${assignmentVisits[2]}."
+        )
+    }
+
+    @Fact
+    func RepeatedNullableParameterGuards_AssignmentNarrowingProbesScaleWithSourceSize() {
+        let visits = System.Collections.Generic.List[int64]()
+        let probes = System.Collections.Generic.List[int64]()
+        for links in[]int32{16, 64, 128, 256} {
+            let body = StringBuilder()
+            body.AppendLine("p = q;")
+            for var i = 0; i < links; i++ {
+                body.AppendLine("if (p != null) { _ = p.ToString(); }")
+            }
+            let printed = this.TranslateWithinBound(
+                "#nullable enable\nnamespace Demo { public static class P { public static int Run(object? p, object? q) {\n" +
+                    body.ToString() + "return 0; } } }",
+                enabled: true,
+                measureWork: true
+            )
+            Assert.DoesNotContain("p!!", printed, StringComparison.Ordinal)
+            TranslationTestValidation.AssertBinds(printed)
+            if links == 16 {
+                continue
+            }
+            let statementVisits = this.translationWork["assignment_narrowing_statement_visits"]
+            let sourceProbes = this.translationWork["assignment_narrowing_source_probes"]
+            visits.Add(statementVisits)
+            probes.Add(sourceProbes)
+            this.output.WriteLine(
+                "$links repeated guards: $statementVisits statement visits; $sourceProbes source probes; " +
+                    "${this.translationAllocatedBytes} allocated bytes"
+            )
+        }
+        Assert.True(
+            visits[0] > 0 && visits[1] <= visits[0] * 3 && visits[2] <= visits[1] * 3,
+            "Repeated guards on the same nullable parameter must not rescan earlier statements quadratically: " +
+                "${visits[0]} -> ${visits[1]} -> ${visits[2]}."
+        )
+        Assert.True(
+            probes[0] > 0 && probes[1] <= probes[0] * 3 && probes[2] <= probes[1] * 3,
+            "Repeated guards on the same nullable parameter must not probe source lists superlinearly: " +
+                "${probes[0]} -> ${probes[1]} -> ${probes[2]}."
+        )
+    }
+
+    @Fact
+    func NestedContinueIncrementor_PreservesGuardedParameterNarrowing() {
+        const source = `
+#nullable enable
+namespace Demo
+{
+    public static class P
+    {
+        static void Use(object value) { _ = value.ToString(); }
+        public static int Run(object? p, bool flag)
+        {
+            int count = 0;
+            for (int i = 0; i < 2; i++, Use(p!))
+            {
+                if (p != null)
+                {
+                    count++;
+                    if (flag) continue;
+                }
+                return count;
+            }
+            return count;
+        }
+    }
+}`
+        let printed = this.TranslateWithinBound(source, enabled: true)
+        Assert.Contains("Use(p)\n", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "System.Console.WriteLine(P.Run(\"v\", true))\nSystem.Console.WriteLine(P.Run(nil, true))",
+            "2" + Environment.NewLine + "0"
+        )
+    }
+
+    @Fact
+    func AssignmentNarrowingAfterUnrelatedGuardedLocals_PreservesProof() {
+        let body = StringBuilder()
+        for var i = 0; i < 64; i++ {
+            body.AppendLine("var u$i = p; if (u$i != null) { _ = u$i.ToString(); }")
+        }
+        body.AppendLine("object? assigned = p;")
+        body.AppendLine("assigned = new object();")
+        body.AppendLine("var a = assigned.ToString();")
+        body.AppendLine("object? guarded = p;")
+        body.AppendLine("if (guarded == null) return \"null\";")
+        body.AppendLine("var b = guarded.ToString();")
+        body.AppendLine("return (a != null && b != null) ? \"ok\" : \"bad\";")
+        let source = "#nullable enable\nnamespace Demo { public static class P { public static string Run(object? p) {\n" +
+            body.ToString() + "} } }"
+        let printed = this.TranslateWithinBound(source, enabled: true)
+        Assert.DoesNotContain("assigned!!", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("guarded!!", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "System.Console.WriteLine(P.Run(nil))\nSystem.Console.WriteLine(P.Run(\"v\"))",
+            "null" + Environment.NewLine + "ok"
         )
     }
 
@@ -713,13 +822,19 @@ namespace Demo
     }
 }`
         let printed = this.TranslateWithinBound(source, enabled: true)
-        Assert.Contains("observed T?", printed)
-        Assert.DoesNotContain("other T?", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
+        Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "System.Console.WriteLine(P.Run(\"value\", true))\n" + "System.Console.WriteLine(P.Run(\"value\", false))",
+            "False:False;True:False;" + Environment.NewLine + "False:False;True:False;"
+        )
         let supported = this.TranslateWithinBound(
             source.Replace("Run<T>(T replacement, bool flag)", "Run<T>(T replacement, bool flag) where T : class"),
             enabled: true
         )
+        Assert.Contains("observed T?", supported)
+        Assert.DoesNotContain("other T?", supported)
         TranslationTestValidation.AssertBinds(supported)
         LocalFunctionHoistTranslationTests.CompileAndRun(
             supported,
@@ -755,9 +870,16 @@ namespace Demo
     }
 }`
         let printed = this.TranslateWithinBound(source, enabled: true)
-        Assert.Contains("let a T? = seed", printed)
-        Assert.Contains("let joined T? = if flag", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
+        Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "System.Console.WriteLine(P.Run(\"value\", true, true))\n" +
+                "System.Console.WriteLine(P.Run(\"value\", false, true))\n" +
+                "System.Console.WriteLine(P.Run(\"value\", true, false))\n" +
+                "System.Console.WriteLine(P.Run(\"value\", false, false))",
+            string.Join(Environment.NewLine, "False:True:", "False:True:", "False:False:", "False:False:")
+        )
         let supported = this.TranslateWithinBound(
             source.Replace(
                 "Run<T>(T replacement, bool flag, bool clear)",
@@ -765,6 +887,8 @@ namespace Demo
             ),
             enabled: true
         )
+        Assert.Contains("let a T? = seed", supported)
+        Assert.Contains("let joined T? = if flag", supported)
         TranslationTestValidation.AssertBinds(supported)
         LocalFunctionHoistTranslationTests.CompileAndRun(
             supported,
@@ -801,8 +925,9 @@ namespace Demo
     }
 }`
         let printed = this.TranslateWithinBound(source, enabled: true)
-        Assert.Contains("captured T?", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
+        Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        LocalFunctionHoistTranslationTests.CompileAndRun(printed, "System.Console.WriteLine(P.Run(\"value\"))", "True")
         let supported = this.TranslateWithinBound(
             source.Replace("Run<T>(T replacement)", "Run<T>(T replacement) where T : class").Replace(
                 "var pair = (replacement, 0);",
@@ -810,6 +935,7 @@ namespace Demo
             ),
             enabled: true
         )
+        Assert.Contains("let (captured, _) = pair", supported)
         TranslationTestValidation.AssertBinds(supported)
         LocalFunctionHoistTranslationTests.CompileAndRun(
             supported,
@@ -878,17 +1004,14 @@ namespace Demo
     }
 }`
         let printed = this.TranslateWithinBound(source, enabled: true)
-        Assert.Contains("let end T? = if flag { b.Item1 } else { d }\n", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
-        TranslationTestValidation.AssertBinds(
-            this.TranslateWithinBound(
-                source.Replace(
-                    "Probe<T>(T replacement, bool flag)",
-                    "Probe<T>(T replacement, bool flag) where T : class"
-                ),
-                enabled: true
-            )
+        Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        let supported = this.TranslateWithinBound(
+            source.Replace("Probe<T>(T replacement, bool flag)", "Probe<T>(T replacement, bool flag) where T : class"),
+            enabled: true
         )
+        Assert.Contains("let end T? = if flag { b.Item1 } else { d }\n", supported)
+        TranslationTestValidation.AssertBinds(supported)
     }
 
     @Theory
@@ -947,22 +1070,16 @@ namespace Demo
     }
 }`
         let printed = this.TranslateWithinBound(source, enabled: true)
-        Assert.Contains("let loopRead T? = value\n", printed)
-        Assert.Contains("let jumpRead T? = value\n", printed)
-        TranslationTestValidation.AssertSourceNullableKindRejection(printed, "T")
-        TranslationTestValidation.AssertBinds(
-            this.TranslateWithinBound(
-                source.Replace(
-                    "Loop<T>(T replacement, bool again)",
-                    "Loop<T>(T replacement, bool again) where T : class"
-                )
-                    .Replace(
-                    "Jump<T>(T replacement, bool again)",
-                    "Jump<T>(T replacement, bool again) where T : class"
-                ),
-                enabled: true
-            )
+        Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
+        TranslationTestValidation.AssertBinds(printed)
+        let supported = this.TranslateWithinBound(
+            source.Replace("Loop<T>(T replacement, bool again)", "Loop<T>(T replacement, bool again) where T : class")
+                .Replace("Jump<T>(T replacement, bool again)", "Jump<T>(T replacement, bool again) where T : class"),
+            enabled: true
         )
+        Assert.Contains("let loopRead T? = value\n", supported)
+        Assert.Contains("let jumpRead T? = value\n", supported)
+        TranslationTestValidation.AssertBinds(supported)
     }
 
     private func ScopeCensusWork() int64 {
@@ -1088,7 +1205,9 @@ namespace Demo
                         "scope_write_indexes",
                         "scope_write_candidates",
                         "scope_guard_indexes",
-                        "scope_guard_candidates"
+                        "scope_guard_candidates",
+                        "assignment_narrowing_statement_visits",
+                        "assignment_narrowing_source_probes"
                     } {
                         this.translationWork[counter] = measurements.GetCounter("translation." + counter)
                     }

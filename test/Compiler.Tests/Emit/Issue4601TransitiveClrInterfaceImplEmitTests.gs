@@ -137,10 +137,7 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
                         if iface.Kind == HandleKind.TypeReference {
                             let typeRef = reader.GetTypeReference(TypeReferenceHandle(iface))
                             if reader.GetString(typeRef.Name) == "IBase" &&
-                                typeRef
-                                .ResolutionScope
-                                .Kind == HandleKind
-                                .AssemblyReference {
+                                typeRef.ResolutionScope.Kind == HandleKind.AssemblyReference {
                                 let scope_ = reader.GetAssemblyReference(
                                     AssemblyReferenceHandle(typeRef.ResolutionScope)
                                 )
@@ -168,7 +165,7 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
     }
 
     /// Renders a TypeSpec as `Name`N<Arg,...>`.
-    private class RowNameProvider : ISignatureTypeProvider[string, object] {
+    private class RowNameProvider : ISignatureTypeProvider[string, object?] {
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[,]"
 
         func GetByReferenceType(elementType string) string -> elementType + "&"
@@ -179,9 +176,9 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
             "<" +
             string.Join(",", typeArguments) + ">"
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
 
@@ -207,7 +204,7 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader

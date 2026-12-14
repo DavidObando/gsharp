@@ -36,11 +36,10 @@ internal partial class ExpressionBinder {
         if !SubmissionBinding.TryFindMemberContainer($scope, name, out var programType) {
             return false
         }
-        let classSymbol = ImportedClassSymbol(programType, syntax, references: $scope.References)
+        let classSymbol = $scope.CreateImportedClassSymbol(programType, syntax)
         result = BindAccessorStep(receiver: nil, classSymbol, syntax)
         if result is BoundClrPropertyAccessExpression{Receiver: nil, Member: FieldInfo globalField} fieldRead &&
-            SubmissionBinding
-            .TryFindGlobalVariable($scope, name, out _, out var declaredGlobal) {
+            SubmissionBinding.TryFindGlobalVariable($scope, name, out _, out var declaredGlobal) {
             result = BoundClrPropertyAccessExpression(
                 fieldRead.Syntax,
                 receiver: nil,
@@ -49,7 +48,9 @@ internal partial class ExpressionBinder {
                     fieldRead.Type,
                     globalField.FieldType,
                     declaredGlobal?.Type,
-                    $scope.References!!
+                    $scope.References!!,
+                    $scope.ConsumerAssemblyName,
+                    $scope.HasExplicitConsumerAssemblyName
                 ),
                 fieldRead.StaticContainerType,
                 isAddressableStaticField: true,
@@ -57,9 +58,7 @@ internal partial class ExpressionBinder {
             )
         }
         if result is BoundClrMethodGroupExpression{ResolvedMethod: nil} submissionGroup &&
-            submissionGroup
-            .Candidates
-            .Length == 1 &&
+            submissionGroup.Candidates.Length == 1 &&
             TryGetNaturalClrMethodGroupType(submissionGroup, out var naturalFunctionType) {
             result = conversions.BindConversion(syntax.Location, submissionGroup, naturalFunctionType)
         }
@@ -81,7 +80,7 @@ internal partial class ExpressionBinder {
         ) {
             return false
         }
-        let classSymbol = ImportedClassSymbol(resolvedProgramType, declaration: nil, references: $scope.References)
+        let classSymbol = $scope.CreateImportedClassSymbol(resolvedProgramType, declaration: nil)
         if !classSymbol.TryLookupMember(name, ne: nil, out var member) ||
             !TryGetWritableClrMember(member, out _, out var targetSymbol, out _) {
             Diagnostics.ReportCannotAssign(operatorLocation, name)
@@ -96,7 +95,9 @@ internal partial class ExpressionBinder {
                 targetSymbol,
                 globalField.FieldType,
                 resolvedDeclared.Type,
-                $scope.References!!
+                $scope.References!!,
+                $scope.ConsumerAssemblyName,
+                $scope.HasExplicitConsumerAssemblyName
             )
         }
         let value = BindAssignmentRhs(valueSyntax, targetSymbol)
@@ -127,7 +128,7 @@ internal partial class ExpressionBinder {
         ) {
             return false
         }
-        let classSymbol = ImportedClassSymbol(resolvedProgramType, declaration: nil, references: $scope.References)
+        let classSymbol = $scope.CreateImportedClassSymbol(resolvedProgramType, declaration: nil)
         if !classSymbol.TryLookupMember(name, ne: nil, out var member) ||
             !TryGetWritableClrMember(member, out _, out var targetSymbol, out _) {
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
@@ -253,7 +254,7 @@ internal partial class ExpressionBinder {
         ) != nil {
             return false
         }
-        let container = ImportedClassSymbol(resolvedProgramType, declaration: nil, references: $scope.References)
+        let container = $scope.CreateImportedClassSymbol(resolvedProgramType, declaration: nil)
         if !container.TryLookupMember(name, ne: nil, out var globalMember) ||
             globalMember is not FieldInfo globalField {
             return false
@@ -299,7 +300,11 @@ internal partial class ExpressionBinder {
         }
         instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType!!, memberName)
         if instanceMember == nil {
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, memberName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(memberName, syntax.Receiver.Span, globalType)
+            )
             result = BoundErrorExpression(nil)
             return true
         }

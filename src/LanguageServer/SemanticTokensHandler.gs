@@ -43,7 +43,8 @@ shared class SemanticTokensHandler {
         SemanticTokenModifier.Readonly,
         SemanticTokenModifier.Static,
         SemanticTokenModifier.Async,
-        SemanticTokenModifier.Deprecated
+        SemanticTokenModifier.Deprecated,
+        SemanticTokenModifier.Inactive
     }
 
     /// Gets the semantic tokens legend (token types + modifiers).
@@ -64,22 +65,47 @@ shared class SemanticTokensComputer {
     func Tokenize(
         builder SemanticTokensBuilder,
         content DocumentContent,
-        ct CancellationToken = default(CancellationToken)
+        ct CancellationToken = default(CancellationToken),
+        compilation Compilation? = nil
     ) {
         let tree = content.SyntaxTree
         let text = tree.Text
         // Build semantic model if possible for symbol classification
-        var compilation Compilation? = nil
-        var declarationPositions HashSet[int32]? = nil
+        var lease CompilationLease? = nil
         try {
-            compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(tree)
-            declarationPositions = BuildDeclarationPositions(tree)
-        } catch {
-            // Fall back to syntax-only classification
+            var resolvedCompilation Compilation? = compilation
+            var declarationPositions HashSet[int32]? = nil
+            let inactiveSpans = List[TextSpan]()
+            try {
+                if resolvedCompilation == nil {
+                    lease = CompilationLease.AcquireFor(content)
+                    resolvedCompilation = lease.Compilation
+                }
+                declarationPositions = BuildDeclarationPositions(tree)
+                CollectInactiveSpans(tree.Root, resolvedCompilation, inactiveSpans, ct)
+            } catch {
+                // Fall back to syntax-only classification
 
+            }
+            TokenizeWithModel(builder, tree, text, resolvedCompilation, declarationPositions, inactiveSpans, ct)
+        } finally {
+            lease?.Dispose()
         }
+    }
+
+    private func TokenizeWithModel(
+        builder SemanticTokensBuilder,
+        tree SyntaxTree,
+        text SourceText,
+        resolvedCompilation Compilation?,
+        declarationPositions HashSet[int32]?,
+        inactiveSpans List[TextSpan],
+        ct CancellationToken
+    ) {
+        inactiveSpans.Sort((left TextSpan, right TextSpan) -> left.Start.CompareTo(right.Start))
         // Use ParseTokens to get ALL tokens including comments (parser filters them out)
         let allTokens = SyntaxTree.ParseTokens(text)
+        var inactiveIndex = 0
         for token in allTokens {
             // Whole-document token stream can be large; check between tokens so a
             // superseded request (fast typing) aborts instead of running to completion.
@@ -87,22 +113,44 @@ shared class SemanticTokensComputer {
             if token.IsMissing || token.Span.Length == 0 {
                 continue
             }
+            while inactiveIndex < inactiveSpans.Count && inactiveSpans[inactiveIndex].End <= token.Span.Start {
+                inactiveIndex++
+            }
+            if inactiveIndex < inactiveSpans.Count && inactiveSpans[inactiveIndex].Start <= token.Span.Start {
+                PushRange(
+                    builder,
+                    text,
+                    token.Span.Start,
+                    token.Span.End,
+                    SemanticTokenType.Comment,
+                    []SemanticTokenModifier{SemanticTokenModifier.Inactive}
+                )
+                continue
+            }
             // Interpolated string literals are decomposed: literal text is classified as String,
             // while the hole expressions are tokenized as real code (identifiers, numbers).
             if token.Kind == SyntaxKind.InterpolatedStringToken {
-                EmitInterpolatedStringTokens(builder, tree, text, token.Span, compilation, declarationPositions, ct)
+                EmitInterpolatedStringTokens(
+                    builder,
+                    tree,
+                    text,
+                    token.Span,
+                    resolvedCompilation,
+                    declarationPositions,
+                    ct
+                )
                 continue
             }
             // For identifiers, resolve using the token from the parsed tree at the same position
             // (ParseTokens creates tokens in a different tree that won't resolve in the compilation)
             var resolveToken SyntaxToken? = token
-            if token.Kind == SyntaxKind.IdentifierToken && compilation != nil {
+            if token.Kind == SyntaxKind.IdentifierToken && resolvedCompilation != nil {
                 resolveToken = SemanticLookup.FindTokenAt(tree, token.Span.Start)
                 if resolveToken == nil || resolveToken.Kind != SyntaxKind.IdentifierToken {
                     continue
                 }
             }
-            let classification = ClassifyToken(resolveToken!!, compilation, declarationPositions, ct)
+            let classification = ClassifyToken(resolveToken!!, resolvedCompilation, declarationPositions, ct)
             if classification == nil {
                 continue
             }
@@ -110,6 +158,24 @@ shared class SemanticTokensComputer {
             let line = text.GetLineIndex(token.Span.Start)
             let character = token.Span.Start - text.Lines[line].Start
             builder.Push(line, character, token.Span.Length, tokenType, modifiers)
+        }
+    }
+
+    private func CollectInactiveSpans(
+        node SyntaxNode,
+        compilation Compilation,
+        spans List[TextSpan],
+        ct CancellationToken
+    ) {
+        ct.ThrowIfCancellationRequested()
+        if !compilation.IsActive(node) {
+            spans.Add(node.Span)
+            return
+        }
+        for child in node.GetChildren() {
+            if child is not SyntaxToken {
+                CollectInactiveSpans(child, compilation, spans, ct)
+            }
         }
     }
 
@@ -133,15 +199,9 @@ shared class SemanticTokensComputer {
         let holeSpans = List[TextSpan]()
         if node != nil {
             for holeExpr in node.HoleExpressions {
-                if holeExpr
-                    .Span
-                    .Length > 0 &&
-                    holeExpr
-                    .Span
-                    .Start >= literalSpan.Start &&
-                    holeExpr
-                    .Span
-                    .End <= literalSpan.End {
+                if holeExpr.Span.Length > 0 &&
+                    holeExpr.Span.Start >= literalSpan.Start &&
+                    holeExpr.Span.End <= literalSpan.End {
                     holeSpans.Add(holeExpr.Span)
                 }
                 let leaves = List[SyntaxToken]()
@@ -201,10 +261,7 @@ shared class SemanticTokensComputer {
 
     private func FindInterpolatedNode(node SyntaxNode, literalStart int32) InterpolatedStringExpressionSyntax? {
         if node is InterpolatedStringExpressionSyntax interpolated &&
-            interpolated
-            .StringToken
-            .Span
-            .Start == literalStart {
+            interpolated.StringToken.Span.Start == literalStart {
             return interpolated
         }
         for child in node.GetChildren() {
@@ -312,7 +369,7 @@ shared class SemanticTokensComputer {
                 positions.Add(propertyDesignation.Span.Start)
             }
             case slicePattern is SlicePatternSyntax when slicePattern.CaptureIdentifier != nil {
-                positions.Add(slicePattern.CaptureIdentifier!!.Span.Start)
+                positions.Add(slicePattern.CaptureIdentifier.Span.Start)
             }
         }
         for child in node.GetChildren() {

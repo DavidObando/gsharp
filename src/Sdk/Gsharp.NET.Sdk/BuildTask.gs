@@ -81,6 +81,12 @@ open class BuildTask : Task, ICancelableTask {
     /// `Deterministic` property.
     prop Deterministic string?
 
+    /// Gets or sets whether .NET 11 Runtime Async emission is enabled (GSharpRuntimeAsync MSBuild property).
+    prop RuntimeAsync string?
+
+    /// Gets or sets compiler feature flags (Features MSBuild property, e.g. runtime-async=on).
+    prop Features string?
+
     /// Gets or sets the assembly version stamped on the output.
     prop Version string?
 
@@ -95,6 +101,9 @@ open class BuildTask : Task, ICancelableTask {
 
     /// Gets or sets the comma-separated list of diagnostic IDs to suppress (NoWarn MSBuild property).
     prop NoWarn string?
+
+    /// Gets or sets the conditional symbols supplied by the project.
+    prop DefineConstants string?
 
     /// Gets or sets a value indicating whether all warnings should be treated as errors
     /// (TreatWarningsAsErrors MSBuild property).
@@ -133,6 +142,19 @@ open class BuildTask : Task, ICancelableTask {
         }
         set {
             _references = value
+        }
+    }
+
+    /// Gets or sets the roots of the targeting packs that MSBuild resolved, forwarded to gsc via
+    /// /targetingpack: (ADR-0208, #6365). gsc takes framework effect trust from these packs.
+    private var _targetingPacks[]ITaskItem = Array.Empty[ITaskItem]()!!
+
+    prop TargetingPacks[]ITaskItem {
+        get {
+            return _targetingPacks
+        }
+        set {
+            _targetingPacks = value
         }
     }
 
@@ -277,6 +299,9 @@ open class BuildTask : Task, ICancelableTask {
         if ParseBool(this.Deterministic) {
             args.Add("/deterministic+")
         }
+        if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
+            args.Add("/runtime-async+")
+        }
         if !string.IsNullOrEmpty(this.Version) {
             args.Add("/version:${this.Version}")
         }
@@ -289,6 +314,17 @@ open class BuildTask : Task, ICancelableTask {
         if !string.IsNullOrEmpty(this.NoWarn) {
             args.Add("/nowarn:${this.NoWarn}")
         }
+        if let defineConstants = this.DefineConstants {
+            let symbols = Regex
+                .Split(defineConstants, "[;,\\s]+")
+                .Where((name string) -> name.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy((name string) -> name, StringComparer.Ordinal)
+                .ToArray()
+            if symbols.Length > 0 {
+                args.Add(QuoteIfNeeded("/define:" + string.Join(";", symbols)))
+            }
+        }
         if !string.IsNullOrEmpty(this.WarningsAsErrors) {
             args.Add("/warnaserror+:${this.WarningsAsErrors}")
         }
@@ -300,6 +336,15 @@ open class BuildTask : Task, ICancelableTask {
         }
         for r in this.References {
             args.Add(QuoteIfNeeded("/r:${r.ItemSpec}"))
+        }
+        // Sorted and distinct for a deterministic rsp.
+        for pack in this
+            .TargetingPacks
+            .Select((item ITaskItem) -> item.ItemSpec)
+            .Where((path string) -> !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy((path string) -> path, StringComparer.Ordinal) {
+            args.Add(QuoteIfNeeded("/targetingpack:$pack"))
         }
         for analyzer in this.GsAnalyzers {
             args.Add(QuoteIfNeeded("/gsanalyzer:${analyzer.ItemSpec}"))
@@ -326,9 +371,7 @@ open class BuildTask : Task, ICancelableTask {
             if !string.IsNullOrWhiteSpace(name) &&
                 (
                 string.Equals(resource.GetMetadata("Type"), "Resx", StringComparison.OrdinalIgnoreCase) ||
-                    resource
-                    .ItemSpec
-                    .EndsWith(".resources", StringComparison.OrdinalIgnoreCase)
+                    resource.ItemSpec.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)
             ) &&
                 !name!!.EndsWith(".resources", StringComparison.Ordinal) {
                 name += ".resources"
@@ -617,5 +660,45 @@ open class BuildTask : Task, ICancelableTask {
         /// empty / null / unrecognized values as `false`.
         private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) && bool.TryParse(value, out var b) &&
             b
+
+        /// Resolves whether Runtime Async is enabled from GSharpRuntimeAsync and Features (ADR-0232, #6340).
+        /// Explicit GSharpRuntimeAsync always wins over Features.
+        internal func ResolveRuntimeAsync(runtimeAsync string?, features string?) bool {
+            if runtimeAsync != nil && !string.IsNullOrWhiteSpace(runtimeAsync) {
+                return ParseBool(runtimeAsync.Trim())
+            }
+            if features == nil || string.IsNullOrWhiteSpace(features) {
+                return false
+            }
+            var enabled = false
+            for rawEntry in features.Split([]char{';', ','}, StringSplitOptions.RemoveEmptyEntries) {
+                let entry = rawEntry.Trim()
+                let eq = entry.IndexOf('=')
+                if eq <= 0 {
+                    continue
+                }
+                let key = entry.Substring(0, eq).Trim()
+                if !string.Equals(key, "runtime-async", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+                let rawValue = entry.Substring(eq + 1).Trim()
+                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    rawValue,
+                    "true",
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
+                    rawValue == "1" {
+                    enabled = true
+                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    rawValue,
+                    "false",
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
+                    rawValue == "0" {
+                    enabled = false
+                }
+            }
+            return enabled
+        }
     }
 }

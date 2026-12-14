@@ -29,6 +29,20 @@ class BoundBlockExpression : BoundExpression {
         get;
     }
 
+    /// Gets or sets the original pre-conversion index argument captured by a native-slice
+    /// index block, for semantic-model recovery only (#6204).
+    internal prop CapturedIndexExpression BoundExpression? {
+        get;
+        set;
+    }
+
+    /// Gets or sets whether this block is a compiler-synthesized receiver-capture
+    /// wrapper rather than a user-written block expression (#6388).
+    internal prop IsSyntheticCapture bool {
+        get;
+        set;
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```

@@ -15,6 +15,7 @@ import System
 import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Globalization
 import System.Reflection
 import System.Reflection.Metadata
@@ -217,6 +218,42 @@ internal class StateMachineEmitter {
         internal set {
             _asyncStateMachinePlans = value
         }
+    }
+
+    /// Gets or sets the Runtime Async method plans produced by `AsyncStateMachineRewriter` (ADR-0232, #6340).
+    private var _runtimeAsyncPlans ImmutableArray[RuntimeAsyncMethodPlan] = ImmutableArray[RuntimeAsyncMethodPlan].Empty
+
+    prop RuntimeAsyncPlans ImmutableArray[RuntimeAsyncMethodPlan] {
+        get {
+            return _runtimeAsyncPlans
+        }
+        internal set {
+            _runtimeAsyncPlans = value
+        }
+    }
+
+    /// Finds the Runtime Async plan for [`function`](paramref), if any.
+    internal func TryGetRuntimeAsyncPlan(
+        function FunctionSymbol?,
+        @NotNullWhen(true) out plan RuntimeAsyncMethodPlan?
+    ) bool {
+        plan = nil
+        if function == nil || this._runtimeAsyncPlans.IsDefaultOrEmpty {
+            return false
+        }
+        for candidate in this._runtimeAsyncPlans {
+            if candidate.Function == function ||
+                (
+                function.Declaration != nil && object.ReferenceEquals(
+                    candidate.Function.Declaration,
+                    function.Declaration
+                )
+            ) {
+                plan = candidate
+                return true
+            }
+        }
+        return false
     }
 
     /// Gets or sets the iterator state-machine plans produced by
@@ -665,10 +702,15 @@ internal class StateMachineEmitter {
             // symbolic encoder so the GetEnumerator signature stays
             // strongly typed as `IEnumerator<Shape>`.
             let elementNeedsSymbolicEnumerator = TypeSymbol.RequiresSymbolicProjection(plan.ElementType) ||
-                plan
-                .ElementType
-                .ClrType == nil ||
-                (plan.ElementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}})
+                plan.ElementType.ClrType == nil ||
+                (
+                plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
+                    (
+                    planElemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                        planElemUnderlying
+                    )
+                )
+            )
             let getEnumeratorType = if elementNeedsSymbolicEnumerator {
                 cast[TypeSymbol](
                     ImportedTypeSymbol.GetConstructed(
@@ -877,8 +919,8 @@ internal class StateMachineEmitter {
             let parameterValueFactory(ParameterSymbol) -> BoundExpression = (
                 parameter ParameterSymbol
             ) -> BoundVariableExpression(nil, parameter)
-            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter != nil {
-                BoundVariableExpression(nil, plan.Function.ThisParameter)
+            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter is {} planThis {
+                BoundVariableExpression(nil, planThis)
             } else {
                 default(BoundVariableExpression?)
             }
@@ -1145,10 +1187,11 @@ internal class StateMachineEmitter {
             // so the MoveNext body can access instance members of the enclosing
             // class across yield/await suspension points.
             var thisProxyField FieldSymbol? = nil
-            if plan.Function.ThisParameter != nil && plan.Function.ReceiverType != nil {
-                thisProxyField = FieldSymbol("<>4__this", plan.Function.ReceiverType, Accessibility.Public)
-                fields.Add(thisProxyField)
-                fieldMap[plan.Function.ThisParameter!!] = thisProxyField
+            if plan.Function.ThisParameter is {} thisParam && plan.Function.ReceiverType is {} receiverType {
+                let proxy = FieldSymbol("<>4__this", receiverType, Accessibility.Public)
+                thisProxyField = proxy
+                fields.Add(proxy)
+                fieldMap[thisParam] = proxy
             }
             var hoistedOrdinal = 1
             for local in plan.HoistedLocals {
@@ -1266,7 +1309,14 @@ internal class StateMachineEmitter {
                 // referencing the user TypeDef.
                 let enumeratorType = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
                     elementType.ClrType == nil ||
-                    (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+                    (
+                    elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                        (
+                        elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                            elemUnderlying
+                        )
+                    )
+                ) {
                     cast[TypeSymbol](
                         ImportedTypeSymbol.GetConstructed(
                             typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(typeof(object)),
@@ -1804,7 +1854,10 @@ internal class StateMachineEmitter {
                 if ecAttr == nil {
                     continue
                 }
-                if userParam.Type?.ClrType.IsSameAs(typeof(CancellationToken)) != true {
+                let isCancellationToken = userParam.Type?.ClrType.IsSameAs(typeof(CancellationToken)) == true ||
+                    MetadataSymbolEmitter.GetHandleBackedFullName(userParam.Type?.UnwrapAnyNullability()) ==
+                "System.Threading.CancellationToken"
+                if !isCancellationToken {
                     // Binder already reported GS0207; skip emit-time threading.
                     continue
                 }
@@ -2013,10 +2066,8 @@ internal class StateMachineEmitter {
         }
         // Issue #641: capture `this` into <>4__this so MoveNext can access
         // instance members of the enclosing class.
-        if thisProxyField != nil && kickoffFunction.ThisParameter != nil {
-            initializers.Add(
-                BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffFunction.ThisParameter))
-            )
+        if thisProxyField != nil && kickoffFunction.ThisParameter is {} kickoffThis {
+            initializers.Add(BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffThis)))
         }
         return BoundStructLiteralExpression(nil, smClass, initializers.ToImmutable())
     }
@@ -2028,6 +2079,8 @@ internal class StateMachineEmitter {
     func SynthesizeAsyncLambdaStateMachines(literals List[BoundFunctionLiteralExpression], hostPackage PackageSymbol) {
         let packageName = hostPackage?.Name ?? this.emitCtx.Program.PackageName ?? string.Empty
         let plans = this.AsyncStateMachinePlans.ToBuilder()
+        let runtimePlans = this.RuntimeAsyncPlans.ToBuilder()
+        var addedRuntimePlan = false
         for literal in literals {
             if !literal.Function.IsAsync {
                 continue
@@ -2052,7 +2105,20 @@ internal class StateMachineEmitter {
             }
             // Lambda bodies are not pre-lowered (the Lowerer doesn't descend into
             // BoundFunctionLiteralExpression). Lower before the async pipeline.
-            body = cast[BoundBlockStatement](Lowerer.Lower(body!!))
+            body = cast[BoundBlockStatement](Lowerer.Lower(body!!, this.emitCtx.References))
+            if AsyncStateMachineRewriter.RewriteSingleRuntimeAsync(
+                literal.Function,
+                kickoffFunction,
+                body,
+                this.emitCtx.References,
+                this.emitCtx.RuntimeAsyncCapabilities
+            ) is {} runtimePlan {
+                runtimePlans.Add(runtimePlan)
+                this.lambdaBodies[kickoffFunction] = runtimePlan.LoweredBody
+                addedRuntimePlan = true
+                continue
+            }
+            kickoffFunction.IsRuntimeAsyncEmitted = false
             let plan AsyncStateMachinePlan? = AsyncStateMachineRewriter.RewriteSingle(
                 kickoffFunction,
                 body,
@@ -2071,6 +2137,9 @@ internal class StateMachineEmitter {
             plans.Add(plan)
         }
         this.AsyncStateMachinePlans = plans.ToImmutable()
+        if addedRuntimePlan {
+            this.RuntimeAsyncPlans = runtimePlans.ToImmutable()
+        }
     }
 
     /// Emits the `MoveNext()` method body for an async state machine, using

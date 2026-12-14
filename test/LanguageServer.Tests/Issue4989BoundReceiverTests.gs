@@ -157,10 +157,7 @@ class Holder BASE_TYPE {
                 Assert.Equal("CompletionContracts.Api", selected.Method.DeclaringType?.FullName)
                 Assert.Equal("System.Int32", selected.Method.GetParameters()[0].ParameterType.FullName)
                 Assert.Equal("CompletionContracts", selected.Method.Module.Assembly.GetName().Name)
-                Assert.Equal(
-                    selected.Method,
-                    BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token))
-                )
+                AssertImportedMemberMatches(selected.Method, BoundSemantics.GetImportedSymbol(compilation, token))
                 argument = selected.Arguments[0]
             }
             Assert.Same(
@@ -177,11 +174,9 @@ class Holder BASE_TYPE {
             Assert.Equal("System.String", following.Method.DeclaringType?.FullName)
             Assert.Equal("ToString", following.Method.Name)
             Assert.Empty(following.Method.GetParameters())
-            Assert.Equal(
+            AssertImportedMemberMatches(
                 following.Method,
-                BoundSemantics.GetMemberInfo(
-                    BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-                )
+                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
             )
             AssertIndexedHover(
                 content,
@@ -192,15 +187,8 @@ class Holder BASE_TYPE {
             Assert.DoesNotContain(
                 compilation.BoundProgram.Functions[run].DescendantsAndSelf().OfType[BoundImportedCallExpression](),
                 (c BoundImportedCallExpression) ->
-                c
-                    .Function
-                    .Method
-                    .DeclaringType
-                    ?.FullName == "Gsharp.Concurrency.Blocking" &&
-                    c
-                    .Function
-                    .Method
-                    .Name == "Wait"
+                c.Function.Method.DeclaringType?.FullName == "Gsharp.Concurrency.Blocking" &&
+                    c.Function.Method.Name == "Wait"
             )
         } finally {
             Directory.Delete(root, recursive: true)
@@ -313,11 +301,9 @@ class HolderOWNER_GENERIC {
             TypeSymbol.String,
             BoundSemantics.GetExpressionType(compilation, Assert.IsType[CallExpressionSyntax](token.Parent))
         )
-        Assert.Equal(
+        AssertImportedMemberMatches(
             typeof(string).GetMethod("ToString", Type.EmptyTypes),
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
         )
         AssertIndexedHover(
             content,
@@ -368,17 +354,13 @@ class Holder {
         Assert.Empty(compilation.GlobalScope.Diagnostics)
         Assert.Empty(compilation.BoundProgram.Diagnostics)
         let method = typeof(int32).GetMethod("ToString", Type.EmptyTypes)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             method,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 1))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 1))
         )
-        Assert.Equal(
+        AssertImportedMemberMatches(
             method,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
         )
         AssertIndexedHover(
             content,
@@ -500,11 +482,9 @@ class Holder {
         }
         let token = TokenAt(content, source, "Address.ToString()", 0)
         let method = typeof(System.Uri).GetMethod("ToString", Type.EmptyTypes)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             method,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 1))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 1))
         )
         AssertIndexedHover(
             content,
@@ -512,11 +492,9 @@ class Holder {
             "ToString",
             "func (System.Uri) ToString() string"
         )
-        Assert.Equal(
+        AssertImportedMemberMatches(
             method,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
         )
         AssertIndexedHover(
             content,
@@ -634,17 +612,17 @@ async func AuthoredCaller() {
             model.GetBoundNode(Assert.IsType[CallExpressionSyntax](authoredToken.Parent))
         )
         Assert.Equal(bridge.Function.Method, authored.Function.Method)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             authored.Function.Method,
-            BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, authoredToken))
+            BoundSemantics.GetImportedSymbol(compilation, authoredToken)
         )
         let token = TokenAt(content, source, "Values(1)", 0)
         Assert.Same(expected, BoundSemantics.GetSymbol(compilation, token))
         Assert.Same(expected, SemanticLookup.ResolveSymbol(compilation, token))
         let authoredAsyncToken = TokenAt(content, source, "Wait[", 1)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             authored.Function.Method,
-            BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, authoredAsyncToken))
+            BoundSemantics.GetImportedSymbol(compilation, authoredAsyncToken)
         )
         Assert.IsType[BoundImportedCallExpression](
             model.GetBoundNode(Assert.IsType[CallExpressionSyntax](authoredAsyncToken.Parent))
@@ -662,11 +640,9 @@ async func AuthoredCaller() {
         AssertPosition(declaration, definition.Range.Start)
         AssertPosition(Position(declaration.Line, declaration.Character + "Values".Length), definition.Range.End)
         if chained {
-            Assert.Equal(
+            AssertImportedMemberMatches(
                 typeof(string).GetMethod("ToString", Type.EmptyTypes),
-                BoundSemantics.GetMemberInfo(
-                    BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-                )
+                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
             )
             AssertIndexedHover(
                 content,
@@ -811,11 +787,9 @@ class HolderGENERIC {
                 SemanticLookup.ResolveSymbol(compilation, argument)
             )
         }
-        Assert.Equal(
+        AssertImportedMemberMatches(
             typeof(string).GetProperty("Length"),
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Length", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Length", 0))
         )
         Assert.Same(
             owner.Fields.Single((f FieldSymbol) -> f.Name == "Other"),
@@ -957,11 +931,9 @@ CALLER_MODIFIERfunc Run(ch chan[string]) {
         AssertIndexedHover(content, position, "Values", declaredHover.Contents.ToString().Split('\n')[1])
         if chained {
             let method = typeof(string).GetMethod("ToString", Type.EmptyTypes)
-            Assert.Equal(
+            AssertImportedMemberMatches(
                 method,
-                BoundSemantics.GetMemberInfo(
-                    BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-                )
+                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
             )
             AssertIndexedHover(
                 content,
@@ -1039,11 +1011,9 @@ class Holder {
         Assert.DoesNotContain(owner.Properties, (p PropertySymbol) -> object.ReferenceEquals(p, property))
         Assert.Null(property.GetterSymbol)
         let method = typeof(int32).GetMethod("ToString", Type.EmptyTypes)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             method,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
         )
         AssertIndexedHover(
             content,
@@ -1085,11 +1055,11 @@ func Run() {
         Assert.Empty(compilation.BoundProgram.Diagnostics)
         let method = typeof(Uri).GetMethod("ToString", Type.EmptyTypes)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var actual)
         )
-        Assert.Equal(method, actual)
+        AssertImportedMemberMatches(method, actual)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -1118,17 +1088,13 @@ func Run() {
             compilation.GetSemanticModel(content.SyntaxTree).GetBoundNode(root!!)
         )
         let expected = plain.Method
-        Assert.Equal(
+        AssertImportedMemberMatches(
             expected,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()", 1))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()", 1))
         )
-        Assert.Equal(
+        AssertImportedMemberMatches(
             expected,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
         )
         let plainHover = Assert.IsType[Hover](
             HoverComputer.ComputeHover(content, LanguageServerTestHelpers.PositionOf(source, "ToString()", 1))
@@ -1231,17 +1197,13 @@ func Run[T StaticContracts.IDerivedTYPE_ARGUMENTS]() {
             )
                 .Method
             Assert.Equal(expected, outer.Method)
-            Assert.Equal(
+            AssertImportedMemberMatches(
                 expected,
-                BoundSemantics.GetMemberInfo(
-                    BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
-                )
+                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "ToString()[^1]", 0))
             )
-            Assert.Equal(
+            AssertImportedMemberMatches(
                 selected.ClrMethod,
-                BoundSemantics.GetMemberInfo(
-                    BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Make()", 0))
-                )
+                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Make()", 0))
             )
             AssertIndexedHover(
                 content,
@@ -1300,11 +1262,11 @@ func Run() {
         let method = typeof(int32).GetMethod("ToString", Type.EmptyTypes)
         Assert.Equal(method, call.Method)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var actual)
         )
-        Assert.Equal(method, actual)
+        AssertImportedMemberMatches(method, actual)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -1363,11 +1325,11 @@ func Run[T IFactory]() {
         let method = typeof(string).GetMethod("ToString", Type.EmptyTypes)
         Assert.Equal(method, call.Method)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var actual)
         )
-        Assert.Equal(method, actual)
+        AssertImportedMemberMatches(method, actual)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -1501,11 +1463,11 @@ func Run() {
             }
         ).GetMethod("ToString", Type.EmptyTypes)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var actual)
         )
-        Assert.Equal(method, actual)
+        AssertImportedMemberMatches(method, actual)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -2279,14 +2241,22 @@ func Run(uri Uri) {
         position.Character += expression.IndexOf("." + member, StringComparison.Ordinal) + 1
         AssertIndexedHover(content, position, member, signature)
         let token = SemanticLookup.FindTokenAt(content.SyntaxTree, SemanticLookup.ToOffset(content, position))!!
-        let imported = Assert.IsAssignableFrom[System.Reflection.MemberInfo](
-            BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token))
-        )
-        Assert.Equal(declaringType, imported.DeclaringType)
+        let imported = BoundSemantics.GetImportedMemberMetadata(BoundSemantics.GetImportedSymbol(compilation, token))
+        Assert.NotNull(imported)
+        let expectedDeclaringName = if declaringType.IsGenericType && !declaringType.IsGenericTypeDefinition {
+            declaringType.GetGenericTypeDefinition().FullName
+        } else {
+            declaringType.FullName
+        }
+        Assert.Equal(expectedDeclaringName, imported?.DeclaringType?.MetadataFullName)
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var navigation)
         )
-        Assert.Equal(imported, navigation)
+        let navigationMeta = BoundSemantics.GetImportedMemberMetadata(navigation)
+        Assert.NotNull(navigationMeta)
+        Assert.Equal(imported?.Name, navigationMeta?.Name)
+        Assert.Equal(imported?.MetadataToken, navigationMeta?.MetadataToken)
+        Assert.Equal(imported?.DeclaringType?.MetadataFullName, navigationMeta?.DeclaringType?.MetadataFullName)
     }
 
     @Fact
@@ -2433,10 +2403,8 @@ func Run(memory MEMORY_TYPE) string {
         Assert.Equal(TypeSymbol.Int32, dereference.Type)
         for var occurrence = 0; occurrence < 2; occurrence++ {
             let token = TokenAt(content, source, "Span[0]", occurrence)
-            let property = Assert.IsAssignableFrom[System.Reflection.PropertyInfo](
-                BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token))
-            )
-            Assert.Equal(declaringType.GetProperty("Span"), property)
+            let expectedProperty = declaringType.GetProperty("Span")
+            AssertImportedMemberMatches(expectedProperty, BoundSemantics.GetImportedSymbol(compilation, token))
             AssertIndexedHover(
                 content,
                 LanguageServerTestHelpers.PositionOf(source, "Span[0]", occurrence),
@@ -2446,13 +2414,13 @@ func Run(memory MEMORY_TYPE) string {
             Assert.True(
                 MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var navigation)
             )
-            Assert.Equal(property, navigation)
+            AssertImportedMemberMatches(expectedProperty, navigation)
         }
         let call = TokenAt(content, source, "ToString()", 0)
-        let method = Assert.IsAssignableFrom[System.Reflection.MethodInfo](
-            BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, call))
-        )
-        Assert.Equal(typeof(int32), method.DeclaringType)
+        let methodMeta = BoundSemantics.GetImportedMemberMetadata(BoundSemantics.GetImportedSymbol(compilation, call))
+        Assert.NotNull(methodMeta)
+        Assert.Equal(ImportedMemberKind.Method, methodMeta?.Kind)
+        Assert.Equal("System.Int32", methodMeta?.DeclaringType?.MetadataFullName)
         Assert.Equal(typeof(int32), BoundSemantics.GetExpressionType(compilation, indexSyntax)?.ClrType)
     }
 
@@ -2824,11 +2792,11 @@ func Run() {
         ).GetMethod("ToString", Type.EmptyTypes)
         Assert.Equal(method, call.Method)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var metadata)
         )
-        Assert.Equal(method, metadata)
+        AssertImportedMemberMatches(method, metadata)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -3129,7 +3097,7 @@ func Run() {
         let outerToken = TokenAt(content, source, "ToString()[^1]", 0)
         let method = typeof(string).GetMethod("ToString", Type.EmptyTypes)
         Assert.Equal(method, outerCall.Method)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, outerToken)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, outerToken))
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -3162,11 +3130,11 @@ func Run() {
         Assert.IsType[BoundLiteralExpression](call.Receiver)
         let method = typeof(byte).GetMethod("ToString", Type.EmptyTypes)
         Assert.Equal(method, call.Method)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var navigation)
         )
-        Assert.Equal(method, navigation)
+        AssertImportedMemberMatches(method, navigation)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -3198,9 +3166,7 @@ func Run() {
         let owner = compilation.GlobalScope.Structs.Single((type StructSymbol) -> type.Name == "Holder")
         let expected = owner.StaticMethods.Single(
             (method FunctionSymbol) -> method.Name == "Values" &&
-                method
-                .Parameters
-                .Length == 1 &&
+                method.Parameters.Length == 1 &&
                 object.ReferenceEquals(method.Parameters[0].Type, TypeSymbol.Int32)
         )
         let position = LanguageServerTestHelpers.PositionOf(source, "Values(1)")
@@ -3230,19 +3196,17 @@ func Run() {
         Assert.Empty(compilation.BoundProgram.Diagnostics)
         let field = typeof(decimal).GetField("Zero")
         Assert.True(field?.IsInitOnly)
-        Assert.Equal(
+        AssertImportedMemberMatches(
             field,
-            BoundSemantics.GetMemberInfo(
-                BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Zero.ToString", 0))
-            )
+            BoundSemantics.GetImportedSymbol(compilation, TokenAt(content, source, "Zero.ToString", 0))
         )
         let method = typeof(decimal).GetMethod("ToString", Type.EmptyTypes)
         let token = TokenAt(content, source, "ToString()[^1]", 0)
-        Assert.Equal(method, BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token)))
+        AssertImportedMemberMatches(method, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var navigation)
         )
-        Assert.Equal(method, navigation)
+        AssertImportedMemberMatches(method, navigation)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, "ToString()[^1]"),
@@ -3393,13 +3357,11 @@ func Run() {
         let token = TokenAt(content, source, memberName + "[", 0)
         let expected = cast[System.Reflection.MemberInfo?](owner.GetProperty(memberName)) ?? owner.GetField(memberName)
         Assert.NotNull(expected)
-        let actual = BoundSemantics.GetMemberInfo(BoundSemantics.GetImportedSymbol(compilation, token))
-        Assert.Equal(expected, actual)
-        Assert.Equal(owner, actual?.DeclaringType)
+        AssertImportedMemberMatches(expected, BoundSemantics.GetImportedSymbol(compilation, token))
         Assert.True(
             MemberTokenResolver.TryResolveImportedMember(content.SyntaxTree, compilation, token, out var navigation)
         )
-        Assert.Equal(expected, navigation)
+        AssertImportedMemberMatches(expected, navigation)
         AssertIndexedHover(
             content,
             LanguageServerTestHelpers.PositionOf(source, memberName + "["),
@@ -3637,6 +3599,25 @@ func Run(runner Runner) {
         private func AssertPosition(expected Position, actual Position) {
             Assert.Equal(expected.Line, actual.Line)
             Assert.Equal(expected.Character, actual.Character)
+        }
+
+        private func AssertImportedMemberMatches(expected System.Reflection.MemberInfo?, actual Symbol?) {
+            Assert.NotNull(expected)
+            let metadata = BoundSemantics.GetImportedMemberMetadata(actual)
+            Assert.NotNull(metadata)
+            if expected is {} expectedMember && metadata is {} actualMetadata {
+                Assert.Equal(expectedMember.Name, actualMetadata.Name)
+                Assert.Equal(expectedMember.MetadataToken, actualMetadata.MetadataToken)
+                let declaring = expectedMember.DeclaringType
+                if declaring != nil {
+                    let def = if declaring.IsGenericType && !declaring.IsGenericTypeDefinition {
+                        declaring.GetGenericTypeDefinition()
+                    } else {
+                        declaring
+                    }
+                    Assert.Equal(def.FullName, actualMetadata.DeclaringType?.MetadataFullName)
+                }
+            }
         }
 
         private const GenericInterfaceSource string = `package Repro

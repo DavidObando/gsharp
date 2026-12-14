@@ -99,7 +99,10 @@ func FieldValue(v Fld[Node, int32]) int32 {
                 Assert.Equal(1, Invoke(program, "CountField"))
                 Assert.Equal(
                     1,
-                    GetMethod(program, "CountGeneric").MakeGenericMethod(typeof(string)).Invoke(nil, default([]?object))
+                    GetMethod(program, "CountGeneric").MakeGenericMethod(typeof(string)).Invoke(
+                        nil,
+                        default([]?object?)
+                    )
                 )
             }
         )
@@ -123,7 +126,7 @@ func FieldValue(v Fld[Node, int32]) int32 {
     shared {
         private func Invoke(program Type, name string) object? -> GetMethod(program, name).Invoke(
             nil,
-            default([]?object)
+            default([]?object?)
         )
 
         private func GetMethod(type Type, name string) MethodInfo -> type.GetMethod(
@@ -209,7 +212,7 @@ func FieldValue(v Fld[Node, int32]) int32 {
             // Probe.GView<T>: GetEnumerator() returns GView<T>.Enumerator.
             let view = moduleBuilder.DefineType("Probe.GView`1", structAttrs, parent: typeof(ValueType))
             let viewParams = view.DefineGenericParameters("T")
-            view.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+            view.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
             let viewEnumerator = view.DefineNestedType("Enumerator", nestedAttrs, parent: typeof(ValueType))
             let viewEnumeratorParams = viewEnumerator.DefineGenericParameters("T")
             EmitOneShotEnumerator(viewEnumerator, viewEnumeratorParams[0], currentIsField: false)
@@ -223,7 +226,7 @@ func FieldValue(v Fld[Node, int32]) int32 {
             // whose Current is its first type argument.
             let swap = moduleBuilder.DefineType("Probe.Swap`2", structAttrs, parent: typeof(ValueType))
             let swapParams = swap.DefineGenericParameters("A", "B")
-            swap.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+            swap.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
             let swapEnumerator = swap.DefineNestedType("Enumerator", nestedAttrs, parent: typeof(ValueType))
             let swapEnumeratorParams = swapEnumerator.DefineGenericParameters("A", "B")
             EmitOneShotEnumerator(swapEnumerator, swapEnumeratorParams[0], currentIsField: false)
@@ -236,7 +239,7 @@ func FieldValue(v Fld[Node, int32]) int32 {
             // Probe.Fld<A, B>: the enumerator's Current is a public field of type A.
             let fld = moduleBuilder.DefineType("Probe.Fld`2", structAttrs, parent: typeof(ValueType))
             let fldParams = fld.DefineGenericParameters("A", "B")
-            fld.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+            fld.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
             let fldEnumerator = fld.DefineNestedType("Enumerator", nestedAttrs, parent: typeof(ValueType))
             let fldEnumeratorParams = fldEnumerator.DefineGenericParameters("A", "B")
             EmitOneShotEnumerator(fldEnumerator, fldEnumeratorParams[0], currentIsField: true)

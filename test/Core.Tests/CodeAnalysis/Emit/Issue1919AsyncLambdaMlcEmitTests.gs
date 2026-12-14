@@ -189,9 +189,9 @@ RunAllAsync().GetAwaiter().GetResult()`
                     entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } catch (ex TargetInvocationException) when ex.InnerException is AggregateException agg {

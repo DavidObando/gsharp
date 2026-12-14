@@ -113,7 +113,7 @@ class Node0 { public var Marker int32 = 1 }
                 analyzerType!!,
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: nil,
-                args: []object{diagnostics},
+                args: []object? {diagnostics},
                 culture: nil
             )
         )
@@ -175,7 +175,7 @@ func Main() { let outer = Outer{} }`))
                 analyzerType!!,
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: nil,
-                args: []object{diagnostics},
+                args: []object? {diagnostics},
                 culture: nil
             )
         )
@@ -224,7 +224,7 @@ Child(7)`.Replace(
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
         let type = result.Value!!.GetType()
-        let other object? = Activator.CreateInstance(type, []object{7})
+        let other object? = Activator.CreateInstance(type, []object? {7})
         let dataBase Type? = type.BaseType!!.BaseType
         let field FieldInfo? = dataBase!!.GetField("BaseValue")
         Assert.NotNull(field)
@@ -232,10 +232,10 @@ Child(7)`.Replace(
         field!!.SetValue(other, 2)
         let baseEquality MethodInfo? = typeof(IEquatable[_]).MakeGenericType(dataBase!!).GetMethod("Equals")
         Assert.NotNull(baseEquality)
-        Assert.Equal(false, baseEquality!!.Invoke(result.Value, []object{other}))
+        Assert.Equal(false, baseEquality!!.Invoke(result.Value, []object? {other}))
         Assert.False(result.Value!!.Equals(other))
         field!!.SetValue(other, 1)
-        Assert.Equal(true, baseEquality!!.Invoke(result.Value, []object{other}))
+        Assert.Equal(true, baseEquality!!.Invoke(result.Value, []object? {other}))
         Assert.True(result.Value!!.Equals(other))
     }
 
@@ -642,7 +642,7 @@ Child(7)`.Replace(
         Assert.Null(result.UnhandledException)
         Assert.NotNull(result.Value)
         let type = result.Value!!.GetType()
-        let other object? = Activator.CreateInstance(type, []object{7})
+        let other object? = Activator.CreateInstance(type, []object? {7})
         let field FieldInfo? = type.BaseType!!.GetField("BaseValue")
         Assert.NotNull(field)
         field!!.SetValue(result.Value, 1)
@@ -650,10 +650,10 @@ Child(7)`.Replace(
         Assert.False(result.Value!!.Equals(other))
         let baseEquality MethodInfo? = typeof(IEquatable[_]).MakeGenericType(type.BaseType!!).GetMethod("Equals")
         Assert.NotNull(baseEquality)
-        Assert.Equal(false, baseEquality!!.Invoke(result.Value, []object{other}))
+        Assert.Equal(false, baseEquality!!.Invoke(result.Value, []object? {other}))
         field!!.SetValue(other, 1)
         Assert.True(result.Value!!.Equals(other))
-        Assert.Equal(true, baseEquality!!.Invoke(result.Value, []object{other}))
+        Assert.Equal(true, baseEquality!!.Invoke(result.Value, []object? {other}))
     }
 
     @Fact

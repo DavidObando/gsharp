@@ -4,12 +4,25 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Immutable
+import System.Threading
 
 /// Represents a variable symbol in the language.
 abstract class VariableSymbol : Symbol {
     private var declaringSyntax SyntaxNode?
+    private var variableAccessPath AccessPath?
+
+    internal func GetOrCreateVariableAccessPath(factory(VariableSymbol) -> AccessPath) AccessPath {
+        let existing = Volatile.Read(&variableAccessPath)
+        if existing != nil {
+            return existing
+        }
+        let created = factory(this)
+        let winner = Interlocked.CompareExchange(&variableAccessPath, created, nil)
+        return winner ?? created
+    }
 
     /// Initializes a new instance of the (cref:VariableSymbol) class.
     /// @param name The variable's name.
@@ -42,7 +55,18 @@ abstract class VariableSymbol : Symbol {
     /// has no source-level declaration. Consumed by the Portable PDB emitter
     /// to anchor `LocalVariable` rows and (for hoisted async/iterator
     /// state-machine locals) the hoisted-local-scope `CustomDebugInformation`.
-    prop DeclaringSyntax SyntaxNode? -> declaringSyntax
+    internal prop RawDeclaringSyntax SyntaxNode? -> declaringSyntax
+
+    prop DeclaringSyntax SyntaxNode? -> SymbolMemberOverlayContext.ResolveSyntax(declaringSyntax)
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) VariableSymbol {
+        let clone = cast[VariableSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.declaringSyntax = overlay.ResolveSyntax(declaringSyntax)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
+    }
 
     /// Re-points this variable symbol at the corresponding declaration syntax in a re-parsed tree (#5904).
     /// @param declaringSyntax The declaration syntax in the re-parsed tree.
@@ -66,6 +90,11 @@ abstract class VariableSymbol : Symbol {
     /// Gets or sets the recursive callable parameter-name tree captured from a
     /// function literal, function-pointer, or (possibly nested) tuple initializer.
     internal prop CallableParameterNameTree CallableParameterNameNode?
+
+    /// Gets or sets caller-info contracts captured from an immutable local
+    /// function (`let f = func(...) { ... }`) lowered as a variable, keeping
+    /// caller-info substitution independent of capture/direct-call lowering (#6478).
+    internal prop LocalFunctionCallerInfo ImmutableArray[GSharp.Core.CodeAnalysis.Binding.CallerInfoAttributes]
 
     /// Gets or sets callable parameter names captured from a function literal
     /// or function-pointer initializer. Empty when the variable's callable
@@ -148,8 +177,7 @@ internal class CallableParameterNameNode {
             var anyElement = false
             let mergedElements = if !leftElements.IsDefaultOrEmpty &&
                 !rightElements.IsDefaultOrEmpty &&
-                leftElements.Length == rightElements
-                .Length {
+                leftElements.Length == rightElements.Length {
                 let builder = ImmutableArray.CreateBuilder[CallableParameterNameNode?](leftElements.Length)
                 for var i = 0; i < leftElements.Length; i++ {
                     let mergedChild = Merge(leftElements[i], rightElements[i])

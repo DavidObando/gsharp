@@ -120,12 +120,8 @@ internal shared class ConstantExpressionEvaluator {
     internal func TryGetDecimalConstantAttributeValue(attributes IList[CustomAttributeData], out value decimal) bool {
         value = default(decimal)
         for attribute in attributes {
-            if attribute
-                .AttributeType
-                .FullName != "System.Runtime.CompilerServices.DecimalConstantAttribute" ||
-                attribute
-                .ConstructorArguments
-                .Count != 5 {
+            if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.DecimalConstantAttribute" ||
+                attribute.ConstructorArguments.Count != 5 {
                 continue
             }
             let args = attribute.ConstructorArguments
@@ -205,26 +201,16 @@ internal shared class ConstantExpressionEvaluator {
                 .Method
                 .DeclaringType
                 ?.IsSameAs(typeof(Convert)) == true &&
-                call
-                .Function
-                .Method
-                .Name == "ToString" &&
-                call
-                .Function
-                .Method
-                .GetParameters() is [{ParameterType: var parameterType}] &&
+                call.Function.Method.Name == "ToString" &&
+                call.Function.Method.GetParameters() is [{ParameterType: var parameterType}] &&
                 parameterType.IsSameAs(typeof(char)) &&
                 call.Arguments is [{} argument] &&
                 TryBuild(argument, out var charOperand) {
-                built = Expression.Call(ConvertCharToString, charOperand!!)
+                built = Expression.Call(ConvertCharToString, charOperand)
                 return true
             }
-            case fieldAccess is BoundFieldAccessExpression when fieldAccess
-                .Field
-                .IsConst &&
-                fieldAccess
-                .Field
-                .HasConstantValue {
+            case fieldAccess is BoundFieldAccessExpression when fieldAccess.Field.IsConst &&
+                fieldAccess.Field.HasConstantValue {
                 return TryBuildConstant(fieldAccess.Field.ConstantValue, fieldAccess.Field.Type, out built)
             }
             case BoundVariableExpression{Variable: GlobalVariableSymbol{IsConst: true} global} {
@@ -376,9 +362,7 @@ internal shared class ConstantExpressionEvaluator {
         }
         let checkedResult = checkedArithmetic &&
             (
-            binary
-                .Op
-                .Kind is BoundBinaryOperatorKind.Sum or
+            binary.Op.Kind is BoundBinaryOperatorKind.Sum or
                 BoundBinaryOperatorKind.Difference or
                 BoundBinaryOperatorKind.Product
         )
@@ -509,7 +493,8 @@ internal shared class ConstantExpressionEvaluator {
             converted = Expression.Constant(nil, typeof(object))
             return true
         }
-        if targetType is NullableTypeSymbol nullable && nullable.UnderlyingType.ClrType is {IsValueType: true} {
+        if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
+            targetUnderlying.ClrType is {IsValueType: true} {
             return false
         }
         return TryGetRuntimeType(targetType, out var runtimeType) &&
@@ -530,13 +515,12 @@ internal shared class ConstantExpressionEvaluator {
     }
 
     private func UsesObjectNullCarrier(type TypeSymbol) bool {
-        let bare = type.StripToBareShape()
+        let bare = type.StripReferenceNullability(deep: false)
         return bare is not TypeParameterSymbol &&
             bare != TypeSymbol.String &&
             (
-            Conversion.IsReferenceLikeTarget(bare) || NullableLifting.IsAnyValueTypeNullable(
-                type as NullableTypeSymbol
-            ) ||
+            Conversion.IsReferenceLikeTarget(bare) ||
+                type.IsValueTypeNullable ||
                 NullableLifting.IsValueTypeNullableClr(type.ClrType)
         )
     }
@@ -686,7 +670,9 @@ internal shared class ConstantExpressionEvaluator {
         }
         let valueType = GetNonNullableTarget(conversion.Type)
         let storageType = GetConstantStorageType(valueType)
-        var result = cast[BoundExpression](BoundLiteralExpression(conversion.Syntax, converted, storageType))
+        var result = cast[BoundExpression](
+            BoundLiteralExpression.Adapt(conversion.Syntax, converted, storageType, conversion)
+        )
         if !object.ReferenceEquals(storageType, valueType) {
             result = BoundConversionExpression(conversion.Syntax, valueType, result)
         }
@@ -731,8 +717,9 @@ internal shared class ConstantExpressionEvaluator {
         GetNonNullableTarget(type)
     )
 
-    private func GetNonNullableTarget(type TypeSymbol) TypeSymbol -> if type is NullableTypeSymbol nullable {
-        nullable.UnderlyingType
+    private func GetNonNullableTarget(type TypeSymbol) TypeSymbol ->
+    if type.TryGetStatedNullableUnderlying(out var underlying) {
+        underlying
     } else {
         type
     }
@@ -803,7 +790,7 @@ internal shared class ConstantExpressionEvaluator {
         return true
     }
 
-    private func GetIntegralMinimum(typeCode TypeCode) object -> switch typeCode {
+    private func GetIntegralMinimum(typeCode TypeCode) object? -> switch typeCode {
         case TypeCode.SByte: int8.MinValue
         case TypeCode.Int16: int16.MinValue
         case TypeCode.Int32: int32.MinValue
@@ -857,7 +844,7 @@ internal shared class ConstantExpressionEvaluator {
     }
 
     private func IsStringLike(type TypeSymbol) bool -> type == TypeSymbol.String ||
-        (type is NullableTypeSymbol nullable && nullable.UnderlyingType == TypeSymbol.String) ||
+        (type.TryGetStatedNullableUnderlying(out var underlying) && underlying == TypeSymbol.String) ||
         type == TypeSymbol.Null
 
     private func IsShift(kind BoundBinaryOperatorKind) bool -> kind == BoundBinaryOperatorKind.ShiftLeft ||

@@ -41,18 +41,6 @@ import System.Linq
 /// that skips the lambda-body rewrite breaks
 /// `Adr0174InferredSuspensionEmitTests.Lambda_CallingAnInferredFunction_Runs`.
 internal shared class SuspensionInference {
-    private class FixedFinder : BoundTreeWalker {
-        prop Found bool {
-            get;
-            private set;
-        }
-
-        protected override func VisitFixedStatement(node BoundFixedStatement) {
-            Found = true
-            base.VisitFixedStatement(node)
-        }
-    }
-
     /// Runs inference and the call rewrite over a bound program's bodies.
     /// @param bodies Every function body, keyed by symbol; rewritten in place.
     /// @param entryPoint The program's entry point — synthesized or a user `Main` — which is the root that
@@ -249,6 +237,60 @@ internal shared class SuspensionInference {
         return newlySuspending
     }
 
+    /// Rewrites only [`reboundBodies`](paramref) when neither the base program nor any rebound body suspends (#6426).
+    internal func TryRunDelta(
+        reboundBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+        entryPoint FunctionSymbol?,
+        references ReferenceResolver?,
+        baseHasSuspending bool,
+        diagnostics ImmutableArray[Diagnostic].Builder,
+        createMethodGroupAdapter(FunctionSymbol, BoundMethodGroupExpression) -> BoundExpression,
+        out updatedBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]]
+    ) bool {
+        updatedBodies = reboundBodies
+        if references == nil {
+            return true
+        }
+        let runtime = ChannelRuntimeBinder(references)
+        if !runtime.IsAvailable {
+            return true
+        }
+        if baseHasSuspending {
+            return false
+        }
+        for (function, body) in reboundBodies {
+            if function.IsSuspending {
+                return false
+            }
+            let facts = SuspensionPointCollector.Collect(body)
+            if facts.HasDirectPoint {
+                return false
+            }
+        }
+        let bag = DiagnosticBag()
+        let emptyNewlySuspending = ImmutableHashSet[FunctionSymbol].Empty
+        let result = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]](reboundBodies.Count)
+        for (function, body) in reboundBodies {
+            function.AdoptDeclaredContextParameter(runtime.ContextType)
+            let rewritten = SuspendingCallRewriter.Rewrite(
+                body,
+                function,
+                object.ReferenceEquals(function, entryPoint),
+                emptyNewlySuspending,
+                runtime,
+                bag,
+                createMethodGroupAdapter
+            )
+            if !object.ReferenceEquals(rewritten, body) {
+                SyntaxAnchoringWalker.Anchor(rewritten, function.Declaration)
+            }
+            result.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](function, rewritten))
+        }
+        diagnostics.AddRange(bag)
+        updatedBodies = result
+        return true
+    }
+
     internal func RewriteInitializers(
         initializers ImmutableDictionary[FieldSymbol, BoundExpression],
         owner TypeSymbol,
@@ -352,7 +394,7 @@ internal shared class SuspensionInference {
         if function.ReceiverType is StructSymbol owner && ImplementsInterfaceMember(owner, function) {
             return true
         }
-        return IteratorDetection.ContainsYield(body) || ContainsFixed(body)
+        return IteratorDetection.ContainsYield(body) || BodyFacts.ContainsFixed(body)
     }
 
     private func RewriteStaticInitializerStatements(
@@ -410,12 +452,6 @@ internal shared class SuspensionInference {
         return initializer.WithArguments(arguments.MoveToImmutable())
     }
 
-    private func ContainsFixed(body BoundStatement) bool {
-        let finder = FixedFinder()
-        finder.Visit(body)
-        return finder.Found
-    }
-
     private func ImplementsInterfaceMember(owner StructSymbol, function FunctionSymbol) bool {
         for iface in owner.Interfaces {
             for method in iface.Methods {
@@ -438,10 +474,7 @@ internal shared class SuspensionInference {
             ":" +
             function.Name +
             ":" +
-            function
-            .Parameters
-            .Length
-            .ToString() +
+            function.Parameters.Length.ToString() +
             ":" +
             parameterTypes
     }

@@ -97,7 +97,7 @@ func myRange(start int32, count int32) IAsyncEnumerable[int32] {
         let items = CompileAndEnumerateWithArgs[int32](
             Source,
             "myRange",
-            []object{5, 3},
+            []object? {5, 3},
             "AsyncIterator_WithParameters_CapturesArguments"
         )
         Assert.Equal([]int32{5, 6, 7}, items)
@@ -222,7 +222,7 @@ func numbers(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable[int3
         private func CompileAndEnumerateWithArgs[T](
             source string,
             functionName string,
-            args[]?object,
+            args[]?object?,
             contextName string
         ) List[T] {
             let (asm, ctx) = CompileToAssembly(source, contextName)
@@ -252,7 +252,7 @@ func numbers(@EnumeratorCancellation ct CancellationToken) IAsyncEnumerable[int3
             return (asm, loadContext)
         }
 
-        private func InvokeFunction(asm Assembly, functionName string, args[]?object) object? {
+        private func InvokeFunction(asm Assembly, functionName string, args[]?object?) object? {
             // GSharp emits package-level functions as static methods on the <Program> type.
             let programType Type? = asm.GetTypes().FirstOrDefault((t Type) -> t.Name == "<Program>")
             Assert.NotNull(programType)

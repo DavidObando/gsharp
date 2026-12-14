@@ -380,7 +380,7 @@ public class Generic<T> {
             } {
                 let diagnostics = BindGlobalScope(selected, prefix + statement)
                 let diagnostic = Assert.Single(diagnostics, (d Diagnostic) -> d.IsError)
-                Assert.Equal("GS0148", diagnostic.Id)
+                Assert.Equal("GS0643", diagnostic.Id)
                 let typeArguments = statement.Substring(13, statement.IndexOf('{') - 13)
                 Assert.Equal(prefix.Length + 13, diagnostic.Location.Span.Start)
                 Assert.Equal(typeArguments, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))

@@ -67,6 +67,53 @@ class BoundLiteralExpression : BoundExpression {
     override prop ConstantValue OptionalValue -> OptionalValue(true, Value)
 
     shared {
+        /// Builds an adapted literal that preserves any imported constant field provenance from `source` (#6331).
+        internal func Adapt(syntax SyntaxNode?, value object?, source BoundExpression) BoundLiteralExpression -> Adapt(
+            syntax,
+            value,
+            InferType(value),
+            source
+        )
+
+        /// Builds a typed adapted literal that preserves any imported constant field provenance from `source` (#6331).
+        internal func Adapt(
+            syntax SyntaxNode?,
+            value object?,
+            type TypeSymbol,
+            source BoundExpression
+        ) BoundLiteralExpression -> BoundLiteralExpression(syntax, value, type, FindImportedConstantField(source))
+
+        /// Extracts the imported constant field from a literal or folded constant expression, preferring one with an unsupported feature (#6331).
+        internal func FindImportedConstantField(expression BoundExpression?) FieldInfo? {
+            if expression == nil {
+                return nil
+            }
+            switch expression {
+                case literal is BoundLiteralExpression {
+                    return literal.ImportedConstantField
+                }
+                case unary is BoundUnaryExpression {
+                    return FindImportedConstantField(unary.Operand)
+                }
+                case conversion is BoundConversionExpression {
+                    return FindImportedConstantField(conversion.Expression)
+                }
+                case binary is BoundBinaryExpression {
+                    let leftField = FindImportedConstantField(binary.Left)
+                    if leftField != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(
+                        leftField,
+                        out _
+                    ) {
+                        return leftField
+                    }
+                    return FindImportedConstantField(binary.Right) ?? leftField
+                }
+                default {
+                    return nil
+                }
+            }
+        }
+
         private func InferType(value object?) TypeSymbol {
             if value == nil {
                 return TypeSymbol.Null

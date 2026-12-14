@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Emit
 
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -62,6 +63,8 @@ internal class WellKnownReferences {
     private let getTypeReference(Type) -> TypeReferenceHandle
     private let getMethodReference(MethodInfo) -> MemberReferenceHandle
     private let tokenCache MetadataTokenCache?
+    private let getSymbolEmitter(() -> MetadataSymbolEmitter?)?
+    private var localSymbolEmitter MetadataSymbolEmitter?
     private let hashCodeCombineOpenRefs[]MemberReferenceHandle? = [8]MemberReferenceHandle?
 
     // ADR-0051 Phase 6: cached MemberReferenceHandle for NotImplementedException..ctor().
@@ -82,6 +85,8 @@ internal class WellKnownReferences {
     private var isExternalInitTypeRef EntityHandle?
 
     private var isByRefLikeAttributeCtorRef MemberReferenceHandle?
+    private var isClosedTypeAttributeCtorRef MemberReferenceHandle?
+    private var compilerFeatureRequiredAttributeCtorRef MemberReferenceHandle?
     private var obsoleteAttributeStringBoolCtorRef MemberReferenceHandle?
 
     // ADR-0101 / issue #799: cached MemberRef for the parameterless
@@ -142,6 +147,20 @@ internal class WellKnownReferences {
     // Used to chain `base.Finalize()` from each user-declared deinit method.
     private var objectFinalizeRef MemberReferenceHandle?
 
+    // ADR-0232 / issue #6340: cached AsyncHelpers MemberRefs (resolved lazily only under Runtime Async).
+    private var asyncHelpersAwaitTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitValueTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericValueTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitConfiguredTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericConfiguredTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitConfiguredValueTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericConfiguredValueTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitAwaiterOpenRef MemberReferenceHandle?
+    private var asyncHelpersUnsafeAwaitAwaiterOpenRef MemberReferenceHandle?
+    private var asyncHelpersHandleEntryPointTaskRef MemberReferenceHandle?
+    private var asyncHelpersHandleEntryPointTaskInt32Ref MemberReferenceHandle?
+
     /// Initializes a new instance of the (cref:WellKnownReferences)
     /// class and eagerly resolves the three references the emitter needs
     /// before any TypeDef row is written: the `System.Object` TypeRef,
@@ -163,9 +182,11 @@ internal class WellKnownReferences {
         emitCtx EmitContext,
         getTypeReference(Type) -> TypeReferenceHandle,
         getMethodReference(MethodInfo) -> MemberReferenceHandle,
-        tokenCache MetadataTokenCache? = nil
+        tokenCache MetadataTokenCache? = nil,
+        getSymbolEmitter(() -> MetadataSymbolEmitter?)? = nil
     ) {
         this.tokenCache = tokenCache
+        this.getSymbolEmitter = getSymbolEmitter
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.getTypeReference = getTypeReference ?? throw ArgumentNullException("getTypeReference")
         this.getMethodReference = getMethodReference ?? throw ArgumentNullException("getMethodReference")
@@ -351,10 +372,7 @@ internal class WellKnownReferences {
     }
 
     func GetInAttributeTypeRef() EntityHandle {
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.InteropServices.InAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -452,10 +470,11 @@ internal class WellKnownReferences {
         if (this.paramArrayAttributeCtorRef != nil) {
             return this.paramArrayAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType("System.ParamArrayAttribute", requireExternalVisibility: false, out var resolved) {
+        let attrType = if this.emitCtx.TryResolveType(
+            "System.ParamArrayAttribute",
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
             resolved
         } else {
             typeof(ParamArrayAttribute)
@@ -482,10 +501,7 @@ internal class WellKnownReferences {
         if (this.isByRefLikeAttributeCtorRef != nil) {
             return this.isByRefLikeAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.IsByRefLikeAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -512,6 +528,72 @@ internal class WellKnownReferences {
         return this.isByRefLikeAttributeCtorRef!!
     }
 
+    /// Returns the MemberRef for `System.Runtime.CompilerServices.IsClosedTypeAttribute..ctor()`, or `default`
+    /// when the target reference closure does not define the attribute (#6361).
+    func GetIsClosedTypeAttributeCtorRef() MemberReferenceHandle {
+        if this.isClosedTypeAttributeCtorRef != nil {
+            return this.isClosedTypeAttributeCtorRef!!
+        }
+        if !this.emitCtx.TryResolveType(
+            ClosedTypeMetadata.AttributeFullName,
+            requireExternalVisibility: false,
+            out var attrType
+        ) ||
+            attrType == nil ||
+            this.emitCtx.References.IsHostFallback(attrType) {
+            this.isClosedTypeAttributeCtorRef = default(MemberReferenceHandle)
+            return default(MemberReferenceHandle)
+        }
+        let attrTypeRef = this.getTypeReference(attrType)
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (_ ParametersEncoder) -> { }
+        )
+        this.isClosedTypeAttributeCtorRef = this
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            attrTypeRef,
+            this.emitCtx.Metadata.GetOrAddString(".ctor"),
+            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+        )
+        return this.isClosedTypeAttributeCtorRef!!
+    }
+
+    /// Returns the MemberRef for `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute..ctor(string)`.
+    func GetCompilerFeatureRequiredAttributeCtorRef() MemberReferenceHandle {
+        if this.compilerFeatureRequiredAttributeCtorRef != nil {
+            return this.compilerFeatureRequiredAttributeCtorRef!!
+        }
+        let attrType = if this.emitCtx.TryResolveType(
+            CompilerFeatureRequiredMetadata.AttributeFullName,
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
+            resolved
+        } else {
+            typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute)
+        }
+        let attrTypeRef = this.getTypeReference(attrType)
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+        )
+        this.compilerFeatureRequiredAttributeCtorRef = this
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            attrTypeRef,
+            this.emitCtx.Metadata.GetOrAddString(".ctor"),
+            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+        )
+        return this.compilerFeatureRequiredAttributeCtorRef!!
+    }
+
     /// Issue #792 / ADR-0084. Returns the cached MemberRef for the
     /// parameterless constructor of
     /// `System.Runtime.CompilerServices.ExtensionAttribute`. The
@@ -529,10 +611,7 @@ internal class WellKnownReferences {
         if (this.suspendingAttributeCtorRef != nil) {
             return this.suspendingAttributeCtorRef!!
         }
-        if !this
-            .emitCtx
-            .References
-            .TryResolveType(
+        if !this.emitCtx.TryResolveType(
             "Gsharp.Concurrency.SuspendingAttribute",
             requireExternalVisibility: false,
             out var attrType
@@ -563,10 +642,7 @@ internal class WellKnownReferences {
         if (this.extensionAttributeCtorRef != nil) {
             return this.extensionAttributeCtorRef!!
         }
-        let attrType Type? = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType Type? = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.ExtensionAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -605,10 +681,7 @@ internal class WellKnownReferences {
         if (this.asyncStateMachineAttributeCtorRef != nil) {
             return this.asyncStateMachineAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.AsyncStateMachineAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -617,10 +690,11 @@ internal class WellKnownReferences {
         } else {
             typeof(AsyncStateMachineAttribute)
         }
-        let systemType = if this
-            .emitCtx
-            .References
-            .TryResolveType("System.Type", requireExternalVisibility: false, out var resolvedSystemType) {
+        let systemType = if this.emitCtx.TryResolveType(
+            "System.Type",
+            requireExternalVisibility: false,
+            out var resolvedSystemType
+        ) {
             resolvedSystemType
         } else {
             typeof(Type)
@@ -653,10 +727,7 @@ internal class WellKnownReferences {
         if (this.debuggerStepThroughAttributeCtorRef != nil) {
             return this.debuggerStepThroughAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Diagnostics.DebuggerStepThroughAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -692,10 +763,7 @@ internal class WellKnownReferences {
         if (this.compilerGeneratedAttributeCtorRef != nil) {
             return this.compilerGeneratedAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.CompilerGeneratedAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -731,10 +799,7 @@ internal class WellKnownReferences {
         if (this.preserveBaseOverridesAttributeCtorRef != nil) {
             return this.preserveBaseOverridesAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -770,10 +835,7 @@ internal class WellKnownReferences {
         if (this.unsafeValueTypeAttributeCtorRef != nil) {
             return this.unsafeValueTypeAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.UnsafeValueTypeAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -808,10 +870,7 @@ internal class WellKnownReferences {
         if (this.fixedBufferAttributeCtorRef != nil) {
             return this.fixedBufferAttributeCtorRef!!
         }
-        let attrType = if this
-            .emitCtx
-            .References
-            .TryResolveType(
+        let attrType = if this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.FixedBufferAttribute",
             requireExternalVisibility: false,
             out var resolved
@@ -938,10 +997,7 @@ internal class WellKnownReferences {
         if (this.paramCollectionAttributeCtorRef != nil) {
             return this.paramCollectionAttributeCtorRef!!
         }
-        if !this
-            .emitCtx
-            .References
-            .TryResolveType(
+        if !this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.ParamCollectionAttribute",
             requireExternalVisibility: false,
             out var attrType
@@ -977,10 +1033,7 @@ internal class WellKnownReferences {
         if (this.tupleElementNamesAttributeCtorRef != nil) {
             return this.tupleElementNamesAttributeCtorRef!!
         }
-        if !this
-            .emitCtx
-            .References
-            .TryResolveType(
+        if !this.emitCtx.TryResolveType(
             "System.Runtime.CompilerServices.TupleElementNamesAttribute",
             requireExternalVisibility: false,
             out var attrType
@@ -1053,10 +1106,11 @@ internal class WellKnownReferences {
         if (this.obsoleteAttributeStringBoolCtorRef != nil) {
             return this.obsoleteAttributeStringBoolCtorRef!!
         }
-        let obsoleteType = if this
-            .emitCtx
-            .References
-            .TryResolveType("System.ObsoleteAttribute", requireExternalVisibility: false, out var obsoleteResolved) {
+        let obsoleteType = if this.emitCtx.TryResolveType(
+            "System.ObsoleteAttribute",
+            requireExternalVisibility: false,
+            out var obsoleteResolved
+        ) {
             obsoleteResolved
         } else {
             typeof(ObsoleteAttribute)
@@ -1084,10 +1138,11 @@ internal class WellKnownReferences {
 
     func GetSystemAttributeTypeRef() EntityHandle {
         if !(this.systemAttributeTypeRef != nil) {
-            let t = if this
-                .emitCtx
-                .References
-                .TryResolveType("System.Attribute", requireExternalVisibility: false, out var resolved) {
+            let t = if this.emitCtx.TryResolveType(
+                "System.Attribute",
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
                 resolved
             } else {
                 typeof(Attribute)
@@ -1124,10 +1179,11 @@ internal class WellKnownReferences {
         if !this.nullRefExceptionCtorRef.IsNil {
             return this.nullRefExceptionCtorRef
         }
-        let nreType = if this
-            .emitCtx
-            .References
-            .TryResolveType("System.NullReferenceException", requireExternalVisibility: false, out var resolved) {
+        let nreType = if this.emitCtx.TryResolveType(
+            "System.NullReferenceException",
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
             resolved
         } else {
             typeof(NullReferenceException)
@@ -1165,10 +1221,11 @@ internal class WellKnownReferences {
         if !this.nullRefExceptionMessageCtorRef.IsNil {
             return this.nullRefExceptionMessageCtorRef
         }
-        let nreType = if this
-            .emitCtx
-            .References
-            .TryResolveType("System.NullReferenceException", requireExternalVisibility: false, out var resolved) {
+        let nreType = if this.emitCtx.TryResolveType(
+            "System.NullReferenceException",
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
             resolved
         } else {
             typeof(NullReferenceException)
@@ -1269,29 +1326,20 @@ internal class WellKnownReferences {
 
     func GetStringLengthReference() MemberReferenceHandle {
         // System.String::get_Length() — used to implement len(string).
-        let method = this
-            .emitCtx
-            .CoreStringType
-            .GetMethod("get_Length", Type.EmptyTypes) ??
+        let method = this.emitCtx.CoreStringType.GetMethod("get_Length", Type.EmptyTypes) ??
             throw InvalidOperationException("String.get_Length is not resolvable from the supplied references.")
         return this.getMethodReference(method)
     }
 
     func GetStringCharsReference() MemberReferenceHandle {
         // System.String::get_Chars(Int32) — used for string indexing (issue #537).
-        let method = this
-            .emitCtx
-            .CoreStringType
-            .GetMethod("get_Chars", []Type{this.emitCtx.CoreInt32Type}) ??
+        let method = this.emitCtx.CoreStringType.GetMethod("get_Chars", []Type{this.emitCtx.CoreInt32Type}) ??
             throw InvalidOperationException("String.get_Chars(int) is not resolvable from the supplied references.")
         return this.getMethodReference(method)
     }
 
     func GetArrayLengthReference() MemberReferenceHandle {
-        let method = this
-            .emitCtx
-            .CoreArrayType
-            .GetMethod("get_Length", Type.EmptyTypes) ??
+        let method = this.emitCtx.CoreArrayType.GetMethod("get_Length", Type.EmptyTypes) ??
             throw InvalidOperationException("Array.get_Length is not resolvable from the supplied references.")
         return this.getMethodReference(method)
     }
@@ -1349,17 +1397,9 @@ internal class WellKnownReferences {
         // System.Delegate::CreateDelegate(Type, object, MethodInfo) creates a
         // verifiable closed-static delegate whose target supplies the method's
         // first parameter (issue #2452 extension method groups).
-        let delegateType = this
-            .emitCtx
-            .CoreObjectType
-            .Assembly
-            .GetType("System.Delegate") ??
+        let delegateType = this.emitCtx.CoreObjectType.Assembly.GetType("System.Delegate") ??
             throw InvalidOperationException("System.Delegate is not resolvable from the supplied references.")
-        let methodInfoType = this
-            .emitCtx
-            .CoreMethodBaseType
-            .Assembly
-            .GetType("System.Reflection.MethodInfo") ??
+        let methodInfoType = this.emitCtx.CoreMethodBaseType.Assembly.GetType("System.Reflection.MethodInfo") ??
             throw InvalidOperationException(
             "System.Reflection.MethodInfo is not resolvable from the supplied references."
         )
@@ -1750,6 +1790,142 @@ internal class WellKnownReferences {
         return this.objectFinalizeRef!!
     }
 
+    private func RequireRuntimeAsyncCapabilities() RuntimeAsyncCapabilities -> Invariant.Required(
+        this.emitCtx.RuntimeAsyncCapabilities,
+        "Runtime Async capabilities must be probed before emitting AsyncHelpers calls",
+        expression: "this.emitCtx.RuntimeAsyncCapabilities"
+    )
+
+    /// Resolves `AsyncHelpers.Await(Task)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitTaskRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitTaskRef == nil {
+            this.asyncHelpersAwaitTaskRef = this.getMethodReference(this.RequireRuntimeAsyncCapabilities().AwaitTask)
+        }
+        return this.asyncHelpersAwaitTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(Task<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericTaskOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericTask
+            )
+        }
+        return this.asyncHelpersAwaitGenericTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ValueTask)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitValueTaskRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitValueTaskRef == nil {
+            this.asyncHelpersAwaitValueTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitValueTask
+            )
+        }
+        return this.asyncHelpersAwaitValueTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ValueTask<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericValueTaskOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericValueTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericValueTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericValueTask
+            )
+        }
+        return this.asyncHelpersAwaitGenericValueTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ConfiguredTaskAwaitable)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitConfiguredTaskAwaitableRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitConfiguredTaskRef == nil {
+            this.asyncHelpersAwaitConfiguredTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitConfiguredTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitConfiguredTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ConfiguredTaskAwaitable<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericConfiguredTaskAwaitableOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericConfiguredTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericConfiguredTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericConfiguredTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitGenericConfiguredTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ConfiguredValueTaskAwaitable)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitConfiguredValueTaskAwaitableRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitConfiguredValueTaskRef == nil {
+            this.asyncHelpersAwaitConfiguredValueTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitConfiguredValueTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitConfiguredValueTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ConfiguredValueTaskAwaitable<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericConfiguredValueTaskAwaitableOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericConfiguredValueTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.AwaitAwaiter<TAwaiter>(TAwaiter)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitAwaiterOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitAwaiterOpenRef == nil {
+            this.asyncHelpersAwaitAwaiterOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitAwaiter
+            )
+        }
+        return this.asyncHelpersAwaitAwaiterOpenRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.UnsafeAwaitAwaiter<TAwaiter>(TAwaiter)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersUnsafeAwaitAwaiterOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersUnsafeAwaitAwaiterOpenRef == nil {
+            this.asyncHelpersUnsafeAwaitAwaiterOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().UnsafeAwaitAwaiter
+            )
+        }
+        return this.asyncHelpersUnsafeAwaitAwaiterOpenRef!!
+    }
+
+    /// Resolves optional `AsyncHelpers.HandleAsyncEntryPoint(Task)` when present (ADR-0232 D1, #6340).
+    internal func TryGetAsyncHelpersHandleAsyncEntryPointTaskRef(out handle MemberReferenceHandle) bool {
+        if this.asyncHelpersHandleEntryPointTaskRef != nil {
+            handle = this.asyncHelpersHandleEntryPointTaskRef!!
+            return true
+        }
+        if this.emitCtx.RuntimeAsyncCapabilities?.HandleAsyncEntryPointTask is {} method {
+            let resolved = this.getMethodReference(method)
+            this.asyncHelpersHandleEntryPointTaskRef = resolved
+            handle = resolved
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
+    }
+
+    /// Resolves optional `AsyncHelpers.HandleAsyncEntryPoint(Task<int>)` when present (ADR-0232 D1, #6340).
+    internal func TryGetAsyncHelpersHandleAsyncEntryPointTaskInt32Ref(out handle MemberReferenceHandle) bool {
+        if this.asyncHelpersHandleEntryPointTaskInt32Ref != nil {
+            handle = this.asyncHelpersHandleEntryPointTaskInt32Ref!!
+            return true
+        }
+        if this.emitCtx.RuntimeAsyncCapabilities?.HandleAsyncEntryPointTaskInt32 is {} method {
+            let resolved = this.getMethodReference(method)
+            this.asyncHelpersHandleEntryPointTaskInt32Ref = resolved
+            handle = resolved
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
+    }
+
     /// Issue #3811: resolves a <em>compiler-embeddable</em> attribute — one the
     /// C# compiler <b>synthesizes into the emitting assembly</b> when the target
     /// framework does not publish it (`NullableAttribute`,
@@ -1793,7 +1969,6 @@ internal class WellKnownReferences {
     /// @returns `true` when an externally visible declaration was found; otherwise `false`.
     private func TryResolveEmbeddableAttribute(fullName string, @NotNullWhen(true) out attributeType Type?) bool -> this
         .emitCtx
-        .References
         .TryResolvePublishedEmbeddableAttribute(fullName, out attributeType)
 
     /// Issue #4922: returns the constructor of a copy of the embeddable
@@ -1855,6 +2030,180 @@ internal class WellKnownReferences {
             name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
+    }
+
+    /// Resolves a handle-backed `TypeRef` for [`special`](paramref) using
+    /// (cref:ReferenceImageSet.WellKnown) without host `typeof(...)` (ADR-0209 PR 5).
+    internal func TryResolveWellKnownTypeRef(special SpecialType, out handle TypeReferenceHandle) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(TypeReferenceHandle)
+            return false
+        }
+        return emitter.TryGetWellKnownTypeReference(special, out handle)
+    }
+
+    /// Resolves a handle-backed `TypeRef` for [`fullName`](paramref) using
+    /// (cref:ReferenceImageSet.WellKnown) without host `typeof(...)` (ADR-0209 PR 5).
+    internal func TryResolveWellKnownTypeRef(fullName string, out handle TypeReferenceHandle) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(TypeReferenceHandle)
+            return false
+        }
+        return emitter.TryGetWellKnownTypeReference(fullName, out handle)
+    }
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`special`](paramref)
+    /// matched by name, static/instance flag, and parameter count (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        special SpecialType,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        out handle MemberReferenceHandle
+    ) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        let resolved = emitter.ImageSet.WellKnown.Get(special)
+        if emitter.ImageSet.GetTypeSymbol(resolved) is not{} definition {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        return TryResolveMethodRefOnDefinition(
+            emitter,
+            definition,
+            methodName,
+            isStatic,
+            parameterCount,
+            default(ImmutableArray[string]),
+            out handle
+        )
+    }
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`typeFullName`](paramref)
+    /// matched by name, static/instance flag, and parameter count (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        out handle MemberReferenceHandle
+    ) bool -> this
+        .TryResolveWellKnownMethodRef(
+        typeFullName,
+        methodName,
+        isStatic,
+        parameterCount,
+        default(ImmutableArray[string]),
+        out handle
+    )
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`typeFullName`](paramref)
+    /// with exact parameter-type key matching via (cref:MetadataTypeKeys.Of) (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool -> this.TryResolveWellKnownMethodRef(
+        typeFullName,
+        methodName,
+        isStatic,
+        parameterTypeKeys.Length,
+        parameterTypeKeys,
+        out handle
+    )
+
+    private func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        let resolved = emitter.ImageSet.WellKnown.TryGet(typeFullName) ?? emitter.ImageSet.TryResolveVisibleName(
+            typeFullName,
+            false
+        )
+        if resolved == nil || emitter.ImageSet.GetTypeSymbol(resolved) is not{} definition {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        return TryResolveMethodRefOnDefinition(
+            emitter,
+            definition,
+            methodName,
+            isStatic,
+            parameterCount,
+            parameterTypeKeys,
+            out handle
+        )
+    }
+
+    private func ResolveSymbolEmitter() MetadataSymbolEmitter? {
+        if this.getSymbolEmitter != nil {
+            return this.getSymbolEmitter()
+        }
+        if this.localSymbolEmitter != nil {
+            return this.localSymbolEmitter
+        }
+        if this.emitCtx.References.ImageSet is not{} imageSet {
+            return nil
+        }
+        let emitter = MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.tokenCache ?? MetadataTokenCache(),
+            imageSet,
+            legacyModifierParity: true
+        )
+        this.localSymbolEmitter = emitter
+        return emitter
+    }
+
+    private func TryResolveMethodRefOnDefinition(
+        emitter MetadataSymbolEmitter,
+        definition MetadataTypeSymbol,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool {
+        let candidates = if methodName == ".ctor" {
+            definition.Constructors
+        } else {
+            definition.GetMethods(methodName)
+        }
+        for candidate in candidates {
+            let sig = candidate.Signature
+            if sig.HasThis == isStatic || sig.Parameters.Length != parameterCount {
+                continue
+            }
+            if !parameterTypeKeys.IsDefault {
+                var allMatch = true
+                for var i = 0; i < parameterTypeKeys.Length; i++ {
+                    if MetadataTypeKeys.Of(sig.Parameters[i].Type) != parameterTypeKeys[i] {
+                        allMatch = false
+                        break
+                    }
+                }
+                if !allMatch {
+                    continue
+                }
+            }
+            handle = emitter.GetMethodReference(candidate)
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
     }
 
     private func AddStringBuilderAppend(encodeParameter(SignatureTypeEncoder) -> void) MemberReferenceHandle {

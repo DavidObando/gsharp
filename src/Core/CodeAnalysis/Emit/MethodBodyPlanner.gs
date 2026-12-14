@@ -274,11 +274,7 @@ internal class MethodBodyPlanner {
             // mirroring the `!!`/`??` value-type spill slots) so the emitter
             // can store the real wrapper, probe `HasValue` off its address,
             // and only then unwrap into `nc.Capture` on the non-nil path.
-            if nc.Receiver.Type is NullableTypeSymbol receiverNullable && NullableLifting.IsAnyValueTypeNullable(
-                receiverNullable
-            ) &&
-                !receiverSpillSlots
-                .ContainsKey(nc.Receiver) {
+            if nc.Receiver.Type.IsValueTypeNullable && !receiverSpillSlots.ContainsKey(nc.Receiver) {
                 let wrapperSlot = localTypes.Count
                 localTypes.Add(nc.Receiver.Type)
                 receiverSpillSlots[nc.Receiver] = wrapperSlot
@@ -319,10 +315,11 @@ internal class MethodBodyPlanner {
         // shape zero-inits the storage uniformly (null for ref types, zeroed
         // bytes for value types) and IL-verifies for every closed argument.
         for def in this.CollectDefaultExpressions(body, scratch) {
-            let needsSlot = ReflectionMetadataEmitter.IsValueTypeSymbol(def.Type) ||
+            let needsSlot = MethodBodyHandleQueries.IsValueType(def.Type) ||
                 def.Type is TypeParameterSymbol ||
                 (def.Type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
-                (def.Type is NullableTypeSymbol nullableDef && nullableDef.UnderlyingType is TypeParameterSymbol)
+                (def.Type is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
+                (def.Type.TryGetStatedNullableUnderlying(out var nullableDef) && nullableDef is TypeParameterSymbol)
             if !needsSlot {
                 continue
             }
@@ -500,7 +497,7 @@ internal class MethodBodyPlanner {
             if liftedRight.Type != TypeSymbol.Null {
                 rhsSlot = localTypes.Count
                 localTypes.Add(liftedRight.Type)
-                if liftedType is NullableTypeSymbol {
+                if liftedType.IsStatedNullable {
                     resultSlot = localTypes.Count
                     localTypes.Add(liftedType)
                 }
@@ -635,10 +632,10 @@ internal class MethodBodyPlanner {
         let collector = ClosureEmitter.ConstructedTypeCollector()
         // Issue #4663: deterministic order, never identity-hash order.
         for kvp in BoundProgramOrder.Functions(this.emitCtx.Program) {
-            collector.RewriteStatement(kvp.Value)
+            collector.VisitStatement(kvp.Value)
         }
         for body in this.lambdaBodies.Values {
-            collector.RewriteStatement(body)
+            collector.VisitStatement(body)
         }
         for constructed in collector.Constructed {
             let def StructSymbol? = constructed.Definition
@@ -695,7 +692,14 @@ internal class MethodBodyPlanner {
         // `needs symbolic` flag: the reified branch below needs the value, and
         // a separate bool cannot carry the fact that it is present.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
-            (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+            (
+            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                (
+                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    elemUnderlying
+                )
+            )
+        ) {
             default(Type?)
         } else {
             elementType.ClrType
@@ -760,7 +764,14 @@ internal class MethodBodyPlanner {
         // See AddIteratorInterfaceImplementations: hold the reified CLR element
         // type rather than a `needs symbolic` flag.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
-            (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+            (
+            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                (
+                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    elemUnderlying
+                )
+            )
+        ) {
             default(Type?)
         } else {
             elementType.ClrType
@@ -1215,6 +1226,9 @@ internal class MethodBodyPlanner {
             }
             let result = List[LocalInfo](locals.Count)
             for kvp in locals {
+                if kvp.Key is ParameterSymbol {
+                    continue
+                }
                 var name = kvp.Key.Name ?? string.Empty
                 let isGenerated = name.Length == 0 || name[0] == '<' || name[0] == '$' || name.Contains('$')
                 if isGenerated && name.Length == 0 {
@@ -1258,7 +1272,7 @@ internal class MethodBodyPlanner {
         private func WalkStmtsForConsts(stmt BoundStatement, result Dictionary[VariableSymbol, object]) {
             switch stmt {
                 case vd is BoundVariableDeclaration when vd.ConstantValue != nil {
-                    result[vd.Variable] = vd.ConstantValue!!
+                    result[vd.Variable] = vd.ConstantValue
                 }
                 case block is BoundBlockStatement {
                     for s in block.Statements {

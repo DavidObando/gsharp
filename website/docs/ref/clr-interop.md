@@ -41,7 +41,7 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
-### Native CLR span aliases (Next)
+### Native CLR span aliases {/* #native-clr-span-aliases-next */}
 
 `span[T]` denotes `System.Span[T]`.
 `readonly span[T]` denotes `System.ReadOnlySpan[T]`.
@@ -49,12 +49,17 @@ These contextual aliases use the target core library and preserve CLR type ident
 They are not native slices, bytestrings, or new wrapper types.
 
 ```gsharp
-let bytes = []byte{65, 0, 195, 169}
-let writable = span[byte](bytes)
-writable[0] = 66
-let view readonly span[byte] = writable
-Console.WriteLine(view.Length) // 4
+func ShowSpan() {
+    let bytes = []byte{65, 0, 195, 169}
+    let writable = span[byte](bytes)
+    writable[0] = 66
+    let view readonly span[byte] = writable
+    Console.WriteLine(view.Length) // 4
+}
+ShowSpan()
 ```
+
+Declare span locals inside a function, not as top-level variables.
 
 Use existing CLR constructors and conversions.
 The aliases add no collection allocation syntax or implicit conversions.
@@ -112,7 +117,23 @@ for kv in oddsAndEvens {
 
 The sample above relies on an imported extension method whose trailing optional comparer argument is omitted.
 
-## Native protocol contract boundary (Next)
+### C# 14/15 extension properties, indexers, and static extensions
+
+When a referenced C# 14 or C# 15 assembly defines `extension(...)` blocks in an imported namespace, `gsc` imports the lowered grouping-type metadata (`ExtensionMarkerAttribute`, `<G>$...` grouping types, `<M>$...` marker types, `<Extension>$` receiver markers, and `DefaultMemberAttribute`) and dispatches calls to the lowered static implementation methods on the enclosing static class:
+
+- **Instance extension properties**: reads (`recv.Prop`), writes (`recv.Prop = v`), compound assignments (`recv.Prop += v`, `recv.Prop++`), null-conditional reads (`recv?.Prop`), `ref`-returning properties, generic extension blocks with type inference and constraint checking, `ref` and `in` value-type receivers, and receiver-aware nullability (`T?` and oblivious `T!`).
+- **Instance extension indexers (C# 15)**: single- and multi-parameter reads (`recv[i]`, `recv[i, j]`), writes (`recv[i] = v`, `recv[i, j] = v`), compound assignments (`recv[i] += v`, `recv[i, j] += v`), null-conditional indexing (`recv?[i]`, `recv?[i, j]`), overloaded indexers, custom `[IndexerName(...)]` (`DefaultMemberAttribute`) names, and generic extension indexers coexisting with instance indexers on types such as `List[T]` and `Dictionary[K, V]`.
+- **Static extension properties and methods**: static properties (`Type.Prop`, `Type.Prop = v`) and static methods (`Type.Method(...)`) declared inside C# 14 extension blocks, including generic receiver blocks (`List[int32].EmptyList`).
+
+Precedence, accessibility, and diagnostics match normal CLR members:
+
+- Instance members and instance indexers on the receiver type always take precedence over imported extension properties and indexers.
+- Writing a read-only extension property reports `GS0127`; reading a write-only extension property reports `GS0158`; reading or writing an extension indexer without the required accessor reports `GS0116`.
+- Ambiguous imported extension properties report `GS0160`; ambiguous imported extension indexers report `GS0266`.
+- Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
+- Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
+
+## Native protocol contract boundary {/* #native-protocol-contract-boundary-next */}
 
 Native protocols are distinct from nominal interfaces and `adapt`. The admitted
 profile is metadata-aware G# to G# with finite, canonical conformance evidence.
@@ -288,6 +309,97 @@ On a named delegate, annotations target the delegate type by default. Use `@retu
 
 Compiler-synthesized attributes such as `CompilerGenerated`, `Extension`, `AsyncStateMachine`, `Nullable`, and `NullableContext` are reserved. `@DllImport` opts a function into P/Invoke (see [Unmanaged interop (P/Invoke)](#unmanaged-interop-pinvoke) below); the historical blanket-rejection at `GS0211` no longer fires.
 
+Imported CLR types, constructors, and members decorated with a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` (`IsOptional == false`) are checked against the compiler features `gsc` enforces (`RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1`). Any unsupported required feature—such as C# 15 `ClosedClasses` on constructors, `RequiredMembers` on constructors without `[SetsRequiredMembers]`, or unknown future features—reports `GS0644`. When `CompilerFeatureRequiredAttribute` appears only on constructors (as in C# 15 closed classes), referencing the type and calling its unmarked methods remain allowed while instantiation and derivation are rejected.
+
+### C# 15 closed hierarchies (`IsClosedTypeAttribute`)
+
+`gsc` imports C# 15 closed class hierarchies marked with `System.Runtime.CompilerServices.IsClosedTypeAttribute` across both reflection and handle-backed metadata (ADR-0209):
+
+- Exhaustive `switch` expressions and statements over an imported closed class (or a type parameter constrained to one) do not require a `default` arm when every possible direct or transitive closed subtype in the defining assembly is covered. Missing variants report `GS0177` (switch expression) or `GS0178` (switch statement).
+- Exhaustiveness obeys C# 15 closed-hierarchy semantics: closedness is non-transitive (an open intermediate subtype must be covered directly), inaccessible concrete subtypes prevent exhaustiveness without a `default` arm unless `[InternalsVisibleTo]` grants access, zero-subtype closed classes require covering the base or `default`, and generic closed hierarchies filter out impossible subtype instantiations while conservatively requiring coverage when an in-scope type parameter leaves a subtype unspeakable.
+- Cross-assembly derivation from an imported `[IsClosedType]` class is rejected with `GS0181` even if its constructors do not carry `[CompilerFeatureRequired("ClosedClasses")]`.
+
+When targeting a framework whose reference assemblies define `System.Runtime.CompilerServices.IsClosedTypeAttribute` (`net11.0+`), `gsc` emits `[IsClosedTypeAttribute(DerivedTypes = ...)]` on abstract `sealed class` bases and payload-bearing `enum` base classes (which are emitted `abstract`) and stamps `[CompilerFeatureRequired("ClosedClasses")]` on their constructors. C# 15 consumers receive exhaustive switch analysis and cross-assembly derivation rejection over G# closed hierarchies, while concrete (non-abstract) G# `sealed class` types remain directly constructible across assemblies.
+
+### C# 15 union types (`UnionAttribute` / `IUnion`)
+
+`gsc` imports C# 15 union types marked with `System.Runtime.CompilerServices.UnionAttribute` (including `union U(T1, T2);` declarations, custom `[Union]` structs/classes, generic unions, `IUnionMembers` member providers, and non-boxing `HasValue` / `TryGetValue` accessors) across both reflection and handle-backed metadata (ADR-0209):
+
+- **Implicit union conversions**: an expression implicitly converts to an imported union `U` (or `U?` for a struct union) when a standard implicit conversion reaches a unique best case parameter type via `U`'s single-parameter constructor (by-value or `in`) or `IUnionMembers.Create` factory method. Exact/standard conversions and user-defined conversion operators (`op_Implicit` / explicit `op_Explicit` casts) take precedence over union conversions, and ambiguous case conversions are rejected.
+- **Pattern matching**: `is`, `switch` expressions, and `switch` statements unwrap imported union scrutinees (`U`, `U?`, `U!`) for type, declaration, typed property, constant, relational, and `nil` patterns while evaluating the scrutinee once. When accessible non-boxing `TryGetValue(out T)` or `HasValue` members exist on the union-defining type, `gsc` emits calls to them instead of boxing through `Value`. Patterns matching the union type itself (`case _ is U:`) and untyped property patterns (`{ Value: ... }`) match the union carrier directly.
+- **Exhaustiveness**: `ExhaustivenessAnalyzer` treats imported union types as exhaustive discriminants (type parameters constrained to a union class are not treated as unions, per C# 15 rules). Covering every case type makes a `switch` exhaustive without `default`; nullable or platform discriminants (`U?`, `U!`) and unions with nullable or platform case types also require `case nil:`. Missing cases report `GS0177` (switch expression) or `GS0178` (switch statement).
+
+### Scoped conditional symbols
+
+The development compiler implements scoped conditional symbols (ADR-0230) and
+semantic conditional inclusion (ADR-0231). These features are not supported by
+the published 0.5.803 SDK.
+
+`@DefineSymbol("NAME")` and `@UndefineSymbol("NAME")` set compile-time symbol state
+on eligible declarations and ordinary blocks. Use `@file:` after imports for a
+file-wide override. The nearest enclosing override wins independently for each
+symbol; leaving that scope restores the outer state. A local declaration's
+annotation affects its initializer, not subsequent statements.
+
+```gsharp
+import System.Diagnostics
+
+@file:UndefineSymbol("DEBUG")
+
+func report() {
+    @DefineSymbol("DEBUG")
+    {
+        Debug.WriteLine("This call is included.")
+    }
+    Debug.WriteLine("This call and its arguments are omitted.")
+}
+```
+
+Symbols are case-sensitive, valid identifier names without an `@` prefix.
+`true` and `false` are not symbol names. Annotation arguments must be string
+literals. Defining and undefining the same name on one owner is an error.
+Definitions create neither runtime variables nor CLR attributes.
+
+`@defined("NAME")` is an intrinsic constant boolean expression, not a function
+lookup. A user function named `defined` does not affect it.
+`@If(predicate)` includes a file, eligible declaration, or block only when its
+predicate is true:
+
+```gsharp
+@If(@defined("WINDOWS") && !@defined("MINIMAL"))
+func platformName() string -> "Windows"
+
+@If(!@defined("WINDOWS") || @defined("MINIMAL"))
+func platformName() string -> "Other"
+```
+
+Predicates support `@defined`, boolean literals, `!`, `&&`, `||`, and parentheses.
+They use strictly enclosing symbol state: a definition on the annotated node
+cannot enable that node. Inactive code must still parse, but contributes no
+declarations, binding errors, flow effects, or emitted code. Ordinary `if` still
+checks both arms, even when its condition uses `@defined`. Annotated blocks
+retain ordinary variable and disposal scopes.
+
+Supply base symbols with repeatable `/define:DEBUG,TRACE` or `/d:FEATURE`
+compiler switches. Commas and semicolons separate names; invalid individual
+names produce warnings and are ignored. Missing switch values are errors.
+The raw compiler defines no symbols implicitly.
+
+SDK projects forward their evaluated `DefineConstants` property:
+
+```xml
+<PropertyGroup>
+  <DefineConstants>DEBUG;TRACE;FEATURE</DefineConstants>
+</PropertyGroup>
+```
+
+The SDK also accepts comma and whitespace separators. Symbol changes invalidate
+incremental compilation, and the language server reads the same response-file
+symbols. No additional Debug, Trace, or framework defaults are introduced.
+cs2gs preserves source-file conditional-call symbol state; an old or unknown
+destination SDK produces an explicit unsupported-translation diagnostic instead
+of unsupported annotation syntax.
+
 ## By-ref pointers (`&` / `*` / `*T`)
 
 G# has a managed by-ref surface that lets you call CLR methods with `ref`, `out`, and `in` parameters. It is implemented end-to-end in binding and emit: taking the address of a local and passing it to a `ref`/`out` parameter compiles to `ldloca` and runs.
@@ -344,7 +456,7 @@ The by-ref surface is deliberately scoped to managed references for CLR interop.
 
 G# can consume CLR `ref struct` types — most importantly `System.Span[T]` and `System.ReadOnlySpan[T]` — as ordinary stack-only locals, parameters, and fields. This surface builds on the by-ref machinery above.
 
-A by-ref-like (`ref struct`) value carries `System.Runtime.CompilerServices.IsByRefLikeAttribute` and is stack-only: the CLR forbids any use that would let it reach the heap. G# enforces this with **`GS0219`** — boxing or converting it to a reference type, storing it in a non-`ref struct` field, capturing it in a closure, hoisting it into an `async`/iterator state machine, using it as a generic type argument, or declaring it as a top-level global are all rejected. Because of the last rule, span locals live inside functions.
+A by-ref-like (`ref struct`) value carries `System.Runtime.CompilerServices.IsByRefLikeAttribute` and is stack-only: the CLR forbids any use that would let it reach the heap. G# enforces this with **`GS0219`** — boxing or converting it to a reference type, storing it in a non-`ref struct` field, capturing it in a closure, hoisting it into an `async`/iterator state machine, using it as a generic type argument, or declaring it at top level in a library compilation are all rejected. In executable top-level statements, by-ref-like bindings live in entry-point local slots on `<Main>$` rather than `<Program>` static fields (ADR-0228), so top-level span bindings work directly, while referencing them from declared functions or lambdas reports `GS9004` and stack-only REPL bindings never persist across submissions.
 
 ### Span element access
 

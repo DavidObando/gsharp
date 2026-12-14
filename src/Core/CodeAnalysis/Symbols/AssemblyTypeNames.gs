@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Linq
+import System.Threading
 
 /// The type full names that one assembly adds to a reference set.
 /// @remarks (cref:Defined) holds the names in the order that reflection reports them.
@@ -53,8 +54,11 @@ internal class AssemblyTypeNames {
         // Use only the names that the assembly defines.
         // The resolver adds forwarded names to Defined later.
         // They must not make this assembly look like the declarer of a forwarded type.
-        let set = definedSet ?? HashSet[string](Defined.Take(definedCount), StringComparer.Ordinal)
-        definedSet = set
+        var set = Volatile.Read(&definedSet)
+        if set == nil {
+            let built = HashSet[string](Defined.Take(definedCount), StringComparer.Ordinal)
+            set = Interlocked.CompareExchange(&definedSet, built, nil) ?? built
+        }
         return set.Contains(name)
     }
 }

@@ -4,6 +4,7 @@
 
 package Cs2Gs.Translator
 
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
@@ -131,19 +132,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if !domains[index].TryGetTarget(out var existing) {
                     domains.RemoveAt(index)
                 } else if object.ReferenceEquals(existing.Special, catalogScope.Special) &&
-                    existing
-                    .Sources
-                    .Names
-                    .SetEquals(sources.Names) &&
-                    existing
-                    .Sources
-                    .Compilations
-                    .Count == sources
-                    .Compilations
-                    .Count &&
-                    sources
-                    .Compilations
-                    .All(
+                    existing.Sources.Names.SetEquals(sources.Names) &&
+                    existing.Sources.Compilations.Count == sources.Compilations.Count &&
+                    sources.Compilations.All(
                     (item KeyValuePair[AssemblyIdentity, CSharpCompilation]) ->
                     existing.Sources.Compilations.TryGetValue(item.Key, out var owner) && object.ReferenceEquals(
                         owner,
@@ -458,9 +449,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private class ScalarQueryComparer : IEqualityComparer[ScalarQuery] {
         func Equals(x ScalarQuery, y ScalarQuery) bool -> object.ReferenceEquals(x.Compilation, y.Compilation) &&
-            SymbolEqualityComparer
-            .Default
-            .Equals(x.Symbol, y.Symbol)
+            SymbolEqualityComparer.Default.Equals(x.Symbol, y.Symbol)
 
         func GetHashCode(obj ScalarQuery) int32 {
             let symbolHash = if obj.Symbol == nil {
@@ -493,9 +482,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             x.Compilation,
             y.Compilation
         ) &&
-            this
-            .keys
-            .Equals(x.Key, y.Key)
+            this.keys.Equals(x.Key, y.Key)
 
         func GetHashCode(obj TupleElementQuery) int32 -> HashCode.Combine(
             RuntimeHelpers.GetHashCode(obj.Compilation),
@@ -753,10 +740,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             for source in CurrentAnalysis.Value?.SourceCompilations ?? Array.Empty[CSharpCompilation]() {
                 if referenced.Contains(source.Assembly.Identity.GetDisplayName()) &&
-                    !source
-                    .Assembly
-                    .Identity
-                    .Equals(current.Assembly.Identity) {
+                    !source.Assembly.Identity.Equals(current.Assembly.Identity) {
                     this.Compilations.TryAdd(source.Assembly.Identity, source)
                 }
             }
@@ -797,6 +781,9 @@ internal shared class ObliviousNullabilityAnalyzer {
     private let ReturnContracts ScopedCompilationCache[ReturnContractGraph] = ScopedCompilationCache[
         ReturnContractGraph
     ]()
+    private let OwnerReturnSummaries ScopedCompilationCache[ReturnContractGraph] = ScopedCompilationCache[
+        ReturnContractGraph
+    ]()
 
     private class ReturnContractGraph {
         let Owners HashSet[Compilation] = HashSet[Compilation]()
@@ -809,6 +796,60 @@ internal shared class ObliviousNullabilityAnalyzer {
             TupleElementKey,
             ReturnContractNode
         ](TupleContractKeyComparer.Instance)
+        let OrderedNodes List[ReturnContractNode] = List[ReturnContractNode]()
+        let ContractEdges List[(Owner CSharpCompilation, Target ISymbol, Source ISymbol)] = List[
+            (Owner CSharpCompilation, Target ISymbol, Source ISymbol)
+        ]()
+        let ExternallyAffectedOwners HashSet[CSharpCompilation] = HashSet[CSharpCompilation]()
+        let ProjectedAnswers Dictionary[ProjectedQueryKey, bool] = Dictionary[ProjectedQueryKey, bool](
+            ProjectedQueryKeyComparer.Instance
+        )
+        var IsFinalized bool = false
+    }
+
+    private struct ProjectedQueryKey {
+        init(node ReturnContractNode, awaitDepth int32, requirePromotion bool) {
+            this.Node = node
+            this.AwaitDepth = awaitDepth
+            this.RequirePromotion = requirePromotion
+        }
+
+        let Node ReturnContractNode
+        let AwaitDepth int32
+        let RequirePromotion bool
+    }
+
+    private class ProjectedQueryKeyComparer : IEqualityComparer[ProjectedQueryKey] {
+        func Equals(x ProjectedQueryKey, y ProjectedQueryKey) bool -> object.ReferenceEquals(x.Node, y.Node) &&
+            x.AwaitDepth == y.AwaitDepth &&
+            x.RequirePromotion == y.RequirePromotion
+
+        func GetHashCode(obj ProjectedQueryKey) int32 -> HashCode.Combine(
+            RuntimeHelpers.GetHashCode(obj.Node),
+            obj.AwaitDepth,
+            obj.RequirePromotion
+        )
+
+        shared {
+            let Instance ProjectedQueryKeyComparer = ProjectedQueryKeyComparer()
+        }
+    }
+
+    private class ProjectedQueryState {
+        init(node ReturnContractNode, awaitDepth int32, requirePromotion bool) {
+            this.Node = node
+            this.AwaitDepth = awaitDepth
+            this.RequirePromotion = requirePromotion
+        }
+
+        let Node ReturnContractNode
+        let AwaitDepth int32
+        let RequirePromotion bool
+        var Satisfied bool
+        let DependentStates List[ProjectedQueryState] = List[ProjectedQueryState]()
+        let DependentNodes List[(Target ReturnContractNode, ForPromotion bool)] = List[
+            (Target ReturnContractNode, ForPromotion bool)
+        ]()
     }
 
     private class ReturnContractNode {
@@ -917,6 +958,682 @@ internal shared class ObliviousNullabilityAnalyzer {
         HashSet[INamedTypeSymbol]
     ]()
 
+    private let PromotedImplementedInterfaces ScopedCompilationCache[
+        ImplementedInterfacePromotionSeeds
+    ] = ScopedCompilationCache[ImplementedInterfacePromotionSeeds]()
+
+    private class ImplementedInterfacePromotionSeeds {
+        let DemandedSlots Dictionary[string, Dictionary[string, HashSet[int32]]] = Dictionary[
+            string,
+            Dictionary[string, HashSet[int32]]
+        ](StringComparer.Ordinal)
+
+        func AddDemand(typeKey string, interfaceKey string, ordinal int32) {
+            if !this.DemandedSlots.TryGetValue(typeKey, out var byInterface) {
+                byInterface = Dictionary[string, HashSet[int32]](StringComparer.Ordinal)
+                this.DemandedSlots[typeKey] = byInterface
+            }
+            if !byInterface.TryGetValue(interfaceKey, out var ordinals) {
+                ordinals = HashSet[int32]()
+                byInterface[interfaceKey] = ordinals
+            }
+            ordinals.Add(ordinal)
+        }
+    }
+
+    private func CanonicalInterfaceSourcePath(path string) string {
+        var full = path
+        try {
+            full = System.IO.Path.GetFullPath(path)
+        } catch (Exception) { }
+        return if OperatingSystem.IsWindows() {
+            full.ToUpperInvariant()
+        } else {
+            full
+        }
+    }
+
+    private func InterfaceDefinitionKey(interfaceDefinition INamedTypeSymbol) string? {
+        let id string? = interfaceDefinition.OriginalDefinition.GetDocumentationCommentId()
+        if id == nil {
+            return nil
+        }
+        return (interfaceDefinition.OriginalDefinition.ContainingAssembly?.Identity.GetDisplayName() ?? "") + "|" + id
+    }
+
+    private func CollectCatalogCompilations(
+        compilation CSharpCompilation?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) List[CSharpCompilation] {
+        let list = List[CSharpCompilation]()
+        if compilation != nil {
+            list.Add(compilation)
+        }
+        if siblingCompilations != nil {
+            for sibling in siblingCompilations {
+                if sibling != nil && !list.Any(
+                    (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
+                ) {
+                    list.Add(sibling)
+                }
+            }
+        }
+        return list
+    }
+
+    private func CollectOwnerCanonicalKeys(ownerType INamedTypeSymbol, compilations List[CSharpCompilation]) List[
+        string
+    ] {
+        let keys = List[string]()
+        let original = ownerType.OriginalDefinition
+        let id string? = original.GetDocumentationCommentId()
+        if id == nil {
+            return keys
+        }
+        let assemblyName = original.ContainingAssembly?.Identity.GetDisplayName() ?? ""
+        keys.Add(assemblyName + "|" + id)
+        let seenPaths = HashSet[string](StringComparer.Ordinal)
+        let AddSourcePathsFor = func (sourceType INamedTypeSymbol) {
+            for syntaxRef in sourceType.DeclaringSyntaxReferences {
+                let rawPath = syntaxRef.SyntaxTree.FilePath
+                if string.IsNullOrEmpty(rawPath) {
+                    continue
+                }
+                let canonicalPath = CanonicalInterfaceSourcePath(rawPath)
+                if !seenPaths.Add(canonicalPath) {
+                    continue
+                }
+                keys.Add("@" + canonicalPath + "|" + id)
+                for other in compilations {
+                    if SourcePaths.GetValue(other, ComputeSourcePaths).Contains(rawPath) {
+                        let aliasKey = other.Assembly.Identity.GetDisplayName() + "|" + id
+                        if !keys.Contains(aliasKey) {
+                            keys.Add(aliasKey)
+                        }
+                    }
+                }
+            }
+        }
+        if original.DeclaringSyntaxReferences.Length > 0 {
+            AddSourcePathsFor(original)
+        } else {
+            for other in compilations {
+                if other.Assembly.Identity.GetDisplayName() == assemblyName &&
+                    ResolveTypeByDocumentationId(other, id) is {} resolvedSource &&
+                    resolvedSource.DeclaringSyntaxReferences.Length > 0 {
+                    AddSourcePathsFor(resolvedSource)
+                    break
+                }
+            }
+        }
+        return keys
+    }
+
+    private func ResolveTypeByDocumentationId(compilation CSharpCompilation, docId string) INamedTypeSymbol? {
+        for type in EnumerateSourceNamedTypes(compilation) {
+            if string.Equals(type.OriginalDefinition.GetDocumentationCommentId(), docId, StringComparison.Ordinal) {
+                return type.OriginalDefinition
+            }
+        }
+        return nil
+    }
+
+    private func ResolveSourceDeclarationOfType(
+        ownerType INamedTypeSymbol,
+        compilations List[CSharpCompilation]
+    ) INamedTypeSymbol? {
+        let original = ownerType.OriginalDefinition
+        if original.DeclaringSyntaxReferences.Length > 0 {
+            return original
+        }
+        let id string? = original.GetDocumentationCommentId()
+        let assemblyName = original.ContainingAssembly?.Identity.GetDisplayName()
+        if id == nil || assemblyName == nil {
+            return nil
+        }
+        for comp in compilations {
+            if comp.Assembly.Identity.GetDisplayName() == assemblyName &&
+                ResolveTypeByDocumentationId(comp, id) is {} resolved &&
+                resolved.DeclaringSyntaxReferences.Length > 0 {
+                return resolved
+            }
+        }
+        return nil
+    }
+
+    private func IsPromotableImplementedInterfaceSlot(
+        declaredInterface INamedTypeSymbol,
+        ordinal int32,
+        ownerAssembly IAssemblySymbol?
+    ) bool {
+        if !declaredInterface.IsGenericType ||
+            ordinal < 0 ||
+            ordinal >= declaredInterface.TypeArguments.Length ||
+            ordinal >= declaredInterface.OriginalDefinition.TypeParameters.Length {
+            return false
+        }
+        if ownerAssembly != nil && SymbolEqualityComparer.Default.Equals(
+            declaredInterface.OriginalDefinition.ContainingAssembly,
+            ownerAssembly
+        ) {
+            return false
+        }
+        let arg = declaredInterface.TypeArguments[ordinal]
+        let tp = declaredInterface.OriginalDefinition.TypeParameters[ordinal]
+        return arg.IsReferenceType && !(arg is ITypeParameterSymbol) && NullabilityImportAdapter.IsDeclaredOblivious(
+            arg
+        ) &&
+            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(arg) &&
+            !tp.HasValueTypeConstraint &&
+            !tp.HasNotNullConstraint &&
+            !(tp.HasReferenceTypeConstraint && NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNonNull(tp)) &&
+            tp.ConstraintTypes.IsDefaultOrEmpty
+    }
+
+    /// Returns promoted generic type-parameter ordinals on [`implementedInterface`](paramref)
+    /// for [`ownerType`](paramref), combining evidence across all compilations in the run so
+    /// linked source files agree identically across projects.
+    internal func GetPromotedImplementedInterfaceOrdinals(
+        compilation CSharpCompilation?,
+        ownerType INamedTypeSymbol?,
+        implementedInterface INamedTypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[int32]? {
+        if compilation == nil ||
+            ownerType == nil ||
+            implementedInterface == nil ||
+            !implementedInterface.IsGenericType ||
+            implementedInterface.TypeArguments.IsDefaultOrEmpty {
+            return nil
+        }
+        using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
+        let compilations = CollectCatalogCompilations(compilation, siblingCompilations)
+        let sourceOwner = ResolveSourceDeclarationOfType(ownerType, compilations)
+        if sourceOwner == nil {
+            return nil
+        }
+        let ifaceKey string? = InterfaceDefinitionKey(implementedInterface)
+        if ifaceKey == nil {
+            return nil
+        }
+        let sourceIface = sourceOwner.Interfaces.FirstOrDefault(
+            (candidate INamedTypeSymbol) -> string.Equals(
+                InterfaceDefinitionKey(candidate),
+                ifaceKey,
+                StringComparison.Ordinal
+            )
+        )
+        if sourceIface == nil {
+            return nil
+        }
+        let ownerKeys = CollectOwnerCanonicalKeys(sourceOwner, compilations)
+        if ownerKeys.Count == 0 {
+            return nil
+        }
+        var promoted HashSet[int32]? = nil
+        for comp in compilations {
+            let seeds = PromotedImplementedInterfaces.GetValue(comp, ComputePromotedImplementedInterfaceSeeds)
+            if seeds.DemandedSlots.Count == 0 {
+                continue
+            }
+            for key in ownerKeys {
+                if seeds.DemandedSlots.TryGetValue(key, out var byInterface) && byInterface.TryGetValue(
+                    ifaceKey,
+                    out var demanded
+                ) {
+                    for ordinal in demanded {
+                        if IsPromotableImplementedInterfaceSlot(sourceIface, ordinal, sourceOwner.ContainingAssembly) {
+                            promoted ??= HashSet[int32]()
+                            promoted.Add(ordinal)
+                        }
+                    }
+                }
+            }
+        }
+        return promoted
+    }
+
+    /// Returns flat generic-argument position strings promoted to nullable on [`implementedInterface`](paramref)
+    /// for [`ownerType`](paramref).
+    internal func GetPromotedImplementedInterfacePositions(
+        compilation CSharpCompilation?,
+        ownerType INamedTypeSymbol?,
+        implementedInterface INamedTypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[string]? {
+        if implementedInterface == nil ||
+            GetPromotedImplementedInterfaceOrdinals(
+            compilation,
+            ownerType,
+            implementedInterface,
+            siblingCompilations
+        ) is not{} ordinals ||
+            ordinals.Count == 0 {
+            return nil
+        }
+        var parentArgCount = 0
+        for var enclosing = implementedInterface
+            .OriginalDefinition
+            .ContainingType;
+            enclosing != nil;
+            enclosing = enclosing!!.ContainingType {
+            parentArgCount += enclosing.TypeParameters.Length
+        }
+        let positions = HashSet[string](StringComparer.Ordinal)
+        for ordinal in ordinals {
+            positions.Add((parentArgCount + ordinal).ToString(CultureInfo.InvariantCulture))
+        }
+        return positions
+    }
+
+    /// Returns whether [`type`](paramref) or any base class in its hierarchy has a promoted
+    /// implemented-interface contract.
+    internal func HasPromotedImplementedInterface(
+        compilation CSharpCompilation?,
+        type ITypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool {
+        if compilation == nil || type is not INamedTypeSymbol named {
+            return false
+        }
+        for var cur INamedTypeSymbol? = named; cur != nil; cur = cur!!.BaseType {
+            for iface in cur.OriginalDefinition.Interfaces {
+                if GetPromotedImplementedInterfaceOrdinals(compilation, cur, iface, siblingCompilations) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns whether any compilation in the run has at least one promoted implemented-interface demand.
+    internal func HasAnyPromotedImplementedInterface(
+        compilation CSharpCompilation?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool {
+        if compilation == nil {
+            return false
+        }
+        using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
+        for comp in CollectCatalogCompilations(compilation, siblingCompilations) {
+            if PromotedImplementedInterfaces
+                .GetValue(comp, ComputePromotedImplementedInterfaceSeeds)
+                .DemandedSlots
+                .Count > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns all signature positions (`""` for top-level, `"0"` for `T[]`/`List<T>`, etc.)
+    /// on [`symbol`](paramref) that correspond to promoted type parameters of an implemented
+    /// interface on its declaring type (or an overridden base-class implementation).
+    internal func GetPromotedImplementedInterfaceMemberPositions(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[string]? {
+        if compilation == nil ||
+            symbol == nil ||
+            !HasAnyPromotedImplementedInterface(compilation, siblingCompilations) {
+            return nil
+        }
+        var positions HashSet[string]? = nil
+        let CollectFromOwnerMember = func (ownerDef INamedTypeSymbol, memberSymbol ISymbol, parameterOrdinal int32) {
+            for concreteIface in ownerDef.Interfaces {
+                if GetPromotedImplementedInterfaceOrdinals(
+                    compilation,
+                    ownerDef,
+                    concreteIface,
+                    siblingCompilations
+                ) is not{} ordinals {
+                    continue
+                }
+                let ifaceDef = concreteIface.OriginalDefinition
+                let promotedTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                for ordinal in ordinals {
+                    if ordinal < ifaceDef.TypeParameters.Length {
+                        promotedTypeParams.Add(ifaceDef.TypeParameters[ordinal])
+                    }
+                }
+                let CheckTargetInterface = func (
+                    targetIface INamedTypeSymbol,
+                    mappedPromoted HashSet[ITypeParameterSymbol]
+                ) {
+                    if mappedPromoted.Count == 0 {
+                        return
+                    }
+                    for ifaceMember in targetIface.GetMembers() {
+                        let impl ISymbol? = ownerDef.FindImplementationForInterfaceMember(ifaceMember)
+                        if impl == nil || !SymbolEqualityComparer.Default.Equals(
+                            impl.OriginalDefinition,
+                            memberSymbol
+                        ) {
+                            continue
+                        }
+                        var openSignatureType ITypeSymbol? = nil
+                        if ifaceMember is IMethodSymbol ifaceMethod {
+                            let origIface = ifaceMethod.OriginalDefinition
+                            openSignatureType = if parameterOrdinal >= 0 {
+                                if parameterOrdinal < origIface.Parameters.Length {
+                                    origIface.Parameters[parameterOrdinal].Type
+                                } else {
+                                    nil
+                                }
+                            } else {
+                                origIface.ReturnType
+                            }
+                        } else if ifaceMember is IPropertySymbol ifaceProp {
+                            let origProp = ifaceProp.OriginalDefinition
+                            openSignatureType = if parameterOrdinal >= 0 {
+                                if parameterOrdinal < origProp.Parameters.Length {
+                                    origProp.Parameters[parameterOrdinal].Type
+                                } else {
+                                    nil
+                                }
+                            } else {
+                                origProp.Type
+                            }
+                        }
+                        if openSignatureType != nil {
+                            positions ??= HashSet[string](StringComparer.Ordinal)
+                            CollectTypeParameterPositionPaths(openSignatureType, mappedPromoted, "", positions)
+                        }
+                    }
+                }
+                CheckTargetInterface(concreteIface, promotedTypeParams)
+                for baseDef in ifaceDef.AllInterfaces {
+                    let basePromoted = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                    let baseOpenParams = baseDef.OriginalDefinition.TypeParameters
+                    for var b = 0; b < baseDef.TypeArguments.Length && b < baseOpenParams.Length; b++ {
+                        if baseDef.TypeArguments[b] is ITypeParameterSymbol mappedTp && promotedTypeParams.Contains(
+                            mappedTp
+                        ) {
+                            basePromoted.Add(baseOpenParams[b])
+                        }
+                    }
+                    if basePromoted.Count > 0 {
+                        let concreteBase = concreteIface.AllInterfaces.FirstOrDefault(
+                            (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                                candidate.OriginalDefinition,
+                                baseDef.OriginalDefinition
+                            )
+                        )
+                        if concreteBase != nil {
+                            CheckTargetInterface(concreteBase, basePromoted)
+                        }
+                    }
+                }
+            }
+        }
+        if symbol is IParameterSymbol parameter {
+            let ordinal = parameter.Ordinal
+            if parameter.ContainingSymbol is IMethodSymbol method {
+                for var cur IMethodSymbol? = method.OriginalDefinition;
+                    cur != nil;
+                    cur = cur!!
+                    .OverriddenMethod
+                    ?.OriginalDefinition {
+                    if cur.ContainingType is {} owner {
+                        CollectFromOwnerMember(owner.OriginalDefinition, cur, ordinal)
+                    }
+                }
+            } else if parameter.ContainingSymbol is IPropertySymbol prop {
+                for var cur IPropertySymbol? = prop.OriginalDefinition;
+                    cur != nil;
+                    cur = cur!!
+                    .OverriddenProperty
+                    ?.OriginalDefinition {
+                    if cur.ContainingType is {} owner {
+                        CollectFromOwnerMember(owner.OriginalDefinition, cur, ordinal)
+                    }
+                }
+            }
+        } else if symbol is IMethodSymbol method {
+            for var cur IMethodSymbol? = method.OriginalDefinition;
+                cur != nil;
+                cur = cur!!
+                .OverriddenMethod
+                ?.OriginalDefinition {
+                if cur.ContainingType is {} owner {
+                    CollectFromOwnerMember(owner.OriginalDefinition, cur, -1)
+                }
+            }
+        } else if symbol is IPropertySymbol prop {
+            for var cur IPropertySymbol? = prop.OriginalDefinition;
+                cur != nil;
+                cur = cur!!
+                .OverriddenProperty
+                ?.OriginalDefinition {
+                if cur.ContainingType is {} owner {
+                    CollectFromOwnerMember(owner.OriginalDefinition, cur, -1)
+                }
+            }
+        }
+        return positions
+    }
+
+    private func CollectTypeParameterPositionPaths(
+        type ITypeSymbol,
+        promotedTypeParams HashSet[ITypeParameterSymbol],
+        prefix string,
+        result HashSet[string]
+    ) {
+        if type is ITypeParameterSymbol tp {
+            if promotedTypeParams.Contains(tp) {
+                result.Add(prefix)
+            }
+            return
+        }
+        if type is IArrayTypeSymbol array {
+            let nextPrefix = if prefix == "" {
+                "0"
+            } else {
+                prefix + ".0"
+            }
+            CollectTypeParameterPositionPaths(array.ElementType, promotedTypeParams, nextPrefix, result)
+            return
+        }
+        if type is INamedTypeSymbol{IsTupleType: true} tuple {
+            for var i = 0; i < tuple.TupleElements.Length; i++ {
+                var elemPath = ""
+                var idx = i
+                while idx >= 7 {
+                    elemPath = if elemPath == "" {
+                        "7"
+                    } else {
+                        elemPath + ".7"
+                    }
+                    idx -= 7
+                }
+                let leaf = idx.ToString(CultureInfo.InvariantCulture)
+                elemPath = if elemPath == "" {
+                    leaf
+                } else {
+                    elemPath + "." + leaf
+                }
+                let nextPrefix = if prefix == "" {
+                    elemPath
+                } else {
+                    prefix + "." + elemPath
+                }
+                CollectTypeParameterPositionPaths(tuple.TupleElements[i].Type, promotedTypeParams, nextPrefix, result)
+            }
+            return
+        }
+        if type is INamedTypeSymbol named {
+            let flatArgs = List[ITypeSymbol]()
+            let chain = List[INamedTypeSymbol]()
+            for var node INamedTypeSymbol? = named; node != nil; node = node!!.ContainingType {
+                chain.Add(node)
+            }
+            for var c = chain.Count - 1; c >= 0; c-- {
+                flatArgs.AddRange(chain[c].TypeArguments)
+            }
+            for var i = 0; i < flatArgs.Count; i++ {
+                let idx = i.ToString(CultureInfo.InvariantCulture)
+                let nextPrefix = if prefix == "" {
+                    idx
+                } else {
+                    prefix + "." + idx
+                }
+                CollectTypeParameterPositionPaths(flatArgs[i], promotedTypeParams, nextPrefix, result)
+            }
+        }
+    }
+
+    /// Returns whether [`symbol`](paramref) implements a top-level member slot whose open
+    /// interface type parameter was promoted on its declaring type's implemented interface.
+    internal func IsImplementedInterfacePromotedMemberOrParameter(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool -> GetPromotedImplementedInterfaceMemberPositions(compilation, symbol, siblingCompilations)?.Contains(
+        ""
+    ) == true
+
+    private func ComputePromotedImplementedInterfaceSeeds(compilation Compilation) ImplementedInterfacePromotionSeeds {
+        let seeds = ImplementedInterfacePromotionSeeds()
+        if compilation is not CSharpCompilation csharpCompilation {
+            return seeds
+        }
+        let catalog IReadOnlyList[CSharpCompilation]? = CurrentAnalysis.Value?.SourceCompilations
+        for tree in compilation.SyntaxTrees {
+            let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
+            for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                if model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol invoked ||
+                    !invoked.IsGenericMethod ||
+                    invoked.TypeArguments.IsDefaultOrEmpty ||
+                    SymbolEqualityComparer.Default.Equals(invoked.ContainingAssembly, compilation.Assembly) {
+                    continue
+                }
+                let originalMethod = (invoked.ReducedFrom ?? invoked).OriginalDefinition
+                let arguments = CallArgumentOperations(invocation, model)
+                if arguments.IsDefaultOrEmpty {
+                    continue
+                }
+                let nullableTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                for argOp in arguments {
+                    if argOp.Parameter?.OriginalDefinition.Type is not ITypeParameterSymbol tm ||
+                        tm.TypeParameterKind != TypeParameterKind.Method ||
+                        !SymbolEqualityComparer.Default.Equals(tm.DeclaringMethod, originalMethod) {
+                        continue
+                    }
+                    var isNullableArg = IsDirectlyNullable(argOp.Value, model, respectNullGuards: true)
+                    if !isNullableArg {
+                        let argExpr ExpressionSyntax? = switch argOp.Syntax {
+                            case argSyntax is ArgumentSyntax: argSyntax.Expression
+                            case exprSyntax is ExpressionSyntax: exprSyntax
+                            default: argOp.Value?.Syntax as ExpressionSyntax
+                        }
+                        if argExpr != nil && model.GetSymbolInfo(argExpr).Symbol is {} argSym {
+                            isNullableArg = IsNullArgumentTarget(csharpCompilation, argSym, catalog) ||
+                                IsTainted(csharpCompilation, argSym, catalog)
+                        }
+                    }
+                    if isNullableArg {
+                        nullableTypeParams.Add(tm)
+                    }
+                }
+                if nullableTypeParams.Count == 0 {
+                    continue
+                }
+                for argOp in arguments {
+                    if argOp
+                        .Parameter
+                        ?.OriginalDefinition
+                        .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface {
+                        continue
+                    }
+                    let paramIfaceDef = paramIface.OriginalDefinition
+                    let paramIfaceParams = paramIfaceDef.TypeParameters
+                    let demandedSlots = List[int32]()
+                    for var pIdx = 0; pIdx < paramIface.TypeArguments.Length && pIdx < paramIfaceParams.Length; pIdx++ {
+                        if paramIfaceParams[pIdx].Variance == VarianceKind.None &&
+                            paramIface.TypeArguments[pIdx] is ITypeParameterSymbol slotTp &&
+                            nullableTypeParams.Contains(slotTp) {
+                            demandedSlots.Add(pIdx)
+                        }
+                    }
+                    if demandedSlots.Count == 0 {
+                        continue
+                    }
+                    var rawOp IOperation? = argOp.Value
+                    while rawOp is IConversionOperation conv && conv.IsImplicit {
+                        rawOp = conv.Operand
+                    }
+                    for var cur INamedTypeSymbol? = rawOp?.Type as INamedTypeSymbol; cur != nil; cur = cur!!.BaseType {
+                        let ownerDef = cur.OriginalDefinition
+                        if ownerDef.TypeKind != TypeKind.Class && ownerDef.TypeKind != TypeKind.Struct {
+                            continue
+                        }
+                        let ownerDocId string? = ownerDef.GetDocumentationCommentId()
+                        if ownerDocId == nil {
+                            continue
+                        }
+                        let ownerAssemblyKey = (ownerDef.ContainingAssembly?.Identity.GetDisplayName() ?? "") +
+                            "|" +
+                            ownerDocId
+                        for declaredIface in ownerDef.Interfaces {
+                            if !declaredIface.IsGenericType ||
+                                declaredIface.TypeArguments.IsDefaultOrEmpty ||
+                                SymbolEqualityComparer.Default.Equals(
+                                declaredIface.OriginalDefinition.ContainingAssembly,
+                                ownerDef.ContainingAssembly
+                            ) {
+                                continue
+                            }
+                            let declaredDef = declaredIface.OriginalDefinition
+                            let declaredIfaceKey string? = InterfaceDefinitionKey(declaredDef)
+                            if declaredIfaceKey == nil {
+                                continue
+                            }
+                            for demandedSlot in demandedSlots {
+                                var matchedOrdinal = -1
+                                if SymbolEqualityComparer.Default.Equals(declaredDef, paramIfaceDef) {
+                                    matchedOrdinal = demandedSlot
+                                } else {
+                                    for baseIface in declaredDef.AllInterfaces {
+                                        if SymbolEqualityComparer.Default.Equals(
+                                            baseIface.OriginalDefinition,
+                                            paramIfaceDef
+                                        ) &&
+                                            demandedSlot < baseIface.TypeArguments.Length &&
+                                            baseIface.TypeArguments[demandedSlot] is ITypeParameterSymbol mappedTp &&
+                                            SymbolEqualityComparer.Default.Equals(
+                                            mappedTp.ContainingSymbol,
+                                            declaredDef
+                                        ) {
+                                            matchedOrdinal = mappedTp.Ordinal
+                                            break
+                                        }
+                                    }
+                                }
+                                if matchedOrdinal >= 0 &&
+                                    matchedOrdinal < declaredIface.TypeArguments.Length &&
+                                    declaredIface.TypeArguments[matchedOrdinal].IsReferenceType {
+                                    seeds.AddDemand(ownerAssemblyKey, declaredIfaceKey, matchedOrdinal)
+                                    for syntaxRef in ownerDef.DeclaringSyntaxReferences {
+                                        let rawPath = syntaxRef.SyntaxTree.FilePath
+                                        if !string.IsNullOrEmpty(rawPath) {
+                                            seeds.AddDemand(
+                                                "@" + CanonicalInterfaceSourcePath(rawPath) + "|" + ownerDocId,
+                                                declaredIfaceKey,
+                                                matchedOrdinal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return seeds
+    }
+
     /// Whether [`symbol`](paramref) (a declaration symbol: field / property
     /// / parameter / local, or a method whose RETURN is under test) is
     /// null-tainted in [`compilation`](paramref). Always returns
@@ -928,13 +1645,74 @@ internal shared class ObliviousNullabilityAnalyzer {
     func IsTainted(compilation CSharpCompilation?, symbol ISymbol?) bool {
         if symbol == nil ||
             compilation == nil ||
-            compilation
-            .Options
-            .NullableContextOptions != NullableContextOptions.Disable {
+            compilation.Options.NullableContextOptions != NullableContextOptions.Disable {
             return false
         }
         using let catalogScope = UseCatalogScope(compilation, nil)
         return Cache.GetValue(compilation, Compute).Tainted.Contains(Canonical(symbol)!!)
+    }
+
+    /// Issue #6447: whether [`symbol`](paramref) is null-tainted in its own
+    /// declaring sibling compilation (and that compilation's own upstream
+    /// references, or repository-wide compilations for stored members and
+    /// shared documents), excluding downstream consumer-side taint (#2521).
+    /// @param ownerCompilation The sibling compilation that declares [`symbol`](paramref).
+    /// @param symbol The symbol resolved from a downstream compilation.
+    /// @param allCompilations Other compilations loaded in the same migration run.
+    /// @param includeAllCompilations True for stored members whose promotion uses the whole run.
+    /// @param sharedDocumentPaths File paths linked into multiple repository compilations, or `null`.
+    /// @returns `true` when the declaring compilation promotes [`symbol`](paramref).
+    func IsTaintedInOwnerCompilation(
+        ownerCompilation CSharpCompilation?,
+        symbol ISymbol?,
+        allCompilations IReadOnlyList[CSharpCompilation]?,
+        includeAllCompilations bool,
+        sharedDocumentPaths IReadOnlySet[string]? = nil
+    ) bool {
+        if ownerCompilation == nil ||
+            symbol == nil ||
+            ownerCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
+            return false
+        }
+        let normalizedSymbol ISymbol = if symbol is IParameterSymbol parameter {
+            ReducedExtensionParameter(parameter)
+        } else {
+            symbol
+        }
+        let remapped ISymbol? = RemapToCompilation(ownerCompilation, Canonical(normalizedSymbol))
+        if remapped == nil {
+            return false
+        }
+        let isSharedDocument = sharedDocumentPaths != nil &&
+            sharedDocumentPaths.Count > 0 &&
+            remapped.DeclaringSyntaxReferences.Any(
+            (reference SyntaxReference) -> reference.SyntaxTree?.FilePath is {} path && !string.IsNullOrEmpty(path) &&
+                sharedDocumentPaths.Contains(path)
+        )
+        var ownerSiblings IReadOnlyList[CSharpCompilation]? = nil
+        if allCompilations != nil {
+            if includeAllCompilations || isSharedDocument {
+                ownerSiblings = allCompilations.Where(
+                    (c CSharpCompilation) -> c != nil && !object.ReferenceEquals(c, ownerCompilation)
+                )
+                    .ToList()
+            } else {
+                let ownerRefs = HashSet[AssemblyIdentity](ownerCompilation.ReferencedAssemblyNames)
+                ownerSiblings = allCompilations.Where(
+                    (c CSharpCompilation) -> c != nil && !object.ReferenceEquals(c, ownerCompilation) &&
+                        ownerRefs.Contains(c.Assembly.Identity)
+                )
+                    .ToList()
+            }
+        }
+        using let catalogScope = UseCatalogScope(ownerCompilation, ownerSiblings)
+        return IsTaintedCore(
+            ownerCompilation,
+            Canonical(remapped),
+            ownerSiblings,
+            HashSet[ScalarQuery](ScalarQueryComparer.Instance),
+            HashSet[TupleElementQuery](TupleElementQueryComparer.Instance)
+        )
     }
 
     /// Issue #3676: whether [`symbol`](paramref)'s declaring source is
@@ -1009,9 +1787,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) bool {
         if compilation == nil ||
             !IsEvidenceDecidedGeneratedDeclaration(symbol) ||
-            symbol!!
-            .OriginalDefinition
-            .GetDocumentationCommentId() is not{} id {
+            symbol!!.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return false
         }
         // A declaration must translate identically no matter which project is
@@ -1184,9 +1960,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             !((symbol is IFieldSymbol || symbol is IPropertySymbol)) ||
             !IsEvidenceDecidedGeneratedDeclaration(symbol) ||
             !HasPromotableArrayElement(symbol) ||
-            symbol!!
-            .OriginalDefinition
-            .GetDocumentationCommentId() is not{} id {
+            symbol!!.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return false
         }
         // The same existential union `IsGeneratedDeclarationAssignedNull` takes,
@@ -1402,7 +2176,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let sourceOwner = owner!!
         if source == nil &&
             (
-            symbol!!.DeclaringSyntaxReferences.Any(
+            symbol.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> sourceOwner.ContainsSyntaxTree(reference.SyntaxTree)
             ) ||
                 (
@@ -1449,10 +2223,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     internal func ValueFlowIsPromoted(compilation Compilation, symbol ISymbol) bool ->
     TryGetSourceMember(compilation, symbol, out var owner, out var source) &&
-        ReturnContracts
-        .GetValue(owner!!, ComputeReturnContracts)
-        .PromotedFlow
-        .Contains(source!!)
+        ReturnContracts.GetValue(owner!!, ComputeReturnContracts).PromotedFlow.Contains(source!!)
 
     internal func StoredAwaitedResultIsTainted(
         compilation CSharpCompilation,
@@ -1474,7 +2245,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         siblings IReadOnlyList[CSharpCompilation]?
     ) bool {
-        let type = model.GetTypeInfo(value).Type
+        let unwrapped = UnwrapConfigureAwait(value, model)
+        let type = model.GetTypeInfo(unwrapped).Type
         if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} || !IsTaskLike(type) {
             return false
         }
@@ -1488,10 +2260,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         if !IsEligibleTupleLeaf(result) {
             return false
         }
-        let target = model.GetEnclosingSymbol(value.SpanStart) ?? compilation.Assembly
+        let target = model.GetEnclosingSymbol(unwrapped.SpanStart) ?? compilation.Assembly
         let tainted = HashSet[ISymbol](SymbolEqualityComparer.Default)
         let edges = List[(Target ISymbol, Source ISymbol)]()
-        AddEdges(target, value, model, tainted, edges, position: ScalarFlowPosition.AwaitedResult)
+        AddEdges(target, unwrapped, model, tainted, edges, position: ScalarFlowPosition.AwaitedResult)
         return AwaitedSourcesAreTainted(compilation, target, tainted, edges, siblings)
     }
 
@@ -1512,15 +2284,47 @@ internal shared class ObliviousNullabilityAnalyzer {
         )
     }
 
-    internal func IsReferenceReturnEnvelope(method IMethodSymbol) bool -> method
-        .ReturnType
-        .IsReferenceType &&
+    internal func IsReferenceReturnEnvelope(method IMethodSymbol) bool -> method.ReturnType.IsReferenceType &&
         HasProjectedReturnResult(method)
 
     private func HasProjectedReturnResult(method IMethodSymbol) bool ->
     !SymbolEqualityComparer.Default.Equals(method.ReturnType, SymbolValueType(method))
 
-    private func ComputeReturnContracts(compilation Compilation) ReturnContractGraph {
+    // A C# iterator method (`yield return`) always returns a non-null state-machine
+    // `IEnumerable<T>`; its taint in this analyzer represents its yielded element `T`,
+    // never a nullable outer `IEnumerable<T>?` envelope.
+    private func IsSourceIteratorEnvelope(owner Compilation, method IMethodSymbol) bool {
+        let original = method.OriginalDefinition
+        if original.ReturnType is not INamedTypeSymbol enumerable ||
+            !enumerable.IsGenericType ||
+            enumerable.Name != "IEnumerable" {
+            return false
+        }
+        let bodySource = original.PartialImplementationPart ?? original
+        if bodySource.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+            return false
+        }
+        for reference in bodySource.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is MethodDeclarationSyntax methodDecl {
+                let effective = TranslationContext.GetEffectiveDeclaration(
+                    methodDecl,
+                    owner
+                ) as MethodDeclarationSyntax ??
+                    methodDecl
+                let body SyntaxNode? = cast[SyntaxNode](effective.Body) ?? effective.ExpressionBody
+                if body != nil &&
+                    body
+                    .DescendantNodes((n SyntaxNode) -> !(n is LocalFunctionStatementSyntax))
+                    .OfType[YieldStatementSyntax]()
+                    .Any() {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func CollectSourceOwnerClosure(compilation Compilation) List[CSharpCompilation] {
         let owners = List[CSharpCompilation]()
         let pending = Queue[Compilation]()
         let visited = HashSet[Compilation]()
@@ -1542,231 +2346,598 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        let graph = ReturnContractGraph()
-        graph.Owners.UnionWith(owners)
-        let nodes = graph.Nodes
-        for owner in owners {
-            let tupleEdges = List[(Target TupleElementKey, Source TupleElementKey)]()
-            for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
-                for candidate in TranslationContext.GetEffectiveNodes(root, owner) {
-                    let syntax = TranslationContext.GetEffectiveDeclaration(candidate, owner, out var model)
-                    if syntax is RefExpressionSyntax reference && RefStorageDestination(reference, model) is {} target {
-                        CollectRefValueContractEdges(target, reference.Expression, model, tupleEdges)
-                    }
-                    for (parameter, value) in EnumerateArgumentValueFlows(syntax, model, includeGuarded: true) {
-                        if parameter.RefKind == RefKind.Out {
-                            CollectRefValueContractEdges(parameter, value, model, tupleEdges)
-                        } else {
-                            AddValueContractFlows(
-                                owner,
-                                parameter,
-                                value,
-                                model,
-                                graph,
-                                tupleEdges,
-                                isCallBoundary: true
-                            )
-                        }
-                    }
-                    for (receiver, parameter) in EnumerateRefOutputFlows(syntax, model) {
-                        if GetValueContractNode(owner, receiver, graph) is {} receiverNode {
-                            receiverNode.Sources.Add((owner, parameter, false, 0, false))
-                        }
-                    }
-                    let methodDeclaration = syntax is MethodDeclarationSyntax or
-                        LocalFunctionStatementSyntax or
-                        AnonymousFunctionExpressionSyntax or
-                        DelegateDeclarationSyntax
-                    let propertyDeclaration = syntax is PropertyDeclarationSyntax or IndexerDeclarationSyntax
-                    let assignment = syntax as AssignmentExpressionSyntax
-                    if assignment != nil && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                        TryResolveTupleElementSource(assignment.Left, model, out var tupleTarget) &&
-                        GetValueContractNode(
-                        owner,
-                        tupleTarget.ContractSymbol,
-                        graph,
-                        tupleTarget.ContractPath
-                    ) is {} tupleStorage {
-                        AddValueContractFlow(tupleStorage, assignment.Right, model)
-                    }
-                    if assignment != nil && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
-                        assignment.Left is TupleExpressionSyntax or
-                        DeclarationExpressionSyntax {
-                        let tupleReads = List[(Target ISymbol?, Source TupleElementKey)]()
-                        CollectDeconstructionFlow(
-                            assignment.Left,
-                            assignment.Right,
-                            model,
-                            HashSet[ISymbol](SymbolEqualityComparer.Default),
-                            List[(Target ISymbol, Source ISymbol)](),
-                            tupleReads,
-                            valueFlow: (target ISymbol?, value ExpressionSyntax?) -> {
-                                if value != nil && GetValueContractNode(owner, target, graph) is {} storage {
-                                    AddValueContractFlow(storage, value, model)
-                                }
-                            }
-                        )
-                        for (target, source) in tupleReads {
-                            GetValueContractNode(owner, target, graph)?.TupleSources.Add((source, false))
-                        }
-                    }
-                    if !methodDeclaration &&
-                        !propertyDeclaration &&
-                        syntax is not VariableDeclaratorSyntax and
-                        not ParameterSyntax &&
-                        (assignment == nil || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)) {
-                        continue
-                    }
-                    let declared = switch syntax {
-                        case lambda is AnonymousFunctionExpressionSyntax: model.GetSymbolInfo(lambda).Symbol
-                        case declaration is DelegateDeclarationSyntax: (
-                            model.GetDeclaredSymbol(declaration) as INamedTypeSymbol
-                        )?.DelegateInvokeMethod
-                        case write is AssignmentExpressionSyntax: model.GetSymbolInfo(write.Left).Symbol
-                        default: TranslationContext.GetEffectiveDeclaredSymbol(model, syntax)
-                    }
-                    GetValueContractNode(owner, declared, graph)
-                    let expressions = List[ExpressionSyntax]()
-                    switch syntax {
-                        case declaration is MethodDeclarationSyntax {
-                            expressions.AddRange(
-                                EnumerateReturnValues(declaration.ExpressionBody?.Expression, declaration.Body)
-                            )
-                        }
-                        case local is LocalFunctionStatementSyntax {
-                            expressions.AddRange(EnumerateReturnValues(local.ExpressionBody?.Expression, local.Body))
-                        }
-                        case lambda is AnonymousFunctionExpressionSyntax {
-                            expressions.AddRange(
-                                EnumerateReturnValues(lambda.Body as ExpressionSyntax, lambda.Body as BlockSyntax)
-                            )
-                        }
-                        case property is PropertyDeclarationSyntax {
-                            expressions.AddRange(
-                                EnumeratePropertyReturnValues(
-                                    property.ExpressionBody?.Expression,
-                                    property.AccessorList
-                                )
-                            )
-                            if property.Initializer is {} initializer {
-                                expressions.Add(initializer.Value)
-                            }
-                        }
-                        case indexer is IndexerDeclarationSyntax {
-                            expressions.AddRange(
-                                EnumeratePropertyReturnValues(indexer.ExpressionBody?.Expression, indexer.AccessorList)
-                            )
-                        }
-                        case variable is VariableDeclaratorSyntax {
-                            if variable.Initializer is {} initializer {
-                                expressions.Add(initializer.Value)
-                            }
-                        }
-                        case write is AssignmentExpressionSyntax {
-                            expressions.Add(write.Right)
-                        }
-                    }
-                    for expression in expressions {
-                        AddValueContractFlows(owner, declared, expression, model, graph, tupleEdges)
-                    }
-                }
-            }
-            for (target, source) in tupleEdges {
-                GetValueContractNode(owner, target.ContractSymbol, graph, target.ContractPath)?.TupleSources.Add(
-                    (source, false)
-                )
-                GetValueContractNode(owner, source.ContractSymbol, graph, source.ContractPath)
-            }
+        return owners
+    }
+
+    private func CollectOwnerReturnSummary(compilation Compilation) ReturnContractGraph {
+        CompilationMeasurements.Count("translation.return_contract_owner_scans")
+        let summary = ReturnContractGraph()
+        if compilation is not CSharpCompilation owner {
+            return summary
         }
-        let sourceContractEdges = List[(Target ISymbol, Source ISymbol)]()
-        for owner in owners {
-            let contractEdges = List[(Target ISymbol, Source ISymbol)]()
-            CollectInterfaceImplementationEdges(owner, contractEdges, ScalarFlowPosition.Value)
-            CollectOverrideContractEdges(owner, contractEdges, ScalarFlowPosition.Value)
-            for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
-                let model = TranslationContext.GetEffectiveSemanticModel(owner, root.SyntaxTree)
-                for (delegateType, invoke, source) in EnumerateDelegateReturnFlows(root, model) {
-                    if IsSourceDelegateType(owner, delegateType) &&
-                        GetValueContractNode(owner, invoke, graph) != nil &&
-                        GetValueContractNode(owner, source, graph) != nil {
-                        AddReturnContractEdges(invoke, source, contractEdges, ScalarFlowPosition.Value)
+        summary.Owners.UnionWith(CollectSourceOwnerClosure(owner))
+        let tupleEdges = List[(Target TupleElementKey, Source TupleElementKey)]()
+        for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
+            for candidate in TranslationContext.GetEffectiveNodes(root, owner) {
+                CompilationMeasurements.Count("translation.return_contract_syntax_node_visits")
+                let syntax = TranslationContext.GetEffectiveDeclaration(candidate, owner, out var model)
+                if syntax is RefExpressionSyntax reference && RefStorageDestination(reference, model) is {} target {
+                    CollectRefValueContractEdges(target, reference.Expression, model, tupleEdges)
+                }
+                for (parameter, value) in EnumerateArgumentValueFlows(syntax, model, includeGuarded: true) {
+                    if parameter.RefKind == RefKind.Out {
+                        CollectRefValueContractEdges(parameter, value, model, tupleEdges)
+                    } else {
+                        AddValueContractFlows(owner, parameter, value, model, summary, tupleEdges, isCallBoundary: true)
                     }
                 }
-            }
-            for (target, source) in contractEdges {
-                if target is not IMethodSymbol and not IPropertySymbol and not IParameterSymbol {
+                for (receiver, parameter) in EnumerateRefOutputFlows(syntax, model) {
+                    if GetValueContractNode(owner, receiver, summary) is {} receiverNode {
+                        receiverNode.Sources.Add((owner, parameter, false, 0, false))
+                    }
+                }
+                let methodDeclaration = syntax is MethodDeclarationSyntax or
+                    LocalFunctionStatementSyntax or
+                    AnonymousFunctionExpressionSyntax or
+                    DelegateDeclarationSyntax
+                let propertyDeclaration = syntax is PropertyDeclarationSyntax or IndexerDeclarationSyntax
+                let assignment = syntax as AssignmentExpressionSyntax
+                if assignment != nil && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                    TryResolveTupleElementSource(assignment.Left, model, out var tupleTarget) &&
+                    GetValueContractNode(
+                    owner,
+                    tupleTarget.ContractSymbol,
+                    summary,
+                    tupleTarget.ContractPath
+                ) is {} tupleStorage {
+                    AddValueContractFlow(tupleStorage, assignment.Right, model)
+                }
+                if assignment != nil && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+                    assignment.Left is TupleExpressionSyntax or
+                    DeclarationExpressionSyntax {
+                    let tupleReads = List[(Target ISymbol, Source TupleElementKey)]()
+                    CollectDeconstructionFlow(
+                        assignment.Left,
+                        assignment.Right,
+                        model,
+                        HashSet[ISymbol](SymbolEqualityComparer.Default),
+                        List[(Target ISymbol, Source ISymbol)](),
+                        tupleReads,
+                        valueFlow: (target ISymbol?, value ExpressionSyntax?) -> {
+                            if value != nil && GetValueContractNode(owner, target, summary) is {} storage {
+                                AddValueContractFlow(storage, value, model)
+                            }
+                        }
+                    )
+                    for (target, source) in tupleReads {
+                        GetValueContractNode(owner, target, summary)?.TupleSources.Add((source, false))
+                    }
+                }
+                if !methodDeclaration &&
+                    !propertyDeclaration &&
+                    syntax is not VariableDeclaratorSyntax and
+                    not ParameterSyntax &&
+                    (assignment == nil || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)) {
                     continue
                 }
-                if TryGetSourceMember(owner, target, out _, out var targetDeclaration) &&
-                    TryGetSourceMember(owner, source, out _, out var sourceDeclaration) &&
-                    nodes.TryGetValue(targetDeclaration!!, out var targetNode) && nodes.TryGetValue(
-                    sourceDeclaration!!,
+                let declared = switch syntax {
+                    case lambda is AnonymousFunctionExpressionSyntax: model.GetSymbolInfo(lambda).Symbol
+                    case declaration is DelegateDeclarationSyntax: (
+                        model.GetDeclaredSymbol(declaration) as INamedTypeSymbol
+                    )?.DelegateInvokeMethod
+                    case write is AssignmentExpressionSyntax: model.GetSymbolInfo(write.Left).Symbol
+                    default: TranslationContext.GetEffectiveDeclaredSymbol(model, syntax)
+                }
+                GetValueContractNode(owner, declared, summary)
+                let expressions = List[ExpressionSyntax]()
+                switch syntax {
+                    case declaration is MethodDeclarationSyntax {
+                        expressions.AddRange(
+                            EnumerateReturnValues(declaration.ExpressionBody?.Expression, declaration.Body)
+                        )
+                    }
+                    case local is LocalFunctionStatementSyntax {
+                        expressions.AddRange(EnumerateReturnValues(local.ExpressionBody?.Expression, local.Body))
+                    }
+                    case lambda is AnonymousFunctionExpressionSyntax {
+                        expressions.AddRange(
+                            EnumerateReturnValues(lambda.Body as ExpressionSyntax, lambda.Body as BlockSyntax)
+                        )
+                    }
+                    case property is PropertyDeclarationSyntax {
+                        expressions.AddRange(
+                            EnumeratePropertyReturnValues(property.ExpressionBody?.Expression, property.AccessorList)
+                        )
+                        if property.Initializer is {} initializer {
+                            expressions.Add(initializer.Value)
+                        }
+                    }
+                    case indexer is IndexerDeclarationSyntax {
+                        expressions.AddRange(
+                            EnumeratePropertyReturnValues(indexer.ExpressionBody?.Expression, indexer.AccessorList)
+                        )
+                    }
+                    case variable is VariableDeclaratorSyntax {
+                        if variable.Initializer is {} initializer {
+                            expressions.Add(initializer.Value)
+                        }
+                    }
+                    case write is AssignmentExpressionSyntax {
+                        expressions.Add(write.Right)
+                    }
+                }
+                for expression in expressions {
+                    AddValueContractFlows(owner, declared, expression, model, summary, tupleEdges)
+                }
+            }
+        }
+        for (target, source) in tupleEdges {
+            GetValueContractNode(owner, target.ContractSymbol, summary, target.ContractPath)?.TupleSources.Add(
+                (source, false)
+            )
+            GetValueContractNode(owner, source.ContractSymbol, summary, source.ContractPath)
+        }
+        let contractEdges = List[(Target ISymbol, Source ISymbol)]()
+        CollectInterfaceImplementationEdges(owner, contractEdges, ScalarFlowPosition.Value)
+        CollectOverrideContractEdges(owner, contractEdges, ScalarFlowPosition.Value)
+        for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
+            let model = TranslationContext.GetEffectiveSemanticModel(owner, root.SyntaxTree)
+            for (delegateType, invoke, source) in EnumerateDelegateReturnFlows(root, model) {
+                if IsSourceDelegateType(owner, delegateType) &&
+                    GetValueContractNode(owner, invoke, summary) != nil &&
+                    GetValueContractNode(owner, source, summary) != nil {
+                    AddReturnContractEdges(invoke, source, contractEdges, ScalarFlowPosition.Value)
+                }
+            }
+        }
+        for (target, source) in contractEdges {
+            if target is not IMethodSymbol and not IPropertySymbol and not IParameterSymbol {
+                continue
+            }
+            if TryGetSourceMember(owner, target, out var targetOwner, out var targetDeclaration) &&
+                TryGetSourceMember(owner, source, out var sourceOwner, out var sourceDeclaration) &&
+                object.ReferenceEquals(targetOwner, sourceOwner) {
+                summary.ContractEdges.Add((targetOwner!!, targetDeclaration!!, sourceDeclaration!!))
+                if !object.ReferenceEquals(targetOwner, owner) {
+                    summary.ExternallyAffectedOwners.Add(targetOwner!!)
+                }
+            }
+        }
+        for template in summary.OrderedNodes {
+            if !object.ReferenceEquals(template.Owner, owner) &&
+                (
+                template.Seed || template.ResultSeed || template.Sources.Count != 0 || template.TupleSources.Count != 0
+            ) {
+                summary.ExternallyAffectedOwners.Add(template.Owner)
+            }
+        }
+        return summary
+    }
+
+    private func ComputeReturnContracts(compilation Compilation) ReturnContractGraph {
+        CompilationMeasurements.Count("translation.return_contract_graph_builds")
+        let owners = CollectSourceOwnerClosure(compilation)
+        let summaries = List[ReturnContractGraph](owners.Count)
+        let dirtyOwners = HashSet[Compilation]()
+        if compilation is CSharpCompilation rootOwner {
+            dirtyOwners.Add(rootOwner)
+        }
+        for owner in owners {
+            let summary = OwnerReturnSummaries.GetValue(owner, CollectOwnerReturnSummary)
+            summaries.Add(summary)
+            if summary.ExternallyAffectedOwners.Count != 0 {
+                dirtyOwners.UnionWith(summary.ExternallyAffectedOwners)
+            }
+        }
+        let activeOwners = List[CSharpCompilation]()
+        let activeSummaries = List[ReturnContractGraph]()
+        for var i = 0; i < owners.Count; i++ {
+            let owner = owners[i]
+            let summary = summaries[i]
+            if dirtyOwners.Contains(owner) || summary.Owners.Overlaps(dirtyOwners) {
+                activeOwners.Add(owner)
+                activeSummaries.Add(summary)
+            }
+        }
+        let graph = ReturnContractGraph()
+        graph.Owners.UnionWith(activeOwners)
+        let nodes = graph.Nodes
+        let valueNodes = graph.OrderedNodes
+        let sourceContractEdges = List[(Target ISymbol, Source ISymbol)]()
+        for summary in activeSummaries {
+            for template in summary.OrderedNodes {
+                var targetNode ReturnContractNode
+                if template.TuplePath.Length == 0 {
+                    if nodes.TryGetValue(template.Symbol, out var existing) {
+                        targetNode = existing
+                        targetNode.Seed |= template.Seed
+                        targetNode.ResultSeed |= template.ResultSeed
+                    } else {
+                        targetNode = ReturnContractNode(
+                            template.Owner,
+                            template.Symbol,
+                            template.Seed,
+                            template.CanBeNullable
+                        )
+                        targetNode.ResultSeed = template.ResultSeed
+                        nodes.Add(template.Symbol, targetNode)
+                        valueNodes.Add(targetNode)
+                    }
+                } else {
+                    let tupleKey = TupleElementKey(template.Symbol, template.TuplePath)
+                    if graph.TupleNodes.TryGetValue(tupleKey, out var existingTuple) {
+                        targetNode = existingTuple
+                        targetNode.Seed |= template.Seed
+                        targetNode.ResultSeed |= template.ResultSeed
+                    } else {
+                        targetNode = ReturnContractNode(
+                            template.Owner,
+                            template.Symbol,
+                            template.Seed,
+                            template.CanBeNullable
+                        )
+                        targetNode.ResultSeed = template.ResultSeed
+                        targetNode.TuplePath = template.TuplePath
+                        graph.TupleNodes.Add(tupleKey, targetNode)
+                        valueNodes.Add(targetNode)
+                    }
+                }
+                if template.Sources.Count != 0 {
+                    targetNode.Sources.AddRange(template.Sources)
+                }
+                if template.TupleSources.Count != 0 {
+                    targetNode.TupleSources.AddRange(template.TupleSources)
+                }
+            }
+        }
+        for summary in activeSummaries {
+            for (_, targetDeclaration, sourceDeclaration) in summary.ContractEdges {
+                if nodes.TryGetValue(targetDeclaration, out var targetNode) && nodes.TryGetValue(
+                    sourceDeclaration,
                     out var sourceNode
                 ) &&
-                    object
-                    .ReferenceEquals(targetNode.Owner, sourceNode.Owner) {
+                    object.ReferenceEquals(targetNode.Owner, sourceNode.Owner) {
                     targetNode.Sources.Add((sourceNode.Owner, sourceNode.Symbol, false, 0, false))
                     sourceContractEdges.Add((targetDeclaration, sourceDeclaration))
                 }
             }
         }
-        let valueNodes = nodes.Values.Concat(graph.TupleNodes.Values).ToList()
         let fixedReturns = HashSet[ReturnContractNode]()
+        let fixedQueue = Queue[ReturnContractNode]()
         for node in valueNodes {
             if node.TuplePath.Length != 0 {
                 if !IsDeclaredNullablePosition(TuplePositionType(node.Symbol, node.TuplePath)) &&
                     !CanPromoteTuplePosition(node.Owner, node.Symbol, node.TuplePath) {
-                    fixedReturns.Add(node)
+                    if fixedReturns.Add(node) {
+                        fixedQueue.Enqueue(node)
+                    }
                 }
                 continue
             }
-            if TupleContractDeclarations(node.Owner, node.Symbol).Any(
-                (contract ISymbol?) -> contract != nil &&
-                    !TupleContractPositionAcceptsNil(node.Owner, contract, node.TuplePath, declaredReturn: true) &&
-                    !(SourceContractCanPromote(node.Owner, contract, graph))
-            ) {
-                fixedReturns.Add(node)
+            if HasFixedReturnContract(node, graph) && fixedReturns.Add(node) {
+                fixedQueue.Enqueue(node)
             }
         }
-        var fixedChanged bool
-        do {
-            fixedChanged = false
-            for (target, source) in sourceContractEdges {
-                if fixedReturns.Contains(nodes[source]) {
-                    fixedChanged |= fixedReturns.Add(nodes[target])
+        let fixedDependents = Dictionary[ReturnContractNode, List[ReturnContractNode]]()
+        for (target, source) in sourceContractEdges {
+            if nodes.TryGetValue(source, out var sourceNode) && nodes.TryGetValue(target, out var targetNode) {
+                if !fixedDependents.TryGetValue(sourceNode, out var targets) {
+                    targets = List[ReturnContractNode]()
+                    fixedDependents.Add(sourceNode, targets)
+                }
+                targets.Add(targetNode)
+            }
+        }
+        CompilationMeasurements.Count("translation.return_contract_fixed_iterations")
+        while fixedQueue.Count != 0 {
+            let sourceNode = fixedQueue.Dequeue()
+            if fixedDependents.TryGetValue(sourceNode, out var targets) {
+                for targetNode in targets {
+                    CompilationMeasurements.Count("translation.return_contract_fixed_edge_visits")
+                    if fixedReturns.Add(targetNode) {
+                        fixedQueue.Enqueue(targetNode)
+                    }
                 }
             }
-        } while fixedChanged
+        }
+        let dependents = Dictionary[ReturnContractNode, List[(Target ReturnContractNode, RequiresPromotion bool)]]()
+        let projectedDependentsOfNode = Dictionary[
+            ReturnContractNode,
+            List[(State ProjectedQueryState, RequiresPromotion bool)]
+        ]()
+        let projectedStates = Dictionary[ProjectedQueryKey, ProjectedQueryState](ProjectedQueryKeyComparer.Instance)
+        let expandQueue = Queue[ProjectedQueryState]()
+        let stateQueue = Queue[ProjectedQueryState]()
+        let initialNullableSeeds = HashSet[ReturnContractNode]()
+        let initialPromotedSeeds = HashSet[ReturnContractNode]()
+        let nodeProjectedNullable = Dictionary[ReturnContractNode, List[ProjectedQueryState]]()
+        let nodeProjectedPromoted = Dictionary[ReturnContractNode, List[ProjectedQueryState]]()
+        for node in valueNodes {
+            if !node.CanBeNullable || fixedReturns.Contains(node) {
+                continue
+            }
+            let autoPromotesMethod = node.Symbol is IMethodSymbol &&
+                !IsDeclaredNullablePosition(
+                if node.TuplePath.Length == 0 {
+                    SymbolDeclaredType(node.Symbol)
+                } else {
+                    TuplePositionType(node.Symbol, node.TuplePath)
+                }
+            )
+            for item in node.Sources {
+                if item.Guarded {
+                    continue
+                }
+                if item.AwaitDepth == 0 {
+                    if TryGetSourceMember(item.Owner, item.Symbol, out var srcOwner, out var srcSymbol) &&
+                        graph.Owners.Contains(srcOwner!!) && nodes.TryGetValue(srcSymbol!!, out var depNode) {
+                        AddReturnContractDependency(dependents, depNode, node, item.Narrowed)
+                    }
+                } else {
+                    WireNodeProjectedSource(
+                        item.Owner,
+                        item.Symbol,
+                        graph,
+                        item.AwaitDepth,
+                        item.Narrowed,
+                        node,
+                        forPromotion: false,
+                        projectedStates,
+                        expandQueue,
+                        stateQueue,
+                        initialNullableSeeds,
+                        nodeProjectedNullable
+                    )
+                    if !autoPromotesMethod {
+                        WireNodeProjectedSource(
+                            item.Owner,
+                            item.Symbol,
+                            graph,
+                            item.AwaitDepth,
+                            true,
+                            node,
+                            forPromotion: true,
+                            projectedStates,
+                            expandQueue,
+                            stateQueue,
+                            initialPromotedSeeds,
+                            nodeProjectedPromoted
+                        )
+                    }
+                }
+            }
+            for item in node.TupleSources {
+                if item.Guarded {
+                    continue
+                }
+                if TryGetSourceMember(node.Owner, item.Source.ContractSymbol, out var srcOwner, out var srcSymbol) &&
+                    graph.Owners.Contains(srcOwner!!) {
+                    var depNode ReturnContractNode?
+                    if item.Source.ContractPath.Length == 0 {
+                        let _ = nodes.TryGetValue(srcSymbol!!, out depNode)
+                    } else {
+                        let _ = graph.TupleNodes.TryGetValue(
+                            TupleElementKey(srcSymbol, item.Source.ContractPath),
+                            out depNode
+                        )
+                    }
+                    if depNode != nil {
+                        AddReturnContractDependency(dependents, depNode, node, false)
+                    }
+                }
+            }
+        }
+        while expandQueue.Count != 0 {
+            let state = expandQueue.Dequeue()
+            CompilationMeasurements.Count("translation.return_contract_node_visits")
+            if state.Satisfied {
+                continue
+            }
+            let atValueRoot = state.Node.TuplePath.Length == 0 &&
+                state.Node.Symbol is IMethodSymbol{IsAsync: true} &&
+                state.AwaitDepth == 1
+            for item in state.Node.Sources {
+                CompilationMeasurements.Count("translation.return_contract_edge_visits")
+                if atValueRoot && item.Guarded {
+                    continue
+                }
+                let nextDepth = state.AwaitDepth + item.AwaitDepth
+                let nextReq = state.RequirePromotion || (atValueRoot && item.Narrowed)
+                if nextDepth == 0 {
+                    if !nextReq && item.Symbol is IMethodSymbol method && HasDeclaredNullableReferenceReturn(method) {
+                        MarkProjectedStateSatisfied(state, stateQueue)
+                        break
+                    }
+                    if TryGetSourceMember(item.Owner, item.Symbol, out var depOwner, out var depSymbol) &&
+                        graph.Owners.Contains(depOwner!!) {
+                        if nodes.TryGetValue(depSymbol!!, out var depNode) {
+                            AddProjectedNodeDependency(projectedDependentsOfNode, depNode, state, nextReq)
+                        } else if !nextReq &&
+                            depSymbol is not IMethodSymbol &&
+                            !IsInferredStorage(depSymbol) &&
+                            IsDeclaredNullablePosition(SymbolDeclaredType(depSymbol)) {
+                            MarkProjectedStateSatisfied(state, stateQueue)
+                            break
+                        }
+                    } else if ReturnSourceIsNullable(item.Owner, item.Symbol, graph, nextReq, 0) {
+                        MarkProjectedStateSatisfied(state, stateQueue)
+                        break
+                    }
+                } else {
+                    if ProjectedSourceType(item.Symbol, nextDepth, string.Empty) == nil {
+                        continue
+                    }
+                    if !nextReq && ProjectedSourceTypeIsNullable(item.Symbol, nextDepth, string.Empty) {
+                        MarkProjectedStateSatisfied(state, stateQueue)
+                        break
+                    }
+                    if !TryGetSourceMember(item.Owner, item.Symbol, out var nextOwner, out var nextSymbol) {
+                        continue
+                    }
+                    if !graph.Owners.Contains(nextOwner!!) {
+                        if ReturnSourceIsNullable(item.Owner, item.Symbol, graph, nextReq, nextDepth) {
+                            MarkProjectedStateSatisfied(state, stateQueue)
+                            break
+                        }
+                    } else if nodes.TryGetValue(nextSymbol!!, out var nextNode) {
+                        let child = GetOrCreateProjectedState(
+                            nextNode,
+                            nextDepth,
+                            nextReq,
+                            projectedStates,
+                            expandQueue,
+                            stateQueue
+                        )
+                        child.DependentStates.Add(state)
+                        if child.Satisfied {
+                            MarkProjectedStateSatisfied(state, stateQueue)
+                            break
+                        }
+                    }
+                }
+            }
+            if state.Satisfied {
+                continue
+            }
+            for item in state.Node.TupleSources {
+                CompilationMeasurements.Count("translation.return_contract_edge_visits")
+                if atValueRoot && item.Guarded {
+                    continue
+                }
+                let nextDepth = state.AwaitDepth
+                let nextReq = state.RequirePromotion
+                let nextSym = item.Source.ContractSymbol!!
+                let nextPath = item.Source.ContractPath
+                if ProjectedSourceType(nextSym, nextDepth, nextPath) == nil {
+                    continue
+                }
+                if !nextReq && ProjectedSourceTypeIsNullable(nextSym, nextDepth, nextPath) {
+                    MarkProjectedStateSatisfied(state, stateQueue)
+                    break
+                }
+                if !TryGetSourceMember(state.Node.Owner, nextSym, out var nextOwner, out var nextSymbol) {
+                    continue
+                }
+                if !graph.Owners.Contains(nextOwner!!) {
+                    if ReturnSourceIsNullable(
+                        state.Node.Owner,
+                        nextSym,
+                        graph,
+                        nextReq,
+                        nextDepth,
+                        tuplePath: nextPath
+                    ) {
+                        MarkProjectedStateSatisfied(state, stateQueue)
+                        break
+                    }
+                } else {
+                    var nextNode ReturnContractNode?
+                    if nextPath.Length == 0 {
+                        let _ = nodes.TryGetValue(nextSymbol!!, out nextNode)
+                    } else {
+                        let _ = graph.TupleNodes.TryGetValue(TupleElementKey(nextSymbol, nextPath), out nextNode)
+                    }
+                    if nextNode != nil {
+                        let child = GetOrCreateProjectedState(
+                            nextNode,
+                            nextDepth,
+                            nextReq,
+                            projectedStates,
+                            expandQueue,
+                            stateQueue
+                        )
+                        child.DependentStates.Add(state)
+                        if child.Satisfied {
+                            MarkProjectedStateSatisfied(state, stateQueue)
+                            break
+                        }
+                    }
+                }
+            }
+        }
         let nullableReturns = graph.Nullable
-        var changed bool
-        do {
-            changed = false
-            for node in valueNodes {
-                if !node.CanBeNullable || fixedReturns.Contains(node) {
+        let worklist = Queue[ReturnContractNode]()
+        let inQueue = HashSet[ReturnContractNode]()
+        for node in valueNodes {
+            if node.CanBeNullable && !fixedReturns.Contains(node) &&
+                (
+                node.Seed || initialNullableSeeds.Contains(node) || initialPromotedSeeds.Contains(node) ||
+                    node.Sources.Count != 0 ||
+                    node.TupleSources.Count != 0
+            ) {
+                worklist.Enqueue(node)
+                inQueue.Add(node)
+            }
+        }
+        let DrainProjectedStates = func () {
+            while stateQueue.Count != 0 {
+                let satisfied = stateQueue.Dequeue()
+                CompilationMeasurements.Count("translation.return_contract_node_visits")
+                for parentState in satisfied.DependentStates {
+                    if !parentState.Satisfied {
+                        parentState.Satisfied = true
+                        stateQueue.Enqueue(parentState)
+                    }
+                }
+                for (targetNode, forPromotion) in satisfied.DependentNodes {
+                    let shouldWake = (forPromotion && !targetNode.Promoted) || (!forPromotion && !targetNode.Nullable)
+                    if shouldWake && inQueue.Add(targetNode) {
+                        worklist.Enqueue(targetNode)
+                    }
+                }
+            }
+        }
+        CompilationMeasurements.Count("translation.return_contract_propagation_iterations")
+        DrainProjectedStates()
+        while worklist.Count != 0 {
+            let node = worklist.Dequeue()
+            inQueue.Remove(node)
+            CompilationMeasurements.Count("translation.return_contract_node_visits")
+            if node.Promoted {
+                continue
+            }
+            var nullableChanged = false
+            var promotedChanged = false
+            if !node.Nullable {
+                var nullableSource = node.Seed || initialNullableSeeds.Contains(node)
+                if !nullableSource {
+                    for item in node.Sources {
+                        if !item.Guarded &&
+                            item.AwaitDepth == 0 &&
+                            ReturnSourceIsNullable(item.Owner, item.Symbol, graph, item.Narrowed, 0) {
+                            nullableSource = true
+                            break
+                        }
+                    }
+                }
+                if !nullableSource {
+                    for item in node.TupleSources {
+                        if !item.Guarded && ReturnTupleSourceIsNullable(node.Owner, item.Source, graph) {
+                            nullableSource = true
+                            break
+                        }
+                    }
+                }
+                if !nullableSource && nodeProjectedNullable.TryGetValue(node, out var projectedDeps) {
+                    for depState in projectedDeps {
+                        if depState.Satisfied {
+                            nullableSource = true
+                            break
+                        }
+                    }
+                }
+                if !nullableSource {
                     continue
                 }
-                let nullableSource = node.Sources.Any(
-                    (item(Owner Compilation, Symbol ISymbol, Narrowed bool, AwaitDepth int32, Guarded bool)) ->
-                    !item.Guarded &&
-                        ReturnSourceIsNullable(item.Owner, item.Symbol, graph, item.Narrowed, item.AwaitDepth)
-                ) ||
-                    node
-                    .TupleSources
-                    .Any(
-                    (item(Source TupleElementKey, Guarded bool)) ->
-                    !item.Guarded && ReturnTupleSourceIsNullable(node.Owner, item.Source, graph)
-                )
-                if !node.Seed && !nullableSource {
-                    continue
-                }
-                if !node.Nullable {
-                    node.Nullable = true
-                    changed = true
-                }
+                node.Nullable = true
+                nullableChanged = true
                 if node.TuplePath.Length == 0 {
                     nullableReturns.Add(node.Symbol)
                 }
-                if (
+            }
+            if !node.Promoted {
+                var shouldPromote = initialPromotedSeeds.Contains(node) ||
+                    (
                     node.Symbol is IMethodSymbol &&
                         !IsDeclaredNullablePosition(
                         if node.TuplePath.Length == 0 {
@@ -1775,37 +2946,229 @@ internal shared class ObliviousNullabilityAnalyzer {
                             TuplePositionType(node.Symbol, node.TuplePath)
                         }
                     )
-                ) ||
-                    node
-                    .Sources
-                    .Any(
-                    (item(Owner Compilation, Symbol ISymbol, Narrowed bool, AwaitDepth int32, Guarded bool)) ->
-                    !item.Guarded &&
-                        ReturnSourceIsNullable(
-                        item.Owner,
-                        item.Symbol,
-                        graph,
-                        requirePromotion: true,
-                        awaitDepth: item.AwaitDepth
-                    )
-                ) ||
-                    node
-                    .TupleSources
-                    .Any(
-                    (item(Source TupleElementKey, Guarded bool)) -> !item.Guarded &&
-                        ReturnTupleSourceIsNullable(node.Owner, item.Source, graph, requirePromotion: true)
-                ) {
-                    if !node.Promoted {
-                        node.Promoted = true
-                        changed = true
+                )
+                if !shouldPromote {
+                    for item in node.Sources {
+                        if !item.Guarded &&
+                            item.AwaitDepth == 0 &&
+                            ReturnSourceIsNullable(
+                            item.Owner,
+                            item.Symbol,
+                            graph,
+                            requirePromotion: true,
+                            awaitDepth: 0
+                        ) {
+                            shouldPromote = true
+                            break
+                        }
                     }
+                }
+                if !shouldPromote {
+                    for item in node.TupleSources {
+                        if !item.Guarded &&
+                            ReturnTupleSourceIsNullable(node.Owner, item.Source, graph, requirePromotion: true) {
+                            shouldPromote = true
+                            break
+                        }
+                    }
+                }
+                if !shouldPromote && nodeProjectedPromoted.TryGetValue(node, out var projectedPromDeps) {
+                    for depState in projectedPromDeps {
+                        if depState.Satisfied {
+                            shouldPromote = true
+                            break
+                        }
+                    }
+                }
+                if shouldPromote {
+                    node.Promoted = true
+                    promotedChanged = true
                     if node.TuplePath.Length == 0 {
                         graph.PromotedFlow.Add(node.Symbol)
                     }
                 }
             }
-        } while changed
+            if (nullableChanged || promotedChanged) && dependents.TryGetValue(node, out var targets) {
+                for (target, requiresPromotion) in targets {
+                    let shouldWake = (promotedChanged && !target.Promoted) ||
+                        (nullableChanged && !requiresPromotion && !target.Nullable)
+                    if shouldWake && inQueue.Add(target) {
+                        worklist.Enqueue(target)
+                    }
+                }
+            }
+            if (nullableChanged || promotedChanged) && projectedDependentsOfNode.TryGetValue(
+                node,
+                out var waitingStates
+            ) {
+                for (waitingState, requiresPromotion) in waitingStates {
+                    if !waitingState.Satisfied &&
+                        (
+                        if requiresPromotion {
+                            node.Promoted
+                        } else {
+                            node.Nullable
+                        }
+                    ) {
+                        waitingState.Satisfied = true
+                        stateQueue.Enqueue(waitingState)
+                    }
+                }
+                DrainProjectedStates()
+            }
+        }
+        graph.IsFinalized = true
         return graph
+    }
+
+    private func WireNodeProjectedSource(
+        compilation Compilation,
+        symbol ISymbol,
+        graph ReturnContractGraph,
+        awaitDepth int32,
+        requirePromotion bool,
+        targetNode ReturnContractNode,
+        forPromotion bool,
+        projectedStates Dictionary[ProjectedQueryKey, ProjectedQueryState],
+        expandQueue Queue[ProjectedQueryState],
+        stateQueue Queue[ProjectedQueryState],
+        initialSeeds HashSet[ReturnContractNode],
+        nodeProjectedDeps Dictionary[ReturnContractNode, List[ProjectedQueryState]]
+    ) {
+        if ProjectedSourceType(symbol, awaitDepth, string.Empty) == nil {
+            return
+        }
+        if !requirePromotion && ProjectedSourceTypeIsNullable(symbol, awaitDepth, string.Empty) {
+            initialSeeds.Add(targetNode)
+            return
+        }
+        if !TryGetSourceMember(compilation, symbol, out var projectedOwner, out var projectedSource) {
+            return
+        }
+        if !graph.Owners.Contains(projectedOwner!!) {
+            if ReturnSourceIsNullable(compilation, symbol, graph, requirePromotion, awaitDepth) {
+                initialSeeds.Add(targetNode)
+            }
+            return
+        }
+        if !graph.Nodes.TryGetValue(projectedSource!!, out var projectedNode) {
+            return
+        }
+        let state = GetOrCreateProjectedState(
+            projectedNode,
+            awaitDepth,
+            requirePromotion,
+            projectedStates,
+            expandQueue,
+            stateQueue
+        )
+        state.DependentNodes.Add((targetNode, forPromotion))
+        if !nodeProjectedDeps.TryGetValue(targetNode, out var list) {
+            list = List[ProjectedQueryState]()
+            nodeProjectedDeps.Add(targetNode, list)
+        }
+        list.Add(state)
+    }
+
+    private func GetOrCreateProjectedState(
+        node ReturnContractNode,
+        awaitDepth int32,
+        requirePromotion bool,
+        projectedStates Dictionary[ProjectedQueryKey, ProjectedQueryState],
+        expandQueue Queue[ProjectedQueryState],
+        stateQueue Queue[ProjectedQueryState]
+    ) ProjectedQueryState {
+        let key = ProjectedQueryKey(node, awaitDepth, requirePromotion)
+        if projectedStates.TryGetValue(key, out var existing) {
+            return existing
+        }
+        let state = ProjectedQueryState(node, awaitDepth, requirePromotion)
+        projectedStates.Add(key, state)
+        if awaitDepth == 1 && node.ResultSeed {
+            state.Satisfied = true
+            stateQueue.Enqueue(state)
+            return state
+        }
+        let atValueRoot = node.TuplePath.Length == 0 && node.Symbol is IMethodSymbol{IsAsync: true} && awaitDepth == 1
+        if atValueRoot && !IsEligibleTupleLeaf(SymbolValueType(node.Symbol)) {
+            if !requirePromotion && ProjectedSourceTypeIsNullable(node.Symbol, awaitDepth) {
+                state.Satisfied = true
+                stateQueue.Enqueue(state)
+            }
+            return state
+        }
+        expandQueue.Enqueue(state)
+        return state
+    }
+
+    private func MarkProjectedStateSatisfied(state ProjectedQueryState, stateQueue Queue[ProjectedQueryState]) {
+        if !state.Satisfied {
+            state.Satisfied = true
+            stateQueue.Enqueue(state)
+        }
+    }
+
+    private func AddProjectedNodeDependency(
+        projectedDependentsOfNode Dictionary[
+            ReturnContractNode,
+            List[(State ProjectedQueryState, RequiresPromotion bool)]
+        ],
+        dependency ReturnContractNode,
+        target ProjectedQueryState,
+        requiresPromotion bool
+    ) {
+        if !projectedDependentsOfNode.TryGetValue(dependency, out var targets) {
+            targets = List[(State ProjectedQueryState, RequiresPromotion bool)]()
+            projectedDependentsOfNode.Add(dependency, targets)
+        }
+        if targets.Count != 0 {
+            let lastIndex = targets.Count - 1
+            let last = targets[lastIndex]
+            if object.ReferenceEquals(last.State, target) {
+                if last.RequiresPromotion && !requiresPromotion {
+                    targets[lastIndex] = (target, false)
+                }
+                return
+            }
+        }
+        targets.Add((target, requiresPromotion))
+    }
+
+    private func HasFixedReturnContract(node ReturnContractNode, graph ReturnContractGraph) bool {
+        for contract in TupleContractDeclarations(node.Owner, node.Symbol) {
+            if contract != nil &&
+                !TupleContractPositionAcceptsNil(node.Owner, contract, node.TuplePath, declaredReturn: true) &&
+                !SourceContractCanPromote(node.Owner, contract, graph) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func AddReturnContractDependency(
+        dependents Dictionary[ReturnContractNode, List[(Target ReturnContractNode, RequiresPromotion bool)]],
+        dependency ReturnContractNode,
+        target ReturnContractNode,
+        requiresPromotion bool
+    ) {
+        if object.ReferenceEquals(dependency, target) {
+            return
+        }
+        if !dependents.TryGetValue(dependency, out var targets) {
+            targets = List[(Target ReturnContractNode, RequiresPromotion bool)]()
+            dependents.Add(dependency, targets)
+        }
+        if targets.Count != 0 {
+            let lastIndex = targets.Count - 1
+            let last = targets[lastIndex]
+            if object.ReferenceEquals(last.Target, target) {
+                if last.RequiresPromotion && !requiresPromotion {
+                    targets[lastIndex] = (target, false)
+                }
+                return
+            }
+        }
+        targets.Add((target, requiresPromotion))
     }
 
     private func CollectRefValueContractEdges(
@@ -1909,10 +3272,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return ReturnContractIsNullable(owner!!, method)
         }
         return IsDeclaredNullablePosition(SymbolDeclaredType(source)) ||
-            ReturnContracts
-            .GetValue(owner!!, ComputeReturnContracts)
-            .Nullable
-            .Contains(source!!)
+            ReturnContracts.GetValue(owner!!, ComputeReturnContracts).Nullable.Contains(source!!)
     }
 
     private func GetValueContractNode(
@@ -1965,6 +3325,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         } else {
             graph.TupleNodes.Add(tupleKey, node)
         }
+        graph.OrderedNodes.Add(node)
         return node
     }
 
@@ -1972,17 +3333,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         if IsCallableValueExpression(expression, model) {
             return
         }
-        let flowNotNull = model
-            .GetTypeInfo(expression)
-            .Nullability
-            .FlowState == Microsoft
-            .CodeAnalysis
-            .NullableFlowState
-            .NotNull
+        let flowNotNull = NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression))
         let guarded = IsNullGuardDominatedRead(expression, model) || IsNullGuardDominatedExpression(expression, model)
-        if node
-            .TuplePath
-            .Length == 0 &&
+        if node.TuplePath.Length == 0 &&
             node.Symbol is IMethodSymbol{IsAsync: true} method &&
             IsEligibleTupleLeaf(SymbolValueType(method)) &&
             !flowNotNull &&
@@ -2038,19 +3391,40 @@ internal shared class ObliviousNullabilityAnalyzer {
         graph ReturnContractGraph,
         requirePromotion bool = false,
         awaitDepth int32 = 0,
-        visited HashSet[(Symbol ISymbol, Path string, Depth int32)]? = nil,
+        visited HashSet[(Symbol ISymbol, Path string, Depth int32, RequirePromotion bool)]? = nil,
         tuplePath string = ""
     ) bool {
+        var hitCycle = false
+        return ReturnSourceIsNullableCore(
+            compilation,
+            symbol,
+            graph,
+            requirePromotion,
+            awaitDepth,
+            visited,
+            tuplePath,
+            out hitCycle
+        )
+    }
+
+    private func ReturnSourceIsNullableCore(
+        compilation Compilation,
+        symbol ISymbol,
+        graph ReturnContractGraph,
+        requirePromotion bool,
+        awaitDepth int32,
+        visited HashSet[(Symbol ISymbol, Path string, Depth int32, RequirePromotion bool)]?,
+        tuplePath string,
+        out hitCycle bool
+    ) bool {
+        hitCycle = false
+        CompilationMeasurements.Count("translation.return_contract_edge_visits")
         if awaitDepth != 0 {
             if ProjectedSourceType(symbol, awaitDepth, tuplePath) == nil {
                 return false
             }
             if !requirePromotion && ProjectedSourceTypeIsNullable(symbol, awaitDepth, tuplePath) {
                 return true
-            }
-            let seen = visited ?? HashSet[(Symbol ISymbol, Path string, Depth int32)]()
-            if !seen.Add((symbol, tuplePath, awaitDepth)) {
-                return false
             }
             if !TryGetSourceMember(compilation, symbol, out var projectedOwner, out var projectedSource) {
                 return false
@@ -2074,48 +3448,85 @@ internal shared class ObliviousNullabilityAnalyzer {
             if projectedNode is not{} node {
                 return false
             }
-            if awaitDepth == 1 && node.ResultSeed {
-                return true
-            }
-            let atValueRoot = node
-                .TuplePath
-                .Length == 0 &&
-                node.Symbol is IMethodSymbol{IsAsync: true} &&
-                awaitDepth == 1
-            if atValueRoot && !IsEligibleTupleLeaf(SymbolValueType(node.Symbol)) {
-                return !requirePromotion && ProjectedSourceTypeIsNullable(node.Symbol, awaitDepth)
-            }
-            let nullableSource = node.Sources.Any(
-                (item(Owner Compilation, Symbol ISymbol, Narrowed bool, AwaitDepth int32, Guarded bool)) -> {
-                    if atValueRoot && item.Guarded {
-                        return false
+            let cacheKey = ProjectedQueryKey(node, awaitDepth, requirePromotion)
+            if projectedGraph.IsFinalized {
+                lock projectedGraph.ProjectedAnswers {
+                    if projectedGraph.ProjectedAnswers.TryGetValue(cacheKey, out var cached) {
+                        return cached
                     }
-                    return ReturnSourceIsNullable(
-                        item.Owner,
-                        item.Symbol,
-                        projectedGraph,
-                        requirePromotion || (atValueRoot && item.Narrowed),
-                        awaitDepth + item.AwaitDepth,
-                        seen
-                    )
                 }
-            )
-            if nullableSource {
-                return true
             }
-            return node.TupleSources.Any(
-                (item(Source TupleElementKey, Guarded bool)) ->
-                !(atValueRoot && item.Guarded) &&
-                    ReturnSourceIsNullable(
-                    node.Owner,
-                    item.Source.ContractSymbol!!,
-                    projectedGraph,
-                    requirePromotion,
-                    awaitDepth,
-                    seen,
-                    item.Source.ContractPath
-                )
-            )
+            // Issue #6038: Include requirePromotion so a narrowed branch cannot suppress a later unnarrowed traversal of the same source.
+            let isRoot = visited == nil
+            let seen = visited ?? HashSet[(Symbol ISymbol, Path string, Depth int32, RequirePromotion bool)]()
+            if !seen.Add((symbol, tuplePath, awaitDepth, requirePromotion)) {
+                hitCycle = true
+                return false
+            }
+            var result = false
+            var localCycle = false
+            if awaitDepth == 1 && node.ResultSeed {
+                result = true
+            } else {
+                let atValueRoot = node.TuplePath.Length == 0 &&
+                    node.Symbol is IMethodSymbol{IsAsync: true} &&
+                    awaitDepth == 1
+                if atValueRoot && !IsEligibleTupleLeaf(SymbolValueType(node.Symbol)) {
+                    result = !requirePromotion && ProjectedSourceTypeIsNullable(node.Symbol, awaitDepth)
+                } else {
+                    for item in node.Sources {
+                        if atValueRoot && item.Guarded {
+                            continue
+                        }
+                        var branchCycle = false
+                        if ReturnSourceIsNullableCore(
+                            item.Owner,
+                            item.Symbol,
+                            projectedGraph,
+                            requirePromotion || (atValueRoot && item.Narrowed),
+                            awaitDepth + item.AwaitDepth,
+                            seen,
+                            string.Empty,
+                            out branchCycle
+                        ) {
+                            result = true
+                            break
+                        }
+                        localCycle |= branchCycle
+                    }
+                    if !result {
+                        for item in node.TupleSources {
+                            if atValueRoot && item.Guarded {
+                                continue
+                            }
+                            var branchCycle = false
+                            if ReturnSourceIsNullableCore(
+                                node.Owner,
+                                item.Source.ContractSymbol!!,
+                                projectedGraph,
+                                requirePromotion,
+                                awaitDepth,
+                                seen,
+                                item.Source.ContractPath,
+                                out branchCycle
+                            ) {
+                                result = true
+                                break
+                            }
+                            localCycle |= branchCycle
+                        }
+                    }
+                }
+            }
+            if !result {
+                hitCycle = localCycle
+            }
+            if projectedGraph.IsFinalized && (result || !localCycle || isRoot) {
+                lock projectedGraph.ProjectedAnswers {
+                    projectedGraph.ProjectedAnswers[cacheKey] = result
+                }
+            }
+            return result
         }
         if tuplePath.Length == 0 &&
             !requirePromotion &&
@@ -2162,19 +3573,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     private func IsInferredStorage(symbol ISymbol?) bool -> symbol is ILocalSymbol &&
-        symbol
-        .DeclaringSyntaxReferences
-        .Any(
+        symbol.DeclaringSyntaxReferences.Any(
         (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax{
             Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
         }
     )
 
-    private func CarriesMaybeNullReturn(method IMethodSymbol) bool -> method
-        .DeclaringSyntaxReferences
-        .Length > 0 &&
-        method
-        .GetReturnTypeAttributes().Any(
+    private func CarriesMaybeNullReturn(method IMethodSymbol) bool -> method.DeclaringSyntaxReferences.Length > 0 &&
+        method.GetReturnTypeAttributes().Any(
         (attribute AttributeData) ->
         attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.MaybeNullAttribute"
     )
@@ -2206,10 +3612,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // HasAllowNullWriteContract is: a metadata-only method keeps whatever
         // contract its assembly already carries.
         if !(symbol is IParameterSymbol{ContainingSymbol: IMethodSymbol method} parameter) ||
-            method
-            .OriginalDefinition
-            .DeclaringSyntaxReferences
-            .Length == 0 {
+            method.OriginalDefinition.DeclaringSyntaxReferences.Length == 0 {
             return false
         }
         // Issue #3804: not every IParameterSymbol hanging off a method occupies
@@ -2228,12 +3631,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         for attribute in method.GetAttributes() {
             if attribute.AttributeConstructor is not{Parameters: {Length: 1}} constructor ||
-                !constructor
-                .Parameters[0]
-                .IsParams ||
-                attribute
-                .ConstructorArguments
-                .Length != 1 {
+                !constructor.Parameters[0].IsParams ||
+                attribute.ConstructorArguments.Length != 1 {
                 continue
             }
             let row = attribute.ConstructorArguments[0]
@@ -2364,11 +3763,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         // passes as null. Only bail when NEITHER `compilation` NOR any
         // sibling is oblivious: an oblivious-only fixpoint has nothing to
         // find anywhere in that set.
-        let anyObliviousCompilation = compilation
-            ?.Options
-            .NullableContextOptions == NullableContextOptions.Disable ||
-            siblingCompilations
-            ?.Any(
+        let anyObliviousCompilation = compilation?.Options.NullableContextOptions == NullableContextOptions.Disable ||
+            siblingCompilations?.Any(
             (sibling CSharpCompilation) -> sibling?.Options.NullableContextOptions == NullableContextOptions.Disable
         ) == true
         if symbol == nil || compilation == nil || !anyObliviousCompilation {
@@ -2406,11 +3802,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         // further inner guard is needed; only this entry bail, which used to
         // fire purely on `compilation`'s own (enabled) setting before the
         // loop ran, needs widening.
-        let anyObliviousCompilation = compilation
-            ?.Options
-            .NullableContextOptions == NullableContextOptions.Disable ||
-            siblingCompilations
-            ?.Any(
+        let anyObliviousCompilation = compilation?.Options.NullableContextOptions == NullableContextOptions.Disable ||
+            siblingCompilations?.Any(
             (sibling CSharpCompilation) -> sibling?.Options.NullableContextOptions == NullableContextOptions.Disable
         ) == true
         if parameter == nil || compilation == nil || !anyObliviousCompilation {
@@ -2448,13 +3841,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         // translated to G# and self-hosted; see `CSharpToGSharpTranslator
         // .Constructors.cs`'s own explicit decomposition for the identical
         // hazard. Decomposed into a plain cast plus an ordinary `!=` check.
-        if parameter.Type is not IArrayTypeSymbol elementArrayType ||
-            elementArrayType
-            .ElementType
-            .NullableAnnotation != Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .None {
+        if parameter.Type is not IArrayTypeSymbol elementArrayType || !NullabilityImportAdapter.IsDeclaredOblivious(
+            elementArrayType.ElementType
+        ) {
             return false
         }
         let parameterId string? = ParamsElementId(parameter)
@@ -2467,9 +3856,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         )
         for candidateCompilation in candidates.Distinct() {
             if candidateCompilation == nil ||
-                candidateCompilation
-                .Options
-                .NullableContextOptions != NullableContextOptions.Disable {
+                candidateCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
                 continue
             }
             let result = Cache.GetValue(candidateCompilation, Compute)
@@ -2536,21 +3923,15 @@ internal shared class ObliviousNullabilityAnalyzer {
             var current ITypeSymbol? = tupleType
             for index in elementPath {
                 while current is INamedTypeSymbol nullableNamed &&
-                    nullableNamed
-                    .OriginalDefinition
-                    .SpecialType == SpecialType.System_Nullable_T &&
-                    nullableNamed
-                    .TypeArguments
-                    .Length == 1 {
+                    nullableNamed.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                    nullableNamed.TypeArguments.Length == 1 {
                     prefix = AppendTuplePath(prefix, 0)
                     current = nullableNamed.TypeArguments[0]
                 }
                 prefix = AppendTuplePath(prefix, index)
                 current = if current is INamedTypeSymbol{IsTupleType: true} tuple &&
                     index >= 0 &&
-                    index < tuple
-                    .TupleElements
-                    .Length {
+                    index < tuple.TupleElements.Length {
                     tuple.TupleElements[index].Type
                 } else {
                     default(ITypeSymbol?)
@@ -2626,9 +4007,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 let dbSet INamedTypeSymbol? = model.GetDeclaredSymbol(property)?.Type as INamedTypeSymbol
                 if dbSet?.Name != "DbSet" ||
                     dbSet!!.Arity != 1 ||
-                    dbSet!!
-                    .ContainingNamespace
-                    ?.ToDisplayString() != "Microsoft.EntityFrameworkCore" ||
+                    dbSet!!.ContainingNamespace?.ToDisplayString() != "Microsoft.EntityFrameworkCore" ||
                     dbSet!!.TypeArguments[0] is not INamedTypeSymbol entity {
                     continue
                 }
@@ -2713,9 +4092,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if valueType is IArrayTypeSymbol array &&
             storageType is INamedTypeSymbol envelope &&
-            envelope
-            .TypeArguments
-            .Length == 1 &&
+            envelope.TypeArguments.Length == 1 &&
             (storagePath == "0" || storagePath.StartsWith("0.", StringComparison.Ordinal)) &&
             TryProjectTupleSlot(
             array.ElementType,
@@ -2918,13 +4295,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     internal func IsSemanticallyNullableInitializer(expression ExpressionSyntax?, model SemanticModel) bool {
-        if model
-            .GetTypeInfo(expression!!)
-            .Nullability
-            .FlowState == Microsoft
-            .CodeAnalysis
-            .NullableFlowState
-            .NotNull ||
+        if NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression!!)) ||
             IsNullGuardDominatedRead(expression, model) {
             return false
         }
@@ -2939,10 +4310,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func IsObliviousConcreteReferencePosition(type ITypeSymbol?) bool -> type != nil &&
         type.IsReferenceType == true &&
         !(type is ITypeParameterSymbol) &&
-        type.NullableAnnotation == Microsoft
-        .CodeAnalysis
-        .NullableAnnotation
-        .None
+        NullabilityImportAdapter.IsDeclaredOblivious(type)
 
     // A disabled consumer reports every imported reference position as
     // Annotation.None, including metadata that explicitly says `T?`. Read the
@@ -2953,9 +4321,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         if !((symbol is IMethodSymbol || symbol is IPropertySymbol || symbol is IFieldSymbol)) ||
-            SymbolEqualityComparer
-            .Default
-            .Equals(symbol!!.ContainingAssembly, compilation.Assembly) {
+            SymbolEqualityComparer.Default.Equals(symbol!!.ContainingAssembly, compilation.Assembly) {
             return false
         }
         if IsDeclaredNullablePosition(EffectiveImportedPositionType(symbol)) {
@@ -3009,9 +4375,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if parameter.TypeParameterKind == TypeParameterKind.Method &&
             symbol is IMethodSymbol methodSymbol &&
-            parameter.Ordinal < methodSymbol
-            .TypeArguments
-            .Length {
+            parameter.Ordinal < methodSymbol.TypeArguments.Length {
             return methodSymbol.TypeArguments[parameter.Ordinal]
         }
         for var containingType INamedTypeSymbol? = symbol!!.ContainingType;
@@ -3022,9 +4386,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 containingType.OriginalDefinition,
                 parameter.ContainingSymbol
             ) &&
-                parameter.Ordinal < containingType
-                .TypeArguments
-                .Length {
+                parameter.Ordinal < containingType.TypeArguments.Length {
                 return containingType.TypeArguments[parameter.Ordinal]
             }
         }
@@ -3046,12 +4408,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             return scalar
         }
         return if argument.Kind == TypedConstantKind.Array &&
-            argument
-            .Values
-            .Length > 0 &&
-            argument
-            .Values[0]
-            .Value is uint8 first {
+            argument.Values.Length > 0 &&
+            argument.Values[0].Value is uint8 first {
             first
         } else {
             nil
@@ -3133,9 +4491,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if siblingCompilations != nil {
             for sibling in siblingCompilations {
                 if sibling == nil || object.ReferenceEquals(sibling, compilation) ||
-                    sibling
-                    .Options
-                    .NullableContextOptions != NullableContextOptions.Disable ||
+                    sibling.Options.NullableContextOptions != NullableContextOptions.Disable ||
                     !CanRemapToCompilation(sibling, query.Symbol) {
                     continue
                 }
@@ -3328,12 +4684,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         ) {
             return false
         }
-        let assembly = (symbol as ITypeSymbol)
-            ?.OriginalDefinition
-            .ContainingAssembly ??
-            symbol
-            .OriginalDefinition
-            .ContainingAssembly
+        let assembly = (symbol as ITypeSymbol)?.OriginalDefinition.ContainingAssembly ??
+            symbol.OriginalDefinition.ContainingAssembly
         if assembly == nil {
             return true
         }
@@ -3362,8 +4714,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return if element == nil {
                     default(ITypeSymbol?)
                 } else {
-                    targetCompilation!!.CreateArrayTypeSymbol(element, array.Rank, array.ElementNullableAnnotation)
-                        .WithNullableAnnotation(array.NullableAnnotation)
+                    NullabilityImportAdapter.WithAnnotationFrom(
+                        NullabilityImportAdapter.CreateArrayTypeSymbolPreservingElementNullability(
+                            targetCompilation!!,
+                            element,
+                            array
+                        ),
+                        array
+                    )
                 }
             }
             let sourceDeclaration ISymbol? = RemapSourceDeclaration(targetCompilation, symbol)
@@ -3395,7 +4753,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 !named.IsDefinition &&
                 remapped is INamedTypeSymbol mappedNamed &&
                 named.Arity != 0 {
-                let arguments = [named.TypeArguments.Length]ITypeSymbol?
+                let arguments = [named.TypeArguments.Length]ITypeSymbol
                 for var index = 0; index < arguments.Length; index++ {
                     let mappedArgument ITypeSymbol? = RemapToCompilation(
                         targetCompilation,
@@ -3406,12 +4764,17 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                     arguments[index] = mappedArgument
                 }
-                remapped = mappedNamed.ConstructedFrom.Construct(
+                remapped = NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                    mappedNamed.ConstructedFrom,
                     arguments.ToImmutableArray(),
-                    named.TypeArgumentNullableAnnotations
+                    named
                 )
             }
-            return remapped?.WithNullableAnnotation(type.NullableAnnotation)
+            return if remapped != nil {
+                NullabilityImportAdapter.WithAnnotationFrom(remapped, type)
+            } else {
+                nil
+            }
         }
         if symbol is IParameterSymbol parameter {
             let sourceDeclaration ISymbol? = RemapSourceDeclaration(targetCompilation, symbol)
@@ -3532,10 +4895,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if remapped is IMethodSymbol remappedMethod &&
             symbol is IMethodSymbol method &&
-            !SymbolEqualityComparer
-            .Default
-            .Equals(method, method.ConstructedFrom) {
-            let arguments = [method.TypeArguments.Length]ITypeSymbol?
+            !SymbolEqualityComparer.Default.Equals(method, method.ConstructedFrom) {
+            let arguments = [method.TypeArguments.Length]ITypeSymbol
             for var index = 0; index < arguments.Length; index++ {
                 let argument = method.TypeArguments[index]
                 let mappedArgument ITypeSymbol? = RemapToCompilation(targetCompilation, argument) as ITypeSymbol
@@ -3811,9 +5172,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if symbol is IPropertySymbol property {
                     readsIndexers = readsIndexers || property.IsIndexer
                     // A setter's or init accessor's `value` is the property itself.
-                    for reference in property
-                        .SetMethod
-                        ?.DeclaringSyntaxReferences ??
+                    for reference in property.SetMethod?.DeclaringSyntaxReferences ??
                         ImmutableArray[SyntaxReference].Empty {
                         let accessor = reference.GetSyntax()
                         parameterNames.Add("value")
@@ -3977,8 +5336,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if IsInsideNameof(expression) ||
             expression.Parent is AssignmentExpressionSyntax store &&
             store.Left == expression &&
-            store
-            .IsKind(SyntaxKind.SimpleAssignmentExpression) {
+            store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
             if !IsInsideNameof(expression) && original is IParameterSymbol{IsParams: true} {
                 AddNullArgumentRead(reads, candidate, (false, default(string?)))
             }
@@ -4053,16 +5411,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     reads,
                     key,
                     (
-                        element?.NullableAnnotation == Microsoft
-                            .CodeAnalysis
-                            .NullableAnnotation
-                            .Annotated &&
+                        NullabilityImportAdapter.IsDeclaredNullable(element) &&
                             expected != nil &&
-                            SymbolEqualityComparer
-                            .IncludeNullability
-                            .Equals(
+                            SymbolEqualityComparer.IncludeNullability.Equals(
                             element,
-                            expected.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                            NullabilityImportAdapter.WithDeclaredNullable(expected)
                         ),
                         default(string?)
                     )
@@ -4265,11 +5618,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         for source in RunSourceDeclarations(record.OriginalDefinition, compilations) {
             if source is INamedTypeSymbol sourceRecord && sourceRecord.GetMembers(method.Name).Any(
                 (member ISymbol) -> member is IMethodSymbol{IsImplicitlyDeclared: true} synthesized &&
-                    synthesized
-                    .Parameters
-                    .Length == method
-                    .Parameters
-                    .Length
+                    synthesized.Parameters.Length == method.Parameters.Length
             ) {
                 return sourceRecord
             }
@@ -4335,12 +5684,15 @@ internal shared class ObliviousNullabilityAnalyzer {
         target ISymbol?,
         conversion IMethodSymbol,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)]
+        edges List[(Target ISymbol, Source ISymbol)]
     ) {
-        if IsDeclaredNullablePosition(conversion.ReturnType) {
-            tainted.Add(target!!)
+        if target == nil {
+            return
         }
-        edges.Add((target, Canonical(conversion)))
+        if IsDeclaredNullablePosition(conversion.ReturnType) {
+            tainted.Add(target)
+        }
+        edges.Add((target, CanonicalNonNull(conversion)))
     }
 
     // Issue #5574: the source record whose synthesized `Deconstruct` `method`
@@ -4405,9 +5757,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 IsUserDefined: true,
                 MethodSymbol: {} conversionOperator
             } &&
-                conversionOperator
-                .Parameters
-                .Length > 0 {
+                conversionOperator.Parameters.Length > 0 {
                 return ClassifyNullArgumentSlot(conversionOperator.Parameters[0], model, run, localSafety)
             }
             if value.Parent is ParenthesizedExpressionSyntax parenthesized {
@@ -4443,9 +5793,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     call
                 )
                     .Symbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
-                    unreduced
-                    .Parameters
-                    .Length > 0 {
+                    unreduced.Parameters.Length > 0 {
                     return ClassifyNullArgumentSlot(unreduced.Parameters[0], model, run, localSafety)
                 }
                 return (NullArgumentDereferencePreservesEvaluation(access, model), default(string?))
@@ -4460,9 +5808,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 // A user-defined operator is a call: the operand is its argument.
                 if model.GetSymbolInfo(binary)
                     .Symbol is IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator} userOperator &&
-                    userOperator
-                    .Parameters
-                    .Length == 2 {
+                    userOperator.Parameters.Length == 2 {
                     let operand = if binary.Left == value {
                         userOperator.Parameters[0]
                     } else {
@@ -4560,9 +5906,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     NullArgumentKeys(expanded) is {Count: > 0} keys {
                     return (false, RegisterNullArgumentSlot(expanded, keys[0], run))
                 }
-                return if ParamsElementType(expanded) is {
-                    NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                } {
+                return if NullabilityImportAdapter.IsDeclaredNullable(ParamsElementType(expanded)) {
                     (true, default(string?))
                 } else {
                     unsafe
@@ -4670,13 +6014,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         if argument.NameColon != nil ||
             argument.Parent is not BaseArgumentListSyntax arguments ||
             arguments.Parent is not{} call ||
-            model
-            .GetSymbolInfo(call).Symbol is not IMethodSymbol method || method.Parameters.LastOrDefault() is not{
+            model.GetSymbolInfo(call).Symbol is not IMethodSymbol method || method.Parameters.LastOrDefault() is not{
             IsParams: true
         } parameter ||
-            arguments
-            .Arguments
-            .IndexOf(argument) < parameter.Ordinal || MentionsTypeParameter(parameter.OriginalDefinition.Type) {
+            arguments.Arguments.IndexOf(argument) < parameter.Ordinal ||
+            MentionsTypeParameter(parameter.OriginalDefinition.Type) {
             return nil
         }
         if model.GetOperation(argument) is IArgumentOperation{ArgumentKind: ArgumentKind.Explicit} {
@@ -4706,9 +6048,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             if carrier is IArrayTypeSymbol targetArray &&
                 array.Rank == targetArray.Rank ||
                 carrier is INamedTypeSymbol &&
-                array
-                .AllInterfaces
-                .Any((view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, carrier)) {
+                array.AllInterfaces.Any(
+                (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, carrier)
+            ) {
                 return array.ElementType
             }
             return nil
@@ -4759,9 +6101,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let member = model.GetSymbolInfo(access).Symbol
             if member is IPropertySymbol property &&
                 !property.IsIndexer &&
-                property
-                .Parameters
-                .Length == 0 &&
+                property.Parameters.Length == 0 &&
                 !MentionsTypeParameter(property.OriginalDefinition.Type) &&
                 !IsEmittedByRun(property, run.Members) &&
                 (
@@ -4770,9 +6110,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ParamsElementType(parameter) != nil &&
                     (property.Name is "Count" or "Length") &&
                     property.ContainingType is INamedTypeSymbol collection &&
-                    SymbolEqualityComparer
-                    .Default
-                    .Equals(
+                    SymbolEqualityComparer.Default.Equals(
                     collection.OriginalDefinition,
                     model.Compilation.GetTypeByMetadataName("System.Collections.Generic." + collection.MetadataName)
                 ) &&
@@ -4782,9 +6120,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         parameter.Type.OriginalDefinition
                     ) ||
                         parameter.Type is INamedTypeSymbol named &&
-                        named
-                        .AllInterfaces
-                        .Any(
+                        named.AllInterfaces.Any(
                         (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, property.ContainingType)
                     )
                 )
@@ -4797,9 +6133,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         if value.Parent is ArgumentSyntax cardinalityArgument &&
-            cardinalityArgument
-            .Parent
-            ?.Parent is InvocationExpressionSyntax cardinalityCall &&
+            cardinalityArgument.Parent?.Parent is InvocationExpressionSyntax cardinalityCall &&
             IsNullArgumentParamsCardinalityCall(cardinalityCall, model, run) {
             return (true, default(string?))
         }
@@ -4825,19 +6159,17 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) bool {
         if call.Expression is GenericNameSyntax ||
             call.Expression is MemberAccessExpressionSyntax{Name: GenericNameSyntax} ||
-            model
-            .GetSymbolInfo(call).Symbol is not IMethodSymbol method {
+            model.GetSymbolInfo(call).Symbol is not IMethodSymbol method {
             return false
         }
         let declaration = method.ReducedFrom ?? method
-        return declaration
-            .Parameters
-            .Length == 1 &&
+        return declaration.Parameters.Length == 1 &&
             (declaration.Name is "Count" or "LongCount" or "Any") &&
             !IsEmittedByRun(declaration, run.Members) &&
-            SymbolEqualityComparer
-            .Default
-            .Equals(declaration.ContainingType, model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable"))
+            SymbolEqualityComparer.Default.Equals(
+            declaration.ContainingType,
+            model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+        )
     }
 
     private func SameParamsElement(left IParameterSymbol, right IParameterSymbol) bool -> SymbolEqualityComparer
@@ -4934,12 +6266,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Seed as false while on the active recursion stack so a cycle fails closed.
         memo[local] = false
-        if local
-            .DeclaringSyntaxReferences
-            .Length != 1 ||
-            local
-            .DeclaringSyntaxReferences[0]
-            .GetSyntax() is not VariableDeclaratorSyntax declarator {
+        if local.DeclaringSyntaxReferences.Length != 1 ||
+            local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax declarator {
             return false
         }
         let enclosingScope SyntaxNode? = declarator.Ancestors().FirstOrDefault(
@@ -4966,14 +6294,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         return true
     }
 
-    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> local.Type is {
-        IsReferenceType: true,
-        NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-    } &&
+    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> local.Type.IsReferenceType &&
+        NullabilityImportAdapter.IsDeclaredNullable(local.Type) &&
         !MentionsTypeParameter(local.Type) &&
-        local
-        .DeclaringSyntaxReferences
-        .Any(
+        local.DeclaringSyntaxReferences.Any(
         (r SyntaxReference) -> r.GetSyntax() is VariableDeclaratorSyntax{
             Parent: VariableDeclarationSyntax{Type: NullableTypeSyntax}
         }
@@ -5017,17 +6341,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             case method is IMethodSymbol: method.ReturnType
             default: default(ITypeSymbol?)
         }
-        if type is not{IsReferenceType: true} reference ||
-            reference.NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated {
+        if type is not{IsReferenceType: true} reference || NullabilityImportAdapter.IsDeclaredNullable(reference) {
             return false
         }
-        return reference.NullableAnnotation != Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .None ||
+        return !NullabilityImportAdapter.IsDeclaredOblivious(reference) ||
             IsEmittedByRun(slot.OriginalDefinition, graphs)
     }
 
@@ -5047,9 +6364,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 candidate == canonical &&
                 graph.Owner is CSharpCompilation compilation &&
                 DeclarationOfNullArgumentId(id, compilation) is {} source &&
-                source
-                .DeclaringSyntaxReferences
-                .Length != 0 {
+                source.DeclaringSyntaxReferences.Length != 0 {
                 declarations.Add(OriginalNullArgumentDeclaration(source) ?? source)
             }
         }
@@ -5221,9 +6536,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func ReducedExtensionParameter(parameter IParameterSymbol) IParameterSymbol {
         if parameter.ContainingSymbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
             parameter.Ordinal +
-            1 < unreduced
-            .Parameters
-            .Length {
+            1 < unreduced.Parameters.Length {
             return unreduced.Parameters[parameter.Ordinal + 1]
         }
         return parameter
@@ -5302,19 +6615,13 @@ internal shared class ObliviousNullabilityAnalyzer {
     // synthesized from, or null for any other property.
     private func PositionalParameter(property IPropertySymbol) ISymbol? {
         if property.ContainingType is not{IsRecord: true} record ||
-            property
-            .DeclaringSyntaxReferences
-            .FirstOrDefault()
-            ?.GetSyntax() is not ParameterSyntax declaring {
+            property.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not ParameterSyntax declaring {
             return default(ISymbol?)
         }
         for constructor in record.InstanceConstructors {
             for parameter in constructor.Parameters {
                 if parameter.Name == property.Name &&
-                    parameter
-                    .DeclaringSyntaxReferences
-                    .FirstOrDefault()
-                    ?.GetSyntax() == declaring {
+                    parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() == declaring {
                     return parameter
                 }
             }
@@ -5347,10 +6654,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         for member in method.ContainingType.GetMembers(parameter.Name) {
             if member is IPropertySymbol property &&
-                property
-                .DeclaringSyntaxReferences
-                .FirstOrDefault()
-                ?.GetSyntax() == syntax {
+                property.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() == syntax {
                 return property
             }
         }
@@ -5364,11 +6668,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `when model != null` hands a value the C# flow proved non-null to a `T`
     // parameter, and widening that parameter would make its body read a `T?`.
     private func IsRepaintableReference(type ITypeSymbol?) bool -> type is {IsReferenceType: true} reference &&
-        reference.NullableAnnotation != Microsoft
-        .CodeAnalysis
-        .NullableAnnotation
-        .Annotated &&
-        !IsTaskLike(reference)
+        !NullabilityImportAdapter.IsDeclaredNullable(reference) && !IsTaskLike(reference)
 
     // Issue #5508: the compilation-independent identities of a candidate, every
     // one of which stands for the same declaration. The documentation id alone
@@ -5459,11 +6759,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let keys = List[string]()
         for graph in graphs {
             if graph.Owner is not CSharpCompilation csharp ||
-                graph
-                .Owner
-                .Assembly
-                .Identity
-                .GetDisplayName() != identity {
+                graph.Owner.Assembly.Identity.GetDisplayName() != identity {
                 continue
             }
             if DeclarationOfNullArgumentId(id, csharp) is {} source && source.DeclaringSyntaxReferences.Length != 0 {
@@ -5492,10 +6788,62 @@ internal shared class ObliviousNullabilityAnalyzer {
     // through its awaited result, so the task reference's own nullability has
     // no spelling the return rendering carries (a separate decision).
     private func IsTaskLike(type ITypeSymbol) bool -> type is INamedTypeSymbol named &&
-        named
-        .ContainingNamespace
-        ?.ToDisplayString() == "System.Threading.Tasks" &&
+        named.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" &&
         (named.OriginalDefinition.Name == "Task" || named.OriginalDefinition.Name == "ValueTask")
+
+    private func UnwrapConfigureAwait(expression ExpressionSyntax, model SemanticModel) ExpressionSyntax {
+        let unwrapped = Unwrap(expression)
+        if unwrapped is InvocationExpressionSyntax{
+            Expression: MemberAccessExpressionSyntax{Name: {Identifier: {ValueText: "ConfigureAwait"}}} configured
+        } configureAwaitCall &&
+            model.GetSymbolInfo(configureAwaitCall).Symbol is IMethodSymbol{ContainingType: {} owner} &&
+            IsTaskLike(owner) {
+            return Unwrap(configured.Expression)
+        }
+        return unwrapped
+    }
+
+    internal func TryGetSynchronousAwaiterTarget(
+        expression ExpressionSyntax?,
+        model SemanticModel,
+        out taskExpression ExpressionSyntax?
+    ) bool {
+        taskExpression = nil
+        if expression == nil {
+            return false
+        }
+        if Unwrap(expression) is not InvocationExpressionSyntax getResultCall ||
+            getResultCall.ArgumentList.Arguments.Count != 0 ||
+            getResultCall.Expression is not MemberAccessExpressionSyntax{
+            Name: {Identifier: {ValueText: "GetResult"}}
+        } getResultAccess {
+            return false
+        }
+        if model.GetSymbolInfo(getResultCall).Symbol is not IMethodSymbol getResultMethod ||
+            getResultMethod
+            .ContainingType
+            ?.ContainingNamespace
+            ?.ToDisplayString() != "System.Runtime.CompilerServices" {
+            return false
+        }
+        if Unwrap(getResultAccess.Expression) is not InvocationExpressionSyntax getAwaiterCall ||
+            getAwaiterCall.ArgumentList.Arguments.Count != 0 ||
+            getAwaiterCall.Expression is not MemberAccessExpressionSyntax{
+            Name: {Identifier: {ValueText: "GetAwaiter"}}
+        } getAwaiterAccess ||
+            model.GetSymbolInfo(getAwaiterCall).Symbol is not IMethodSymbol getAwaiterMethod ||
+            getAwaiterMethod.Name != "GetAwaiter" {
+            return false
+        }
+        let candidate = UnwrapConfigureAwait(getAwaiterAccess.Expression, model)
+        if model.GetTypeInfo(candidate)
+            .Type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} taskType ||
+            !IsTaskLike(taskType) {
+            return false
+        }
+        taskExpression = candidate
+        return true
+    }
 
     // `null`, `null!`, `default`, a parenthesized form, or a conditional with
     // such an arm: the argument shapes in which the AUTHOR writes null. Purely
@@ -5594,9 +6942,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 for argument in CallArgumentOperations(node, model) {
                     if argument.Parameter is {} parameter &&
                         !parameter.IsParams &&
-                        argument
-                        .Value
-                        ?.Syntax is ExpressionSyntax value &&
+                        argument.Value?.Syntax is ExpressionSyntax value &&
                         ArgumentWritesNullValue(model, value) &&
                         OriginalNullArgumentDeclaration(parameter) is {} original &&
                         IsNullArgumentCandidate(original) {
@@ -5703,9 +7049,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 ) {
                     for argument in CallArgumentOperations(node, model) {
                         if argument.Parameter is {} parameter &&
-                            argument
-                            .Value
-                            ?.Syntax is ExpressionSyntax value &&
+                            argument.Value?.Syntax is ExpressionSyntax value &&
                             ReadsEnclosingParameterByName(value) {
                             let source = model.GetSymbolInfo(Unwrap(value)).Symbol
                             AddEdge(
@@ -5730,12 +7074,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                     Expression: MemberAccessExpressionSyntax{Expression: {} receiver}
                 } invocation &&
                     ReadsEnclosingParameterByName(receiver) &&
-                    model
-                    .GetSymbolInfo(invocation)
-                    .Symbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
-                    unreduced
-                    .Parameters
-                    .Length > 0 {
+                    model.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
+                    unreduced.Parameters.Length > 0 {
                     AddEdge(unreduced.Parameters[0], model.GetSymbolInfo(Unwrap(receiver)).Symbol, false)
                 }
             }
@@ -5803,13 +7143,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         // The implicit `value` of a `set` / `init` accessor.
-        if name
-            .Identifier
-            .ValueText == "value" &&
-            name
-            .Ancestors()
-            .OfType[AccessorDeclarationSyntax]()
-            .FirstOrDefault() is {} accessor &&
+        if name.Identifier.ValueText == "value" &&
+            name.Ancestors().OfType[AccessorDeclarationSyntax]().FirstOrDefault() is {} accessor &&
             (accessor.Keyword.IsKind(SyntaxKind.SetKeyword) || accessor.Keyword.IsKind(SyntaxKind.InitKeyword)) {
             return true
         }
@@ -5861,9 +7196,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if (write.Target is IFieldSymbol or IPropertySymbol) &&
                     IsEvidenceDecidedGeneratedDeclaration(write.Target) &&
                     HasPromotableArrayElement(write.Target) &&
-                    write.Target!!
-                    .OriginalDefinition
-                    .GetDocumentationCommentId() is {} id && !targets.Contains(id) {
+                    write.Target!!.OriginalDefinition.GetDocumentationCommentId() is {} id && !targets.Contains(id) {
                     for element in ArrayLiteralElements(write.Value) {
                         if WritesNull(Model(), element) {
                             targets.Add(id)
@@ -5929,10 +7262,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func IsPromotableArrayElement(type ITypeSymbol) bool -> type is IArrayTypeSymbol{
         ElementType: {IsReferenceType: true} element
     } &&
-        element.NullableAnnotation != Microsoft
-        .CodeAnalysis
-        .NullableAnnotation
-        .Annotated
+        !NullabilityImportAdapter.IsDeclaredNullable(element)
 
     // Issue #3848: the pure-forwarding closure for one compilation, keyed like
     // `NullTargets` above so it is computed at most once per compilation.
@@ -6008,9 +7338,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if (target is IFieldSymbol || target is IPropertySymbol) &&
                     IsEvidenceDecidedGeneratedDeclaration(target) &&
-                    target!!
-                    .OriginalDefinition
-                    .GetDocumentationCommentId() is {} sinkId {
+                    target!!.OriginalDefinition.GetDocumentationCommentId() is {} sinkId {
                     let value ExpressionSyntax? = switch node {
                         case assignment is AssignmentExpressionSyntax: assignment.Right
                         case initializer is EqualsValueClauseSyntax: initializer.Value
@@ -6065,16 +7393,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             symbol.ReturnsByRefReadonly ||
             symbol.IsAsync ||
             symbol.ReturnType is not{IsReferenceType: true} ||
-            symbol
-            .ReturnType
-            .NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated ||
+            NullabilityImportAdapter.IsDeclaredNullable(symbol.ReturnType) ||
             IsSignatureFixedByAnotherDeclaration(symbol) ||
-            symbol
-            .OriginalDefinition
-            .GetDocumentationCommentId() is not{} id {
+            symbol.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return
         }
         let exits = List[ExpressionSyntax]()
@@ -6135,9 +7456,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let source ISymbol? = model.GetSymbolInfo(expression).Symbol
         if !((source is IMethodSymbol || source is IPropertySymbol || source is IFieldSymbol)) ||
-            source!!
-            .OriginalDefinition
-            .GetDocumentationCommentId() is not{} id {
+            source!!.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return false
         }
         // The seed — direct generated null evidence — or a promotion an earlier
@@ -6168,16 +7487,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // nullable-oblivious compilation Roslyn reports `FlowState.None`, so this
     // adds nothing there and #2113's analysis stays in charge.
     private func WritesNull(model SemanticModel, expression ExpressionSyntax?) bool -> WritesNull(expression) ||
-        (
-        expression != nil &&
-            model
-            .GetTypeInfo(expression)
-            .Nullability
-            .FlowState == Microsoft
-            .CodeAnalysis
-            .NullableFlowState
-            .MaybeNull
-    )
+        (expression != nil && NullabilityImportAdapter.IsFlowMaybeNull(model.GetTypeInfo(expression)))
 
     // `null`, `default`, or either reachable through parentheses or a branch of
     // a conditional / switch expression — all of which make null one of the
@@ -6296,9 +7606,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         // on both.
                         if inherited is IMethodSymbol inheritedMethod &&
                             parameter.Ordinal >= 0 &&
-                            parameter.Ordinal < inheritedMethod
-                            .Parameters
-                            .Length {
+                            parameter.Ordinal < inheritedMethod.Parameters.Length {
                             yield inheritedMethod.Parameters[parameter.Ordinal]
                         }
                     }
@@ -6381,14 +7689,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         return switch member {
             case method is IMethodSymbol: method.IsOverride ||
-                method
-                .ExplicitInterfaceImplementations
-                .Length > 0 ||
+                method.ExplicitInterfaceImplementations.Length > 0 ||
                 ImplementsInterfaceMember(method)
             case property is IPropertySymbol: property.IsOverride ||
-                property
-                .ExplicitInterfaceImplementations
-                .Length > 0 ||
+                property.ExplicitInterfaceImplementations.Length > 0 ||
                 ImplementsInterfaceMember(property)
             default: false
         }
@@ -6605,8 +7909,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 let (source, depth) = RefArrayStorage(assignment.Left, model)
                 if source != nil && depth > 0 && aliases.TryGetValue(source, out var positions) &&
-                    positions
-                    .TryGetValue(depth, out var sources) {
+                    positions.TryGetValue(depth, out var sources) {
                     CollectScalarValueFlow(sources[0], assignment.Right, model, tainted, edges, scalarTupleEdges)
                 }
             }
@@ -6843,9 +8146,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         value = Unwrap(value)
                         if value is not TupleExpressionSyntax tupleValue ||
                             index < 0 ||
-                            index >= tupleValue
-                            .Arguments
-                            .Count {
+                            index >= tupleValue.Arguments.Count {
                             return nil
                         }
                         value = tupleValue.Arguments[index].Expression
@@ -6859,80 +8160,182 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    internal func IsErasedArrayCarrierType(type ITypeSymbol?) bool -> type != nil &&
+        (
+        type.SpecialType == SpecialType.System_Object ||
+            type.SpecialType == SpecialType.System_Array ||
+            type.TypeKind == TypeKind.Interface ||
+            type is ITypeParameterSymbol{IsValueType: false}
+    )
+
     internal func GetArrayStorageOwner(
         symbol ISymbol?,
         model SemanticModel,
         visited HashSet[ISymbol],
-        preserveSubstitution bool = false
+        preserveSubstitution bool = false,
+        allowReferenceUpcasts bool = false,
+        resolvedCache Dictionary[ISymbol, ISymbol?]? = nil
     ) ISymbol? {
-        if symbol == nil ||
-            SymbolValueType(symbol) is not IArrayTypeSymbol arrayType ||
-            (!arrayType.ElementType.IsReferenceType && !HasNestedTupleSlots(arrayType)) ||
-            !visited.Add(symbol) {
+        var hitCycle = false
+        return GetArrayStorageOwnerCore(
+            symbol,
+            model,
+            visited,
+            preserveSubstitution,
+            allowReferenceUpcasts,
+            resolvedCache,
+            ref hitCycle
+        )
+    }
+
+    private func GetArrayStorageOwnerCore(
+        symbol ISymbol?,
+        model SemanticModel,
+        visited HashSet[ISymbol],
+        preserveSubstitution bool,
+        allowReferenceUpcasts bool,
+        resolvedCache Dictionary[ISymbol, ISymbol?]?,
+        ref hitCycle bool
+    ) ISymbol? {
+        if symbol == nil {
             return nil
         }
+        let cacheKey = if preserveSubstitution {
+            symbol
+        } else {
+            symbol.OriginalDefinition
+        }
+        if resolvedCache != nil && resolvedCache.TryGetValue(cacheKey, out var cached) {
+            return cached
+        }
+        let declaredType = SymbolValueType(symbol)
+        let arrayType = declaredType as IArrayTypeSymbol
+        let erasedArrayCarrier = allowReferenceUpcasts && IsErasedArrayCarrierType(declaredType)
+        if (arrayType == nil && !erasedArrayCarrier) ||
+            (
+            arrayType != nil &&
+                !allowReferenceUpcasts &&
+                !arrayType.ElementType.IsReferenceType &&
+                !HasNestedTupleSlots(arrayType)
+        ) {
+            return nil
+        }
+        if !visited.Add(symbol) {
+            hitCycle = true
+            return nil
+        }
+        if resolvedCache != nil {
+            CompilationMeasurements.Count("translation.cross_project_envelope_array_owner_steps")
+        }
+        var result ISymbol? = nil
+        var localCycle = false
         if symbol is not ILocalSymbol local {
-            return if (symbol is IFieldSymbol field && !field.ContainingType.IsTupleType) ||
+            result = if (symbol is IFieldSymbol field && !field.ContainingType.IsTupleType) ||
                 symbol is IPropertySymbol or
                 IParameterSymbol or
                 IMethodSymbol {
-                if preserveSubstitution {
-                    symbol
-                } else {
-                    symbol.OriginalDefinition
-                }
+                cacheKey
             } else {
                 default(ISymbol?)
             }
-        }
-        for reference in local.DeclaringSyntaxReferences {
-            let declaration = reference.GetSyntax()
-            let declarationModel = TranslationContext.GetEffectiveSemanticModel(
-                model.Compilation,
-                declaration.SyntaxTree
-            )
-            if declaration is SingleVariableDesignationSyntax designation &&
-                GetDeconstructionAliasValue(designation) is {} value &&
-                declarationModel
-                .GetSymbolInfo(value).Symbol is {} deconstructedSource {
-                return GetArrayStorageOwner(deconstructedSource, declarationModel, visited, preserveSubstitution) ??
-                    local
-            }
-            if declaration is VariableDeclaratorSyntax{
-                Initializer: {Value: {} initializer},
-                Parent: VariableDeclarationSyntax{Type: {} type}
-            } {
-                let value = if initializer is RefExpressionSyntax referenceExpression {
-                    referenceExpression.Expression
-                } else {
-                    initializer
+        } else {
+            result = local
+            for reference in local.DeclaringSyntaxReferences {
+                let declaration = reference.GetSyntax()
+                let declarationModel = TranslationContext.GetEffectiveSemanticModel(
+                    model.Compilation,
+                    declaration.SyntaxTree
+                )
+                if declaration is SingleVariableDesignationSyntax designation &&
+                    GetDeconstructionAliasValue(designation) is {} value &&
+                    declarationModel.GetSymbolInfo(value).Symbol is {} deconstructedSource {
+                    var childCycle = false
+                    result = GetArrayStorageOwnerCore(
+                        deconstructedSource,
+                        declarationModel,
+                        visited,
+                        preserveSubstitution,
+                        allowReferenceUpcasts,
+                        resolvedCache,
+                        ref childCycle
+                    ) ??
+                        local
+                    localCycle = childCycle
+                    break
                 }
-                if (
-                    type.IsVar ||
-                        initializer is RefExpressionSyntax ||
-                        (
-                        !declarationModel.GetNullableContext(declaration.SpanStart).HasFlag(
-                            NullableContext.AnnotationsEnabled
-                        ) &&
-                            SymbolEqualityComparer
-                            .Default
-                            .Equals(local.Type, declarationModel.GetTypeInfo(value).Type)
-                    )
-                ) &&
-                    declarationModel
-                    .GetSymbolInfo(Unwrap(value))
-                    .Symbol is {} source &&
-                    source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
-                    source is ILocalSymbol or
-                    IFieldSymbol or
-                    IPropertySymbol or
-                    IParameterSymbol or
-                    IMethodSymbol {
-                    return GetArrayStorageOwner(source, declarationModel, visited, preserveSubstitution) ?? local
+                if declaration is VariableDeclaratorSyntax{
+                    Initializer: {Value: {} initializer},
+                    Parent: VariableDeclarationSyntax{Type: {} type}
+                } {
+                    let value = if initializer is RefExpressionSyntax referenceExpression {
+                        referenceExpression.Expression
+                    } else {
+                        initializer
+                    }
+                    let source = if allowReferenceUpcasts {
+                        var operation = declarationModel.GetOperation(Unwrap(value, unwrapSuppressions: true))
+                        while operation is IConversionOperation conversion && conversion.OperatorMethod == nil {
+                            operation = conversion.Operand
+                        }
+                        switch operation {
+                            case reference is ILocalReferenceOperation: cast[ISymbol](reference.Local)
+                            case reference is IFieldReferenceOperation: cast[ISymbol](reference.Field)
+                            case reference is IPropertyReferenceOperation: cast[ISymbol](reference.Property)
+                            case reference is IParameterReferenceOperation: cast[ISymbol](reference.Parameter)
+                            case invocation is IInvocationOperation: cast[ISymbol](invocation.TargetMethod)
+                            default: default(ISymbol?)
+                        }
+                    } else {
+                        declarationModel.GetSymbolInfo(Unwrap(value)).Symbol
+                    }
+                    if (
+                        allowReferenceUpcasts ||
+                            type.IsVar ||
+                            initializer is RefExpressionSyntax ||
+                            (
+                            !declarationModel.GetNullableContext(declaration.SpanStart).HasFlag(
+                                NullableContext.AnnotationsEnabled
+                            ) &&
+                                SymbolEqualityComparer.Default.Equals(
+                                local.Type,
+                                declarationModel.GetTypeInfo(value).Type
+                            )
+                        )
+                    ) &&
+                        source != nil &&
+                        source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
+                        source is ILocalSymbol or
+                        IFieldSymbol or
+                        IPropertySymbol or
+                        IParameterSymbol or
+                        IMethodSymbol {
+                        var childCycle = false
+                        result = GetArrayStorageOwnerCore(
+                            source,
+                            declarationModel,
+                            visited,
+                            preserveSubstitution,
+                            allowReferenceUpcasts,
+                            resolvedCache,
+                            ref childCycle
+                        ) ??
+                            local
+                        localCycle = childCycle
+                        break
+                    }
                 }
             }
         }
-        return local
+        if resolvedCache != nil {
+            visited.Remove(symbol)
+            if !localCycle {
+                resolvedCache[cacheKey] = result
+            }
+        }
+        if localCycle {
+            hitCycle = true
+        }
+        return result
     }
 
     private func SeedEfEntityPropertyTaint(compilation Compilation, tainted HashSet[ISymbol]) {
@@ -7040,7 +8443,12 @@ internal shared class ObliviousNullabilityAnalyzer {
             node is BaseObjectCreationExpressionSyntax ||
             node is ConstructorInitializerSyntax ||
             node is ElementAccessExpressionSyntax ||
-            node is ElementBindingExpressionSyntax {
+            node is ElementBindingExpressionSyntax ||
+            (
+            node is InitializerExpressionSyntax initSyntax && initSyntax.IsKind(
+                SyntaxKind.CollectionInitializerExpression
+            )
+        ) {
             CollectArgumentEdges(node, model, tainted, edges, scalarTupleEdges)
             CollectExpandedParamsElementEdges(node, model, paramsElementTainted, paramsElementEdges)
         }
@@ -7114,8 +8522,49 @@ internal shared class ObliviousNullabilityAnalyzer {
         call SyntaxNode,
         model SemanticModel,
         paramsElementTainted HashSet[string],
-        paramsElementEdges List[(Target string?, Source ISymbol)]
+        paramsElementEdges List[(Target string, Source ISymbol)]
     ) {
+        let RecordParamsElement = func (target string, elementExpression ExpressionSyntax) {
+            if IsDirectlyNullable(elementExpression, model) {
+                paramsElementTainted.Add(target)
+                return
+            }
+            for source in ResolveSources(elementExpression, model) {
+                paramsElementEdges.Add((target, source!!))
+            }
+        }
+        if call is InitializerExpressionSyntax initSyntax && initSyntax.IsKind(
+            SyntaxKind.CollectionInitializerExpression
+        ) &&
+            model.GetOperation(call) is IObjectOrCollectionInitializerOperation initializerOp {
+            for element in initializerOp.Initializers {
+                if element is not IInvocationOperation addInvocation {
+                    continue
+                }
+                let addParameters = addInvocation.TargetMethod.Parameters
+                if addParameters.IsDefaultOrEmpty ||
+                    !(addParameters[^1] is {IsParams: true, Type: IArrayTypeSymbol addArray} addParamsParameter) ||
+                    addArray.ElementType is not{IsReferenceType: true} ||
+                    NullabilityImportAdapter.IsDeclaredNullable(addArray.ElementType) {
+                    continue
+                }
+                if ParamsElementId(addParamsParameter) is not{} addTarget {
+                    continue
+                }
+                for argument in addInvocation.Arguments {
+                    if SymbolEqualityComparer.Default.Equals(argument.Parameter, addParamsParameter) &&
+                        argument.ArgumentKind == ArgumentKind.ParamArray &&
+                        argument.Value is IArrayCreationOperation{Initializer: {} arrayInitializer} {
+                        for item in arrayInitializer.ElementValues {
+                            if item.Syntax is ExpressionSyntax itemSyntax {
+                                RecordParamsElement(addTarget, itemSyntax)
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
         let argumentList BaseArgumentListSyntax? = switch call {
             case invocation is InvocationExpressionSyntax: cast[BaseArgumentListSyntax](invocation.ArgumentList)
             case creation is BaseObjectCreationExpressionSyntax: (creation.ArgumentList as BaseArgumentListSyntax)
@@ -7138,12 +8587,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             parameters.IsDefaultOrEmpty ||
             !(parameters[^1] is {IsParams: true, Type: IArrayTypeSymbol array} parameter) ||
             array.ElementType is not{IsReferenceType: true} ||
-            array
-            .ElementType
-            .NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(array.ElementType) {
             return
         }
         let target string? = ParamsElementId(parameter)
@@ -7160,23 +8604,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             if convertedType != nil && SymbolEqualityComparer.Default.Equals(convertedType, parameter.Type) {
                 continue
             }
-            if IsDirectlyNullable(argument.Expression, model) {
-                paramsElementTainted.Add(target)
-                continue
-            }
-            for source in ResolveSources(argument.Expression, model) {
-                paramsElementEdges.Add((target, source!!))
-            }
+            RecordParamsElement(target, argument.Expression)
         }
     }
 
     private func IsUnreassignedNonNullLocal(value ExpressionSyntax, model SemanticModel) bool {
         if value is not IdentifierNameSyntax identifier || model.GetSymbolInfo(identifier)
             .Symbol is not ILocalSymbol local ||
-            local
-            .DeclaringSyntaxReferences
-            .FirstOrDefault()
-            ?.GetSyntax() is not VariableDeclaratorSyntax declarator ||
+            local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax declarator ||
             declarator
             .Initializer
             ?.Value is not(
@@ -7201,9 +8636,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         return !scope_.DescendantNodes().Any(
-            (node SyntaxNode) -> node.SpanStart > declarator
-                .Span
-                .End &&
+            (node SyntaxNode) -> node.SpanStart > declarator.Span.End &&
                 CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(node, local, model)
         )
     }
@@ -7216,7 +8649,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         ?.ContainingSymbol
         ?.OriginalDefinition
         .GetDocumentationCommentId() is {} ownerId {
-        ownerId + ":" + parameter!!.Ordinal.ToString()
+        ownerId + ":" + parameter.Ordinal.ToString()
     } else {
         default(string?)
     }
@@ -7228,7 +8661,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         call SyntaxNode,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         for (parameter, value) in EnumerateArgumentValueFlows(call, model) {
@@ -7239,29 +8672,23 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         for (receiver, parameter) in EnumerateRefOutputFlows(call, model) {
-            edges.Add((Canonical(receiver), Canonical(parameter)))
+            edges.Add((CanonicalNonNull(receiver), CanonicalNonNull(parameter)))
         }
         for argument in arguments {
             if argument.Parameter is not IParameterSymbol parameter ||
-                argument
-                .Value
-                ?.Syntax is not ExpressionSyntax value {
+                argument.Value?.Syntax is not ExpressionSyntax value {
                 continue
             }
-            let parameterSymbol ISymbol? = Canonical(parameter)
+            let parameterSymbol = CanonicalNonNull(parameter)
             // A parameter forwarded unchanged into another parameter inherits
             // that downstream nullable contract. This lets a null-check at the
             // end of a pass-through chain widen every upstream declaration even
             // when the original null-producing caller lives in another project.
             for source in ResolveSources(value, model) {
                 if source is IParameterSymbol sourceParameter &&
-                    sourceParameter
-                    .Type
-                    .TypeKind == TypeKind.Delegate &&
-                    parameter
-                    .Type
-                    .TypeKind == TypeKind.Delegate {
-                    edges.Add((Canonical(source), parameterSymbol))
+                    sourceParameter.Type.TypeKind == TypeKind.Delegate &&
+                    parameter.Type.TypeKind == TypeKind.Delegate {
+                    edges.Add((CanonicalNonNull(source), parameterSymbol))
                 }
             }
         }
@@ -7276,9 +8703,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         for argument in arguments {
             if argument.Parameter is not IParameterSymbol parameter ||
-                argument
-                .Value
-                ?.Syntax is not ExpressionSyntax value {
+                argument.Value?.Syntax is not ExpressionSyntax value {
                 continue
             }
             // Issue #3501: an `out` argument flows the OPPOSITE way — the
@@ -7333,7 +8758,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             not BaseObjectCreationExpressionSyntax and
             not ConstructorInitializerSyntax and
             not ElementAccessExpressionSyntax and
-            not ElementBindingExpressionSyntax {
+            not ElementBindingExpressionSyntax and
+            not InitializerExpressionSyntax {
+            yield break
+        }
+        if call is InitializerExpressionSyntax collectionInitializer && !collectionInitializer.IsKind(
+            SyntaxKind.CollectionInitializerExpression
+        ) {
             yield break
         }
         let arguments = GetCallArguments(call, model)
@@ -7342,9 +8773,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         for argument in arguments {
             if argument.Parameter is not IParameterSymbol parameter ||
-                argument
-                .Value
-                ?.Syntax is not ExpressionSyntax value {
+                argument.Value?.Syntax is not ExpressionSyntax value {
                 continue
             }
             // Guarded concrete values do not widen storage. Open parameters retain promotion consolidation (#3501/#4816).
@@ -7364,14 +8793,38 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
-    private func GetCallArguments(call SyntaxNode, model SemanticModel) ImmutableArray[
-        IArgumentOperation
-    ] -> switch model
-        .GetOperation(call) {
-        case invocation is IInvocationOperation: invocation.Arguments
-        case creation is IObjectCreationOperation: creation.Arguments
-        case property is IPropertyReferenceOperation: property.Arguments
-        default: default(ImmutableArray[IArgumentOperation])
+    private func GetCallArguments(call SyntaxNode, model SemanticModel) ImmutableArray[IArgumentOperation] {
+        switch model.GetOperation(call) {
+            case invocation is IInvocationOperation {
+                return invocation.Arguments
+            }
+            case creation is IObjectCreationOperation {
+                return creation.Arguments
+            }
+            case property is IPropertyReferenceOperation {
+                return property.Arguments
+            }
+            case initializer is IObjectOrCollectionInitializerOperation when call.IsKind(
+                SyntaxKind.CollectionInitializerExpression
+            ) {
+                let builder = ImmutableArray.CreateBuilder[IArgumentOperation]()
+                for element in initializer.Initializers {
+                    if element is IInvocationOperation addInvocation {
+                        for argument in addInvocation.Arguments {
+                            if argument.Value is not IInstanceReferenceOperation &&
+                                argument.ArgumentKind != ArgumentKind.ParamArray &&
+                                argument.ArgumentKind != ArgumentKind.ParamCollection {
+                                builder.Add(argument)
+                            }
+                        }
+                    }
+                }
+                return builder.ToImmutable()
+            }
+            default {
+                return default(ImmutableArray[IArgumentOperation])
+            }
+        }
     }
 
     // Issue #2469: tuple-valued declarations need the same direct/transitive
@@ -7597,9 +9050,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             )
         ) ||
             SymbolValueType(target) is not INamedTypeSymbol receiverType ||
-            model
-            .GetSymbolInfo(elementAccess)
-            .Symbol is not IPropertySymbol indexer ||
+            model.GetSymbolInfo(elementAccess).Symbol is not IPropertySymbol indexer ||
             !TryGetGenericReceiverTuplePath(
             receiverType,
             indexer.OriginalDefinition.Type,
@@ -7739,9 +9190,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 let refExpression ExpressionSyntax? = if refArgument is ArgumentSyntax sourceArgument {
                     sourceArgument.Expression
                 } else if call is InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax memberAccess} &&
-                    argument
-                    .Value
-                    ?.Syntax == memberAccess.Expression {
+                    argument.Value?.Syntax == memberAccess.Expression {
                     memberAccess.Expression
                 } else {
                     default(ExpressionSyntax?)
@@ -7778,10 +9227,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                         HasNestedTupleSlots(subType)
                                     if !hasNestedTupleLeaves &&
                                         (
-                                        typeParameter.NullableAnnotation == Microsoft
-                                            .CodeAnalysis
-                                            .NullableAnnotation
-                                            .Annotated ||
+                                        NullabilityImportAdapter.IsDeclaredNullable(typeParameter) ||
                                             CSharpTypeMapper.TypeParameterForbidsNullableReferenceArgument(
                                             typeParameter
                                         )
@@ -7803,9 +9249,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             if argument.Parameter is IParameterSymbol parameter &&
                 parameter.RefKind != RefKind.Out &&
-                argument
-                .Value
-                ?.Syntax is ExpressionSyntax value &&
+                argument.Value?.Syntax is ExpressionSyntax value &&
                 parameter.Type is ITypeSymbol parameterType {
                 CollectDeclarationTupleFlow(
                     Canonical(parameter),
@@ -7819,7 +9263,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                     tupleContractEdges: tupleContractEdges
                 )
             }
-            CollectGenericReceiverTupleArgumentFlow(call, argument, model, tupleTainted, tupleEdges, tupleScalarEdges)
+            CollectGenericReceiverTupleArgumentFlow(
+                call,
+                argument,
+                model,
+                tupleTainted,
+                tupleEdges,
+                tupleScalarEdges,
+                tupleContractEdges
+            )
         }
         let ConnectSharedLeaf = func (
             dst(Symbol ISymbol, Type ITypeSymbol, Path string, IsOutput bool),
@@ -7936,7 +9388,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)],
-        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)]
+        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)],
+        tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
         let receiver ExpressionSyntax? = switch call {
             case InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax member}: member.Expression
@@ -7945,20 +9398,28 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if call is BaseObjectCreationExpressionSyntax creation {
             let sink ISymbol? = ResolveCreationTupleSink(creation, model)
-            if model.GetTypeInfo(creation)
-                .Type is not INamedTypeSymbol createdType ||
+            if model.GetTypeInfo(creation).Type is not INamedTypeSymbol createdType ||
                 argument.Parameter is not IParameterSymbol creationParameter ||
                 creationParameter.RefKind == RefKind.Out ||
                 creationParameter.RefKind == RefKind.Ref ||
-                !TryGetGenericReceiverTuplePath(
+                argument.Value?.Syntax is not ExpressionSyntax creationValue {
+                return
+            }
+            if !TryGetGenericReceiverTuplePath(
                 createdType,
                 creationParameter,
                 out var creationTupleType,
                 out var creationTuplePath
-            ) ||
-                argument
-                .Value
-                ?.Syntax is not ExpressionSyntax creationValue {
+            ) {
+                CollectCreatedTypeInterfaceTupleContractEdges(
+                    creation,
+                    sink,
+                    createdType,
+                    creationParameter,
+                    creationValue,
+                    model,
+                    tupleContractEdges
+                )
                 return
             }
             let createdTainted = HashSet[TupleElementKey](TupleElementKeyComparer.Instance)
@@ -8016,9 +9477,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             parameter.RefKind == RefKind.Out ||
             parameter.RefKind == RefKind.Ref ||
             !TryGetGenericReceiverTuplePath(receiverType, parameter, out var tupleType, out var tuplePath) ||
-            argument
-            .Value
-            ?.Syntax is not ExpressionSyntax value {
+            argument.Value?.Syntax is not ExpressionSyntax value {
             return
         }
         CollectTupleValueFlow(
@@ -8350,6 +9809,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             default: default(InitializerExpressionSyntax?)
         }
         let valueType = model.GetTypeInfo(value!!).Type
+        if value is ArrayCreationExpressionSyntax &&
+            initializer == nil &&
+            targetType is IArrayTypeSymbol &&
+            target != nil {
+            for slot in targetSlots {
+                for var i = 0; i < slot.Tuple.TupleElements.Length; i++ {
+                    let elementType = slot.Tuple.TupleElements[i].Type
+                    if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(elementType, model.Compilation) {
+                        tupleTainted.Add(TupleElementKey(target, AppendTuplePath(slot.Path, i)))
+                    }
+                }
+            }
+            return
+        }
         if initializer != nil && valueType != nil && !SymbolEqualityComparer.Default.Equals(valueType, targetType) {
             let direct = HashSet[TupleElementKey](TupleContractKeyComparer.Instance)
             let edges = List[(Target TupleElementKey, Source TupleElementKey)]()
@@ -8424,39 +9897,65 @@ internal shared class ObliviousNullabilityAnalyzer {
         if initializer != nil && value is BaseObjectCreationExpressionSyntax creation && model.GetTypeInfo(creation)
             .Type is INamedTypeSymbol createdType {
             let CollectWrite = func (contractType ITypeSymbol, element ExpressionSyntax) {
-                if !TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                if TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                    let encodedPath = EncodeTuplePath(path)
+                    for slot in targetSlots {
+                        let relativePath = if prefix.Length == 0 {
+                            slot.Path
+                        } else {
+                            slot.Path.Substring(prefix.Length + 1)
+                        }
+                        if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
+                            projected != encodedPath {
+                            continue
+                        }
+                        CollectTupleValueFlow(
+                            target,
+                            slot.Tuple,
+                            element,
+                            model,
+                            slot.Path,
+                            tupleTainted,
+                            tupleEdges,
+                            tupleScalarEdges,
+                            isCallBoundary: isCallBoundary,
+                            tupleContractEdges: tupleContractEdges
+                        )
+                    }
                     return
                 }
-                let encodedPath = EncodeTuplePath(path)
-                for slot in targetSlots {
-                    let relativePath = if prefix.Length == 0 {
-                        slot.Path
-                    } else {
-                        slot.Path.Substring(prefix.Length + 1)
+                if contractType is ITypeParameterSymbol typeParameter &&
+                    typeParameter.ContainingType is {} declaringType &&
+                    TryGetEffectiveTypeParameterIndex(
+                    createdType,
+                    declaringType.OriginalDefinition,
+                    typeParameter.Ordinal,
+                    out var paramIndex
+                ) {
+                    let effectiveArguments = EffectiveTypeArguments(createdType)
+                    if paramIndex >= 0 && paramIndex < effectiveArguments.Count {
+                        let slotType = effectiveArguments[paramIndex]
+                        if NestedTupleSlots(slotType).Count > 0 {
+                            CollectDeclarationTupleFlow(
+                                target,
+                                slotType,
+                                element,
+                                model,
+                                tupleTainted,
+                                tupleEdges,
+                                tupleScalarEdges,
+                                AppendTuplePath(prefix, paramIndex),
+                                isCallBoundary,
+                                tupleContractEdges
+                            )
+                        }
                     }
-                    if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
-                        projected != encodedPath {
-                        continue
-                    }
-                    CollectTupleValueFlow(
-                        target,
-                        slot.Tuple,
-                        element,
-                        model,
-                        slot.Path,
-                        tupleTainted,
-                        tupleEdges,
-                        tupleScalarEdges,
-                        isCallBoundary: isCallBoundary,
-                        tupleContractEdges: tupleContractEdges
-                    )
                 }
             }
             for element in initializer.Expressions {
                 if element is AssignmentExpressionSyntax assignment &&
                     assignment.Left is ImplicitElementAccessSyntax &&
-                    model
-                    .GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol indexer {
+                    model.GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol indexer {
                     CollectWrite(indexer.OriginalDefinition.Type, assignment.Right)
                     for argument in GetCallArguments(assignment.Left, model) {
                         if argument.Parameter is {} parameter && argument.Value.Syntax is ExpressionSyntax key {
@@ -8464,8 +9963,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                         }
                     }
                 } else if initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
-                    model
-                    .GetCollectionInitializerSymbolInfo(element).Symbol is IMethodSymbol add && !add.IsExtensionMethod {
+                    model.GetCollectionInitializerSymbolInfo(element).Symbol is IMethodSymbol add &&
+                    !add.IsExtensionMethod {
                     let values = if element is InitializerExpressionSyntax complex {
                         complex.Expressions.ToList()
                     } else {
@@ -8480,14 +9979,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if !TryResolveTupleContainerSource(value, model, out var source, out var sourceType, out var sourcePrefix) {
             return
-        }
-        let sharedArrayContract = tupleContractEdges != nil &&
-            targetType is IArrayTypeSymbol &&
-            sourceType is IArrayTypeSymbol
-        let activeEdges = if sharedArrayContract {
-            tupleContractEdges!!
-        } else {
-            tupleEdges
         }
         let sourceSlots = NestedTupleSlots(sourceType, sourcePrefix)
         for slot in targetSlots {
@@ -8512,9 +10003,19 @@ internal shared class ObliviousNullabilityAnalyzer {
             if i < 0 || slot.Tuple.TupleElements.Length != sourceSlots[i].Tuple.TupleElements.Length {
                 continue
             }
+            let sharedContainerContract = tupleContractEdges != nil &&
+                (
+                (targetType is IArrayTypeSymbol && sourceType is IArrayTypeSymbol) ||
+                    (
+                    targetType is INamedTypeSymbol &&
+                        sourceType is INamedTypeSymbol &&
+                        SlotCrossesSharedContainer(targetType, prefix, slot.Path) &&
+                        SlotCrossesSharedContainer(sourceType, sourcePrefix, sourceSlots[i].Path)
+                )
+            )
             let crossSubstitutable = IsCrossMemberSubstitutablePosition(target, slot.Path, source) ||
                 IsCrossMemberSubstitutablePosition(source, sourceSlots[i].Path, target)
-            let activeEdges = if sharedArrayContract && !crossSubstitutable {
+            let activeEdges = if sharedContainerContract && !crossSubstitutable {
                 tupleContractEdges!!
             } else {
                 tupleEdges
@@ -8530,9 +10031,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 activeEdges,
                 tupleContractEdges,
                 isCallBoundary,
-                isContractBoundary: sharedArrayContract && !crossSubstitutable
+                isContractBoundary: sharedContainerContract && !crossSubstitutable
             )
-            if sharedArrayContract && !crossSubstitutable {
+            if sharedContainerContract && !crossSubstitutable {
                 AddTupleReverseContractEdges(
                     source,
                     sourceSlots[i].Tuple,
@@ -8541,6 +10042,143 @@ internal shared class ObliviousNullabilityAnalyzer {
                     slot.Tuple,
                     slot.Path,
                     tupleContractEdges!!
+                )
+            }
+        }
+    }
+
+    // Issue #6409: when a constructed generic container (`new Dictionary<(A, B), V>(comparer)`)
+    // accepts a source-declared object implementing a generic interface parameterized by one of
+    // the constructed type's tuple type arguments (`IEqualityComparer<TKey>`), link the container's
+    // tuple leaves bidirectionally with the implemented interface and its implementing members.
+    private func CollectCreatedTypeInterfaceTupleContractEdges(
+        creation BaseObjectCreationExpressionSyntax,
+        sink ISymbol?,
+        createdType INamedTypeSymbol,
+        creationParameter IParameterSymbol,
+        creationValue ExpressionSyntax,
+        model SemanticModel,
+        tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]
+    ) {
+        if creationParameter
+            .OriginalDefinition
+            .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface ||
+            model.GetTypeInfo(creationValue).Type is not INamedTypeSymbol argType ||
+            !IsSourceAssembly(model.Compilation, argType.ContainingAssembly) {
+            return
+        }
+        let expectedIface = NormalizeContractTupleNames(creationParameter.Type)
+        var implementedIface INamedTypeSymbol? = nil
+        for candidate in argType.AllInterfaces {
+            if SymbolEqualityComparer.Default.Equals(NormalizeContractTupleNames(candidate), expectedIface) {
+                implementedIface = candidate
+                break
+            }
+        }
+        if implementedIface == nil {
+            return
+        }
+        let resolvedIface = implementedIface
+        let createdDefArgs = EffectiveTypeArguments(createdType.OriginalDefinition)
+        let createdArgs = EffectiveTypeArguments(createdType)
+        let ifaceArgs = EffectiveTypeArguments(resolvedIface)
+        let ifaceDefParams = resolvedIface.OriginalDefinition.TypeParameters
+        let AddMatchedTupleEdges = func (
+            createdTuple INamedTypeSymbol,
+            createdPrefix string,
+            ifaceTuple INamedTypeSymbol,
+            ifacePrefix string,
+            ifaceTypeParam ITypeParameterSymbol,
+            relativePrefix string
+        ) {
+            let stack = Stack[
+                (Created INamedTypeSymbol, CreatedPath string, Iface INamedTypeSymbol, IfacePath string, RelPath string)
+            ]()
+            stack.Push((createdTuple, createdPrefix, ifaceTuple, ifacePrefix, relativePrefix))
+            while stack.Count > 0 {
+                let (cTuple, cPath, iTuple, iPath, relPath) = stack.Pop()
+                let count = Math.Min(cTuple.TupleElements.Length, iTuple.TupleElements.Length)
+                for var e = 0; e < count; e++ {
+                    let cElem = cTuple.TupleElements[e].Type
+                    let iElem = iTuple.TupleElements[e].Type
+                    let nextCPath = AppendTuplePath(cPath, e)
+                    let nextIPath = AppendTuplePath(iPath, e)
+                    let nextRelPath = AppendTuplePath(relPath, e)
+                    if cElem is INamedTypeSymbol nestedC &&
+                        nestedC.IsTupleType &&
+                        iElem is INamedTypeSymbol nestedI &&
+                        nestedI.IsTupleType {
+                        stack.Push((nestedC, nextCPath, nestedI, nextIPath, nextRelPath))
+                    } else if cElem.IsReferenceType && iElem.IsReferenceType {
+                        let ifaceKey = TupleElementKey(resolvedIface, nextIPath)
+                        for (mappedTarget, mappedPath) in MapCreationTupleTargets(
+                            sink,
+                            createdType,
+                            nextCPath,
+                            creation
+                        ) {
+                            let targetKey = TupleElementKey(mappedTarget, mappedPath)
+                            tupleContractEdges.Add((targetKey, ifaceKey))
+                            tupleContractEdges.Add((ifaceKey, targetKey))
+                        }
+                        for ifaceMember in resolvedIface.GetMembers() {
+                            if ifaceMember is not IMethodSymbol{MethodKind: MethodKind.Ordinary} ifaceMethod ||
+                                argType.FindImplementationForInterfaceMember(
+                                ifaceMethod
+                            ) is not IMethodSymbol implMethod {
+                                continue
+                            }
+                            let origMethod = ifaceMethod.OriginalDefinition
+                            for var mIdx = 0; mIdx < origMethod.Parameters.Length &&
+                                mIdx < implMethod.Parameters.Length; mIdx++ {
+                                if SymbolEqualityComparer.Default.Equals(
+                                    origMethod.Parameters[mIdx].Type,
+                                    ifaceTypeParam
+                                ) {
+                                    let implKey = TupleElementKey(implMethod.Parameters[mIdx], nextRelPath)
+                                    tupleContractEdges.Add((implKey, ifaceKey))
+                                    tupleContractEdges.Add((ifaceKey, implKey))
+                                }
+                            }
+                            if !origMethod.ReturnsVoid && SymbolEqualityComparer.Default.Equals(
+                                origMethod.ReturnType,
+                                ifaceTypeParam
+                            ) {
+                                let implRetKey = TupleElementKey(implMethod, nextRelPath)
+                                tupleContractEdges.Add((implRetKey, ifaceKey))
+                                tupleContractEdges.Add((ifaceKey, implRetKey))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for var pIdx = 0; pIdx < paramIface.TypeArguments.Length &&
+            pIdx < ifaceArgs.Count &&
+            pIdx < ifaceDefParams.Length; pIdx++ {
+            if paramIface.TypeArguments[pIdx] is not ITypeParameterSymbol tp {
+                continue
+            }
+            var createdIdx = -1
+            for var cIdx = 0; cIdx < createdDefArgs.Count && cIdx < createdArgs.Count; cIdx++ {
+                if SymbolEqualityComparer.Default.Equals(createdDefArgs[cIdx], tp) {
+                    createdIdx = cIdx
+                    break
+                }
+            }
+            if createdIdx < 0 {
+                continue
+            }
+            if createdArgs[createdIdx] is INamedTypeSymbol{IsTupleType: true} createdTuple &&
+                ifaceArgs[pIdx] is INamedTypeSymbol{IsTupleType: true} ifaceTuple &&
+                createdTuple.TupleElements.Length == ifaceTuple.TupleElements.Length {
+                AddMatchedTupleEdges(
+                    createdTuple,
+                    createdIdx.ToString(CultureInfo.InvariantCulture),
+                    ifaceTuple,
+                    pIdx.ToString(CultureInfo.InvariantCulture),
+                    ifaceDefParams[pIdx],
+                    string.Empty
                 )
             }
         }
@@ -8564,8 +10202,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if targetType is INamedTypeSymbol nestedTarget &&
                 nestedTarget.IsTupleType &&
                 sourceType is INamedTypeSymbol nestedSource &&
-                nestedSource
-                .IsTupleType {
+                nestedSource.IsTupleType {
                 AddTupleReverseContractEdges(
                     target,
                     nestedTarget,
@@ -8593,7 +10230,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         prefix string,
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)],
-        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol?)],
+        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)],
         respectNullGuards bool = false,
         isCallBoundary bool = false,
         tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]? = nil,
@@ -8751,7 +10388,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                                     (
                                     flow.AwaitDepth == 0 &&
                                         flow.Symbol is IMethodSymbol method &&
-                                        HasProjectedReturnResult(method)
+                                        (
+                                        HasProjectedReturnResult(method) ||
+                                            IsSourceIteratorEnvelope(model.Compilation, method)
+                                    )
                                 ) {
                                     continue
                                 }
@@ -8780,9 +10420,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 if scalarSource == nil {
                                     continue
                                 }
-                                if scalarSource
-                                    .DeclaringSyntaxReferences
-                                    .IsDefaultOrEmpty &&
+                                if scalarSource.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                                     !IsSourceAssembly(model.Compilation, scalarSource.ContainingAssembly) {
                                     continue
                                 }
@@ -8838,8 +10476,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if targetType is INamedTypeSymbol nestedTarget &&
                 nestedTarget.IsTupleType &&
                 sourceType is INamedTypeSymbol nestedSource &&
-                nestedSource
-                .IsTupleType {
+                nestedSource.IsTupleType {
                 AddTupleShapeEdges(
                     target,
                     nestedTarget,
@@ -8940,15 +10577,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
-        if !IsEligibleTupleLeaf(targetType) {
+        let isManagedRefLeaf = CSharpTypeMapper.IsRecognizedRuntimeType(targetType, "ManagedRef", "ReadOnlyManagedRef")
+        if !IsEligibleTupleLeaf(targetType) && !isManagedRefLeaf {
             return
         }
         let targetKey = TupleElementKey(target, targetPath)
-        if sourceType.IsReferenceType &&
-            sourceType.NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated {
+        if sourceType.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(sourceType) {
             tupleTainted.Add(targetKey)
         } else {
             tupleEdges.Add((targetKey, TupleElementKey(source, sourcePath)))
@@ -8980,7 +10614,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tainted HashSet[ISymbol],
         edges List[(Target ISymbol, Source ISymbol)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         valueFlow Action[ISymbol?, ExpressionSyntax?]? = nil
     ) {
         if TryResolveDeconstructionTarget(targetPattern, model, out var scalarTarget) {
@@ -9030,9 +10664,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if value is TupleExpressionSyntax tupleValue &&
             TryGetDeconstructionElements(targetPattern, out var targets) &&
-            targets!!.Count == tupleValue
-            .Arguments
-            .Count {
+            targets!!.Count == tupleValue.Arguments.Count {
             for var i = 0; i < targets!!.Count; i++ {
                 CollectDeconstructionFlow(
                     targets!![i],
@@ -9050,11 +10682,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             targetPattern is DeclarationExpressionSyntax{
             Designation: ParenthesizedVariableDesignationSyntax declarationPattern
         } &&
-            declarationPattern
-            .Variables
-            .Count == declarationTupleValue
-            .Arguments
-            .Count {
+            declarationPattern.Variables.Count == declarationTupleValue.Arguments.Count {
             for var i = 0; i < declarationPattern.Variables.Count; i++ {
                 CollectDesignationFlow(
                     declarationPattern.Variables[i],
@@ -9099,16 +10727,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tainted HashSet[ISymbol],
         edges List[(Target ISymbol, Source ISymbol)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         valueFlow Action[ISymbol?, ExpressionSyntax?]? = nil
     ) {
         if target is ParenthesizedVariableDesignationSyntax parenthesized &&
             value is TupleExpressionSyntax tuple &&
-            parenthesized
-            .Variables
-            .Count == tuple
-            .Arguments
-            .Count {
+            parenthesized.Variables.Count == tuple.Arguments.Count {
             for var i = 0; i < parenthesized.Variables.Count; i++ {
                 CollectDesignationFlow(
                     parenthesized.Variables[i],
@@ -9142,7 +10766,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         sourceTuple INamedTypeSymbol?,
         prefix string,
         model SemanticModel,
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)]
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         if !TryGetDeconstructionElements(pattern, out var targets) {
             return
@@ -9153,7 +10777,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let path = AppendTuplePath(prefix, i)
             if sourceType is INamedTypeSymbol nested && nested.IsTupleType {
                 CollectPatternFromTupleSource(targets!![i], source, nested, path, model, scalarTupleEdges)
-            } else if TryResolveDeconstructionTarget(targets!![i], model, out var scalarTarget) {
+            } else if TryResolveDeconstructionTarget(targets!![i], model, out var scalarTarget) && scalarTarget != nil {
                 scalarTupleEdges.Add((scalarTarget, TupleElementKey(source, path)))
             }
         }
@@ -9165,7 +10789,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         sourceTuple INamedTypeSymbol?,
         prefix string,
         model SemanticModel,
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)]
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         let count = Math.Min(pattern.Variables.Count, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
@@ -9174,8 +10798,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let path = AppendTuplePath(prefix, i)
             if target is ParenthesizedVariableDesignationSyntax nestedPattern &&
                 sourceType is INamedTypeSymbol nestedTuple &&
-                nestedTuple
-                .IsTupleType {
+                nestedTuple.IsTupleType {
                 CollectDesignationPatternFromTupleSource(
                     nestedPattern,
                     source,
@@ -9188,7 +10811,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 single
             ) is ISymbol declared &&
                 IsValueDeclarationSymbol(declared) {
-                scalarTupleEdges.Add((Canonical(declared), TupleElementKey(source, path)))
+                scalarTupleEdges.Add((CanonicalNonNull(declared), TupleElementKey(source, path)))
             }
         }
     }
@@ -9296,9 +10919,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             if containerSource.StorageType is INamedTypeSymbol{IsTupleType: true} ||
                 HasNestedTupleSlots(containerSource.StorageType) ||
                 (
-                containerSource
-                    .Prefix
-                    .Length > 0 &&
+                containerSource.Prefix.Length > 0 &&
                     TuplePositionType(containerSource.Symbol, containerSource.Prefix, requireTuple: true) != nil
             ) {
                 sources.Add((containerSource.Symbol, containerSource.StorageType, containerSource.Prefix))
@@ -9525,9 +11146,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if index >= 0 {
                     for parent in EnumerateTupleContainerSources(receiver, model, unwrapSuppressions, visited) {
                         if parent.StorageType is INamedTypeSymbol{IsTupleType: true} parentTuple &&
-                            index < parentTuple
-                            .TupleElements
-                            .Length {
+                            index < parentTuple.TupleElements.Length {
                             yield (
                                 parent.Symbol,
                                 parentTuple.TupleElements[index].Type,
@@ -9611,8 +11230,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             case _ is InvocationExpressionSyntax or
                 _ is IdentifierNameSyntax or
                 _ is MemberAccessExpressionSyntax or
-                _ is ElementAccessExpressionSyntax: model
-                .GetSymbolInfo(current).Symbol
+                _ is ElementAccessExpressionSyntax: model.GetSymbolInfo(current).Symbol
             default: default(ISymbol?)
         }
         if symbol is ILocalSymbol{RefKind: not RefKind.None} refLocal && visited.Add(refLocal) {
@@ -9634,10 +11252,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         if symbol is ILocalSymbol local &&
-            local
-            .DeclaringSyntaxReferences
-            .FirstOrDefault()
-            ?.GetSyntax() is ForEachStatementSyntax forEach {
+            local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ForEachStatementSyntax forEach {
             let forEachModel = TranslationContext.GetEffectiveSemanticModel(model.Compilation, forEach.SyntaxTree)
             if forEachModel.GetForEachStatementInfo(forEach)
                 .ElementType is INamedTypeSymbol{IsTupleType: true} elementTuple &&
@@ -9693,10 +11308,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 case member is MemberAccessExpressionSyntax: switch model.GetSymbolInfo(member).Symbol {
                     case field is IFieldSymbol: field.ContainingType.IsTupleType
                     case property is IPropertySymbol: property.Name == "Value" &&
-                        property
-                        .ContainingType
-                        .OriginalDefinition
-                        .SpecialType == SpecialType.System_Nullable_T
+                        property.ContainingType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
                     default: false
                 }
                 case invocation is InvocationExpressionSyntax: model.GetSymbolInfo(invocation)
@@ -9716,9 +11328,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         unwrapSuppressions,
                         HashSet[ISymbol](SymbolEqualityComparer.Default)
                     ) {
-                        if candidate
-                            .Prefix
-                            .Length > 0 &&
+                        if candidate.Prefix.Length > 0 &&
                             TuplePositionType(candidate.Symbol, candidate.Prefix, requireTuple: true) != nil {
                             source = TupleElementKey(candidate.Symbol, candidate.Prefix)
                             return true
@@ -9773,9 +11383,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         parameter.RefKind == RefKind.In ||
                         parameter.RefKind == RefKind.RefReadOnlyParameter
                 ) &&
-                    SymbolEqualityComparer
-                    .Default
-                    .Equals(parameter.Type, implementation.ReturnType) {
+                    SymbolEqualityComparer.Default.Equals(parameter.Type, implementation.ReturnType) {
                     parameterReturns.Add((parameter.Ordinal, string.Empty))
                 }
             }
@@ -9926,8 +11534,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         out source TupleElementKey
     ) bool {
         source = default(TupleElementKey)
-        if model.GetSymbolInfo(expression!!)
-            .Symbol is not ILocalSymbol local ||
+        if model.GetSymbolInfo(expression!!).Symbol is not ILocalSymbol local ||
             local
             .DeclaringSyntaxReferences
             .FirstOrDefault()
@@ -9968,12 +11575,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             forEach.Variable != current {
             return false
         }
-        if model.GetForEachStatementInfo(forEach)
-            .ElementType is not INamedTypeSymbol elementTuple ||
+        if model.GetForEachStatementInfo(forEach).ElementType is not INamedTypeSymbol elementTuple ||
             !elementTuple.IsTupleType ||
-            model
-            .GetSymbolInfo(forEach.Expression)
-            .Symbol is not{} collection ||
+            model.GetSymbolInfo(forEach.Expression).Symbol is not{} collection ||
             SymbolValueType(collection) is not{} collectionType {
             return false
         }
@@ -10003,9 +11607,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         for var i = 0; i < tupleType.TupleElements.Length; i++ {
             let candidate = tupleType.TupleElements[i].CorrespondingTupleField ?? tupleType.TupleElements[i]
             if SymbolEqualityComparer.Default.Equals(candidate, canonicalField) ||
-                tupleType
-                .TupleElements[i]
-                .Name == field.Name {
+                tupleType.TupleElements[i].Name == field.Name {
                 return i
             }
         }
@@ -10103,9 +11705,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if owner.ContainingType == nil {
             if SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, declaringType) &&
                 ordinal >= 0 &&
-                ordinal < owner
-                .TypeParameters
-                .Length {
+                ordinal < owner.TypeParameters.Length {
                 index = ordinal
                 return true
             }
@@ -10238,10 +11838,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func IsEligibleTupleLeaf(type ITypeSymbol?) bool -> type != nil &&
         type.IsReferenceType &&
-        type.NullableAnnotation == Microsoft
-        .CodeAnalysis
-        .NullableAnnotation
-        .None
+        NullabilityImportAdapter.IsDeclaredOblivious(type)
 
     internal func IsSubstitutableMethodPosition(symbol ISymbol?, path string, valuePosition bool = false) bool {
         if !TryGetMethodTypeParameterPosition(symbol, path, out var parameter, out var isNestedLeaf, valuePosition) {
@@ -10320,9 +11917,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             ContainingSymbol: IMethodSymbol{AssociatedSymbol: IPropertySymbol property} setter
         } parameter &&
             setter.MethodKind == MethodKind.PropertySet &&
-            parameter.Ordinal == setter
-            .Parameters
-            .Length - 1 {
+            parameter.Ordinal == setter.Parameters.Length - 1 {
             symbol = property
         }
         symbol = OwningMember(symbol)
@@ -10358,8 +11953,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 path,
                 requireTuple: symbol is INamedTypeSymbol && !sourceOwnedContract
             )
-            if !IsEligibleTupleLeaf(position) ||
-                (declaredPosition != nil && !IsEligibleTupleLeaf(declaredPosition)) ||
+            let isEligibleOrManagedRef = (leaf ITypeSymbol?) -> IsEligibleTupleLeaf(leaf) ||
+                (compilation != nil && CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(leaf, compilation))
+            if !isEligibleOrManagedRef(position) ||
+                (declaredPosition != nil && !isEligibleOrManagedRef(declaredPosition)) ||
                 (symbol is not INamedTypeSymbol && declaredPosition == nil) {
                 return false
             }
@@ -10465,13 +12062,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             for contract in TupleContractDeclarations(compilation, OwningMember(parameter.ContainingSymbol)) {
                 let inheritedParameter IParameterSymbol? = switch contract {
                     case method is IMethodSymbol when parameter.Ordinal >= 0 &&
-                        parameter.Ordinal < method
-                        .Parameters
-                        .Length: method.Parameters[parameter.Ordinal]
+                        parameter.Ordinal < method.Parameters.Length: method.Parameters[parameter.Ordinal]
                     case property is IPropertySymbol when parameter.Ordinal >= 0 &&
-                        parameter.Ordinal < property
-                        .Parameters
-                        .Length: property.Parameters[parameter.Ordinal]
+                        parameter.Ordinal < property.Parameters.Length: property.Parameters[parameter.Ordinal]
                     default: default(IParameterSymbol?)
                 }
                 if inheritedParameter != nil {
@@ -10518,12 +12111,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func IsEligibleScalarTarget(symbol ISymbol?) bool {
         let type ITypeSymbol? = SymbolValueType(symbol)
-        return type != nil &&
-            type.IsReferenceType &&
-            type.NullableAnnotation != Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated
+        return type != nil && type.IsReferenceType && !NullabilityImportAdapter.IsDeclaredNullable(type)
     }
 
     private func IsDefaultTupleValue(expression ExpressionSyntax?, model SemanticModel) bool -> (
@@ -10730,12 +12318,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // governed by this analysis; value types and `T?` declarations are left
         // untouched.
         if !(propertySymbol != nil && propertySymbol.Type.IsReferenceType == true) ||
-            propertySymbol
-            .Type
-            .NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(propertySymbol.Type) {
             return
         }
         let canonicalReturn ISymbol? = Canonical(propertySymbol)
@@ -10843,9 +12426,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) {
         for type in EnumerateSourceNamedTypes(compilation) {
             if (type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Struct) ||
-                type
-                .AllInterfaces
-                .IsDefaultOrEmpty {
+                type.AllInterfaces.IsDefaultOrEmpty {
                 continue
             }
             for iface in type.AllInterfaces {
@@ -10867,20 +12448,20 @@ internal shared class ObliviousNullabilityAnalyzer {
         compilation Compilation,
         type INamedTypeSymbol,
         interfaceProperty IPropertySymbol,
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         position ScalarFlowPosition = ScalarFlowPosition.AwaitedResult
     ) {
         if type.FindImplementationForInterfaceMember(interfaceProperty) is not IPropertySymbol implementingProperty {
             return
         }
         if IsEligibleScalarTarget(interfaceProperty) {
-            let interfaceCanonical ISymbol? = Canonical(interfaceProperty)
-            let implCanonical ISymbol? = Canonical(implementingProperty)
+            let interfaceCanonical = CanonicalNonNull(interfaceProperty)
+            let implCanonical = CanonicalNonNull(implementingProperty)
             edges.Add((interfaceCanonical, implCanonical))
             edges.Add((implCanonical, interfaceCanonical))
             let positionalParameter IParameterSymbol? = FindPositionalRecordParameter(compilation, implementingProperty)
             if positionalParameter != nil {
-                let paramCanonical ISymbol? = Canonical(positionalParameter)
+                let paramCanonical = CanonicalNonNull(positionalParameter)
                 edges.Add((interfaceCanonical, paramCanonical))
                 edges.Add((paramCanonical, interfaceCanonical))
             }
@@ -10967,8 +12548,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if property.PartialImplementationPart is IPropertySymbol implementation {
                     if IsEligibleScalarTarget(property) && IsEligibleScalarTarget(implementation) {
-                        let firstCanonical ISymbol? = Canonical(property)
-                        let secondCanonical ISymbol? = Canonical(implementation)
+                        let firstCanonical = CanonicalNonNull(property)
+                        let secondCanonical = CanonicalNonNull(implementation)
                         edges.Add((firstCanonical, secondCanonical))
                         edges.Add((secondCanonical, firstCanonical))
                     }
@@ -10986,7 +12567,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func AddReturnContractEdges(
         first IMethodSymbol,
         second IMethodSymbol,
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         position ScalarFlowPosition
     ) {
         let effectiveReturnType = if position == ScalarFlowPosition.Value {
@@ -10997,14 +12578,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         if first.ReturnsVoid ||
             second.ReturnsVoid ||
             !(effectiveReturnType != nil && effectiveReturnType.IsReferenceType == true) ||
-            effectiveReturnType.NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(effectiveReturnType) {
             return
         }
-        let firstCanonical ISymbol? = Canonical(first)
-        let secondCanonical ISymbol? = Canonical(second)
+        let firstCanonical = CanonicalNonNull(first)
+        let secondCanonical = CanonicalNonNull(second)
         edges.Add((firstCanonical, secondCanonical))
         edges.Add((secondCanonical, firstCanonical))
     }
@@ -11012,7 +12590,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func AddParameterContractEdges(
         first ImmutableArray[IParameterSymbol],
         second ImmutableArray[IParameterSymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         includeNullableStorage bool = false
     ) {
         let count = Math.Min(first.Length, second.Length)
@@ -11027,8 +12605,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             ) {
                 continue
             }
-            let firstCanonical ISymbol? = Canonical(first[i])
-            let secondCanonical ISymbol? = Canonical(second[i])
+            let firstCanonical = CanonicalNonNull(first[i])
+            let secondCanonical = CanonicalNonNull(second[i])
             edges.Add((firstCanonical, secondCanonical))
             edges.Add((secondCanonical, firstCanonical))
         }
@@ -11222,9 +12800,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             !(firstType is INamedTypeSymbol && firstType.IsTupleType == true) ||
                 !(secondType is INamedTypeSymbol && secondType.IsTupleType == true)
         ) &&
-            !SymbolEqualityComparer
-            .Default
-            .Equals(comparisonType, secondType) {
+            !SymbolEqualityComparer.Default.Equals(comparisonType, secondType) {
             if firstType is INamedTypeSymbol firstNamed &&
                 comparisonType is INamedTypeSymbol comparisonNamed &&
                 secondType is INamedTypeSymbol secondNamed &&
@@ -11332,13 +12908,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 current = named.TupleElements[index].Type
                 continue
             }
-            if named
-                .OriginalDefinition
-                .SpecialType == SpecialType.System_Nullable_T &&
+            if named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
                 index == 0 &&
-                named
-                .TypeArguments
-                .Length == 1 {
+                named.TypeArguments.Length == 1 {
                 current = named.TypeArguments[0]
                 continue
             }
@@ -11350,17 +12922,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func TupleContractComparisonType(first ISymbol, firstType ITypeSymbol?, second ISymbol?) ITypeSymbol? {
         if first is IMethodSymbol{Arity: > 0} firstMethod &&
             second is IMethodSymbol secondMethod &&
-            firstMethod.Arity == secondMethod
-            .Arity {
+            firstMethod.Arity == secondMethod.Arity {
             // Compare method parameters by ordinal without changing tuple-key ownership.
             return SymbolValueType(firstMethod.ConstructedFrom.Construct(secondMethod.TypeArguments.ToArray()))
         } else if first is IParameterSymbol{ContainingSymbol: IMethodSymbol{Arity: > 0} firstOwner} firstParam &&
             second is IParameterSymbol{ContainingSymbol: IMethodSymbol secondOwner} &&
             firstOwner.Arity == secondOwner.Arity &&
             firstParam.Ordinal >= 0 &&
-            firstParam.Ordinal < firstOwner
-            .Parameters
-            .Length {
+            firstParam.Ordinal < firstOwner.Parameters.Length {
             return SymbolValueType(
                 firstOwner.ConstructedFrom.Construct(secondOwner.TypeArguments.ToArray()).Parameters[firstParam.Ordinal]
             )
@@ -11511,15 +13080,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             yield break
         }
         if sourceNamed.IsTupleType && targetNamed.IsTupleType {
-            if sourceNamed
-                .TupleElements
-                .Length == targetNamed
-                .TupleElements
-                .Length &&
+            if sourceNamed.TupleElements.Length == targetNamed.TupleElements.Length &&
                 TrySplitTuplePath(targetPath, out var tupleIndex, out var tupleRemainder) &&
-                tupleIndex < sourceNamed
-                .TupleElements
-                .Length {
+                tupleIndex < sourceNamed.TupleElements.Length {
                 for projected in ProjectContractPathsToSource(
                     derivedSymbol,
                     sourceNamed.TupleElements[tupleIndex].Type,
@@ -11555,8 +13118,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 TrySplitTuplePath(targetPath, out var argIndex, out var argRemainder) &&
                 argIndex < sourceArguments.Count &&
                 argIndex < targetArguments.Count &&
-                argIndex < sourceParameters
-                .Count {
+                argIndex < sourceParameters.Count {
                 let childVariance = ComposeContractVariance(variance, sourceParameters[argIndex].Variance)
                 for projected in ProjectContractPathsToSource(
                     derivedSymbol,
@@ -11682,11 +13244,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return true
         }
         if exact || !SymbolEqualityComparer.Default.Equals(actual.OriginalDefinition, target.OriginalDefinition) ||
-            actual
-            .TypeArguments
-            .Length != target
-            .TypeArguments
-            .Length {
+            actual.TypeArguments.Length != target.TypeArguments.Length {
             return false
         }
         if (actual.ContainingType != nil) != (target.ContainingType != nil) ||
@@ -11752,9 +13310,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 pair.Source,
                 normalizedSource
             ) &&
-                SymbolEqualityComparer
-                .Default
-                .Equals(pair.Target, normalizedTarget)
+                SymbolEqualityComparer.Default.Equals(pair.Target, normalizedTarget)
         ) {
             return false
         }
@@ -11802,8 +13358,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         root SyntaxNode,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        delegateReturnEdges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        delegateReturnEdges List[(Target ISymbol, Source ISymbol)],
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
@@ -11823,17 +13379,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !IsSourceDelegateType(compilation, delegateType) || !IsEligibleScalarTarget(invoke) {
                 continue
             }
-            let invokeCanonical ISymbol? = Canonical(invoke)
-            let sourceCanonical ISymbol? = Canonical(source)
+            let invokeCanonical = CanonicalNonNull(invoke)
+            let sourceCanonical = CanonicalNonNull(source)
             edges.Add((invokeCanonical, sourceCanonical))
             edges.Add((sourceCanonical, invokeCanonical))
             delegateReturnEdges.Add((invokeCanonical, sourceCanonical))
             delegateReturnEdges.Add((sourceCanonical, invokeCanonical))
-            if UnwrapAwaitedType(source.ReturnType).NullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated {
-                tainted.Add(invokeCanonical!!)
+            if NullabilityImportAdapter.IsDeclaredNullable(UnwrapAwaitedType(source.ReturnType)) {
+                tainted.Add(invokeCanonical)
             }
         }
     }
@@ -11846,12 +13399,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 .IsDefaultOrEmpty {
                 continue
             }
-            if model.GetTypeInfo(expression)
-                .ConvertedType is not INamedTypeSymbol delegateType ||
+            if model.GetTypeInfo(expression).ConvertedType is not INamedTypeSymbol delegateType ||
                 delegateType.TypeKind != TypeKind.Delegate ||
                 delegateType.DelegateInvokeMethod is not IMethodSymbol invoke ||
-                model
-                .GetSymbolInfo(expression).Symbol is not IMethodSymbol source {
+                model.GetSymbolInfo(expression).Symbol is not IMethodSymbol source {
                 continue
             }
             yield (delegateType, invoke, source)
@@ -11892,13 +13443,9 @@ internal shared class ObliviousNullabilityAnalyzer {
     // eligibility check at the call site) is returned unchanged.
     private func UnwrapAwaitedType(returnType ITypeSymbol) ITypeSymbol {
         if returnType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named &&
-            named
-            .OriginalDefinition
-            .SpecialType != SpecialType.System_Nullable_T &&
+            named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
             (named.Name == "Task" || named.Name == "ValueTask") &&
-            named
-            .ContainingNamespace
-            ?.ToDisplayString() == "System.Threading.Tasks" {
+            named.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" {
             return named.TypeArguments[0]
         }
         return returnType
@@ -12101,7 +13648,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         $scope SourceScope = SourceScope.AllSources,
         position ScalarFlowPosition = ScalarFlowPosition.Value
     ) {
@@ -12154,7 +13701,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         target ISymbol?,
         pending Queue[(Owner Compilation, Symbol ISymbol, AwaitDepth int32)],
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)]
+        edges List[(Target ISymbol, Source ISymbol)]
     ) {
         let visited = Dictionary[ISymbol, HashSet[int32]](SymbolEqualityComparer.Default)
         while pending.Count != 0 {
@@ -12171,12 +13718,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                     if target != nil && ReturnContractIsNullable(owner, method) {
                         tainted.Add(target)
                     }
-                    // A method's taint denotes its logical result, not the returned envelope.
-                    if HasProjectedReturnResult(method) {
+                    // A method's taint denotes its logical result (or yielded element for
+                    // an iterator), not the returned envelope.
+                    if HasProjectedReturnResult(method) || IsSourceIteratorEnvelope(owner, method) {
                         continue
                     }
                 }
-                edges.Add((target, Canonical(source)))
+                if target != nil {
+                    edges.Add((target, CanonicalNonNull(source)))
+                }
                 continue
             }
             if ProjectedSourceType(source, depth) == nil {
@@ -12206,8 +13756,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 } else {
                     returning
                 }
-                if IsEligibleTupleLeaf(SymbolValueType(emitted)) {
-                    edges.Add((target, Canonical(returning)!!))
+                if target != nil && IsEligibleTupleLeaf(SymbolValueType(emitted)) {
+                    edges.Add((target, CanonicalNonNull(returning)))
                 }
                 continue
             }
@@ -12235,8 +13785,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         $scope SourceScope = SourceScope.AllSources,
         readConversion bool = true,
         visitedArrayWrites HashSet[List[ExpressionSyntax]]? = nil
@@ -12265,7 +13815,19 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         if value is AwaitExpressionSyntax awaited {
-            AddEdges(target, awaited.Expression, model, tainted, edges, $scope, ScalarFlowPosition.AwaitedResult)
+            AddEdges(
+                target,
+                UnwrapConfigureAwait(awaited.Expression, model),
+                model,
+                tainted,
+                edges,
+                $scope,
+                ScalarFlowPosition.AwaitedResult
+            )
+            return
+        }
+        if TryGetSynchronousAwaiterTarget(value, model, out var awaitedTask) {
+            AddEdges(target, awaitedTask, model, tainted, edges, $scope, ScalarFlowPosition.AwaitedResult)
             return
         }
         if IsDirectlyNullable(value, model, readConversion: false) {
@@ -12405,8 +13967,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 .GetValue(model.Compilation, BuildRefArraySources)
                 .Writes
                 .TryGetValue(owner, out var positions) &&
-                positions
-                .TryGetValue(depth, out var writes) {
+                positions.TryGetValue(depth, out var writes) {
                 let visited = visitedArrayWrites ?? HashSet[List[ExpressionSyntax]]()
                 if visited.Add(writes) {
                     for written in writes {
@@ -12425,7 +13986,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         if $scope != SourceScope.CallsOnly && TryResolveTupleElementSource(value, model, out var tupleSource) {
-            scalarTupleEdges.Add((target, tupleSource))
+            if target != nil {
+                scalarTupleEdges.Add((target, tupleSource))
+            }
             return
         }
         AddEdges(target, value, model, tainted, edges, $scope)
@@ -12436,8 +13999,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         value IOperation?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         $scope SourceScope,
         visitedArrayWrites HashSet[List[ExpressionSyntax]]? = nil
     ) {
@@ -12546,7 +14109,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
             case awaitExpression is AwaitExpressionSyntax {
-                for source in ResolveSourceFlows(awaitExpression.Expression, model, $scope, respectNullGuards) {
+                for source in ResolveSourceFlows(
+                    UnwrapConfigureAwait(awaitExpression.Expression, model),
+                    model,
+                    $scope,
+                    respectNullGuards
+                ) {
                     yield (source.Symbol, source.AwaitDepth + 1, false, false)
                 }
             }
@@ -12587,15 +14155,18 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
             case invocation is InvocationExpressionSyntax {
-                if model.GetSymbolInfo(invocation).Symbol is IMethodSymbol called && !called.ReturnsVoid {
+                if TryGetSynchronousAwaiterTarget(invocation, model, out var awaitedTask) {
+                    for source in ResolveSourceFlows(awaitedTask, model, $scope, respectNullGuards) {
+                        yield (source.Symbol, source.AwaitDepth + 1, false, false)
+                    }
+                } else if model.GetSymbolInfo(invocation).Symbol is IMethodSymbol called && !called.ReturnsVoid {
                     yield (called, 0, false, false)
                 }
             }
             case access is ElementAccessExpressionSyntax when
             $scope != SourceScope.CallsOnly &&
                 $scope != SourceScope.CallsAndNonPropertyDeclarations &&
-                model
-                .GetSymbolInfo(access).Symbol is IPropertySymbol property {
+                model.GetSymbolInfo(access).Symbol is IPropertySymbol property {
                 yield (property, 0, false, false)
             }
             case access is ElementAccessExpressionSyntax when $scope != SourceScope.CallsOnly {
@@ -12666,9 +14237,10 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     // Taints the declaration symbol an lvalue-ish expression binds to (the
     // receiver of a null-check / null-assignment / `?.`).
+    // Oblivious taint must not seed explicitly annotated (#nullable enable) declarations.
     private func TaintTarget(expression ExpressionSyntax, model SemanticModel, tainted HashSet[ISymbol]) {
         let symbol ISymbol? = ResolveAssignable(expression, model)
-        if symbol != nil {
+        if symbol != nil && NullabilityImportAdapter.IsDeclaredOblivious(SymbolValueType(symbol)) {
             tainted.Add(symbol)
         }
     }
@@ -12690,7 +14262,11 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func IsNullGuardDominatedRead(value ExpressionSyntax?, model SemanticModel) bool ->
     NullGuardDominatingRead(value, model) != nil
 
-    internal func NullGuardDominatingRead(value ExpressionSyntax?, model SemanticModel) ExpressionSyntax? {
+    internal func NullGuardDominatingRead(
+        value ExpressionSyntax?,
+        model SemanticModel,
+        activeSwitchLabel((SwitchSectionSyntax) -> SwitchLabelSyntax?)? = nil
+    ) ExpressionSyntax? {
         var stripped ExpressionSyntax? = value
         while stripped is ParenthesizedExpressionSyntax paren {
             stripped = paren.Expression
@@ -12704,9 +14280,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsStatic: false,
             ContainingType: {IsReferenceType: true}
         } field &&
-            field
-            .DeclaringSyntaxReferences
-            .Any((reference SyntaxReference) -> model.Compilation.ContainsSyntaxTree(reference.SyntaxTree)) &&
+            field.DeclaringSyntaxReferences.Any(
+            (reference SyntaxReference) -> model.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
+        ) &&
             !MayHaveOverlappingFields(field.ContainingType) &&
             CSharpToGSharpTranslator.IsUnqualifiedOrThisQualifiedFieldRead(stripped)
         if !readonlyField &&
@@ -12760,6 +14336,27 @@ internal shared class ObliviousNullabilityAnalyzer {
                     GuardValueRemainsUnchanged(forCondition, node, stripped, symbol, model) {
                     return guardTest
                 }
+                case arm is SwitchExpressionArmSyntax when node == arm.Expression &&
+                    arm.WhenClause is {} whenClause &&
+                    NullTestOf(whenClause.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                    GuardValueRemainsUnchanged(whenClause.Condition, node, stripped, symbol, model) {
+                    return guardTest
+                }
+                case section is SwitchSectionSyntax when node is StatementSyntax &&
+                    !(section.Parent is SwitchStatementSyntax switchStmt && HasGotoIntoSwitchSection(switchStmt)) {
+                    let activeLabel = if activeSwitchLabel != nil {
+                        activeSwitchLabel(section)
+                    } else if section.Labels.Count == 1 {
+                        section.Labels[0]
+                    } else {
+                        default(SwitchLabelSyntax?)
+                    }
+                    if activeLabel is CasePatternSwitchLabelSyntax{WhenClause: {} whenClause} &&
+                        NullTestOf(whenClause.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                        GuardValueRemainsUnchanged(whenClause.Condition, section, stripped, symbol, model) {
+                        return guardTest
+                    }
+                }
             }
             // A preceding sibling `if (x == null) <always-exits>` in an
             // enclosing block proves non-null for everything after it.
@@ -12787,20 +14384,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     // Explicit or unresolved layout cannot prove that readonly storage is separate.
-    private func MayHaveOverlappingFields(type INamedTypeSymbol?) bool -> type == nil || type.GetAttributes().Any(
+    internal func MayHaveOverlappingFields(type INamedTypeSymbol?) bool -> type == nil || type.GetAttributes().Any(
         (attribute AttributeData) -> attribute.AttributeClass == nil ||
-            attribute
-            .AttributeClass
-            ?.TypeKind == TypeKind.Error ||
+            attribute.AttributeClass?.TypeKind == TypeKind.Error ||
             (
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.StructLayoutAttribute" &&
                 (
-                attribute
-                    .ConstructorArguments
-                    .Length != 1 ||
-                    attribute
-                    .ConstructorArguments[0]
-                    .Value is not int32 layout ||
+                attribute.ConstructorArguments.Length != 1 ||
+                    attribute.ConstructorArguments[0].Value is not int32 layout ||
                     (
                     layout != int32(System.Runtime.InteropServices.LayoutKind.Auto) &&
                         layout != int32(System.Runtime.InteropServices.LayoutKind.Sequential)
@@ -12836,26 +14427,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             property.IsAbstract ||
             property.IsVirtual ||
             property.IsOverride ||
-            property
-            .ContainingType
-            .TypeKind == TypeKind.Interface {
+            property.ContainingType.TypeKind == TypeKind.Interface {
             return false
         }
         for reference in declarations {
             if reference.GetSyntax() is not PropertyDeclarationSyntax declaration ||
                 declaration.AccessorList is not{} accessorList ||
-                accessorList
-                .Accessors
-                .Count != 1 {
+                accessorList.Accessors.Count != 1 {
                 return false
             }
             let getter = accessorList.Accessors[0]
             if !getter.IsKind(SyntaxKind.GetAccessorDeclaration) ||
                 getter.Body != nil ||
                 getter.ExpressionBody != nil ||
-                !getter
-                .SemicolonToken
-                .IsKind(SyntaxKind.SemicolonToken) {
+                !getter.SemicolonToken.IsKind(SyntaxKind.SemicolonToken) {
                 return false
             }
         }
@@ -12962,8 +14547,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             ) ||
                 (
                 (node is LocalFunctionStatementSyntax || node is AnonymousFunctionExpressionSyntax) &&
-                    node
-                    .DescendantNodes().Any(Writes)
+                    node.DescendantNodes().Any(Writes)
             )
         ) {
             return false
@@ -12974,6 +14558,17 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         for var node SyntaxNode? = use.Parent; node != nil; node = node!!.Parent {
+            if node is SwitchSectionSyntax section && !section.Span.Contains($guard.Span) && section.Labels.Any(
+                (label SwitchLabelSyntax) -> label is DefaultSwitchLabelSyntax
+            ) &&
+                section.Parent is SwitchStatementSyntax switchStatement &&
+                switchStatement.Sections.Any(
+                (later SwitchSectionSyntax) -> later.SpanStart > section.SpanStart && later.Labels.Any(
+                    (label SwitchLabelSyntax) -> label.DescendantNodes(Descend).Any(Writes)
+                )
+            ) {
+                return false
+            }
             if (
                 node is WhileStatementSyntax ||
                     node is DoStatementSyntax ||
@@ -12981,9 +14576,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     node is ForEachStatementSyntax ||
                     node is ForEachVariableStatementSyntax
             ) &&
-                !node
-                .Span
-                .Contains($guard.Span) && node.DescendantNodes(Descend).Any(Writes) {
+                !node.Span.Contains($guard.Span) && node.DescendantNodes(Descend).Any(Writes) {
                 return false
             }
             if node is AccessorDeclarationSyntax ||
@@ -13023,36 +14616,42 @@ internal shared class ObliviousNullabilityAnalyzer {
         return name == "IsNullOrEmpty" || name == "IsNullOrWhiteSpace"
     }
 
+    internal func TryGetBuiltInStringNullGuardArgument(
+        invocation InvocationExpressionSyntax,
+        model SemanticModel
+    ) ExpressionSyntax? {
+        if !IsPossibleStringNullGuard(invocation) || model.GetOperation(
+            invocation
+        ) is not IInvocationOperation operation ||
+            !operation.TargetMethod.IsStatic ||
+            operation.TargetMethod.ContainingType.SpecialType != SpecialType.System_String ||
+            operation.Arguments.Length != 1 ||
+            operation.Arguments[0].Value.Syntax is not ExpressionSyntax value ||
+            model.GetTypeInfo(value).Type?.SpecialType != SpecialType.System_String {
+            return nil
+        }
+        return value
+    }
+
     internal func IsBuiltInStringNullGuard(
         invocation InvocationExpressionSyntax,
         symbol ISymbol?,
         model SemanticModel
     ) bool ->
-    symbol != nil && IsPossibleStringNullGuard(invocation) && model.GetOperation(
-        invocation
-    ) is IInvocationOperation operation &&
-        operation
-        .TargetMethod
-        .IsStatic &&
-        operation
-        .TargetMethod
-        .ContainingType
-        .SpecialType == SpecialType.System_String &&
-        operation
-        .Arguments
-        .Length == 1 &&
-        operation
-        .Arguments[0]
-        .Value
-        .Syntax is ExpressionSyntax value &&
-        model
-        .GetTypeInfo(value)
-        .Type
-        ?.SpecialType == SpecialType.System_String &&
+    symbol != nil &&
+        TryGetBuiltInStringNullGuardArgument(invocation, model) is {} value &&
         (symbol is not IFieldSymbol || CSharpToGSharpTranslator.IsUnqualifiedOrThisQualifiedFieldRead(value)) &&
-        SymbolEqualityComparer
-        .Default
-        .Equals(model.GetSymbolInfo(value).Symbol, symbol)
+        SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(value).Symbol, symbol)
+
+    private func HasGotoIntoSwitchSection(switchStatement SwitchStatementSyntax) bool -> switchStatement
+        .DescendantNodes()
+        .OfType[GotoStatementSyntax]()
+        .Any(
+        (jump GotoStatementSyntax) -> (
+            jump.IsKind(SyntaxKind.GotoCaseStatement) || jump.IsKind(SyntaxKind.GotoDefaultStatement)
+        ) &&
+            jump.Ancestors().OfType[SwitchStatementSyntax]().First() == switchStatement
+    )
 
     // The opposite branch proves non-null; a rejecting branch can also include empty strings.
     private func NullTestOf(
@@ -13072,9 +14671,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             if symbol is IFieldSymbol {
                 return CSharpToGSharpTranslator.IsUnqualifiedOrThisQualifiedFieldRead(expression) &&
-                    SymbolEqualityComparer
-                    .Default
-                    .Equals(model.GetSymbolInfo(expression).Symbol, symbol)
+                    SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(expression).Symbol, symbol)
             }
             return expression is IdentifierNameSyntax id && string.Equals(
                 id.Identifier.ValueText,
@@ -13082,10 +14679,53 @@ internal shared class ObliviousNullabilityAnalyzer {
                 StringComparison.Ordinal
             )
         }
+        let IsSymbolConditionalAccess = func (expression ExpressionSyntax, symbol ISymbol?) bool {
+            var expression = expression
+            while expression is ParenthesizedExpressionSyntax inner {
+                expression = inner.Expression
+            }
+            if expression is not ConditionalAccessExpressionSyntax access {
+                return false
+            }
+            var root ExpressionSyntax = access.Expression
+            while true {
+                while root is ParenthesizedExpressionSyntax inner {
+                    root = inner.Expression
+                }
+                if root is ConditionalAccessExpressionSyntax nested {
+                    root = nested.Expression
+                    continue
+                }
+                break
+            }
+            return IsSymbolIdentifier(root, symbol)
+        }
         let IsNullLiteral = func (expression ExpressionSyntax) bool {
             return expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.NullLiteralExpression)
         }
+        let IsBooleanLiteral = func (expression ExpressionSyntax) bool {
+            var expression = expression
+            while expression is ParenthesizedExpressionSyntax inner {
+                expression = inner.Expression
+            }
+            return expression is LiteralExpressionSyntax literal &&
+                (literal.IsKind(SyntaxKind.TrueLiteralExpression) || literal.IsKind(SyntaxKind.FalseLiteralExpression))
+        }
+        let IsBooleanConditionalAccess = func (expression ExpressionSyntax, symbol ISymbol?) bool {
+            if !IsSymbolConditionalAccess(expression, symbol) {
+                return false
+            }
+            var accessType = model.GetTypeInfo(expression).Type
+            if accessType is INamedTypeSymbol nullable &&
+                nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
+                accessType = nullable.TypeArguments[0]
+            }
+            return accessType?.SpecialType == SpecialType.System_Boolean
+        }
         switch condition {
+            case unary is PrefixUnaryExpressionSyntax when unary.IsKind(SyntaxKind.LogicalNotExpression) {
+                return NullTestOf(unary.Operand, symbol, model, !whenTrueIsNull)
+            }
             case conjunction is BinaryExpressionSyntax when conjunction.IsKind(
                 if whenTrueIsNull {
                     SyntaxKind.LogicalOrExpression
@@ -13111,14 +14751,47 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if !IsBuiltInBooleanOperation(binary, model) {
                     return nil
                 }
-                return if (IsSymbolIdentifier(binary.Left, symbol) && IsNullLiteral(binary.Right)) ||
+                if (IsSymbolIdentifier(binary.Left, symbol) && IsNullLiteral(binary.Right)) ||
                     (IsSymbolIdentifier(binary.Right, symbol) && IsNullLiteral(binary.Left)) {
-                    condition
-                } else {
-                    nil
+                    return condition
                 }
+                if symbol is IFieldSymbol &&
+                    (
+                    (IsSymbolConditionalAccess(binary.Left, symbol) && IsNullLiteral(binary.Right)) ||
+                        (IsSymbolConditionalAccess(binary.Right, symbol) && IsNullLiteral(binary.Left))
+                ) {
+                    return condition
+                }
+                return nil
             }
-            case isPattern is IsPatternExpressionSyntax when IsSymbolIdentifier(isPattern.Expression, symbol) {
+            case binary is BinaryExpressionSyntax when binary.IsKind(
+                if whenTrueIsNull {
+                    SyntaxKind.NotEqualsExpression
+                } else {
+                    SyntaxKind.EqualsExpression
+                }
+            ) {
+                if symbol is IFieldSymbol &&
+                    IsBuiltInBooleanOperation(binary, model) &&
+                    (
+                    (IsBooleanConditionalAccess(binary.Left, symbol) && IsBooleanLiteral(binary.Right)) ||
+                        (IsBooleanConditionalAccess(binary.Right, symbol) && IsBooleanLiteral(binary.Left))
+                ) {
+                    return condition
+                }
+                return nil
+            }
+            case isExpr is BinaryExpressionSyntax when !whenTrueIsNull && isExpr.IsKind(SyntaxKind.IsExpression) &&
+                (
+                IsSymbolIdentifier(isExpr.Left, symbol) ||
+                    (symbol is IFieldSymbol && IsSymbolConditionalAccess(isExpr.Left, symbol))
+            ) &&
+                model.GetSymbolInfo(isExpr.Right).Symbol is ITypeSymbol testedType &&
+                testedType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
+                return condition
+            }
+            case isPattern is IsPatternExpressionSyntax when IsSymbolIdentifier(isPattern.Expression, symbol) ||
+                (symbol is IFieldSymbol && IsSymbolConditionalAccess(isPattern.Expression, symbol)) {
                 if whenTrueIsNull {
                     return if isPattern.Pattern is ConstantPatternSyntax{
                         Expression: LiteralExpressionSyntax nullPattern
@@ -13129,10 +14802,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                         nil
                     }
                 }
-                return if isPattern.Pattern is UnaryPatternSyntax{
-                    Pattern: ConstantPatternSyntax{Expression: LiteralExpressionSyntax notNullPattern}
-                } &&
-                    notNullPattern.IsKind(SyntaxKind.NullLiteralExpression) {
+                return if (
+                    isPattern.Pattern is UnaryPatternSyntax{
+                        Pattern: ConstantPatternSyntax{Expression: LiteralExpressionSyntax notNullPattern}
+                    } &&
+                        notNullPattern.IsKind(SyntaxKind.NullLiteralExpression)
+                ) ||
+                    isPattern.Pattern is TypePatternSyntax or
+                    DeclarationPatternSyntax {
                     condition
                 } else {
                     nil
@@ -13193,10 +14870,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         if respectNullGuards && IsNullGuardDominatedRead(expression, model) {
             return false
         }
+        if expression == nil || IsCallableValueExpression(expression, model) {
+            return false
+        }
         switch expression {
-            case nil {
-                return false
-            }
             case paren is ParenthesizedExpressionSyntax {
                 return IsDirectlyNullable(paren.Expression, model, respectNullGuards)
             }
@@ -13204,7 +14881,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return IsDirectlyNullable(checkedExpression.Expression, model, respectNullGuards)
             }
             case awaitExpression is AwaitExpressionSyntax {
-                let awaited = model.GetTypeInfo(awaitExpression.Expression).Type
+                let awaited = model.GetTypeInfo(UnwrapConfigureAwait(awaitExpression.Expression, model)).Type
+                return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
+            }
+            case invocation is InvocationExpressionSyntax when TryGetSynchronousAwaiterTarget(
+                invocation,
+                model,
+                out var awaitedTask
+            ) {
+                let awaited = model.GetTypeInfo(awaitedTask!!).Type
                 return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
             }
             case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
@@ -13250,8 +14935,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Flow nullability when the context happens to be enabled (inert in a
         // truly oblivious compilation, but harmless).
-        let info = model.GetTypeInfo(expression!!)
-        if info.Nullability.Annotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+        let info = model.GetTypeInfo(expression)
+        if NullabilityImportAdapter.IsFlowNullable(info) {
             return true
         }
         // Issue #3802: `[return: NotNullIfNotNull(nameof(p))]` makes that
@@ -13264,7 +14949,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // is "no", and `CollectScalarValueFlow` records a forwarding edge so
         // the fixpoint can still promote both together.
         if ConditionalNotNullPostcondition.TryGetForwardedArgument(
-            expression!!,
+            expression,
             func (node ExpressionSyntax) ISymbol? {
                 return model.GetSymbolInfo(node).Symbol
             },
@@ -13276,7 +14961,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // survives in BCL/source metadata regardless of the consuming context
         // (e.g. `AssemblyName.Name` and `Path.GetFileNameWithoutExtension(...)`
         // are declared `string?`).
-        let symbol ISymbol? = model.GetSymbolInfo(expression!!).Symbol
+        let symbol ISymbol? = model.GetSymbolInfo(expression).Symbol
         let symbolType ITypeSymbol? = switch symbol {
             case m is IMethodSymbol: m.ReturnType
             case p is IPropertySymbol: p.Type
@@ -13289,15 +14974,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsDeclaredNullablePosition(symbolType ?? info.Type)
     }
 
-    private func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
-        (
-        type != nil &&
-            type.IsReferenceType == true &&
-            type.NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .Annotated
-    )
+    internal func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
+        (type != nil && type.IsReferenceType == true && NullabilityImportAdapter.IsDeclaredNullable(type))
 
     private func IsReferenceLike(type ITypeSymbol?) bool -> (type != nil && type.IsReferenceType) ||
         type is ITypeParameterSymbol
@@ -13306,11 +14984,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         ?.OriginalDefinition
         .SpecialType == SpecialType.System_Nullable_T
 
-    private func IsNonNullableValueType(type ITypeSymbol?) bool -> type != nil &&
+    internal func IsNonNullableValueType(type ITypeSymbol?) bool -> type != nil &&
         type.IsValueType == true &&
         !IsNullableValueType(type)
 
-    private func CanForwardCastOperandNullability(
+    internal func CanForwardCastOperandNullability(
         conversion IConversionOperation
     ) bool -> CanForwardConversionOperandNullability(
         conversion.Type,
@@ -13318,7 +14996,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         conversion.OperatorMethod
     )
 
-    private func CanForwardConversionOperandNullability(
+    internal func CanForwardConversionOperandNullability(
         resultType ITypeSymbol?,
         operandType ITypeSymbol?,
         operatorMethod IMethodSymbol?
@@ -13328,9 +15006,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         operatorMethod == nil ||
             (
             IsNullableValueType(operandType) &&
-                operatorMethod
-                .Parameters
-                .Length == 1 &&
+                operatorMethod.Parameters.Length == 1 &&
                 IsNonNullableValueType(operatorMethod.Parameters[0].Type)
         )
     )
@@ -13341,7 +15017,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         symbol is IParameterSymbol ||
         symbol is ILocalSymbol
 
-    private func Canonical(symbol ISymbol?) ISymbol? {
+    private func CanonicalNonNull(symbol ISymbol) ISymbol {
         // Constructed type-argument sinks must not merge unrelated instantiations.
         if symbol is INamedTypeSymbol {
             return symbol
@@ -13355,7 +15031,14 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol is IMethodSymbol method {
             return (method.ReducedFrom ?? method).OriginalDefinition
         }
-        return symbol?.OriginalDefinition ?? symbol
+        return symbol.OriginalDefinition ?? symbol
+    }
+
+    private func Canonical(symbol ISymbol?) ISymbol? {
+        if symbol == nil {
+            return nil
+        }
+        return CanonicalNonNull(symbol)
     }
 
     // `x is null` / `x is not null` constant pattern.
@@ -13470,15 +15153,17 @@ internal shared class ObliviousNullabilityAnalyzer {
         var containingChanged = false
         if named.ContainingType is INamedTypeSymbol containingType &&
             NormalizeContractTupleNames(containingType) is INamedTypeSymbol normalizedContaining &&
-            !SymbolEqualityComparer
-            .IncludeNullability
-            .Equals(normalizedContaining, containingType) {
+            !SymbolEqualityComparer.IncludeNullability.Equals(normalizedContaining, containingType) {
             for member in normalizedContaining.GetTypeMembers(named.Name, named.Arity) {
                 if !SymbolEqualityComparer.Default.Equals(member.OriginalDefinition, named.OriginalDefinition) {
                     continue
                 }
                 named = if named.Arity > 0 {
-                    member.ConstructedFrom.Construct(named.TypeArguments, named.TypeArgumentNullableAnnotations)
+                    NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                        member.ConstructedFrom,
+                        named.TypeArguments,
+                        named
+                    )
                 } else {
                     member
                 }
@@ -13493,12 +15178,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         ) {
             cast[ITypeSymbol](named)
         } else if named.Arity > 0 {
-            named
-                .ConstructedFrom
-                .Construct(arguments.ToImmutableArray(), named.TypeArgumentNullableAnnotations)
-                .WithNullableAnnotation(named.NullableAnnotation)
+            NullabilityImportAdapter.WithAnnotationFrom(
+                NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                    named.ConstructedFrom,
+                    arguments.ToImmutableArray(),
+                    named
+                ),
+                named
+            )
         } else {
-            named.WithNullableAnnotation(named.NullableAnnotation)
+            NullabilityImportAdapter.WithAnnotationFrom(named, named)
         }
     }
 }

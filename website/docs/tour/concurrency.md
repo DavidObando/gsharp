@@ -34,9 +34,13 @@ scope {
 Console.WriteLine(<-results + <-results)
 ```
 
+<CodeOutput>
+
 ```text
 42
 ```
+
+</CodeOutput>
 
 The buffer holds both results while the parent waits for the children. Completion order may vary, but the sum does not. Use `scope` when a parent should not return before its children; [Trail](../tutorials/trail.md) expands this into a bounded worker pool.
 
@@ -67,10 +71,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 a = 6, b = 8
 done
 ```
+
+</CodeOutput>
 
 The async lowering preserves loop back-edges across suspension points, so awaits inside `for`, `while`, and nested loops behave the same as they do in straight-line code.
 
@@ -102,11 +110,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 1
 2
 3
 ```
+
+</CodeOutput>
 
 `async sequence[T]` lowers to .NET's `IAsyncEnumerable[T]`, so it interoperates directly with `await foreach` on the C# side.
 

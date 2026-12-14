@@ -80,12 +80,13 @@ class Issue2766ValueTypeConstructorAbiTests {
         let dllPath = Path.Combine(workDir, "Abi.dll")
         File.WriteAllText(Path.Combine(workDir, "Directory.Build.props"), "<Project></Project>")
         File.WriteAllText(gsPath, GSharpPrinter.Print(Translate()))
+        let targetFramework = "net${Environment.Version.Major}.0"
         AssertProcessSucceeds(
             "dotnet",
             workDir,
             compiler,
             "/target:library",
-            "/targetframework:net10.0",
+            "/targetframework:$targetFramework",
             "/out:" + dllPath,
             gsPath
         )
@@ -94,7 +95,7 @@ class Issue2766ValueTypeConstructorAbiTests {
         File.WriteAllText(Path.Combine(consumerDir, "Consumer.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>` + "$targetFramework" + `</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Abi">

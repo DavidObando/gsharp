@@ -97,6 +97,10 @@ internal partial class MethodBodyEmitter {
     private let hasFixedReturns bool
     private let fixedReturnSlot int32
     private var fixedReturnLabel LabelHandle?
+    private let isRuntimeAsync bool
+    private let runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]?
+    private let runtimeAsyncStructThisCopySlot int32
+    private let runtimeAsyncStructThisType StructSymbol?
 
     // Issue #503 follow-up: when this MethodBodyEmitter is emitting the Invoke
     // method of a synthesized closure class, captures of the *enclosing*
@@ -169,7 +173,11 @@ internal partial class MethodBodyEmitter {
         stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]? = nil,
         hasFixedReturns bool = false,
         fixedReturnSlot int32 = -1,
-        recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil
+        recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil,
+        isRuntimeAsync bool = false,
+        runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]? = nil,
+        runtimeAsyncStructThisCopySlot int32 = -1,
+        runtimeAsyncStructThisType StructSymbol? = nil
     ) {
         this.coordinator = outer
         this.recordLocalSequencePoint = recordLocalSequencePoint
@@ -197,6 +205,10 @@ internal partial class MethodBodyEmitter {
         this.stackAllocResultSlots = stackAllocResultSlots ?? Dictionary[BoundStackAllocExpression, int32]()
         this.hasFixedReturns = hasFixedReturns
         this.fixedReturnSlot = fixedReturnSlot
+        this.isRuntimeAsync = isRuntimeAsync
+        this.runtimeAsyncAwaitSlots = runtimeAsyncAwaitSlots
+        this.runtimeAsyncStructThisCopySlot = runtimeAsyncStructThisCopySlot
+        this.runtimeAsyncStructThisType = runtimeAsyncStructThisType
     }
 
     private func ResolveCurrentStateMachineFieldToken(field FieldSymbol) EntityHandle {
@@ -249,6 +261,12 @@ internal partial class MethodBodyEmitter {
     }
 
     func EmitMethodBody(body BoundBlockStatement, alwaysAppendRet bool) {
+        if this.runtimeAsyncStructThisCopySlot >= 0 && this.runtimeAsyncStructThisType != nil {
+            this.il.OpCode(ILOpCode.Ldarg_0)
+            this.il.OpCode(ILOpCode.Ldobj)
+            this.il.Token(this.outer.userTokens.GetStructTypeToken(this.runtimeAsyncStructThisType!!))
+            this.il.StoreLocal(this.runtimeAsyncStructThisCopySlot)
+        }
         this.EmitBlock(body)
         let emitFallthroughGuard = !alwaysAppendRet && !this.currentPositionEndsInTerminator
         var fallthroughGuardLabel LabelHandle? = nil
@@ -582,8 +600,7 @@ internal partial class MethodBodyEmitter {
         let targetDefinition = OpenDefinition(target)
         let naturalDefinition = OpenDefinition(natural)
         return string.Equals(targetDefinition.FullName, naturalDefinition.FullName, StringComparison.Ordinal) &&
-            string
-            .Equals(
+            string.Equals(
             targetDefinition.Assembly.GetName().Name,
             naturalDefinition.Assembly.GetName().Name,
             StringComparison.Ordinal
@@ -737,11 +754,462 @@ internal partial class MethodBodyEmitter {
     // non-null branch re-reads the original capture/local, not this probe).
     private func EmitConditionalGotoProbe(conditional BoundExpression) {
         this.EmitExpression(conditional)
-        if conditional.Type is NullableTypeSymbol nullable &&
-            (NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable)) {
+        if conditional.Type.IsValueTypeNullable {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(nullable))
+            this.il.Token(this.ResolveElementTypeToken(conditional.Type))
         }
+    }
+
+    private func GetMetadataTokenResolverFor(type TypeSymbol) MetadataUserTokenResolver {
+        if this.outer.userTokens.TryGetMetadataResolver() is {} sharedResolver {
+            return sharedResolver
+        }
+        if MethodBodyHandleQueries.TryFindAnyOwnerImageSet(type, out var imageSet) {
+            let symbolEmitter = MetadataSymbolEmitter(
+                this.outer.emitCtx.Metadata,
+                this.outer.emitCtx.MetadataRows,
+                this.outer.cache,
+                imageSet,
+                this.outer.remaps,
+                this.outer.userTokens
+            )
+            return MetadataUserTokenResolver(
+                this.outer.emitCtx.Metadata,
+                this.outer.emitCtx.MetadataRows,
+                this.outer.cache,
+                symbolEmitter,
+                this.outer.userTokens
+            )
+        }
+        return this.outer.userTokens.GetMetadataResolver()
+    }
+
+    private func ResolveElementTypeToken(type TypeSymbol) EntityHandle {
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(type) {
+            return this.GetMetadataTokenResolverFor(type).ResolveTypeToken(type)
+        }
+        return this.outer.memberRefs.GetElementTypeToken(type)
+    }
+
+    private func ResolveExactTypeToken(type TypeSymbol) EntityHandle {
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(type) {
+            return this.GetMetadataTokenResolverFor(type).ResolveExactTypeToken(type)
+        }
+        return this.outer.memberRefs.GetExactTypeToken(type)
+    }
+
+    private func ResolveTypeOfToken(type TypeSymbol) EntityHandle {
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(type) {
+            return this.GetMetadataTokenResolverFor(type).ResolveExactTypeToken(type)
+        }
+        return this.outer.memberRefs.GetTypeOfToken(type)
+    }
+
+    private func ResolveNullableCtorToken(nullable TypeSymbol) EntityHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
+            if underlying is TypeParameterSymbol {
+                return this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(nullable)
+            }
+            return this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(nullable)
+        }
+        if underlying is TypeParameterSymbol typeParameter && typeParameter.HasValueTypeConstraint {
+            return this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(nullable)
+        }
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) {
+            return this.ResolveHandleBackedNullableMemberRef(nullable, ".ctor")
+        }
+        let innerClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            underlying,
+            this.outer.emitCtx.References,
+            "Nullable<${underlying.Name}> lift has no CLR underlying type."
+        )
+        if !NullableLifting.TryConstructNullable(this.outer.emitCtx.References, innerClr, out var nullableClr) {
+            throw InvalidOperationException(
+                "Cannot construct Nullable<${innerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
+            )
+        }
+        let nullableInnerArg = nullableClr.GetGenericArguments()[0]
+        let ctor = nullableClr.GetConstructor([]Type{nullableInnerArg}) ??
+            throw InvalidOperationException("Nullable<${nullableInnerArg.FullName}> has no single-arg constructor.")
+        return this.outer.memberRefs.GetCtorReference(ctor)
+    }
+
+    private func ResolveNullableTypeToken(nullable TypeSymbol) EntityHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) ||
+            MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) ||
+            !MethodBodyHandleQueries.IsValueType(underlying) {
+            return this.ResolveElementTypeToken(nullable)
+        }
+        let innerClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            underlying,
+            this.outer.emitCtx.References,
+            "Nullable<${underlying.Name}> has no CLR underlying type."
+        )
+        if !NullableLifting.TryConstructNullable(this.outer.emitCtx.References, innerClr, out var nullableClr) {
+            throw InvalidOperationException(
+                "Cannot construct Nullable<${innerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
+            )
+        }
+        return this.outer.memberRefs.GetTypeHandleForMember(nullableClr)
+    }
+
+    private func ResolveNullableHasValueToken(nullable TypeSymbol) MemberReferenceHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
+            return this.outer.memberRefs.GetNullableGetHasValueMemberRefForUserValueType(nullable)
+        }
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) {
+            return this.ResolveHandleBackedNullableMemberRef(nullable, "get_HasValue")
+        }
+        let innerClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            underlying,
+            this.outer.emitCtx.References,
+            "a runtime nullable type has a CLR underlying type"
+        )
+        return this.outer.wellKnown.GetNullableGetHasValueReference(innerClr)
+    }
+
+    private func ResolveNullableGetValueToken(nullable TypeSymbol) MemberReferenceHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
+            return this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
+        }
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) {
+            return this.ResolveHandleBackedNullableMemberRef(nullable, "get_Value")
+        }
+        let innerClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            underlying,
+            this.outer.emitCtx.References,
+            "a runtime nullable type has a CLR underlying type"
+        )
+        return this.outer.wellKnown.GetNullableGetValueReference(innerClr)
+    }
+
+    private func ResolveNullableGetValueOrDefaultToken(nullable TypeSymbol) MemberReferenceHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
+            return this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
+        }
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(underlying) {
+            return this.ResolveHandleBackedNullableMemberRef(nullable, "GetValueOrDefault")
+        }
+        let innerClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+            underlying,
+            this.outer.emitCtx.References,
+            "Nullable<${underlying.Name}> has no CLR underlying type."
+        )
+        return this.outer.wellKnown.GetNullableGetValueOrDefaultReference(innerClr)
+    }
+
+    private func ResolveHandleBackedNullableMemberRef(nullable TypeSymbol, memberName string) MemberReferenceHandle {
+        let parent = this.GetMetadataTokenResolverFor(nullable).ResolveTypeToken(nullable)
+        let sigBlob = BlobBuilder()
+        if string.Equals(memberName, ".ctor", StringComparison.Ordinal) {
+            BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                parameterCount: 1,
+                returnType: (r ReturnTypeEncoder) -> r.Void(),
+                parameters: (ps ParametersEncoder) -> {
+                    ps.AddParameter().Type().GenericTypeParameter(0)
+                }
+            )
+        } else if string.Equals(memberName, "get_HasValue", StringComparison.Ordinal) {
+            BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                parameterCount: 0,
+                returnType: (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                parameters: (_ ParametersEncoder) -> { }
+            )
+        } else {
+            BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                parameterCount: 0,
+                returnType: (r ReturnTypeEncoder) -> r.Type().GenericTypeParameter(0),
+                parameters: (_ ParametersEncoder) -> { }
+            )
+        }
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+        )
+    }
+
+    private func ResolveHandleBackedDelegateCtorToken(delegateType TypeSymbol) EntityHandle {
+        if MethodBodyHandleQueries.TryFindMetadataDelegateCtor(delegateType, out var ctor) {
+            return this.GetMetadataTokenResolverFor(delegateType).ResolveConstructorToken(ctor, delegateType)
+        }
+        let parent = this.GetMetadataTokenResolverFor(delegateType).ResolveExactTypeToken(delegateType)
+        let sigBlob = BlobBuilder()
+        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            returnType: (r ReturnTypeEncoder) -> r.Void(),
+            parameters: (ps ParametersEncoder) -> {
+                ps.AddParameter().Type().Object()
+                ps.AddParameter().Type().IntPtr()
+            }
+        )
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+        )
+    }
+
+    private func ResolveHandleBackedDelegateInvokeToken(delegateType TypeSymbol) EntityHandle {
+        if !MethodBodyHandleQueries.TryFindMetadataMethod(
+            delegateType,
+            "Invoke",
+            paramCount: -1,
+            requirePublicInstance: false,
+            out var invoke
+        ) {
+            throw InvalidOperationException("Delegate type '${delegateType.Name}' has no Invoke method.")
+        }
+        return this.GetMetadataTokenResolverFor(delegateType).ResolveMethodToken(invoke, delegateType)
+    }
+
+    private func ResolveFunctionDelegateTypeSpec(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateTypeSpec(fnType)
+
+    private func ResolveFunctionDelegateCtorRef(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateCtorRef(fnType)
+
+    private func ResolveFunctionDelegateInvokeRef(fnType FunctionTypeSymbol) EntityHandle ->
+    this.outer.memberRefs.GetFunctionDelegateInvokeRef(fnType)
+
+    private func ResolveMapMemberRef(mapType MapTypeSymbol, memberName string) MemberReferenceHandle {
+        if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(mapType) {
+            return switch memberName {
+                case ".ctor": this.outer.memberRefs.GetMapCtorReference(mapType)
+                case "set_Item": this.outer.memberRefs.GetMapSetItemReference(mapType)
+                case "TryGetValue": this.outer.memberRefs.GetMapTryGetValueReference(mapType)
+                case "get_Count": this.outer.memberRefs.GetMapGetCountReference(mapType)
+                default: throw InvalidOperationException("Unsupported map member '$memberName'.")
+            }
+        }
+        let parent = this.GetMetadataTokenResolverFor(mapType).ResolveExactTypeToken(mapType)
+        let sigBlob = BlobBuilder()
+        switch memberName {
+            case ".ctor" {
+                BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    0,
+                    returnType: (r ReturnTypeEncoder) -> r.Void(),
+                    parameters: (_ ParametersEncoder) -> { }
+                )
+            }
+            case "set_Item" {
+                BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    2,
+                    returnType: (r ReturnTypeEncoder) -> r.Void(),
+                    parameters: (ps ParametersEncoder) -> {
+                        ps.AddParameter().Type().GenericTypeParameter(0)
+                        ps.AddParameter().Type().GenericTypeParameter(1)
+                    }
+                )
+            }
+            case "TryGetValue" {
+                BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    2,
+                    returnType: (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                    parameters: (ps ParametersEncoder) -> {
+                        ps.AddParameter().Type().GenericTypeParameter(0)
+                        ps.AddParameter().Type(isByRef: true).GenericTypeParameter(1)
+                    }
+                )
+            }
+            case "get_Count" {
+                BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    0,
+                    returnType: (r ReturnTypeEncoder) -> r.Type().Int32(),
+                    parameters: (_ ParametersEncoder) -> { }
+                )
+            }
+            default {
+                throw InvalidOperationException("Unsupported map member '$memberName'.")
+            }
+        }
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+        )
+    }
+
+    private func ResolveTupleCtorRef(tupleType TupleTypeSymbol, start int32, count int32) MemberReferenceHandle {
+        if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(tupleType) {
+            return this.outer.memberRefs.GetTupleCtorReference(tupleType, start, count)
+        }
+        let parent = this.ResolveHandleBackedTupleTypeSpec(tupleType, start, count)
+        let paramCount = if count > 7 {
+            8
+        } else {
+            count
+        }
+        let sigBlob = BlobBuilder()
+        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+            paramCount,
+            returnType: (r ReturnTypeEncoder) -> r.Void(),
+            parameters: (ps ParametersEncoder) -> {
+                for var i = 0; i < paramCount; i++ {
+                    ps.AddParameter().Type().GenericTypeParameter(i)
+                }
+            }
+        )
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+        )
+    }
+
+    private func ResolveTupleFieldRef(
+        tupleType TupleTypeSymbol,
+        start int32,
+        count int32,
+        fieldName string,
+        fieldGenericArgIndex int32
+    ) MemberReferenceHandle {
+        if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(tupleType) {
+            return this.outer.memberRefs.GetTupleFieldReference(tupleType, start, count, fieldName)
+        }
+        let parent = this.ResolveHandleBackedTupleTypeSpec(tupleType, start, count)
+        let sigBlob = BlobBuilder()
+        BlobEncoder(sigBlob).FieldSignature().GenericTypeParameter(fieldGenericArgIndex)
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            parent: parent,
+            name: this.outer.emitCtx.Metadata.GetOrAddString(fieldName),
+            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+        )
+    }
+
+    private func ResolveHandleBackedTupleTypeSpec(tupleType TupleTypeSymbol, start int32, count int32) EntityHandle {
+        let resolver = this.GetMetadataTokenResolverFor(tupleType)
+        let symbolEmitter = resolver.SymbolEmitter
+        let sigBlob = BlobBuilder()
+        this.EncodeHandleBackedTupleSignature(
+            symbolEmitter,
+            BlobEncoder(sigBlob).TypeSpecificationSignature(),
+            tupleType,
+            start,
+            count
+        )
+        return this.outer.emitCtx.MetadataRows.AddTypeSpecification(this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+    }
+
+    private func EncodeHandleBackedTupleSignature(
+        symbolEmitter MetadataSymbolEmitter,
+        encoder SignatureTypeEncoder,
+        tupleType TupleTypeSymbol,
+        start int32,
+        count int32
+    ) {
+        let arity = if count > 7 {
+            8
+        } else {
+            count
+        }
+        let special = switch arity {
+            case 1: SpecialType.ValueTuple1
+            case 2: SpecialType.ValueTuple2
+            case 3: SpecialType.ValueTuple3
+            case 4: SpecialType.ValueTuple4
+            case 5: SpecialType.ValueTuple5
+            case 6: SpecialType.ValueTuple6
+            case 7: SpecialType.ValueTuple7
+            default: SpecialType.ValueTuple8
+        }
+        if !symbolEmitter.TryGetWellKnownTypeReference(special, out var tupleRef) {
+            throw InvalidOperationException("System.ValueTuple`$arity is not available in the reference image set.")
+        }
+        let gi = encoder.GenericInstantiation(tupleRef, genericArgumentCount: arity, isValueType: true)
+        let directCount = Math.Min(count, 7)
+        for var i = 0; i < directCount; i++ {
+            symbolEmitter.EncodeType(gi.AddArgument(), tupleType.ElementTypes[start + i], applyRemaps: true)
+        }
+        if count > 7 {
+            this.EncodeHandleBackedTupleSignature(symbolEmitter, gi.AddArgument(), tupleType, start + 7, count - 7)
+        }
+    }
+
+    private func EmitUnsafeGenericHelperCall(
+        openReflectionMethod MethodInfo,
+        methodName string,
+        pointeeType TypeSymbol
+    ) {
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(pointeeType) {
+            let resolver = this.GetMetadataTokenResolverFor(pointeeType)
+            if MethodBodyHandleQueries.TryFindMetadataUnsafeGenericMethod(
+                resolver.SymbolEmitter.ImageSet,
+                methodName,
+                out var mdMethod
+            ) {
+                let handle = resolver.ResolveMethodToken(
+                    mdMethod,
+                    containingType: nil,
+                    methodTypeArguments: ImmutableArray.Create(pointeeType)
+                )
+                this.il.Call(handle)
+                return
+            }
+        }
+        let rawPointeeType = if MetadataTypeSymbolQueries.TryGetReflectionType(
+            pointeeType,
+            this.outer.emitCtx.References,
+            out var resolvedPointee
+        ) {
+            resolvedPointee
+        } else {
+            typeof(object)
+        }
+        let projectedPointeeType = this
+            .outer
+            .emitCtx
+            .References
+            .ProjectClrType(rawPointeeType, this.outer.emitCtx.ConsumerAssemblyName) ??
+            rawPointeeType
+        let closed = PinningShapes.CloseOver(openReflectionMethod, projectedPointeeType)
+        let symbolicTypeArguments = ImmutableArray.Create[TypeSymbol?](pointeeType)
+        this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(closed, typeArgSymbols: symbolicTypeArguments))
     }
 
     private class ReceiverMutationDetector : BoundTreeWalker {
@@ -823,85 +1291,33 @@ internal partial class MethodBodyEmitter {
 
     shared {
         private func IsObjectStackType(type TypeSymbol) bool {
-            if type == TypeSymbol.Object || type?.ClrType.IsSameAs(typeof(object)) == true {
+            if MetadataTypeSymbolQueries.IsObjectType(type) {
                 return true
             }
             return type is TypeParameterSymbol ||
                 (type is ImportedTypeSymbol imported && imported.HasTypeParameterArgument) ||
+                (type is ConstructedMetadataTypeSymbol constructed && TypeSymbol.ContainsTypeParameter(constructed)) ||
                 (type is FunctionTypeSymbol fn && TypeSymbol.ContainsTypeParameter(fn))
         }
 
-        private func GetEnumUnderlyingTypeSymbol(type TypeSymbol?) TypeSymbol? {
-            if type is EnumSymbol enumSym {
-                return enumSym.UnderlyingType
-            }
-            // Issue #2327: `type.ClrType` may be a
-            // System.Reflection.Emit.TypeBuilderInstantiation (e.g. a
-            // compiler-synthesized structural function-type delegate closed
-            // over an in-flight TypeBuilder definition), whose `IsEnum` throws
-            // NotSupportedException. Route through the shared safe helper
-            // (generalizing the #1100/#2135 pattern) rather than probing
-            // `ClrType.IsEnum` directly — a throw means the type is definitely
-            // not an enum, matching the guard used by EnumOperatorTable.
-            let underlying Type? = if type?.ClrType is {} clrType {
-                clrType.GetEnumUnderlyingTypeSafe()
-            } else {
-                default(Type?)
-            }
-            if underlying != nil {
-                // Loaded via a MetadataLoadContext or normal load: map the CLR
-                // underlying type back to a TypeSymbol for the numeric lattice.
-                return TypeSymbol.FromClrTypeWithoutNullability(underlying, NullabilityFreeReason.TypeStructure)
-            }
-            return nil
-        }
+        private func GetEnumUnderlyingTypeSymbol(type TypeSymbol?) TypeSymbol? ->
+        MethodBodyHandleQueries.GetEnumUnderlyingTypeSymbol(type)
 
-        private func IsInterfaceTargetType(type TypeSymbol?) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return Conversion.IsInterfaceLikeType(type)
-        }
+        private func IsInterfaceTargetType(type TypeSymbol?) bool -> MethodBodyHandleQueries.IsInterfaceTargetType(type)
 
         private func IsInterfaceSourceType(type TypeSymbol?) bool -> IsInterfaceTargetType(type)
 
         private func IsExplicitUnboxingSourceType(type TypeSymbol) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return type?.ClrType.IsSameAs(typeof(object)) == true || type?.ClrType.IsSameAs(
-                typeof(ValueType)
-            ) == true ||
-                type
-                ?.ClrType
-                .IsSameAs(typeof(Enum)) == true || IsInterfaceSourceType(type)
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type.StripToBareShape())
+            return MetadataTypeSymbolQueries.IsObjectType(bare) || MethodBodyHandleQueries.IsValueTypeOrEnumBase(
+                bare
+            ) ||
+                IsInterfaceSourceType(bare)
         }
 
-        private func IsUnsignedClrType(t Type) bool -> t.IsSameAs(typeof(uint8)) || t.IsSameAs(typeof(uint16)) ||
-            t.IsSameAs(typeof(uint32)) || t.IsSameAs(typeof(uint64)) || t.IsSameAs(typeof(nuint)) || t.IsSameAs(
-            typeof(char)
-        )
-
-        private func IsNumericClrType(t Type) bool -> t.IsSameAs(typeof(int8)) || t.IsSameAs(typeof(uint8)) ||
-            t.IsSameAs(typeof(int16)) || t.IsSameAs(typeof(uint16)) || t.IsSameAs(typeof(int32)) || t.IsSameAs(
-            typeof(uint32)
-        ) ||
-            t.IsSameAs(typeof(int64)) || t.IsSameAs(typeof(uint64)) || t.IsSameAs(typeof(nint)) || t.IsSameAs(
-            typeof(nuint)
-        ) ||
-            t.IsSameAs(typeof(float32)) || t.IsSameAs(typeof(float64)) || t.IsSameAs(typeof(decimal)) || t.IsSameAs(
-            typeof(char)
-        )
-
-        private func Is32BitOrSmaller(t Type) bool -> t.IsSameAs(typeof(int8)) || t.IsSameAs(typeof(uint8)) ||
-            t.IsSameAs(typeof(int16)) || t.IsSameAs(typeof(uint16)) || t.IsSameAs(typeof(int32)) || t.IsSameAs(
-            typeof(uint32)
-        ) ||
-            t.IsSameAs(typeof(char)) || t.IsSameAs(typeof(bool))
-
         private func IsReferenceCompatible(a TypeSymbol?, b TypeSymbol?) bool {
+            let annotatedA = a
+            let annotatedB = b
             var a = a
             var b = b
             // Issue #3501: inner generic nullability metadata does not change the
@@ -909,27 +1325,11 @@ internal partial class MethodBodyEmitter {
             // imported target (e.g. the `IEqualityComparer<T>?` constructor
             // parameter surfaced through the MetadataLoadContext) matches the
             // same arms its bare shape would.
-            while a is NullabilityAnnotatedTypeSymbol aAnnotated {
-                a = aAnnotated.BaseType
-            }
-            while b is NullabilityAnnotatedTypeSymbol bAnnotated {
-                b = bAnnotated.BaseType
-            }
+            a = MethodBodyHandleQueries.UnwrapModifiersAndAnnotations(a)
+            b = MethodBodyHandleQueries.UnwrapModifiersAndAnnotations(b)
             if a == b {
                 return true
             }
-            // Issue #2354 follow-up: the SAME self-referential generic class type
-            // can surface as two non-reference-equal StructSymbol instances — an
-            // OPEN generic definition (e.g. the type of a generic class's own
-            // `this` parameter) versus the identical type spelled out explicitly
-            // with its own type parameters as arguments (e.g. a member signature
-            // written `Box[T]` inside `class Box[T]`, bound via
-            // `StructSymbol.Construct`). Both erase to the exact same TypeDef at
-            // the IL level, so the conversion is a no-op reference load — mirrors
-            // `Conversion.AreSameConstructedStructIdentity`, the binder-side rule
-            // that admits this same case for `Conversion.Classify` (e.g. `return
-            // this` from such a method). Reusing the shared predicate keeps the
-            // binder's and emitter's notion of "same type" from drifting apart.
             if a is StructSymbol aSelfStruct &&
                 b is StructSymbol bSelfStruct &&
                 Conversion.AreSameConstructedStructIdentity(aSelfStruct, bSelfStruct) {
@@ -940,53 +1340,19 @@ internal partial class MethodBodyEmitter {
                 Conversion.AreSameConstructedDelegateIdentity(aDelegate, bDelegate) {
                 return true
             }
-            // Issue #1431: two reference types that resolve to the SAME closed CLR
-            // type token are identical at the IL level even when their symbols use
-            // different representations of the same type argument (e.g. a lambda
-            // body bound against a native `(T) -> IEnumerable[R]` parameter yields
-            // `IEnumerable<System.Int64>` projected through the
-            // MetadataLoadContext, while the substituted target return is the
-            // GS-side `IEnumerable[int64]` whose `ClrType` still carries the erased
-            // `IEnumerable<object>` shape but whose `TypeArguments` correctly hold
-            // `int64`). Both denote the identical metadata instantiation, so
-            // assigning one into the other is a no-op reference conversion. Without
-            // this, native-function-type lambda returns that mention a closed
-            // generic threw NotSupportedException from EmitConversion (the
-            // CLR-delegate `Func[...]` form already matched via reference
-            // equality). The comparison reconstructs each side's effective closed
-            // shape from its symbol `TypeArguments` (preferred) or `ClrType`
-            // generic arguments so an erased `ClrType` does not defeat the match.
-            if SameClosedReferenceShape(a, b) {
+            if MethodBodyHandleQueries.SameClosedReferenceShape(a, b) {
                 return true
             }
             // ADR-0045: any reference type widens to `object` at the IL
             // level as a no-op; the slot already holds the reference.
-            if b?.ClrType.IsSameAs(typeof(object)) == true && a?.ClrType != nil && !a!!.ClrType!!.IsValueType {
+            if MetadataTypeSymbolQueries.IsObjectType(b) && MethodBodyHandleQueries.IsImportedReferenceType(a) {
                 return true
             }
-            // Issue #990: a user-declared reference type (a `class`, modelled as
-            // a StructSymbol with IsClass == true) has no ClrType during emit
-            // because its TypeDef only exists in the assembly being emitted, so
-            // the CLR-backed rule above cannot fire. Such a reference still
-            // widens to `object` as a no-op (the slot already holds the
-            // reference). This unblocks generators whose element type is a user
-            // class: the synthesized non-generic `IEnumerator.Current` property
-            // converts the strongly-typed `<>2__current` field to `object`.
-            if b?.ClrType.IsSameAs(typeof(object)) == true && a is StructSymbol userClass && userClass.IsClass {
+            if MetadataTypeSymbolQueries.IsObjectType(b) && a is StructSymbol userClass && userClass.IsClass {
                 return true
             }
-            // Issue #1421: a user-declared interface value is a CLR reference type,
-            // so widening it to `object` — or up to any of its (transitive) base
-            // interfaces, user-declared (`BaseInterfaces`) or imported CLR
-            // (`BaseClrInterfaces`) — is a no-op reference conversion at the IL
-            // level (the slot already holds the reference). The InterfaceSymbol
-            // carries no ClrType during emit (its TypeDef only exists in the
-            // assembly being emitted), so the CLR-backed `object`-widening and #521
-            // rules cannot fire. Without this, passing an interface-typed value to a
-            // `ThrowIfNull(object?)`-style parameter — or assigning it to `object` —
-            // threw NotSupportedException from EmitConversion.
             if a is InterfaceSymbol srcInterface {
-                if b?.ClrType.IsSameAs(typeof(object)) == true || b == TypeSymbol.Object {
+                if MetadataTypeSymbolQueries.IsObjectType(b) {
                     return true
                 }
                 if b is InterfaceSymbol targetBaseInterface {
@@ -994,16 +1360,6 @@ internal partial class MethodBodyEmitter {
                         if baseInterface == targetBaseInterface {
                             return true
                         }
-                        // Issue #1927: declaration-site variance. Mirrors the
-                        // binder-side `Conversion.IsVarianceCompatibleInterfaceConversion`
-                        // rule so the emitter recognizes the SAME conversions the
-                        // binder already accepted. At the IL level this is still a
-                        // plain reference load with no cast: the constructed
-                        // interface types are erased to the SAME open generic CLR
-                        // interface definition (differing only by type argument),
-                        // and CLR generic-interface variance (`Ijw<out T>` /
-                        // `Ijw<in T>`) makes the runtime reference directly
-                        // assignment-compatible.
                         if Conversion.IsVarianceCompatibleInterfaceConversion(baseInterface, targetBaseInterface) {
                             return true
                         }
@@ -1012,77 +1368,32 @@ internal partial class MethodBodyEmitter {
                 if b != nil && Conversion.IsRepresentationPreservingImplicit(srcInterface, b) {
                     return true
                 }
-                if b?.ClrType is {IsInterface: true} targetClrInterface {
+                if MetadataTypeSymbolQueries.IsImportedInterface(b) {
                     for iface in srcInterface.SelfAndAllBaseInterfaces() {
                         for baseClrInterface in iface.BaseClrInterfaces {
-                            let clr Type? = baseClrInterface?.ClrType
-                            // Issue #2135: `targetClrInterface` may be a
-                            // TypeBuilderInstantiation whose IsAssignableFrom throws
-                            // NotSupportedException at emit; use the guarded by-name
-                            // helper instead of calling IsAssignableFrom directly.
-                            if clr != nil &&
-                                (
-                                clr.IsSameAs(targetClrInterface) || ClrTypeUtilities.IsAssignableByName(
-                                    targetClrInterface,
-                                    clr
-                                )
-                            ) {
+                            if MethodBodyHandleQueries.AreSameRuntimeType(baseClrInterface, b) ||
+                                MethodBodyHandleQueries.IsReferenceOrInterfaceAssignable(baseClrInterface, b) {
                                 return true
                             }
                         }
                     }
                 }
             }
-            // Issue #1481 / #3255: maps, channels, and function types are CLR
-            // reference types. When their symbolic shape references an in-scope
-            // type parameter, the symbol carries no ClrType during emit, so the
-            // CLR-backed `object`-widening rule above cannot fire. Widening such a
-            // reference to `object` is still a no-op (the slot already holds the
-            // reference). This unblocks a generic iterator whose element type is a
-            // map, channel, or function: the synthesized non-generic
-            // `IEnumerator.Current` getter converts the strongly-typed reified
-            // `<>2__current` field to `object`.
             if a != nil && !(a is TypeParameterSymbol) && Conversion.IsReferenceLikeTarget(a) &&
-                (b?.ClrType.IsSameAs(typeof(object)) == true || b == TypeSymbol.Object) {
+                MetadataTypeSymbolQueries.IsObjectType(b) {
                 return true
             }
-            // Issue #3310 / ADR-0159: same-element `[]T → sequence[T]` is a no-op
-            // reference conversion at the IL level (`T[]` implements
-            // `IEnumerable<T>`), including the open shapes where the element type
-            // references an in-scope type parameter or same-compilation struct
-            // and both symbols carry a null ClrType. Mirrors the binder's
-            // matching arm in Conversion.ClassifyCore; used by the synthesized
-            // empty-sequence zero value and by user-written `[]K{}` assignments
-            // into `sequence[K]` slots.
             if a is SliceTypeSymbol aSliceToSeq &&
                 b is SequenceTypeSymbol bSeqFromSlice &&
                 aSliceToSeq.ElementType == bSeqFromSlice.ElementType {
                 return true
             }
-            // Issue #3566: IEnumerable<T> (and its sequence[T] alias) implements
-            // the non-generic System.Collections.IEnumerable by definition, so
-            // the upcast is a no-op reference conversion at the IL level. Mirrors
-            // the binder's matching arm in Conversion.ClassifyCore — needed
-            // because the hybrid runtime/MetadataLoadContext constructed shape
-            // defeats the CLR-backed assignability rules. IAsyncEnumerable
-            // shapes never classify into this conversion binder-side.
             if a != nil && SequenceTypeSymbol.TryGetEnumerableInterfaceShape(a, out var aEnumerableDefinition, out _) &&
                 aEnumerableDefinition?.FullName == "System.Collections.Generic.IEnumerable`1" &&
-                b
-                ?.ClrType
-                ?.FullName == "System.Collections.IEnumerable" {
+                MetadataTypeSymbolQueries.HasFullName(b, "System.Collections.IEnumerable") {
                 return true
             }
             if a is StructSymbol aClass && b is StructSymbol bClass && aClass.IsClass && bClass.IsClass {
-                // Issue #1248: a constructed generic class's base-type reference is
-                // declared with the derived class's own type parameters (e.g.
-                // `TransformBase[TIn, TOut] : FilterBase[TIn]`) and is kept
-                // unsubstituted on the constructed symbol, so reference equality
-                // against the constructed target (`FilterBase[int32]`) fails. The
-                // upcast is a no-op reference conversion at the IL level regardless
-                // of type arguments, and the binder already validated argument
-                // compatibility, so matching by generic definition along the base
-                // chain correctly recognises it.
                 let aClassChain = aClass.GetHierarchy()
                 for var level = 1; level < aClassChain.Count; level++ {
                     let c = aClassChain[level]
@@ -1091,27 +1402,9 @@ internal partial class MethodBodyEmitter {
                     }
                 }
             }
-            // Phase D: class → interface upcast. The CLR satisfies the
-            // contract at the reference level (no IL op required); we only
-            // need to recognise it so EmitConversion emits a no-op. Walk
-            // the class hierarchy so an interface declared on a base class
-            // is also recognised on the derived class.
             if a is StructSymbol srcClass && srcClass.IsClass && b is InterfaceSymbol targetIface {
                 for c in srcClass.GetHierarchy() {
                     for iface in c.Interfaces {
-                        // Issue #3236: mirror the binder's #2535 rule —
-                        // declaration-site variance lifts through a class's
-                        // implemented interface (`Service : IService[object]` →
-                        // `IService[object?]`), exactly as the #1927 arm above
-                        // already recognises for an interface-typed SOURCE. At the
-                        // IL level this stays a plain reference load with no cast:
-                        // both constructed interfaces erase to the same open
-                        // generic definition (differing only by reference type
-                        // argument) and CLR generic-interface variance makes the
-                        // runtime reference directly assignment-compatible.
-                        // Without this, the emitter threw NotSupportedException
-                        // for the class-sourced lift the binder had accepted
-                        // (`Conversion from 'Service' to 'IService[object?]?'`).
                         if iface == targetIface || Conversion.IsVarianceCompatibleInterfaceConversion(
                             iface,
                             targetIface
@@ -1127,185 +1420,42 @@ internal partial class MethodBodyEmitter {
                     return true
                 }
             }
-            // Issue #323: any delegate-typed value (named/generic CLR delegate
-            // such as Func[string]) widens to System.Delegate /
-            // System.MulticastDelegate as a no-op reference upcast.
-            if b?.ClrType != nil &&
-                IsSystemDelegateHostType(b!!.ClrType) &&
-                (
-                (a is FunctionTypeSymbol or DelegateTypeSymbol) ||
-                    (a?.ClrType != nil && ClrTypeUtilities.IsDelegateType(a!!.ClrType))
-            ) {
+            // Issue #323: any delegate-typed value widens to System.Delegate / System.MulticastDelegate as a no-op.
+            if MethodBodyHandleQueries.IsSystemDelegateBase(b) && MethodBodyHandleQueries.IsAnyDelegateType(a) {
                 return true
             }
-            // Issue #2523: constructed imported reference types can preserve their
-            // real generic arguments only symbolically while carrying an erased CLR
-            // probe shape. The binder classifies their declared imported
-            // interface/base conversion from that symbolic hierarchy; the emitted
-            // representation is still an ordinary CLR reference upcast and
-            // therefore requires no instruction. Reuse the binder classification
-            // instead of repeating nullable substitution, variance, and
-            // cross-context identity logic here.
-            // Issue #3501: also admit a NON-generic imported reference source
-            // (no symbolic TypeArguments, e.g. Roslyn's `SymbolEqualityComparer`)
-            // converting to a variant constructed interface
-            // (`IEqualityComparer[IMethodSymbol]`): the binder now classifies it
-            // through the CLR interface-closure projection, and the emitted form
-            // is the same no-op reference upcast.
-            // #4731: sequence aliases also emit their actual symbolic element.
-            // A valid widening must retain that precise stack type when a
-            // reflected parameter is erased but its MethodSpec consumes the
-            // real element; casting to the erased envelope would lose it.
             if (
-                (
-                    a is ImportedTypeSymbol importedReference &&
-                        (
-                        importedReference
-                            .OpenDefinition
-                            ?.IsValueType == false ||
-                            (
-                            importedReference.OpenDefinition == nil &&
-                                importedReference.ClrType is {IsValueType: false, IsArray: false}
-                        )
-                    )
-                ) ||
+                MethodBodyHandleQueries.IsImportedNonArrayReferenceType(a) ||
                     (a is SequenceTypeSymbol or AsyncSequenceTypeSymbol)
             ) &&
-                (b is ImportedTypeSymbol or SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
-                Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true} {
-                return true
-            }
-            // Issue #2516: slice/fixed-array-to-array/interface compatibility is
-            // deliberately narrower than CLR array covariance. Reuse the binder's
-            // classification before the general CLR assignability shortcuts below:
-            // exact array and invariant-interface elements remain required, while
-            // covariant read-only interfaces may widen their reference element.
-            if (
-                (a is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) ||
-                    (a is ImportedTypeSymbol and {ClrType: {IsArray: true}})
-            ) &&
                 (
-                (b is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) ||
-                    b
-                    ?.ClrType
-                    ?.IsArray == true ||
-                    b
-                    ?.ClrType
-                    ?.IsInterface == true
-            ) {
-                return Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true}
-            }
-            // Issue #521: standard CLR reference upcast. A reference-typed
-            // value of CLR type `a` widens to any base class or implemented
-            // CLR interface `b` as a no-op at the IL level (the reference
-            // already satisfies the wider static type).
-            if a?.ClrType != nil &&
-                b?.ClrType != nil &&
-                !a!!.ClrType!!.IsValueType &&
-                !b!!.ClrType!!.IsValueType &&
-                ClrTypeUtilities.IsAssignableByName(b!!.ClrType, a!!.ClrType) {
+                b is ImportedTypeSymbol or
+                    MetadataTypeSymbol or
+                    ConstructedMetadataTypeSymbol or
+                    SequenceTypeSymbol or
+                    AsyncSequenceTypeSymbol
+            ) &&
+                Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true} {
                 return true
             }
-            // Issue #570: cross-context interface implementation check for
-            // non-slice reference types. Slices were classified above so CLR array
-            // covariance cannot bypass G#'s element restrictions.
-            if a?.ClrType != nil &&
-                b?.ClrType != nil &&
-                b!!.ClrType!!.IsInterface &&
-                ClrTypeUtilities.ImplementsInterfaceByName(a!!.ClrType, b!!.ClrType) {
+            if MethodBodyHandleQueries.IsArrayType(a) &&
+                (MethodBodyHandleQueries.IsArrayType(b) || MetadataTypeSymbolQueries.IsImportedInterface(b)) {
+                return Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true}
+            }
+            // Standard CLR reference upcast and interface implementation across handle-backed and legacy models.
+            // Never classify a type parameter (bare or reference-nullable) as a no-op widening here: ILVerify
+            // requires `box !T` on the evaluation stack even for `T : class` / `T : Base` when widening to
+            // `object`, a base class, or an interface.
+            if !(a is TypeParameterSymbol) &&
+                !(a != nil && a.TryGetStatedNullableUnderlying(out var aTpInner) && aTpInner is TypeParameterSymbol) &&
+                MethodBodyHandleQueries.IsReferenceOrInterfaceAssignable(a, b) {
                 return true
             }
-            // Issue #2140 / #3354: a G# slice, fixed array, or rectangular array
-            // (any element type) is CLR array-backed. Upcasting it to the base
-            // classes `object` / `System.Array` — or to any element-INDEPENDENT non-
-            // generic array supertype interfaces (IEnumerable, ICollection,
-            // IList, ICloneable, IStructuralComparable, IStructuralEquatable) —
-            // is a no-op reference conversion: the slot already holds an array
-            // reference that is assignment-compatible with the wider static
-            // type. The concrete-element case reaches emit through the #521 /
-            // #570 CLR arms above; these arms additionally recognise the
-            // generic-type-parameter / same-compilation-user element case whose
-            // backing `ClrType` is null during emit.
-            if (a is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) {
-                let bClr Type? = b?.ClrType
-                if bClr != nil &&
-                    (
-                    bClr.IsSameAs(typeof(object)) || bClr.IsSameAs(typeof(Array)) || bClr.IsSameAs(
-                        typeof(IEnumerable)
-                    ) ||
-                        bClr.IsSameAs(typeof(ICollection)) || bClr.IsSameAs(typeof(IList)) || bClr.IsSameAs(
-                        typeof(ICloneable)
-                    ) ||
-                        bClr.IsSameAs(typeof(IStructuralComparable)) || bClr.IsSameAs(typeof(IStructuralEquatable))
-                ) {
-                    return true
-                }
+            if (a is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol or MetadataArrayTypeSymbol) &&
+                MethodBodyHandleQueries.IsArraySupertype(b) {
+                return true
             }
             return false
-        }
-
-        /// Issue #1431: returns `true` when [`a`](paramref)
-        /// and [`b`](paramref) denote the same closed constructed generic
-        /// reference type, comparing by the open definition's full name and each
-        /// effective type argument (taken from the symbol's `TypeArguments`
-        /// when present, otherwise from the `ClrType`'s generic arguments).
-        /// This recognises the no-op identity conversion between two symbols for
-        /// the same instantiation that differ only in representation — notably a
-        /// substituted target whose `ClrType` was left in the type-erased
-        /// open form while its `TypeArguments` carry the real arguments.
-        private func SameClosedReferenceShape(a TypeSymbol?, b TypeSymbol?) bool {
-            if !TryGetClosedReferenceShape(a, out var aDef, out var aArgs) ||
-                !TryGetClosedReferenceShape(b, out var bDef, out var bArgs) {
-                return false
-            }
-            if !aDef.IsSameAs(bDef) || aArgs.Length != bArgs.Length {
-                return false
-            }
-            for var i = 0; i < aArgs.Length; i++ {
-                if aArgs[i] == nil || bArgs[i] == nil || !aArgs[i].IsSameAs(bArgs[i]) {
-                    return false
-                }
-            }
-            return true
-        }
-
-        private func TryGetClosedReferenceShape(
-            type TypeSymbol?,
-            @NotNullWhen(true) out definition Type?,
-            @NotNullWhen(true) out args[]?Type
-        ) bool {
-            definition = nil
-            args = nil
-            let clr Type? = type?.ClrType
-            if clr == nil || !clr.IsGenericType || clr.IsValueType {
-                return false
-            }
-            definition = clr.GetGenericTypeDefinition()
-            // Prefer the symbol's own type arguments — they survive the type
-            // erasure that can leave `ClrType` in the open `IEnumerable<object>`
-            // shape — and fall back to the CLR generic arguments when the symbol
-            // elided them.
-            if type is ImportedTypeSymbol imported &&
-                !imported
-                .TypeArguments
-                .IsDefaultOrEmpty &&
-                imported
-                .TypeArguments
-                .Length == clr
-                .GetGenericArguments().Length {
-                let symbolicArgs = [imported.TypeArguments.Length]Type
-                for var i = 0; i < symbolicArgs.Length; i++ {
-                    let argClr Type? = imported.TypeArguments[i]?.ClrType
-                    if argClr == nil {
-                        return false
-                    }
-                    symbolicArgs[i] = argClr
-                }
-                args = symbolicArgs
-                return true
-            }
-            args = clr.GetGenericArguments()
-            return true
         }
 
         private func IsSystemDelegateHostType(type Type?) bool {
@@ -1329,39 +1479,15 @@ internal partial class MethodBodyEmitter {
                 t == TypeSymbol.Char {
                 return true
             }
-            // Issue #574 / 6.6: enum comparisons and arithmetic dispatch through
-            // the enum's CLR underlying type. Unsigned-backed enums need the
-            // unsigned IL opcodes (clt_un / cgt_un). Delegates to the single
-            // source of truth in EnumOperatorTable.
             if EnumOperatorTable.IsUnsignedEnumUnderlying(t) {
                 return true
             }
             return false
         }
 
-        // Issue #520: the EmitLoad/StoreElement helpers need to distinguish
-        // class/interface element types (require stelem.ref / ldelem.ref) from
-        // value-type element types (require the typed `stelem/ldelem <token>`
-        // forms when no short-form opcode matches). All G#-native non-string
-        // primitives have a TypeSymbol fast-path above; anything left over is
-        // user-defined or imported and we can ask the underlying CLR type.
-        private func IsReferenceTypeElement(elementType TypeSymbol) bool {
-            if elementType == TypeSymbol.Object {
-                return true
-            }
-            if elementType is PointerTypeSymbol || elementType is FunctionPointerTypeSymbol {
-                return false
-            }
-            let clr Type? = elementType?.ClrType
-            return clr != nil && !clr.IsValueType && !clr.IsPointer && !clr.IsByRef && !clr.IsGenericParameter
-        }
+        private func IsReferenceTypeElement(elementType TypeSymbol) bool ->
+        MethodBodyHandleQueries.IsReferenceTypeElement(elementType)
 
-        // Issue #420 (P3-4): debug-only check used by EmitFieldAssignment to
-        // assert the binder never feeds a value expression that reassigns the
-        // field-assignment receiver variable. Looks for any
-        // BoundAssignmentExpression whose target is the same VariableSymbol as
-        // the receiver. Conservative — false positives are fine because this
-        // is a debug-only assertion guarding a code-gen invariant.
         private func ValueExpressionMutatesReceiver(value BoundExpression?, receiver VariableSymbol?) bool {
             if value == nil || receiver == nil {
                 return false
@@ -1371,27 +1497,6 @@ internal partial class MethodBodyEmitter {
             return detector.Found
         }
 
-        // ──────────────────────────────────────────────────────────────
-        // Phase E: channel emit (ADR-0022 §I/O).
-        //
-        // Strategy mirrors the interpreter (EvaluateMakeChannelExpression /
-        // Send / Receive / Close). The pre-pass allocated per-call-site
-        // scratch slots for any value-typed receivers we need to address
-        // (ValueTask, TaskAwaiter[, <T>]). Async ops block via
-        // .AsTask().GetAwaiter().GetResult() to match the synchronous
-        // evaluator surface.
-        //
-        // Reflection still needs a closed carrier type to find channel members.
-        // Metadata emission separately retains symbolic element types that the
-        // carrier cannot represent.
-        //
-        // Issue #3308: a MetadataLoadContext-projected element (e.g. a prior
-        // REPL submission's user struct reverse-projected into `chan T`) cannot
-        // participate in the direct carrier path either — closing a live
-        // `typeof(Channel<>)` over a non-runtime Type yields a hybrid
-        // instantiation whose reflection surface throws NotSupportedException.
-        // Such elements take the same object-carrier + symbolic-member-ref path
-        // that null-ClrType (same-compilation) elements always used.
         internal func ResolveChannelElementClrType(elementType TypeSymbol) Type {
             let clr Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)
             return if clr != nil && IsRuntimeProvidedType(clr) {
@@ -1401,8 +1506,9 @@ internal partial class MethodBodyEmitter {
             }
         }
 
-        internal func ChannelElementNeedsSymbolicType(elementType TypeSymbol) bool -> elementType?.ClrType == nil ||
-            !IsRuntimeProvidedType(elementType.ClrType!!) ||
+        internal func ChannelElementNeedsSymbolicType(elementType TypeSymbol) bool ->
+        !MetadataTypeSymbolQueries.TryGetLegacyClrType(elementType, out var elemClr) ||
+            !IsRuntimeProvidedType(elemClr) ||
             TypeSymbol.RequiresSymbolicProjection(elementType)
 
         // Whether `type` is provided by the live runtime's own loader (a

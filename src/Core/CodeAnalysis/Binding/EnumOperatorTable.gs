@@ -211,7 +211,7 @@ internal shared class EnumOperatorTable {
     /// @param type The type to check.
     /// @returns `true` if the type is an enum.
     func IsEnumType(type TypeSymbol?) bool {
-        if type is NullableTypeSymbol {
+        if type?.IsStatedNullable == true {
             return false
         }
         if type is EnumSymbol {

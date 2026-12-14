@@ -315,10 +315,11 @@ stderr:
                 // Step 2: Create a C# console project referencing the GSharp DLL
                 let csDir = Path.Combine(tempDir, "csapp")
                 Directory.CreateDirectory(csDir)
+                let targetFramework = "net${Environment.Version.Major}.0"
                 let csProjContent = (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>` + "$targetFramework" + `</TargetFramework>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>

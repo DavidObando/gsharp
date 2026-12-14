@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -12,6 +13,7 @@ import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Reflection
 import System.Runtime.CompilerServices
 
 /// Represents a collection of code analysis diagnostics information.
@@ -52,18 +54,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 return true
             }
             return object.ReferenceEquals(diagnostic.Location.Text, owner.Text) &&
-                diagnostic
-                .Location
-                .Span
-                .Start >= owner
-                .Span
-                .Start &&
-                diagnostic
-                .Location
-                .Span
-                .End <= owner
-                .Span
-                .End
+                diagnostic.Location.Span.Start >= owner.Span.Start &&
+                diagnostic.Location.Span.End <= owner.Span.End
         }
     }
 
@@ -255,20 +247,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         for var i = existingCount - 1; i >= 0; i-- {
             let diagnostic = diagnostics[i]
             if object.ReferenceEquals(diagnostic.Location.Text, owner.Text) &&
-                diagnostic
-                .Location
-                .Span
-                .Start >= owner
-                .Span
-                .Start &&
-                diagnostic
-                .Location
-                .Span
-                .End <= owner
-                .Span
-                .End &&
-                reboundSuppressed
-                .Add(diagnostic) {
+                diagnostic.Location.Span.Start >= owner.Span.Start &&
+                diagnostic.Location.Span.End <= owner.Span.End &&
+                reboundSuppressed.Add(diagnostic) {
                 reboundSuppressionLog.Add((diagnostic, existingCount))
                 for txSuppressed in transactionSuppressed {
                     txSuppressed.Add(diagnostic)
@@ -403,10 +384,147 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (cref:SuppressMemberLookupCascadeIn{T}). The bag itself keeps
     /// those entries so (cref:Count) and (cref:TruncateTo) retain
     /// their exact meaning for the binder's speculative-rebind paths.
-    private func Visible() IEnumerable[Diagnostic] -> if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
-        cast[IEnumerable[Diagnostic]](diagnostics)
-    } else {
-        diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+    /// Issue #6396: the argument cascade (see (cref:IsArgumentCascade)) is
+    /// filtered here in the same way.
+    private func Visible() IEnumerable[Diagnostic] {
+        let unsuppressed = if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
+            cast[IEnumerable[Diagnostic]](diagnostics)
+        } else {
+            diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+        }
+        // Issue #6396: one pass finds the marked lambda parameter mismatches. A bag
+        // without one (the usual case) or without a GS0159 is returned as is, so
+        // reading it stays linear.
+        var mismatches List[Diagnostic]? = nil
+        var hasUnableToFindFunction = false
+        for diagnostic in unsuppressed {
+            if diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id {
+                hasUnableToFindFunction = true
+            } else if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(
+                diagnostic,
+                out _
+            ) {
+                mismatches ??= List[Diagnostic]()
+                mismatches.Add(diagnostic)
+            }
+        }
+        if hasUnableToFindFunction && mismatches is {} marked {
+            return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d, marked)).ToList()
+        }
+        return unsuppressed
+    }
+
+    /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
+    /// the rejection of an explicitly typed lambda parameter by the delegate
+    /// parameter of a candidate of the call at [`owningCall`](paramref). That
+    /// candidate exists, so a GS0159 for that call only repeats this error (see
+    /// (cref:IsArgumentCascade)). The mark and its call are kept on the
+    /// diagnostic itself, so they hold after the binder moves the diagnostic to
+    /// another bag or holds it for a literal target. A literal that is not a
+    /// call argument has no call to repeat, so nothing is marked.
+    /// @param startCount The diagnostic count before the parameter was reported.
+    /// @param owningCall The call whose argument list holds the literal.
+    internal func MarkLambdaParameterMismatchSince(startCount int32, owningCall TextLocation?) {
+        if owningCall == nil {
+            return
+        }
+        let call object = owningCall
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        for var i = start; i < diagnostics.Count; i++ {
+            if diagnostics[i].Severity == DiagnosticSeverity.Error {
+                LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
+                hasMarkedLambdaMismatch = true
+            }
+        }
+    }
+
+    private var hasMarkedLambdaMismatch bool = false
+
+    /// Issue #6405: whether an unsuppressed GS0159 at [`callLocation`](paramref)
+    /// was added since [`startCount`](paramref) and is not already hidden by a
+    /// marked lambda parameter mismatch in the bag.
+    internal func HasUnexplainedUnableToFindFunctionSince(startCount int32, callLocation TextLocation) bool {
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        var found Diagnostic? = nil
+        for var i = start; i < diagnostics.Count; i++ {
+            let diagnostic = diagnostics[i]
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
+                object.ReferenceEquals(diagnostic.Location.Text, callLocation.Text) &&
+                diagnostic.Location.Span.Start == callLocation.Span.Start &&
+                diagnostic.Location.Span.Length == callLocation.Span.Length {
+                found = diagnostic
+                break
+            }
+        }
+        if found == nil {
+            return false
+        }
+        if !hasMarkedLambdaMismatch {
+            return true
+        }
+        for diagnostic in diagnostics {
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Severity == DiagnosticSeverity.Error &&
+                IsArgumentCascadeOf(found, diagnostic) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Issue #6405: whether [`diagnostic`](paramref) was marked as a lambda
+    /// parameter mismatch owned by [`callLocation`](paramref).
+    internal func IsLambdaParameterMismatchForCall(diagnostic Diagnostic, callLocation TextLocation) bool {
+        if !LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) {
+            return false
+        }
+        return marked is TextLocation call && object.ReferenceEquals(call.Text, callLocation.Text) &&
+            call.Span.Start == callLocation.Span.Start &&
+            call.Span.Length == callLocation.Span.Length
+    }
+
+    /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
+    /// repeats an explicitly typed lambda parameter mismatch in the same call.
+    /// A call reports GS0159 at the call syntax when no candidate takes its
+    /// arguments. When a lambda parameter mismatch (see
+    /// (cref:MarkLambdaParameterMismatchSince)) is reported strictly inside that
+    /// span, and the GS0159 lies within the call that owns the literal, a
+    /// candidate exists and the lambda is why it does not apply, so GS0159
+    /// would name a function that exists. A GS0159 for an enclosing call is
+    /// not within the owning call, so it is kept. Every call path that reports
+    /// GS0159 shares this rule. Other errors inside the call, such as an unknown
+    /// type argument or a lambda arity mismatch, keep GS0159. As with
+    /// (cref:SuppressMemberLookupCascadeIn{T}), the entry stays in the bag, so
+    /// (cref:Count), (cref:TruncateTo) and (cref:HasErrorSince), and so every
+    /// binding decision, are unchanged.
+    /// @param candidate The diagnostic to test.
+    /// @param mismatches The visible marked mismatches of the bag.
+    /// @returns `true` when the diagnostic is hidden as a cascade.
+    private func IsArgumentCascade(candidate Diagnostic, mismatches List[Diagnostic]) bool {
+        if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
+            return false
+        }
+        for other in mismatches {
+            if IsArgumentCascadeOf(candidate, other) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsArgumentCascadeOf(candidate Diagnostic, other Diagnostic) bool {
+        if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+            return false
+        }
+        let owner = candidate.Location
+        return marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+            object.ReferenceEquals(call.Text, owner.Text) &&
+            other.Location.Span.Start >= owner.Span.Start &&
+            other.Location.Span.End <= owner.Span.End &&
+            other.Location.Span.Length < owner.Span.Length &&
+            owner.Span.Start >= call.Span.Start &&
+            owner.Span.End <= call.Span.End
     }
 
     private func Add(diagnostic Diagnostic) {
@@ -416,12 +534,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // cascadeSuppressed), and is filtered out when diagnostics are read.
         if memberLookupCascadeDepth > 0 &&
             (
-            diagnostic.Id == DiagnosticDescriptors
-                .UnableToFindMember
-                .Id ||
-                diagnostic.Id == DiagnosticDescriptors
-                .UnableToFindFunction
-                .Id
+            diagnostic.Id == DiagnosticDescriptors.UnableToFindMember.Id ||
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id
         ) {
             cascadeSuppressed.Add(diagnostic)
         }
@@ -464,6 +578,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
         }
         diagnostics.Add(diagnostic)
+        if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
+            hasMarkedLambdaMismatch = true
+        }
         nextDiagnosticSerial++
         diagnosticSerials.Add(nextDiagnosticSerial)
         if siblingRebindDepth > 0 {
@@ -505,7 +622,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
     }
 
-    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object) {
+    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object?) {
         Report(location, descriptor, descriptor.Severity, messageArguments)
     }
 
@@ -513,7 +630,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         promoteToError bool,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let severity = if promoteToError {
             DiagnosticSeverity.Error
@@ -527,19 +644,221 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
-        messageArguments[]object
+        messageArguments[]object?
+    ) -> ReportWithSuggestions(
+        location,
+        descriptor,
+        severity,
+        ImmutableArray[DiagnosticSuggestion].Empty,
+        messageArguments
+    )
+
+    private func ReportWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        properties ImmutableDictionary[string, string?],
+        messageArguments ...object?
+    ) -> ReportWithSuggestions(
+        location,
+        descriptor,
+        descriptor.Severity,
+        ImmutableArray[DiagnosticSuggestion].Empty,
+        messageArguments,
+        properties
+    )
+
+    // ADR-0227 D2: a report with the fixes that the report site already knows.
+    private func ReportWithSuggestions(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        severity DiagnosticSeverity,
+        suggestions ImmutableArray[DiagnosticSuggestion],
+        messageArguments[]object?,
+        properties ImmutableDictionary[string, string?]? = nil
     ) {
-        let message = string.Format(descriptor.MessageFormat, messageArguments)
-        let created = Diagnostic(location, descriptor.Id, severity, message)
+        let created = Diagnostic.CreateReported(
+            descriptor,
+            location,
+            severity,
+            messageArguments,
+            suggestions,
+            properties
+        )
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
         let stack List[PrefixPremise]? = premises
-        if stack != nil && stack.Count > 0 {
+        if standaloneTypeReceiverDepth > 0 && IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            Add(
+                created.WithPrefixFinality(PrefixPremise.RestOfStatement.Finality, PrefixPremise.RestOfStatement.Reason)
+            )
+        } else if stack != nil && stack.Count > 0 {
             let premise PrefixPremise = stack[stack.Count - 1]
             Add(created.WithPrefixFinality(premise.Finality, premise.Reason))
+        } else if callFrames is {Count: > 0} && ArgumentPremise(location) is {} argumentPremise {
+            Add(created.WithPrefixFinality(argumentPremise.Finality, argumentPremise.Reason))
+        } else if callFrames is {Count: > 0} && CalleePremise(location) is {} calleePremise {
+            Add(created.WithPrefixFinality(calleePremise.Finality, calleePremise.Reason))
+        } else if PrefixBindingContext.ProvisionalPremise(location) is {} provisional {
+            // #6179: the report uses an expression whose type a later declaration can change.
+            Add(created.WithPrefixFinality(provisional.Finality, provisional.Reason))
         } else {
             Add(created)
         }
+    }
+
+    // ADR-0225 D6.5: the chosen candidate of a call converts each argument and types the arguments that
+    // have no type of their own (a function literal, `nil`, a collection). A report of such an argument
+    // has the premise of the call. A function literal's frame passes the report to the call around it, and
+    // a call in a typed argument passes it on in the same way.
+    private func ArgumentPremise(location TextLocation) PrefixPremise? {
+        let frames = callFrames!!
+        var span = location.Span
+        for var index = frames.Count - 1; index >= 0; index-- {
+            let frame = frames[index]
+            if frame.Kind == PrefixCallKind.Body {
+                continue
+            }
+            let arguments = if frame.Syntax is CallExpressionSyntax call {
+                call.Arguments
+            } else if frame.Syntax is BaseInterfaceCallExpressionSyntax baseInterfaceCall {
+                baseInterfaceCall.Arguments
+            } else if frame.Syntax is BaseClassCallExpressionSyntax baseClassCall {
+                baseClassCall.Call.Arguments
+            } else {
+                return nil
+            }
+            var dependsOnCandidate = false
+            var found = false
+            var skipSubtree SyntaxNode? = nil
+            for argument in arguments {
+                let argumentSpan = argument.Span
+                if argumentSpan.Start <= span.Start && span.End <= argumentSpan.End {
+                    found = true
+                    var value = if argument is NamedArgumentExpressionSyntax named {
+                        named.Expression
+                    } else {
+                        argument
+                    }
+                    while value is RefArgumentExpressionSyntax ||
+                        value is ParenthesizedExpressionSyntax ||
+                        value is CheckedExpressionSyntax {
+                        if value is RefArgumentExpressionSyntax{Expression: {} refInner} {
+                            value = refInner
+                        } else if value is ParenthesizedExpressionSyntax paren {
+                            value = paren.Expression
+                        } else if value is CheckedExpressionSyntax checkedExpr {
+                            value = checkedExpr.Expression
+                        } else {
+                            break
+                        }
+                    }
+                    skipSubtree = PrefixBindingContext.FindContainingContextualLambda(value, span)
+                    let strictFunctionLiteral = HasStrictEnclosingFunctionLiteral(value, span)
+                    dependsOnCandidate = !strictFunctionLiteral &&
+                        (
+                        (argumentSpan.Start == span.Start && argumentSpan.End == span.End) ||
+                            (value.Span.Start == span.Start && value.Span.End == span.End) ||
+                            PrefixBindingContext.IsBodyTypedByCandidate(value)
+                    )
+                    break
+                }
+            }
+            if !found || !dependsOnCandidate {
+                return nil
+            }
+            if PrefixBindingContext.ClassifyCallResolution(location, frame.Kind) is {} premise {
+                return premise
+            }
+            if PrefixBindingContext.ProvisionalPremise(
+                frame.Syntax.Location,
+                skipSubtree,
+                excludeCallLambdas: true
+            ) is {} framePremise {
+                return framePremise
+            }
+            // A fixed callee does not change, but the call itself can be a typed argument of an outer call.
+            span = frame.Syntax.Span
+        }
+        return nil
+    }
+
+    private func HasStrictEnclosingFunctionLiteral(root ExpressionSyntax, span TextSpan) bool {
+        if root is FunctionLiteralExpressionSyntax && !(root.Span.Start == span.Start && root.Span.End == span.End) {
+            return true
+        }
+        var node SyntaxNode = root
+        while true {
+            var next SyntaxNode? = nil
+            for child in node.GetChildren() {
+                if child is not SyntaxToken &&
+                    child.Span.Start <= span.Start &&
+                    span.End <= child.Span.End &&
+                    child.Span.Length > 0 {
+                    next = child
+                    break
+                }
+            }
+            if next == nil {
+                return false
+            }
+            if next is FunctionLiteralExpressionSyntax &&
+                !(next.Span.Start == span.Start && next.Span.End == span.End) {
+                return true
+            }
+            node = next
+        }
+        return false
+    }
+
+    // #6179, #6229: a report on the call itself, outside its arguments, while the binder resolves it (an
+    // obsolete or experimental candidate): a later, better candidate can remove it. The binder reports it
+    // before it knows whether the call can change, so any call whose callee can get a candidate counts.
+    private func CalleePremise(location TextLocation) PrefixPremise? {
+        if PrefixBindingContext.Current is not{} cut {
+            return nil
+        }
+        let frames = callFrames!!
+        let frame = frames[frames.Count - 1]
+        if frame.Kind == PrefixCallKind.Body || frame.Kind == PrefixCallKind.Fixed {
+            return nil
+        }
+        let span = location.Span
+        let callSpan = frame.Syntax.Span
+        if span.Start < callSpan.Start || span.End > callSpan.End {
+            return nil
+        }
+        let arguments = if frame.Syntax is CallExpressionSyntax call {
+            call.Arguments
+        } else if frame.Syntax is BaseClassCallExpressionSyntax baseClassCall {
+            baseClassCall.Call.Arguments
+        } else if frame.Syntax is BaseInterfaceCallExpressionSyntax baseInterfaceCall {
+            baseInterfaceCall.Arguments
+        } else {
+            return nil
+        }
+        for argument in arguments {
+            if argument.Span.Start <= span.Start && span.End <= argument.Span.End {
+                return nil
+            }
+        }
+        if cut.LaterOverloadsPossible {
+            return PrefixPremise.LaterOverload
+        }
+        if frame.Kind == PrefixCallKind.Name {
+            if PrefixBindingContext.LaterLocalCanHide(location) {
+                return PrefixPremise.LaterOverload
+            }
+            if PrefixBindingContext.LaterGlobalCanHide(frame.Syntax) &&
+                !(
+                frame.Syntax is CallExpressionSyntax simpleCall && PrefixBindingContext.HasTopLevelFunction(
+                    cut,
+                    simpleCall.Identifier.ValueText
+                )
+            ) {
+                return PrefixPremise.LaterOverload
+            }
+        }
+        return nil
     }
 
     // ADR-0225: the premises of the reports in progress, innermost last. It is null outside a prefix bind.
@@ -567,7 +886,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     private func ReportMissingMember(
         location TextLocation,
         descriptor DiagnosticDescriptor,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let pushed = PushPremiseIf(MissingMembersCanFollow, PrefixPremise.RestOfType)
         Report(location, descriptor, descriptor.Severity, messageArguments)
@@ -598,16 +917,57 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         premises!!.RemoveAt(premises!!.Count - 1)
     }
 
+    // ADR-0225 D3 (#6452): nesting depth of a standalone type, namespace, or alias receiver at the
+    // last source token before the cut. Only standalone-value receiver errors receive `RestOfStatement`;
+    // unrelated diagnostics such as `@Obsolete` warnings (GS0204), accessibility errors (GS0472),
+    // ambiguity (GS0547), or constraint violations (GS0152) keep their own finality.
+    private var standaloneTypeReceiverDepth int32
+
+    internal func PushStandaloneTypeReceiverContinuationIf(holds bool) bool {
+        if holds {
+            standaloneTypeReceiverDepth++
+        }
+        return holds
+    }
+
+    internal func PopStandaloneTypeReceiverContinuationIf(pushed bool) {
+        if pushed {
+            standaloneTypeReceiverDepth--
+        }
+    }
+
+    private func IsStandaloneTypeReceiverDiagnostic(descriptor DiagnosticDescriptor) bool ->
+    object.ReferenceEquals(descriptor, DiagnosticDescriptors.UndefinedVariable) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.NotAVariable
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindType) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.UnableToFindMember
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.ExpressionMustHaveValue)
+
     // ADR-0225: a report for a failed lookup. A premise of the binder wins. Otherwise the open
     // declarations at the cut decide whether a later declaration can declare the name.
     private func ReportFailedLookup(
         location TextLocation,
         descriptor DiagnosticDescriptor,
         kind PrefixLookupKind,
-        messageArguments ...object
+        messageArguments ...object?
+    ) -> ReportFailedLookupWithProperties(location, descriptor, kind, nil, messageArguments)
+
+    private func ReportFailedLookupWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        kind PrefixLookupKind,
+        properties ImmutableDictionary[string, string?]?,
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
-        let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
+        let premise PrefixPremise? = if standaloneTypeReceiverDepth > 0 &&
+            IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            PrefixPremise.RestOfStatement
+        } else if stack == nil || stack.Count == 0 {
             PrefixBindingContext.ClassifyFailedLookup(location, kind)
         } else {
             default(PrefixPremise?)
@@ -615,13 +975,324 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if premise != nil {
             PushPremise(premise)
             try {
-                Report(location, descriptor, descriptor.Severity, messageArguments)
+                ReportWithSuggestions(
+                    location,
+                    descriptor,
+                    descriptor.Severity,
+                    ImmutableArray[DiagnosticSuggestion].Empty,
+                    messageArguments,
+                    properties
+                )
             } finally {
                 PopPremise()
             }
         } else {
-            Report(location, descriptor, descriptor.Severity, messageArguments)
+            ReportWithSuggestions(
+                location,
+                descriptor,
+                descriptor.Severity,
+                ImmutableArray[DiagnosticSuggestion].Empty,
+                messageArguments,
+                properties
+            )
         }
+    }
+
+    // ADR-0225 D6.5: the calls that the binder resolves, innermost last. It is null outside a prefix bind.
+    private var callFrames List[(Syntax SyntaxNode, Kind PrefixCallKind)]?
+
+    /// Starts a call frame for the overload and argument reports of [`syntax`](paramref) (ADR-0225 D6.5).
+    /// The frame does nothing outside a prefix bind.
+    /// @param syntax The call that the binder resolves.
+    /// @param kind The callee of the call.
+    /// @returns `true` when the frame started, for (cref:PopCallFrame).
+    internal func PushCallFrame(syntax SyntaxNode?, kind PrefixCallKind) bool {
+        if syntax == nil || PrefixBindingContext.Current == nil {
+            return false
+        }
+        if callFrames == nil {
+            callFrames = List[(Syntax SyntaxNode, Kind PrefixCallKind)]()
+        }
+        callFrames!!.Add((syntax, kind))
+        return true
+    }
+
+    /// Stops the call frame that (cref:PushCallFrame) started when it returned `true`.
+    /// @param pushed The value that (cref:PushCallFrame) returned.
+    internal func PopCallFrame(pushed bool) {
+        if pushed {
+            callFrames!!.RemoveAt(callFrames!!.Count - 1)
+        }
+    }
+
+    /// Replaces the kind of the active call frame when its syntax matches [`syntax`](paramref),
+    /// returning the previous kind so the caller can restore it.
+    /// @param syntax The call syntax node.
+    /// @param kind The updated call kind.
+    /// @returns The previous call kind when replaced, or `null`.
+    internal func ReplaceCallFrameKind(syntax SyntaxNode?, kind PrefixCallKind) PrefixCallKind? {
+        if syntax == nil || callFrames is not{Count: > 0} frames {
+            return nil
+        }
+        let lastIndex = frames.Count - 1
+        let frame = frames[lastIndex]
+        if !object.ReferenceEquals(frame.Syntax, syntax) || frame.Kind == kind {
+            return nil
+        }
+        frames[lastIndex] = (frame.Syntax, kind)
+        return frame.Kind
+    }
+
+    // ADR-0225 D6.5: the callee of the innermost call frame. A report outside a frame, or inside a
+    // function literal of a call, has a simple-name premise, which holds whenever a member premise holds.
+    // A fixed callee covers its own reports only: a report inside one of its arguments has another source.
+    private func CallKindAt(location TextLocation) PrefixCallKind {
+        let frames = callFrames
+        if frames == nil || frames.Count == 0 {
+            return PrefixCallKind.Name
+        }
+        let frame = frames[frames.Count - 1]
+        if frame.Kind == PrefixCallKind.Body {
+            return PrefixCallKind.Name
+        }
+        if frame.Kind == PrefixCallKind.Fixed && frame.Syntax is CallExpressionSyntax call {
+            let span = location.Span
+            for argument in call.Arguments {
+                let argumentSpan = if argument is NamedArgumentExpressionSyntax named {
+                    named.Expression.Span
+                } else {
+                    argument.Span
+                }
+                if argumentSpan.Start <= span.Start &&
+                    span.End <= argumentSpan.End &&
+                    (argumentSpan.Start != span.Start || argumentSpan.End != span.End) {
+                    return PrefixCallKind.Name
+                }
+            }
+        }
+        return frame.Kind
+    }
+
+    // ADR-0225 D6.5: a report of overload resolution or of an argument check. A later declaration can
+    // add a candidate unless the callee is fixed. A premise of the binder wins.
+    private func ReportCallResolution(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        messageArguments ...object?
+    ) -> ReportCallResolutionWithProperties(location, descriptor, nil, messageArguments)
+
+    private func ReportCallResolutionWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        properties ImmutableDictionary[string, string?]?,
+        messageArguments ...object?
+    ) {
+        let stack List[PrefixPremise]? = premises
+        let premise PrefixPremise? = if (stack == nil || stack.Count == 0) && PrefixBindingContext.Current != nil {
+            PrefixBindingContext.ClassifyCallResolution(location, CallKindAt(location))
+        } else {
+            default(PrefixPremise?)
+        }
+        if premise != nil {
+            PushPremise(premise)
+            try {
+                ReportWithSuggestions(
+                    location,
+                    descriptor,
+                    descriptor.Severity,
+                    ImmutableArray[DiagnosticSuggestion].Empty,
+                    messageArguments,
+                    properties
+                )
+            } finally {
+                PopPremise()
+            }
+        } else {
+            ReportWithSuggestions(
+                location,
+                descriptor,
+                descriptor.Severity,
+                ImmutableArray[DiagnosticSuggestion].Empty,
+                messageArguments,
+                properties
+            )
+        }
+    }
+
+    // Active call-target contexts for structured GS0154 payloads, innermost last.
+    private var callDiagnosticContexts List[CallDiagnosticContext]?
+
+    internal struct CallDiagnosticContext {
+        internal init(
+            callText SourceText?,
+            callSpan TextSpan,
+            calleeName string?,
+            calleeFunction FunctionSymbol? = nil,
+            calleeIdentityFunction FunctionSymbol? = nil,
+            calleeMethod MethodBase? = nil,
+            calleeProperty PropertySymbol? = nil,
+            calleePropertyOwner TypeSymbol? = nil,
+            calleeType TypeSymbol? = nil,
+            functionCandidates ImmutableArray[FunctionSymbol] = default(ImmutableArray[FunctionSymbol]),
+            methodCandidates IReadOnlyList[MethodBase]? = nil,
+            receiverSpan TextSpan? = nil,
+            receiverType TypeSymbol? = nil,
+            clrReceiverType Type? = nil,
+            symbolicDeclaringType TypeSymbol? = nil,
+            symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+            sourceTypeSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) {
+            CallText = callText
+            CallSpan = callSpan
+            CalleeName = calleeName
+            CalleeFunction = calleeFunction
+            CalleeIdentityFunction = calleeIdentityFunction
+            CalleeMethod = calleeMethod
+            CalleeProperty = calleeProperty
+            CalleePropertyOwner = calleePropertyOwner
+            CalleeType = calleeType
+            FunctionCandidates = functionCandidates
+            MethodCandidates = methodCandidates
+            ReceiverSpan = receiverSpan
+            ReceiverType = receiverType
+            ClrReceiverType = clrReceiverType
+            SymbolicDeclaringType = symbolicDeclaringType
+            SymbolicMethodTypeArguments = symbolicMethodTypeArguments
+            SourceTypeSubstitution = sourceTypeSubstitution
+        }
+
+        internal prop CallText SourceText? {
+            get;
+        }
+
+        internal prop CallSpan TextSpan {
+            get;
+        }
+
+        internal prop CalleeName string? {
+            get;
+        }
+
+        internal prop CalleeFunction FunctionSymbol? {
+            get;
+        }
+
+        internal prop CalleeIdentityFunction FunctionSymbol? {
+            get;
+        }
+
+        internal prop CalleeMethod MethodBase? {
+            get;
+        }
+
+        internal prop CalleeProperty PropertySymbol? {
+            get;
+        }
+
+        internal prop CalleePropertyOwner TypeSymbol? {
+            get;
+        }
+
+        internal prop CalleeType TypeSymbol? {
+            get;
+        }
+
+        internal prop FunctionCandidates ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop MethodCandidates IReadOnlyList[MethodBase]? {
+            get;
+        }
+
+        internal prop ReceiverSpan TextSpan? {
+            get;
+        }
+
+        internal prop ReceiverType TypeSymbol? {
+            get;
+        }
+
+        internal prop ClrReceiverType Type? {
+            get;
+        }
+
+        internal prop SymbolicDeclaringType TypeSymbol? {
+            get;
+        }
+
+        internal prop SymbolicMethodTypeArguments ImmutableArray[TypeSymbol?] {
+            get;
+        }
+
+        internal prop SourceTypeSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? {
+            get;
+        }
+    }
+
+    internal struct CallDiagnosticContextScope : IDisposable {
+        private let bag DiagnosticBag?
+
+        internal init(bag DiagnosticBag) {
+            this.bag = bag
+        }
+
+        func Dispose() {
+            bag?.PopCallDiagnosticContext()
+        }
+    }
+
+    /// Starts a call diagnostic context scope so nested GS0154 reports capture callee metadata.
+    /// @param context The call target metadata.
+    /// @returns A scope that pops the context when disposed.
+    internal func PushCallDiagnosticContext(context CallDiagnosticContext) CallDiagnosticContextScope {
+        if callDiagnosticContexts == nil {
+            callDiagnosticContexts = List[CallDiagnosticContext]()
+        }
+        callDiagnosticContexts!!.Add(context)
+        return CallDiagnosticContextScope(this)
+    }
+
+    internal func PopCallDiagnosticContext() {
+        callDiagnosticContexts!!.RemoveAt(callDiagnosticContexts!!.Count - 1)
+    }
+
+    internal func TryGetActiveCallDiagnosticContext(location TextLocation) CallDiagnosticContext? {
+        let contexts = callDiagnosticContexts
+        if contexts == nil || contexts.Count == 0 {
+            return nil
+        }
+        for var i = contexts.Count - 1; i >= 0; i-- {
+            let candidate = contexts[i]
+            if candidate.CallText == nil ||
+                (
+                object.ReferenceEquals(candidate.CallText, location.Text) &&
+                    candidate.CallSpan.Start <= location.Span.Start &&
+                    location.Span.End <= candidate.CallSpan.End
+            ) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    // ADR-0225 D6.5: a later top-level `func operator implicit` can convert to or from a type of this
+    // package (ADR-0120), so the report of a missing conversion depends on the later declarations.
+    private func ReportConversion(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        fromType TypeSymbol,
+        toType TypeSymbol,
+        messageArguments ...object?
+    ) {
+        let stack List[PrefixPremise]? = premises
+        let pushed = (stack == nil || stack.Count == 0) &&
+            PushPremiseIf(
+            PrefixBindingContext.LaterConversionCanFollow(fromType, toType),
+            PrefixPremise.LaterDeclaration
+        )
+        Report(location, descriptor, descriptor.Severity, messageArguments)
+        PopPremiseIf(pushed)
     }
 
     internal class Transaction : IDisposable {
@@ -652,6 +1323,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     }
 
     shared {
+        // Issue #6396: the diagnostics that (cref:MarkLambdaParameterMismatchSince) marked.
+        private let LambdaParameterMismatches ConditionalWeakTable[Diagnostic, object] = ConditionalWeakTable[
+            Diagnostic,
+            object
+        ]()
+
         internal let EquivalenceComparer IEqualityComparer[Diagnostic] = EqualityComparer[Diagnostic].Create(
             (left Diagnostic?, right Diagnostic?) -> object.ReferenceEquals(left, right) ||
                 (left != nil && right != nil && AreEquivalent(left, right)),
@@ -674,31 +1351,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 left.Severity == right.Severity &&
                 left.Message == right.Message &&
                 object.ReferenceEquals(left.Location.Text, right.Location.Text) &&
-                left
-                .Location
-                .Span
-                .Start == right
-                .Location
-                .Span
-                .Start &&
-                left
-                .Location
-                .Span
-                .Length == right
-                .Location
-                .Span
-                .Length &&
-                left
-                .AdditionalLocations
-                .SequenceEqual(right.AdditionalLocations) &&
-                left
-                .Properties
-                .Count == right
-                .Properties
-                .Count &&
-                left
-                .Properties
-                .All(
+                left.Location.Span.Start == right.Location.Span.Start &&
+                left.Location.Span.Length == right.Location.Span.Length &&
+                left.AdditionalLocations.SequenceEqual(right.AdditionalLocations) &&
+                left.Properties.Count == right.Properties.Count &&
+                left.Properties.All(
                 (property KeyValuePair[string, string?]) -> right.Properties.TryGetValue(property.Key, out var value) &&
                     property.Value == value
             )

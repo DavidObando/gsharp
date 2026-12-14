@@ -566,12 +566,51 @@ shared class GSharpPrinter {
         0
     )
 
-    // Issue #4350 (review): a first-class Index/Range expression used as the
-    // target of member access, a call, or an index keeps its grouping —
-    // `(^i).Value` would otherwise print `^i.Value` (parsed `^(i.Value)`), and
-    // `(1..3).Start` would print `1..3.Start`.
-    private func RenderPostfixTarget(target GExpression?, indent int32) string -> if target is FromEndIndexExpression ||
-        target is RangeIndexExpression {
+    private func RequiresCastIntrinsicTarget(targetType GTypeReference?) bool -> switch targetType {
+        case _ is PointerTypeReference,
+        _ is FunctionPointerTypeReference,
+        _ is TupleTypeReference,
+        _ is NativeSliceTypeReference,
+        _ is ManagedReferenceTypeReference,
+        _ is ArrowTypeReference: true
+        case array is ArrayTypeReference: RequiresCastIntrinsicTarget(array.ElementType)
+        default: false
+    }
+
+    private func IsCastIntrinsicConversion(
+        expression GExpression?
+    ) bool -> expression is ConversionExpression conversion &&
+        (conversion.IsCheckedReferenceCast || RequiresCastIntrinsicTarget(conversion.TargetType))
+
+    // Postfix member access, calls, and indexing bind tighter than non-primary operators.
+    // Bare numeric literals cannot take a postfix chain (ADR-0054).
+    // Empty array allocations (`[n]T.M`) parse `.M` as a qualified type tail.
+    // Keep `ConditionalAccessExpression` bare so `config?.Pointer->Value` and `w?.Value!!` preserve syntax.
+    // Static and bare extension receivers wrap `IConditionalAccessOperation` explicitly.
+    // See issues #2821, #4350, and #6308.
+    private func NeedsPostfixTargetParentheses(target GExpression?) bool -> switch target {
+        case BinaryExpression,
+        UnaryExpression,
+        AwaitExpression,
+        LambdaExpression,
+        WithExpression,
+        ThrowExpression,
+        FromEndIndexExpression,
+        RangeIndexExpression,
+        IncrementDecrementExpression,
+        IfExpression,
+        IfLetExpression,
+        SwitchExpression,
+        BlockExpression: true
+        case patternTest is PatternTestExpression: patternTest.Pattern is not BinaryPattern
+        case arrayAllocation is ArrayAllocationExpression: arrayAllocation.Elements.Count == 0
+        case literal is LiteralExpression: literal.Kind is LiteralKind.Int or LiteralKind.Float
+        default: false
+    }
+
+    private func RenderPostfixTarget(target GExpression?, indent int32) string -> if NeedsPostfixTargetParentheses(
+        target
+    ) {
         "(${RenderExpression(target, indent)})"
     } else {
         RenderExpression(target, indent)
@@ -706,7 +745,15 @@ shared class GSharpPrinter {
                 return "this"
             }
             case member is MemberAccessExpression {
-                return "${RenderPostfixTarget(member.Target, indent)}${(if member.IsArrow { "->" } else { "." })}${member.MemberName}"
+                let targetText = if member.IsArrow && IsCastIntrinsicConversion(member.Target) {
+                    // `gsc` desugars `expr->Member` to `(*expr).Member`, whose
+                    // `*CallExpression` rule would otherwise read `cast[*T](x)`
+                    // as a pointer cast to `**T`.
+                    "(${RenderExpression(member.Target, indent)})"
+                } else {
+                    RenderPostfixTarget(member.Target, indent)
+                }
+                return "$targetText${(if member.IsArrow { "->" } else { "." })}${member.MemberName}"
             }
             case invocation is InvocationExpression {
                 let typeArgs = if invocation.TypeArguments.Count == 0 {
@@ -779,7 +826,7 @@ shared class GSharpPrinter {
                 return RenderCollectionInitializer(collection, indent)
             }
             case conversion is ConversionExpression {
-                return if conversion.IsCheckedReferenceCast {
+                return if IsCastIntrinsicConversion(conversion) {
                     "cast[${RenderType(conversion.TargetType)}](${RenderExpression(conversion.Operand, indent)})"
                 } else {
                     "${RenderType(conversion.TargetType)}(${RenderExpression(conversion.Operand, indent)})"
@@ -830,7 +877,14 @@ shared class GSharpPrinter {
                     // binary operator — so a binary-expression operand (e.g. a
                     // stray `BinaryExpression` reaching here without an explicit
                     // `ParenthesizedExpression` wrapper) must be parenthesized.
-                    let operandText = RenderExpression(unary.Operand, indent, UnaryPrecedence)
+                    // Dereferencing `cast[*T](x)` must also parenthesize the
+                    // cast so `gsc`'s `*CallExpression` rule does not read it
+                    // as a cast to `**T` (issue #6245).
+                    let operandText = if unary.Operator == "*" && IsCastIntrinsicConversion(unary.Operand) {
+                        "(${RenderExpression(unary.Operand, indent)})"
+                    } else {
+                        RenderExpression(unary.Operand, indent, UnaryPrecedence)
+                    }
                     // Issue #1721: nested same-character prefix operators
                     // silently coalesce into a different token if printed with
                     // no separating space — `!!flag` (double logical negation)
@@ -849,12 +903,7 @@ shared class GSharpPrinter {
                 }
             }
             case nonNull is NonNullAssertionExpression {
-                let asserted = RenderExpression(nonNull.Operand, indent, UnaryPrecedence)
-                return if (nonNull.Operand is IfExpression or IfLetExpression or SwitchExpression or BlockExpression) {
-                    "($asserted)!!"
-                } else {
-                    "$asserted!!"
-                }
+                return "${RenderPostfixTarget(nonNull.Operand, indent)}!!"
             }
             case incDec is IncrementDecrementExpression {
                 return if incDec.IsPrefix {
@@ -963,7 +1012,7 @@ shared class GSharpPrinter {
                 return string.Empty
             }
             case conditionalAccess is ConditionalAccessExpression {
-                return "${RenderExpression(conditionalAccess.Target, indent)}?${RenderExpression(conditionalAccess.WhenNotNull, indent)}"
+                return "${RenderPostfixTarget(conditionalAccess.Target, indent)}?${RenderExpression(conditionalAccess.WhenNotNull, indent)}"
             }
             case interpolated is InterpolatedStringExpression {
                 return RenderInterpolatedString(interpolated, indent)
@@ -1058,16 +1107,12 @@ shared class GSharpPrinter {
     }
 
     private func RenderCollectionInitializer(collection CollectionInitializerExpression, indent int32) string {
-        // Canonical form: drop the empty `()` on a zero-argument GENERIC
-        // construction so `List[int32](){...}` renders as `List[int32]{...}`
-        // — gsc's parser recognises a bare `Type[args]{ ... }` as a collection
-        // initializer for ANY element shape (`BraceLooksLikeGenericCollectionInitializer`).
-        // A NON-generic zero-arg target (`IndexKeyed()`) has no such carve-out:
-        // gsc's bare `Identifier{ ... }` grammar commits to a STRUCT LITERAL
-        // (`Identifier :` fields only, `IsStructLiteralFollowingBrace`) and
-        // silently fails to parse a `key: value`/`[key] = value` collection
-        // element there (issue #1967) — so the `()` must stay so the parser
-        // takes its `LooksLikeCollectionInitializerBrace` path instead.
+        // Canonical form: drop `()` on a zero-argument generic construction when
+        // gsc's `BraceLooksLikeGenericCollectionInitializer` parses the brace as
+        // a collection initializer. Keep `()` for non-generic targets (#1967),
+        // empty braces, spread elements, and braces starting with an identifier
+        // key (`Identifier: value`, #6011), which `gsc` would parse as a struct
+        // literal.
         var target string
         if collection.Target == nil {
             // Issue #1567: a target-less collection initializer is the member
@@ -1076,15 +1121,16 @@ shared class GSharpPrinter {
             // property (lowered to `.Add(...)` calls by gsc).
             target = string.Empty
         } else if collection.Target is InvocationExpression invocation &&
-            invocation
-            .Arguments
-            .Count == 0 &&
-            invocation
-            .TypeArguments
-            .Count > 0 &&
-            !collection
-            .Elements
-            .Any((element CollectionInitializerElement) -> element.Value is SpreadElementExpression) {
+            invocation.Arguments.Count == 0 &&
+            invocation.TypeArguments.Count > 0 &&
+            collection.Elements.Count > 0 &&
+            !(
+            collection.Elements[0].Kind == CollectionInitializerElementKind.Keyed &&
+                collection.Elements[0].Key is IdentifierExpression
+        ) &&
+            !collection.Elements.Any(
+            (element CollectionInitializerElement) -> element.Value is SpreadElementExpression
+        ) {
             let typeArgs = "[${string.Join(", ", invocation.TypeArguments.Select(RenderType))}]"
             target = "${RenderPostfixTarget(invocation.Target, indent)}$typeArgs"
         } else {

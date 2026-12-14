@@ -90,9 +90,7 @@ internal shared class ImportedAssemblySemantics {
     internal func GetPrimaryConstructorMember(type Type, index int32) MemberInfo? {
         if !TryGetTypeSemantics(type, out var semantics) ||
             index < 0 ||
-            index >= semantics
-            .PrimaryConstructorParameterNames
-            .Length {
+            index >= semantics.PrimaryConstructorParameterNames.Length {
             return nil
         }
         let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
@@ -184,9 +182,7 @@ internal shared class ImportedAssemblySemantics {
             !TryGetTypeSemantics(type, out var semantics) ||
             !semantics.IsData ||
             index < 0 ||
-            index >= semantics
-            .PrimaryConstructorParameterNames
-            .Length {
+            index >= semantics.PrimaryConstructorParameterNames.Length {
             return nil
         }
         let tokens = semantics.PrimaryConstructorParameterFieldTokens
@@ -220,7 +216,7 @@ internal shared class ImportedAssemblySemantics {
             return nil
         }
         let name = names[index]
-        var baseType Type? = type.BaseType
+        var baseType Type? = ClrTypeUtilities.SafeGetBaseType(type)
         while baseType != nil {
             if ClrTypeUtilities.SafeGetFields(baseType, flags).Any((candidate FieldInfo) -> candidate.Name == name) {
                 return nil
@@ -231,16 +227,17 @@ internal shared class ImportedAssemblySemantics {
             if prop != nil {
                 return prop
             }
-            baseType = baseType.BaseType
+            baseType = ClrTypeUtilities.SafeGetBaseType(baseType)
         }
         return nil
     }
 
-    /// Checks CLR eligibility and the declaring G# assembly's inheritance policy.
+    /// Checks CLR eligibility, C# 15 closed-type metadata, and the declaring G# assembly's inheritance policy.
     /// @param type The imported base class.
     /// @returns Whether a different compilation may derive from the class.
-    func IsInheritableClass(type Type) bool -> type.IsClass &&
-        !type.IsSealed &&
+    func IsInheritableClass(type Type) bool -> type.IsClass && !type.IsSealed && !ClosedTypeMetadata.IsClosedType(
+        type
+    ) &&
         (!TryGetTypeSemantics(type, out var semantics) || semantics.InheritanceMode == ImportedInheritanceMode.Open)
 
     /// Issue #3329: looks up [`type`](paramref)'s magic-collection-field
@@ -306,7 +303,9 @@ internal shared class ImportedAssemblySemantics {
         @NotNullWhen(true) out semantics ImportedTypeSemantics?
     ) bool {
         semantics = nil
-        if type == nil || type.IsPrimitive || type.IsEnum || type.IsInterface || type.IsGenericTypeDefinition {
+        if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+            type.IsInterface ||
+            type.IsGenericTypeDefinition {
             return false
         }
         const InstanceAny = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -322,13 +321,9 @@ internal shared class ImportedAssemblySemantics {
         for method in ClrTypeUtilities.SafeGetMethods(type, InstanceAny) {
             let parameters = method.GetParameters()
             if string.Equals(method.Name, "PrintMembers", StringComparison.Ordinal) &&
-                method
-                .ReturnType
-                .FullName == "System.Boolean" &&
+                method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 1 &&
-                parameters[0]
-                .ParameterType
-                .FullName == "System.Text.StringBuilder" {
+                parameters[0].ParameterType.FullName == "System.Text.StringBuilder" {
                 hasPrintMembers = true
                 break
             }
@@ -349,7 +344,8 @@ internal shared class ImportedAssemblySemantics {
         // fail detection, so `PrintMembers` alone — a marker unique to
         // compiler-synthesized records — is the correct, sufficient
         // signature for the value-type case.
-        if !type.IsValueType && !hasReferenceAssemblyShape {
+        let isValueType = ClrTypeUtilities.SafeIsValueType(type)
+        if !isValueType && !hasReferenceAssemblyShape {
             var hasCopyConstructor = false
             for constructor in ClrTypeUtilities.SafeGetConstructors(type, InstanceAny) {
                 let parameters = constructor.GetParameters()
@@ -362,18 +358,17 @@ internal shared class ImportedAssemblySemantics {
             for method in ClrTypeUtilities.SafeGetMethods(type, BindingFlags.Public | BindingFlags.Instance) {
                 if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) && method.GetParameters()
                     .Length == 0 &&
-                    type.IsAssignableFrom(method.ReturnType) {
+                    ClrTypeUtilities.IsAssignableByName(type, method.ReturnType) {
                     hasClone = true
                     break
                 }
             }
-            let hasEqualityContract = type.GetProperty(
+            let hasEqualityContract = ClrTypeUtilities.SafeGetProperty(
+                type,
                 "EqualityContract",
                 BindingFlags.NonPublic | BindingFlags.Instance
             ) is {} equalityContractProperty &&
-                equalityContractProperty
-                .PropertyType
-                .FullName == "System.Type"
+                equalityContractProperty.PropertyType.FullName == "System.Type"
             if !hasCopyConstructor || !hasClone || !hasEqualityContract {
                 return false
             }
@@ -381,7 +376,7 @@ internal shared class ImportedAssemblySemantics {
         let (parameterNames, parameterFieldTokens, parameterProperties) = BuildRecordPrimaryConstructorShape(type)
         semantics = ImportedTypeSemantics(
             MetadataToken: type.MetadataToken,
-            IsValueType: type.IsValueType,
+            IsValueType: isValueType,
             IsData: true,
             PrimaryConstructorParameterNames: parameterNames,
             PrimaryConstructorParameterFieldTokens: parameterFieldTokens,
@@ -434,7 +429,7 @@ internal shared class ImportedAssemblySemantics {
             return false
         }
         var implementsSelfEquatable = false
-        for interfaceType in type.GetInterfaces() {
+        for interfaceType in ClrTypeUtilities.SafeGetInterfaces(type) {
             let arguments = if interfaceType.IsGenericType {
                 interfaceType.GetGenericArguments()
             } else {
@@ -464,48 +459,28 @@ internal shared class ImportedAssemblySemantics {
             let parameters = method.GetParameters()
             hasTypedEquals |= method.Name == "Equals" &&
                 !method.IsStatic &&
-                method
-                .ReturnType
-                .FullName == "System.Boolean" &&
+                method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 1 &&
-                parameters[0]
-                .ParameterType
-                .FullName == type.FullName
+                parameters[0].ParameterType.FullName == type.FullName
             hasEquality |= method.Name == "op_Equality" &&
                 method.IsStatic &&
-                method
-                .ReturnType
-                .FullName == "System.Boolean" &&
+                method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 2 &&
-                parameters[0]
-                .ParameterType
-                .FullName == type.FullName &&
-                parameters[1]
-                .ParameterType
-                .FullName == type.FullName
+                parameters[0].ParameterType.FullName == type.FullName &&
+                parameters[1].ParameterType.FullName == type.FullName
             hasInequality |= method.Name == "op_Inequality" &&
                 method.IsStatic &&
-                method
-                .ReturnType
-                .FullName == "System.Boolean" &&
+                method.ReturnType.FullName == "System.Boolean" &&
                 parameters.Length == 2 &&
-                parameters[0]
-                .ParameterType
-                .FullName == type.FullName &&
-                parameters[1]
-                .ParameterType
-                .FullName == type.FullName
+                parameters[0].ParameterType.FullName == type.FullName &&
+                parameters[1].ParameterType.FullName == type.FullName
             hasToString |= method.Name == "ToString" &&
                 !method.IsStatic &&
-                method
-                .ReturnType
-                .FullName == "System.String" &&
+                method.ReturnType.FullName == "System.String" &&
                 parameters.Length == 0
             hasGetHashCode |= method.Name == "GetHashCode" &&
                 !method.IsStatic &&
-                method
-                .ReturnType
-                .FullName == "System.Int32" &&
+                method.ReturnType.FullName == "System.Int32" &&
                 parameters.Length == 0
         }
         return hasTypedEquals && hasEquality && hasInequality && hasToString && hasGetHashCode
@@ -535,8 +510,7 @@ internal shared class ImportedAssemblySemantics {
             BindingFlags.Public | BindingFlags.Instance,
             (property PropertyInfo) -> property.GetMethod != nil &&
                 property.SetMethod != nil &&
-                property
-                .GetIndexParameters().Length == 0
+                property.GetIndexParameters().Length == 0
         ) {
             autoProperties.Add(property.Name, property)
         }
@@ -558,8 +532,7 @@ internal shared class ImportedAssemblySemantics {
             var allParametersMatch = true
             for parameter in parameters {
                 if !autoProperties.TryGetValue(parameter.Name ?? string.Empty, out var property) ||
-                    !ClrNullability
-                    .GetSignatureType(parameter).Equals(ClrNullability.GetSignatureType(property)) {
+                    !ClrNullability.GetSignatureType(parameter).Equals(ClrNullability.GetSignatureType(property)) {
                     allParametersMatch = false
                     break
                 }
@@ -622,9 +595,7 @@ internal shared class ImportedAssemblySemantics {
                 continue
             }
             if !string.Equals(attributeName, InternalsVisibleToAttributeFullName, StringComparison.Ordinal) ||
-                attribute
-                .ConstructorArguments
-                .Count == 0 {
+                attribute.ConstructorArguments.Count == 0 {
                 continue
             }
             if attribute.ConstructorArguments[0].Value is string friendName {

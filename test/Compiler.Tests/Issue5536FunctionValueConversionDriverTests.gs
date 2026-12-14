@@ -1592,16 +1592,11 @@ func Main() {
             "n++; # goto L; } return ~; }"
         let oracle = "using System;\nclass Box { public readonly int? Value; public Box(int? value) { Value = value; } }\n" +
             "class Program {\n    static int? Declared() " +
-            oracleBody
-            .Replace("#", "box = new Box(null);").Replace("~", "default(int?)") +
+            oracleBody.Replace("#", "box = new Box(null);").Replace("~", "default(int?)") +
             "\n    static int Kept() { Func<int> f = () => " +
-            oracleBody
-            .Replace("#", "n = n + 0;")
-            .Replace("box.Value; }", "box.Value.Value; }")
-            .Replace("~", "0") +
+            oracleBody.Replace("#", "n = n + 0;").Replace("box.Value; }", "box.Value.Value; }").Replace("~", "0") +
             "; return f(); }\n    static void Main() {\n        Func<int?> f = () => " +
-            oracleBody
-            .Replace("#", "box = new Box(null);").Replace("~", "default(int?)") +
+            oracleBody.Replace("#", "box = new Box(null);").Replace("~", "default(int?)") +
             ";\n        Console.Write(f() == null);\n        Console.Write(Declared() == null);\n" +
             "        Console.Write(Kept());\n    }\n}\n"
         Check(fixture, source, oracle, "TrueTrue1")
@@ -2046,14 +2041,14 @@ namespace FunctionControl {
                 "True"
             ),
             (
-                "var t = (\"x\", 0)\n            t = (NilSink.Maybe(), 1)\n            Console.Write(t.Item1 == \"x\")",
-                "var t = (\"x\", 0); t = (NilSink.Maybe(), 1); Console.Write(t.Item1 == \"x\");",
+                "var t (string?, int32) = (\"x\", 0)\n            t = (NilSink.Maybe(), 1)\n            Console.Write(t.Item1 == \"x\")",
+                "(string?, int) t = (\"x\", 0); t = (NilSink.Maybe(), 1); Console.Write(t.Item1 == \"x\");",
                 "True"
             ),
             (
-                "let t (string?, string, int32) = (s, NilSink.Maybe(), 1)\n" +
+                "let t (string?, string?, int32) = (s, NilSink.Maybe(), 1)\n" +
                     "            Console.Write(t.Item1 == nil && t.Item2 == \"x\")",
-                "(string?, string, int) t = (s, NilSink.Maybe(), 1); Console.Write(t.Item1 == null && t.Item2 == \"x\");",
+                "(string?, string?, int) t = (s, NilSink.Maybe(), 1); Console.Write(t.Item1 == null && t.Item2 == \"x\");",
                 "True"
             ),
             (
@@ -2384,8 +2379,7 @@ class Program {
             fixture,
             NoConversionPrelude +
                 "func FT(x (string, int32)) int32 -> x.Item1.Length\nfunc Main() {\n" +
-                BranchValueBody
-                .Replace("|", statement).Replace("#", "s = nil") + "\n}\n",
+                BranchValueBody.Replace("|", statement).Replace("#", "s = nil") + "\n}\n",
             value
         )
     }
@@ -2498,7 +2492,7 @@ class Program {
 
     /// Issue #5603 (review of 9910e997): the natural result of a speculative literal also checks the narrowing
     /// uses of its original `return` values, which the lambda body records where they bind, whatever target
-    /// conversion runs. With `Po(Func<object>, int)` and `Po(object, long)`, the target `object` reads the declared
+    /// conversion runs. With `Po(Func<object?>, int)` and `Po(object, long)`, the target `object?` reads the declared
     /// `Pet` and takes the nullable `return`, so the delegate is selected and returns the replacement `int32`, as in
     /// C#.
     @Fact
@@ -2573,9 +2567,7 @@ class Program {
                 .Select(
                 (error(Code string, Line int32, Column int32)) -> error.Code + " (" + error.Line.ToString() +
                     "," +
-                    error
-                    .Column
-                    .ToString() + ")"
+                    error.Column.ToString() + ")"
             )
                 .ToArray()
         }
@@ -4250,7 +4242,7 @@ namespace FunctionControl {
         public static bool IsNilParams<T>(params T?[] xs) where T : class => xs[0] == null;
         public static T IdentityDefault<T>(T value = default!) => value;
         public static T First<T>(params T[] xs) => xs[0];
-        public static string Po(System.Func<object> f, int x) => "F" + f();
+        public static string Po(System.Func<object?> f, int x) => "F" + f();
         public static string Po(object o, long x) => "O" + ((System.Delegate)o).DynamicInvoke();
         public static string Pz(object o, long x) => "O" + ((System.Delegate)o).DynamicInvoke();
         public static string Pa(System.Func<long> f, int x) => "F";

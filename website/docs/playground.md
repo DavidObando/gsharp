@@ -1,57 +1,55 @@
 ---
-title: "Playground (status)"
+title: "Try G#"
 draft: false
-description: "Understand the current browser-playground status and how to try G# locally today."
+description: "Try G# locally in under a minute using the .NET templates, the gsi REPL, or single-file gsc execution, plus browser-playground status."
 ---
 
-# Playground (status)
+# Try G#
 
-A live browser Playground is intentionally deferred for this release. The current documentation site is static and hosted on GitHub Pages, while running G# code requires `gsc` to parse, bind, emit, and execute the program in a .NET process.
+You can go from zero to running G# on your machine in under a minute using the standard .NET SDK.
 
-## Why it is deferred
+## 1. Create a project with `dotnet new`
 
-The Go Playground is backed by a separate sandbox service that compiles and runs programs with CPU, memory, network, filesystem, and time limits. G# needs the same class of backend. GitHub Pages can serve HTML, CSS, JavaScript, and static assets, but it cannot run `gsc`, start isolated .NET processes, enforce resource limits, or clean up execution environments.
-
-A safe public G# Playground would need at least:
-
-- process or container isolation for every run;
-- CPU, memory, wall-clock, stdout/stderr, network, and filesystem limits;
-- deterministic cleanup after each request;
-- rate limiting and abuse monitoring;
-- a deployment target separate from GitHub Pages;
-- a strategy for diagnostics, runtime output, and possibly snippet sharing.
-
-Without that sandbox, accepting arbitrary source code from the public internet would be unsafe.
-
-## Possible future architecture
-
-A future Playground could keep the documentation site static and add an isolated backend service.
-
-```text
-Browser editor on GitHub Pages → HTTPS API → sandboxed .NET worker → gsc → stdout/stderr/diagnostics
-```
-
-One practical shape would be:
-
-1. A static React or Docusaurus frontend embedded in the docs site.
-2. A separately hosted API, for example on Azure Container Apps, Fly.io, or another container platform.
-3. Per-request workers that invoke `gsc` for immediate emitted execution inside a locked-down container.
-4. Strict resource budgets and no ambient network or filesystem access from the user program.
-5. Optional snippet sharing through encoded URLs or a small persistent store.
-
-## What to use now
-
-Use the local toolchain and the static Tour while the live Playground is deferred:
-
-- install G# locally with the [installation guide](getting-started/install.md);
-- work through the [Tour](tour/index.md);
-- run examples with `dotnet run` for `.gsproj` projects or `gsc` for direct compiler experiments.
+Install the published G# templates and run a starter console app:
 
 ```bash
-dotnet new install Gsharp.Templates::0.5.212
+dotnet new install Gsharp.Templates::0.6.85
 dotnet new gsharp-console -n MyApp
 cd MyApp
 dotnet run
 ```
 
-The goal is to add browser execution later without compromising user safety or repository hosting simplicity.
+See the [installation guide](getting-started/install.md) for prerequisites and editor setup, then follow the [15-minute Tour](tour/index.md).
+
+## 2. Launch in GitHub Codespaces
+
+Prefer to try G# in a cloud workspace without installing anything locally? Open a preconfigured container with the .NET SDK, G# templates, and VS Code extension ready to go:
+
+[Open G# in GitHub Codespaces →](https://codespaces.new/DavidObando/gsharp)
+
+## 3. Explore interactively with `gsi`
+
+Want to test an expression, nullable binding, or .NET API without creating a project? Use the interactive REPL (`gsi`):
+
+- Evaluate statements and expressions line by line.
+- Run standalone `.gs` scripts directly.
+- See [REPL and scripts](tooling/repl.md) for setup and commands.
+
+## 4. Compile and run a single file with `gsc`
+
+For focused compiler experiments without a `.gsproj`, invoke `gsc` directly on a single `.gs` file. See the [Compiler CLI reference](tooling/gsc.md) for options and examples.
+
+## Browser playground status
+
+A hosted browser playground is not yet available because this documentation site is static on GitHub Pages, while executing G# requires an isolated .NET worker running `gsc` with strict CPU, memory, wall-clock, filesystem, and network sandboxing.
+
+<details>
+<summary>Planned architecture for a future browser playground</summary>
+
+```text
+Browser editor on GitHub Pages → HTTPS API → sandboxed .NET worker → gsc → stdout/stderr/diagnostics
+```
+
+A future hosted playground would keep the docs static and add a separately deployed, container-isolated execution backend (for example on Azure Container Apps or Fly.io) with per-request resource budgets, rate limiting, and optional snippet sharing.
+
+</details>

@@ -56,12 +56,59 @@ internal partial class OverloadResolver {
         paramsElementTypeOverride TypeSymbol? = nil,
         method MethodInfo? = nil,
         receiverType TypeSymbol? = nil,
-        parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil
+        parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
+        callerInfo CallerInfoContext = default(CallerInfoContext)
     ) ImmutableArray[BoundExpression] {
+        let effectiveCallerInfo = if callerInfo.HasCallSite {
+            callerInfo
+        } else {
+            CallerInfo.ForClrCall(
+                callSyntax.Location,
+                getCurrentFunction(),
+                parameters,
+                callSyntax.Arguments,
+                parameterMapping,
+                receiverArgCount
+            )
+        }
         let paramsIndex = parameters.Length - 1
         let paramArrayType = parameters[paramsIndex].ParameterType
         let elementClrType Type? = paramArrayType.GetElementType()
-        var elementTypeSymbol = paramsElementTypeOverride ??
+        let PeelParamsSliceElement = func (paramType TypeSymbol?) TypeSymbol? {
+            if paramType == nil {
+                return nil
+            }
+            let current = paramType.UnwrapAnyNullability()
+            if current is SliceTypeSymbol slice {
+                return slice.ElementType
+            }
+            if current.HasNullabilityAnnotation {
+                let elements = current.GetElementPositions()
+                if elements.Length == 1 {
+                    return elements[0]
+                }
+            }
+            return nil
+        }
+        var overrideParamType TypeSymbol? = nil
+        parameterTypeOverrides?.TryGetValue(paramsIndex, out overrideParamType)
+        let resolvedParamsElement = paramsElementTypeOverride ??
+            PeelParamsSliceElement(overrideParamType) ??
+            (
+            if method != nil {
+                PeelParamsSliceElement(
+                    MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                        receiverType,
+                        method,
+                        paramsIndex,
+                        symbolicMethodTypeArgs
+                    )
+                )
+            } else {
+                default(TypeSymbol?)
+            }
+        )
+        var elementTypeSymbol = resolvedParamsElement ??
             (
             if elementClrType == nil {
                 TypeSymbol.Object
@@ -69,31 +116,39 @@ internal partial class OverloadResolver {
                 GetParamsElementTypeSymbol(parameters[paramsIndex], elementClrType)
             }
         )
-        if !symbolicMethodTypeArgs.IsDefaultOrEmpty &&
-            parameters[paramsIndex].Member is MethodInfo method &&
-            method
-            .IsGenericMethod {
-            let openMethod = if method.IsGenericMethodDefinition {
-                method
+        if resolvedParamsElement == nil &&
+            !symbolicMethodTypeArgs.IsDefaultOrEmpty &&
+            parameters[paramsIndex].Member is MethodInfo paramsMethod &&
+            paramsMethod.IsGenericMethod {
+            let openMethod = if paramsMethod.IsGenericMethodDefinition {
+                paramsMethod
             } else {
-                method.GetGenericMethodDefinition()
+                paramsMethod.GetGenericMethodDefinition()
             }
             let openParameters = openMethod.GetParameters()
-            let openElementType Type? = openParameters[paramsIndex].ParameterType.GetElementType()
-            if openElementType != nil {
-                let symbolicElementType = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                    openElementType,
+            if paramsIndex >= 0 &&
+                paramsIndex < openParameters.Length &&
+                openParameters[paramsIndex].ParameterType.IsArray {
+                let effectiveMethodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                    paramsMethod,
+                    symbolicMethodTypeArgs
+                )
+                let openParamsType = MemberLookup.GetClrOpenParameterConversionTargetTypeSymbol(
+                    openParameters[paramsIndex],
                     openDefinition: nil,
                     typeArguments: default(ImmutableArray[TypeSymbol]),
-                    openMethodDefinition: openMethod,
-                    methodTypeArguments: symbolicMethodTypeArgs
+                    openMethod: openMethod,
+                    methodTypeArguments: effectiveMethodTypeArgs
                 )
-                if TypeSymbol.RequiresSymbolicProjection(symbolicElementType) {
-                    elementTypeSymbol = if elementTypeSymbol.ReferenceNullability == ReferenceNullabilityKind.Nullable {
-                        NullabilityImportRule.ApplyOpenSlot(symbolicElementType, ClrNullabilityState.Annotated)
-                    } else {
+                if PeelParamsSliceElement(openParamsType) is {} symbolicElementType &&
+                    (
+                    TypeSymbol.RequiresSymbolicProjection(symbolicElementType) || TypeSymbol.ContainsTupleType(
                         symbolicElementType
-                    }
+                    ) ||
+                        TypeSymbol.ContainsSourceArrayShape(symbolicElementType) ||
+                        symbolicElementType.ReferenceNullability == ReferenceNullabilityKind.Platform
+                ) {
+                    elementTypeSymbol = symbolicElementType
                 }
             }
         }
@@ -142,7 +197,8 @@ internal partial class OverloadResolver {
                         method,
                         receiverType,
                         symbolicMethodTypeArgs,
-                        parameterType
+                        parameterType,
+                        effectiveCallerInfo
                     )
                 }
             }
@@ -179,7 +235,8 @@ internal partial class OverloadResolver {
                     method,
                     receiverType,
                     symbolicMethodTypeArgs,
-                    parameterType
+                    parameterType,
+                    effectiveCallerInfo
                 )
             )
         }
@@ -198,17 +255,25 @@ internal partial class OverloadResolver {
         sourceIndex int32,
         receiverArgCount int32
     ) BoundExpression {
-        let arg = conversions.ResolveReboundSibling(arg)
+        var arg = conversions.ResolveReboundSibling(arg)
         let conversionSyntaxIndex = sourceIndex - receiverArgCount
+        let elementSyntax ExpressionSyntax? = if callSyntax != nil &&
+            conversionSyntaxIndex >= 0 &&
+            conversionSyntaxIndex < callSyntax.Arguments.Count {
+            UnwrapNamedArgumentValue(callSyntax.Arguments[conversionSyntaxIndex])
+        } else {
+            default(ExpressionSyntax?)
+        }
         let location = if callSyntax != nil &&
             conversionSyntaxIndex >= 0 &&
-            conversionSyntaxIndex < callSyntax
-            .Arguments
-            .Count {
+            conversionSyntaxIndex < callSyntax.Arguments.Count {
             callSyntax.Arguments[conversionSyntaxIndex].Location
         } else {
             callSyntax?.Location ?? default(TextLocation)
         }
+        // Issue #6480: rebind deferred or unified branchy elements against the
+        // symbolic `params` element type before checking for Error types.
+        arg = FinalizeBranchyArgument(arg, elementSyntax, elementTypeSymbol)
         if ClrOverloadResolution.IsMethodGroupArgument(arg) {
             return conversions.BindConversion(location, arg, elementTypeSymbol)
         }
@@ -301,7 +366,11 @@ internal partial class OverloadResolver {
                 expectedType,
                 argument.Type ?? TypeSymbol.Error
             )
-            result = BoundErrorExpression(lambda)
+            result = if argument is BoundErrorExpression {
+                argument
+            } else {
+                BoundErrorExpression.WithFailedOperands(argument)
+            }
             return true
         }
         using let diagnosticTransaction = Diagnostics.BeginTransaction()
@@ -418,7 +487,8 @@ internal partial class OverloadResolver {
     private func FinalizeBranchyArgument(
         argument BoundExpression?,
         argumentSyntax ExpressionSyntax?,
-        expectedType TypeSymbol?
+        expectedType TypeSymbol?,
+        requireConvertibleUnifiedRebind bool = false
     ) BoundExpression {
         var argument = argument
         if argument != nil {
@@ -463,8 +533,7 @@ internal partial class OverloadResolver {
             argument.Type != nil &&
             argument.Type != TypeSymbol.Error &&
             argument.Type != expectedType &&
-            !Conversion
-            .Classify(
+            !Conversion.Classify(
             argument.Type,
             Invariant.Required(
                 expectedType,
@@ -472,8 +541,24 @@ internal partial class OverloadResolver {
                 expression: "expectedType"
             )
         )
-            .IsImplicit {
-            var inner ExpressionSyntax? = argumentSyntax
+            .IsImplicit &&
+            !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
+            (
+            !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                argument,
+                Invariant.Required(
+                    expectedType,
+                    "a usable branchy argument target type is non-null",
+                    expression: "expectedType"
+                ),
+                conversions
+            )
+        ) {
+            var inner ExpressionSyntax? = if argumentSyntax != nil {
+                UnwrapNamedArgumentValue(argumentSyntax)
+            } else {
+                argument.Syntax as ExpressionSyntax
+            }
             while inner is ParenthesizedExpressionSyntax parenthesized {
                 inner = parenthesized.Expression
             }
@@ -537,6 +622,59 @@ internal partial class OverloadResolver {
             argumentNames = ImmutableArray.Create(names)
         }
         return ok
+    }
+
+    /// Binds call arguments after an early call rejection so argument diagnostics and
+    /// semantic-model answers remain available without double-binding (#6278, #6284).
+    /// @param arguments The call's argument list.
+    internal func BindCallArgumentsForErrorRecovery(
+        arguments GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]
+    ) {
+        if arguments.Count == 0 {
+            return
+        }
+        binderCtx.ExpectCallArguments(arguments)
+        for argument in arguments {
+            let inner = UnwrapNamedArgumentValue(argument)
+            let boundArg = if inner is RefArgumentExpressionSyntax refArg {
+                bindRefArgumentExpression(refArg, nil)
+            } else {
+                bindExpression(inner)
+            }
+            ApplySubExpressionNarrowingEffects(inner, boundArg)
+        }
+    }
+
+    /// Binds call arguments after an argument-layout failure so the semantic model keeps
+    /// argument answers without emitting extra diagnostics or leaking state (#6221).
+    internal func BindCallArgumentsForLayoutRecovery(
+        arguments GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax],
+        preserveInlineOutDeclarations bool = false
+    ) {
+        if arguments.Count == 0 {
+            return
+        }
+        let diagMark = Diagnostics.Count
+        let narrowing = CaptureNarrowingBindSnapshot()
+        binderCtx.ExpectCallArguments(arguments)
+        for argument in arguments {
+            let inner = UnwrapNamedArgumentValue(argument)
+            let boundArg = if inner is RefArgumentExpressionSyntax refArg {
+                bindRefArgumentExpression(refArg, nil)
+            } else {
+                bindExpression(inner)
+            }
+            ApplySubExpressionNarrowingEffects(inner, boundArg)
+        }
+        for argument in arguments {
+            if preserveInlineOutDeclarations &&
+                UnwrapNamedArgumentValue(argument) is RefArgumentExpressionSyntax{IsInlineDeclaration: true} {
+                continue
+            }
+            Scope.RemoveVariablesDeclaredInSpan(argument.SyntaxTree, argument.Span)
+        }
+        RestoreNarrowingBindSnapshot(narrowing)
+        Diagnostics.TruncateTo(diagMark)
     }
 
     // Named binding stores arguments in parameter order, but evaluation remains
@@ -677,7 +815,7 @@ internal partial class OverloadResolver {
             // Pure positional: pad with nulls when fewer args than parameters and
             // optional slots are permitted.
             if sourceArguments.Count == parameterCount || isOptionalAt == nil {
-                let identitySyntax = [sourceArguments.Count]ExpressionSyntax
+                let identitySyntax = [sourceArguments.Count]ExpressionSyntax?
                 for var i = 0; i < sourceArguments.Count; i++ {
                     identitySyntax[i] = sourceArguments[i]
                 }
@@ -685,7 +823,7 @@ internal partial class OverloadResolver {
                 permutedBound = sourceBound
                 return true
             }
-            let paddedSyntax = [parameterCount]ExpressionSyntax
+            let paddedSyntax = [parameterCount]ExpressionSyntax?
             let paddedBound = [parameterCount]BoundExpression
             let supplied = if sourceArguments.Count < parameterCount {
                 sourceArguments.Count
@@ -1230,17 +1368,12 @@ internal partial class OverloadResolver {
             // `params T[]` element is not oblivious at all — §2 gives it the
             // substituted argument's own nullability, issue #4361 — so this peel
             // exposes whatever `ClrNullability`'s projection decided for it.)
-            var parameterType = ClrNullability.GetParameterTypeSymbol(parameter)
-            parameterType = switch parameterType {
-                case nullableArray is NullableTypeSymbol: nullableArray.UnderlyingType
-                case platformArray is PlatformTypeSymbol: platformArray.UnderlyingType
-                default: parameterType
-            }
+            let parameterType = ClrNullability.GetParameterTypeSymbol(parameter).UnwrapAnyNullability()
             // A parameter that states nothing about its element positions (no
             // annotation wrapper) has an element type with no nullability to
             // read, which is the element CLR type as it stands.
-            return if parameterType is NullabilityAnnotatedTypeSymbol annotated {
-                annotated.GetTypeArgumentSymbolForClrType(elementClrType)
+            return if parameterType.TryGetAnnotatedTypeArgumentForClrType(elementClrType, out var annotatedElem) {
+                annotatedElem
             } else {
                 TypeSymbol.FromClrTypeWithoutNullability(elementClrType, NullabilityFreeReason.TypeStructure)
             }
@@ -1265,7 +1398,10 @@ internal partial class OverloadResolver {
             parameterName string,
             ref hasErrors bool
         ) BoundExpression {
-            let argument = conversions.ResolveReboundSibling(argument)
+            var argument = conversions.ResolveReboundSibling(argument)
+            if conversions.TryRebindBranchyArgument(argument, elementType, out var reboundBranchy) {
+                argument = reboundBranchy
+            }
             let argType TypeSymbol? = argument.Type
             // Unknown/error argument, or an open (unsubstituted) element type whose
             // members are erased: leave the argument untouched. Open element types
@@ -1395,11 +1531,20 @@ internal partial class OverloadResolver {
         /// @returns The bound default-value argument for the omitted slot.
         internal func CreateOptionalUserDefaultArgument(
             parameter ParameterSymbol,
-            parameterType TypeSymbol? = nil
+            parameterType TypeSymbol? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) BoundExpression {
             let effectiveType = parameterType ?? parameter.Type
             if !parameter.HasExplicitDefaultValue {
                 return BoundDefaultExpression(nil, effectiveType)
+            }
+            if callerInfo.HasCallSite && CallerInfo.TryCreateArgument(
+                parameter.CallerInfo,
+                parameter.Name,
+                effectiveType,
+                callerInfo
+            ) is {} callerInfoArgument {
+                return callerInfoArgument
             }
             return ConversionClassifier.CreateConstantDefaultArgument(parameter.ExplicitDefaultValue, effectiveType)
         }
@@ -1471,7 +1616,8 @@ internal partial class OverloadResolver {
             method MethodInfo? = nil,
             receiverType TypeSymbol? = nil,
             symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil
+            parameterTypeOverrides IReadOnlyDictionary[int32, TypeSymbol]? = nil,
+            callerInfo CallerInfoContext = default(CallerInfoContext)
         ) ImmutableArray[BoundExpression] {
             if parameterMapping.IsDefault {
                 // No named-argument reordering required — preserve the existing
@@ -1482,7 +1628,8 @@ internal partial class OverloadResolver {
                     method,
                     receiverType,
                     symbolicMethodTypeArgs,
-                    parameterTypeOverrides
+                    parameterTypeOverrides,
+                    callerInfo
                 )
                 if !HasHandlerSourceForwarding(orderedArguments) {
                     return orderedArguments
@@ -1507,7 +1654,8 @@ internal partial class OverloadResolver {
                         method,
                         receiverType,
                         symbolicMethodTypeArgs,
-                        parameterType
+                        parameterType,
+                        callerInfo
                     )
                 }
             }
@@ -1786,9 +1934,7 @@ internal partial class OverloadResolver {
         private func IsByRefInterpolatedHandlerArgument(argument BoundExpression, expected RefKind) bool {
             return argument is BoundInterpolatedStringExpression interp &&
                 interp.Handler != nil &&
-                interp
-                .Handler
-                .HandlerRefKind == expected
+                interp.Handler.HandlerRefKind == expected
         }
     }
 }

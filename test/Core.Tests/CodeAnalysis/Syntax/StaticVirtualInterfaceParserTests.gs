@@ -132,10 +132,8 @@ interface IFoo {
 
     @Fact
     func NonFunc_InInterfaceSharedBlock_ReportsGS0330() {
-        // Issue #1030: `var`/`let`/`const` interface static state and `prop`
-        // static-virtual properties parse cleanly inside a shared block. A
-        // non-field, non-func, non-prop member (e.g. `event`) is still
-        // rejected with GS0330.
+        // Unsupported members (such as `event`) inside an interface `shared`
+        // block report GS0330 at the member start with accurate wording.
         const source = `package P
 interface IFoo {
     shared {
@@ -143,7 +141,68 @@ interface IFoo {
     }
 }`
         let tree = SyntaxTree.Parse(source)
-        Assert.Contains(tree.Diagnostics, (d Diagnostic) -> d.Id == "GS0330")
+        let diagnostic = Assert.Single(tree.Diagnostics.Where((d Diagnostic) -> d.Id == "GS0330"))
+        Assert.Equal(3, diagnostic.Location.StartLine)
+        Assert.Equal(8, diagnostic.Location.StartCharacter)
+        Assert.Equal("event", diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+        Assert.Equal(
+            "Only 'func', 'prop', 'var', 'let', and 'const' members are allowed inside the 'shared' block of interface 'IFoo'; 'init' blocks and other members are not supported.",
+            diagnostic.Message
+        )
+        Assert.DoesNotContain("Only 'func' members", diagnostic.Message)
+        Assert.DoesNotContain("interface static state is not supported", diagnostic.Message)
+    }
+
+    @Fact
+    func InitBlock_InInterfaceSharedBlock_ReportsGS0330WithAccurateWording() {
+        // Issue #6374: interface static fields use declaration initializers,
+        // and user-written `shared { init { ... } }` blocks report GS0330
+        // without claiming that interface static state is unsupported.
+        const source = `package P
+interface I {
+    shared {
+        var V int32 = 1
+        let L int32 = 2
+        init { V = 3 }
+    }
+}`
+        let tree = SyntaxTree.Parse(source)
+        let diagnostic = Assert.Single(tree.Diagnostics.Where((d Diagnostic) -> d.Id == "GS0330"))
+        Assert.Equal(5, diagnostic.Location.StartLine)
+        Assert.Equal(8, diagnostic.Location.StartCharacter)
+        Assert.Equal("init", diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+        Assert.Equal(
+            "Only 'func', 'prop', 'var', 'let', and 'const' members are allowed inside the 'shared' block of interface 'I'; 'init' blocks and other members are not supported.",
+            diagnostic.Message
+        )
+        Assert.DoesNotContain("Only 'func' members", diagnostic.Message)
+        Assert.DoesNotContain("interface static state is not supported", diagnostic.Message)
+    }
+
+    @Fact
+    func SupportedMembers_InInterfaceSharedBlock_ParseWithoutGS0330() {
+        // All member kinds accepted by ParseInterfaceSharedBlock parse cleanly
+        // without GS0330: `func`, `prop`, `var`, `let`, and `const`.
+        const source = `package P
+interface IAll {
+    shared {
+        func AbstractOp() int32;
+        func DefaultOp() int32 { return 1 }
+        private func Helper() int32 { return 2 }
+        prop AbstractProp int32 { get; }
+        prop DefaultProp int32 { get { return 3 } }
+        var Count int32 = 1
+        let Label string = "c"
+        const Max int32 = 100
+        internal var InternalCount int32 = 4
+    }
+}`
+        let tree = SyntaxTree.Parse(source)
+        Assert.Empty(tree.Diagnostics)
+        let iface = FindInterface(tree, "IAll")
+        Assert.Equal(3, iface.Methods.Length)
+        Assert.Equal(2, iface.Properties.Length)
+        Assert.Equal(4, iface.StaticFields.Length)
     }
 
     @Fact

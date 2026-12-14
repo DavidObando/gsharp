@@ -2,6 +2,7 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Symbols
 import Gsharp.Values
 import System
 import System.IO
@@ -32,7 +33,8 @@ class FixedArrayCopyBridgeTests {
         )
             .Replace(
             "@assembly: AssemblyMetadata",
-            "@assembly: AssemblyVersion(\"0.5.0.0\")\n@assembly: AssemblyMetadata",
+            "@assembly: AssemblyVersion(\"" + FixedArrayAbi.ExpectedOwnerVersion.ToString() +
+                "\")\n@assembly: AssemblyMetadata",
             StringComparison.Ordinal
         )
         let runtime = fixture.Compile(

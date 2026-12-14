@@ -74,14 +74,14 @@ class Holder1611B[T] {
         }
         // Static add/remove on a constructed generic type: same bare-FieldDef
         // (ldsfld/ldsflda) crash as the instance case above.
-        ev.AddMethod!!.Invoke(nil, []object{handler})
+        ev.AddMethod!!.Invoke(nil, []object? {handler})
         let backingField FieldInfo? = closedType.GetField("Changed", BindingFlags.NonPublic | BindingFlags.Static)
         var del Delegate? = backingField!!.GetValue(nil) as Delegate
         Assert.NotNull(del)
         del!!.DynamicInvoke()
         Assert.True(invoked)
         invoked = false
-        ev.RemoveMethod!!.Invoke(nil, []object{handler})
+        ev.RemoveMethod!!.Invoke(nil, []object? {handler})
         del = backingField!!.GetValue(nil) as Delegate
         Assert.Null(del)
         Assert.False(invoked)

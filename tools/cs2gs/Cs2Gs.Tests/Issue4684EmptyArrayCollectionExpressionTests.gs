@@ -454,9 +454,41 @@ namespace Demo
         }
     }
 }`)
-        let result = EmittedOracle.Evaluate(printed + "\nC.Check()")
-        Assert.Empty(result.Diagnostics)
-        Assert.True(Assert.IsType[bool](result.Value))
+        // Issue #5765: compile with gsc and execute out-of-process with strict
+        // ILVerify instead of EmittedOracle's collectible ALC, which hits an
+        // upstream .NET 11.0.0 RyuJIT SIGSEGV in ABIPassingSegment::GetStackOffset
+        // (reproducible identically on pure Roslyn C# 15 for this class shape).
+        let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
+        Assert.NotNull(compiler)
+        let directory = Path.Combine(AppContext.BaseDirectory, "issue-4684-check", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let sourcePath = Path.Combine(directory, "Check.gs")
+            let assemblyPath = Path.Combine(directory, "Check.dll")
+            File.WriteAllText(sourcePath, printed + "\nfunc Main() { System.Console.Write(C.Check()) }\n")
+            let compiled = GscInvoker(compiler!!).Compile(
+                []string{sourcePath},
+                assemblyPath,
+                TargetKind.Exe,
+                Array.Empty[string]()
+            )
+            Assert.True(compiled.Succeeded, compiled.Output)
+            let verifyArgs = List[string]{"tool", "run", "ilverify", assemblyPath, "-s", "System.Private.CoreLib"}
+            let references = Assert.IsType[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            for reference in references.Split(Path.PathSeparator) {
+                verifyArgs.Add("-r")
+                verifyArgs.Add(reference)
+            }
+            let verified = ProcessRunner.Run("dotnet", verifyArgs)
+            Assert.False(verified.TimedOut, verified.Output)
+            Assert.Equal(0, verified.ExitCode)
+            let run = ProcessRunner.Run("dotnet", []string{assemblyPath})
+            Assert.False(run.TimedOut, run.Output)
+            Assert.Equal(0, run.ExitCode)
+            Assert.Equal("True", run.Stdout)
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
     }
 
     @Fact

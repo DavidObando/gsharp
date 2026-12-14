@@ -49,6 +49,19 @@ internal partial class DeclarationBinder {
     /// Silent when the attribute is absent.
     /// @param function The member to validate.
     private func ValidateUnscopedRefPlacement(function FunctionSymbol) {
+        if function.OverriddenMethod is {} overriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                overriddenMethod,
+                "overridden member '${overriddenMethod.Name}'"
+            )
+        } else if function.ExternalOverriddenMethod is {} externalOverriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                externalOverriddenMethod,
+                "overridden member '${externalOverriddenMethod.DeclaringType?.Name}.${externalOverriddenMethod.Name}'"
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(function.Attributes)
         if annotation == nil {
             return
@@ -83,6 +96,20 @@ internal partial class DeclarationBinder {
     /// @param property The property or indexer to validate.
     /// @param owner The declaring type.
     private func ValidateUnscopedRefPlacement(property PropertySymbol, owner TypeSymbol?) {
+        if property.OverriddenProperty is {} overriddenProperty {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                overriddenProperty.Parameters,
+                "overridden property '${overriddenProperty.Name}'"
+            )
+        } else if property.ExternalOverriddenGetter != nil || property.ExternalOverriddenSetter != nil {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                property.ExternalOverriddenGetter ?? property.ExternalOverriddenSetter,
+                "overridden property '${property.ExternalOverrideContainingType?.Name}.${property.Name}'",
+                excludeTrailingValueParameter: property.ExternalOverriddenGetter == nil
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(property.Attributes)
         if annotation == nil {
             return
@@ -161,8 +188,7 @@ internal partial class DeclarationBinder {
         if implementationAttribute != nil &&
             enforceContract &&
             !slotHasUnscopedRef &&
-            reportedUnscopedRefDiagnostics
-            .Add(implementationAttribute.Syntax) {
+            reportedUnscopedRefDiagnostics.Add(implementationAttribute.Syntax) {
             Diagnostics.ReportUnscopedRefInvalidTarget(
                 implementationAttribute.Syntax.Location,
                 "cannot be applied because $slotDescription does not have @UnscopedRef"
@@ -178,6 +204,7 @@ internal partial class DeclarationBinder {
         typeParameterMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(implementation.Parameters, slot.Parameters, slotDescription)
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -209,6 +236,12 @@ internal partial class DeclarationBinder {
         slotDescription string,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slotGetter ?? slotSetter,
+            slotDescription,
+            excludeTrailingValueParameter: slotGetter == nil
+        )
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -228,6 +261,119 @@ internal partial class DeclarationBinder {
             slotDescription + " setter",
             enforceInterfaceContract
         )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot FunctionSymbol,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        let slotOffset = if slot.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot.Parameters,
+            slotDescription,
+            implOffset,
+            slotOffset
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot MethodInfo?,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot,
+            slotDescription,
+            implOffset,
+            excludeTrailingValueParameter: false
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotParameters ImmutableArray[ParameterSymbol],
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        slotParamOffset int32 = 0
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotParameters.IsDefaultOrEmpty {
+            return
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let slotCount = slotParameters.Length - slotParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i + slotParamOffset]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                !slotParam.HasUnscopedRef &&
+                slotParam.UsesUpdatedEscapeRules &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '${slotParam.Name}' does not have @UnscopedRef"
+                )
+            }
+        }
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotMethod MethodInfo?,
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        excludeTrailingValueParameter bool = false
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotMethod == nil {
+            return
+        }
+        let slotParameters = slotMethod.GetParameters()
+        let slotCount = if excludeTrailingValueParameter && slotParameters.Length > 0 {
+            slotParameters.Length - 1
+        } else {
+            slotParameters.Length
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(
+                slotParam
+            ) &&
+                !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                let slotParamName = slotParam.Name ?? "arg$i"
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
+                )
+            }
+        }
     }
 
     private func ValidateUnscopedRefAccessorContract(
@@ -330,6 +476,103 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func ValidateUnscopedRefMetadataParameterContracts(
+        implementation FunctionSymbol,
+        slot MetadataMethodSymbol,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefMetadataParameterContracts(
+            implementation.Parameters,
+            slot,
+            slotDescription,
+            implOffset,
+            excludeTrailingValueParameter: false
+        )
+    }
+
+    private func ValidateUnscopedRefMetadataParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotMethod MetadataMethodSymbol?,
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        excludeTrailingValueParameter bool = false
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotMethod == nil {
+            return
+        }
+        let module = slotMethod.Owner.Module
+        if !DeclarationBinderHandleQueries.MetadataUsesUpdatedEscapeRules(module) {
+            return
+        }
+        let slotParameters = slotMethod.Signature.Parameters
+        let slotCount = if excludeTrailingValueParameter && slotParameters.Length > 0 {
+            slotParameters.Length - 1
+        } else {
+            slotParameters.Length
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                !DeclarationBinderHandleQueries.HasMetadataUnscopedRef(module, slotParam.Handle) &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                let slotParamName = if string.IsNullOrEmpty(slotParam.Name) {
+                    "arg$i"
+                } else {
+                    slotParam.Name
+                }
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
+                )
+            }
+        }
+    }
+
+    private func ValidateUnscopedRefMetadataPropertyContract(
+        implementation PropertySymbol,
+        slotProperty MetadataPropertySymbol,
+        slotGetter MetadataMethodSymbol?,
+        slotSetter MetadataMethodSymbol?,
+        slotDescription string,
+        enforceInterfaceContract bool = false
+    ) {
+        ValidateUnscopedRefMetadataParameterContracts(
+            implementation.Parameters,
+            slotGetter ?? slotSetter,
+            slotDescription,
+            excludeTrailingValueParameter: slotGetter == nil
+        )
+        let annotation = FindUnscopedRefAttribute(implementation.Attributes)
+        if slotGetter != nil && implementation.HasGetter {
+            ValidateUnscopedRefContract(
+                annotation,
+                enforceInterfaceContract,
+                DeclarationBinderHandleQueries.HasMetadataPropertyUnscopedRef(slotProperty, slotGetter),
+                slotDescription + " getter"
+            )
+        }
+        if slotSetter != nil && implementation.HasSetter {
+            ValidateUnscopedRefContract(
+                annotation,
+                enforceInterfaceContract,
+                DeclarationBinderHandleQueries.HasMetadataPropertyUnscopedRef(slotProperty, slotSetter),
+                slotDescription + " setter"
+            )
+        }
+    }
+
     private func ValidateUnscopedRefParameter(parameter ParameterSymbol) {
         let annotation BoundAttribute? = FindUnscopedRefAttribute(parameter.Attributes)
         if annotation == nil {
@@ -369,6 +612,9 @@ internal partial class DeclarationBinder {
         // attribute class has a single Symbol instance).
         let applications = Dictionary[(Type TypeSymbol, Target AttributeTargetKind), int32]()
         for annotation in annotations {
+            if ConditionalCompilationMap.IsIntrinsic(annotation) {
+                continue
+            }
             // Phase 4 of #141 / ADR-0047 §5: the `@Attribute` marker on a
             // class declaration is sugar — it does NOT participate in the
             // emitted CustomAttribute table. The struct binder consumes it
@@ -402,8 +648,7 @@ internal partial class DeclarationBinder {
                     // Delegate Invoke has no FieldMarshal return emitter (issue #5967).
                     if defaultSystemTarget == AttributeTargets.Delegate &&
                         bound.Target == AttributeTargetKind.Return &&
-                        KnownAttributes
-                        .IsMarshalAs(bound) {
+                        KnownAttributes.IsMarshalAs(bound) {
                         Diagnostics.ReportMarshalAsRejected(
                             annotation.Location,
                             "Invoke return",
@@ -520,11 +765,11 @@ internal partial class DeclarationBinder {
         // type-identity based on the resolved CLR type so renaming or
         // shadowing the source-level name cannot bypass the rule.
         if (
-            KnownAttributes.IsReservedForCompiler(attrType.ClrType) ||
-                EmbeddedAttributeSource.IsSourceNullabilityAttribute(attrType)
+            KnownAttributes.IsReservedForCompiler(attrType) || EmbeddedAttributeSource.IsSourceNullabilityAttribute(
+                attrType
+            )
         ) &&
-            !EmbeddedAttributeSource
-            .IsSyntheticTree(annotation.SyntaxTree) {
+            !EmbeddedAttributeSource.IsSyntheticTree(annotation.SyntaxTree) {
             Diagnostics.ReportAttributeReservedForCompiler(GetAnnotationNameLocation(annotation), nameText)
             return nil
         }
@@ -615,8 +860,24 @@ internal partial class DeclarationBinder {
             }
         }
         let bound = BoundAttribute(annotation, attrType, targetKind, positional.ToImmutable(), named.ToImmutable())
-        if !hadArgumentError && attrType.ClrType is {} clrType {
-            CustomAttributeEncoder.TryResolveImportedAttributeConstructor(
+        if !hadArgumentError && KnownAttributes.HasMethodImplAsyncBit(bound) {
+            Diagnostics.ReportMethodImplAsyncNotAllowed(GetAnnotationNameLocation(annotation))
+            return nil
+        }
+        if !hadArgumentError && DeclarationBinderHandleQueries.TryGetMetadataDefinition(attrType, out _) {
+            let attrLocation = GetAnnotationNameLocation(annotation)
+            if !DeclarationBinderHandleQueries.ValidateMetadataAttributeApplication(
+                attrType,
+                bound,
+                attrLocation,
+                IsValidAttributeParameterType,
+                Diagnostics
+            ) {
+                return nil
+            }
+        } else if !hadArgumentError && MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var clrType) {
+            let attrLocation = GetAnnotationNameLocation(annotation)
+            let resolvedCtor = CustomAttributeEncoder.TryResolveImportedAttributeConstructor(
                 clrType,
                 bound,
                 out _,
@@ -629,11 +890,62 @@ internal partial class DeclarationBinder {
                 positionalConflict == nil &&
                 unsupportedParameter is {} offendingParameter {
                 Diagnostics.ReportAttributeConstructorParameterInvalidType(
-                    GetAnnotationNameLocation(annotation),
+                    attrLocation,
                     offendingParameter.Name ?? "?",
                     ClrNullability.GetParameterTypeSymbol(offendingParameter).Name
                 )
                 return nil
+            }
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
+                attrType,
+                out var unsupportedAttrType
+            ) {
+                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                    attrLocation,
+                    unsupportedAttrType.SymbolName,
+                    unsupportedAttrType.FeatureName
+                )
+            } else if resolvedCtor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                resolvedCtor,
+                out var unsupportedAttrCtor,
+                checkDeclaringType: false
+            ) {
+                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                    attrLocation,
+                    unsupportedAttrCtor.SymbolName,
+                    unsupportedAttrCtor.FeatureName
+                )
+            }
+            for namedArg in bound.NamedArguments {
+                if namedArg.Name is not{} memberName {
+                    continue
+                }
+                const PublicInstance = BindingFlags.Public | BindingFlags.Instance
+                if clrType.GetProperty(memberName, PublicInstance) is {} attrProp &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                    attrProp,
+                    checkGetter: false,
+                    checkSetter: true,
+                    out var unsupportedAttrProp,
+                    checkDeclaringType: false
+                ) {
+                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                        namedArg.Syntax?.Location ?? attrLocation,
+                        unsupportedAttrProp.SymbolName,
+                        unsupportedAttrProp.FeatureName
+                    )
+                } else if clrType.GetField(memberName, PublicInstance) is {} attrField &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(
+                    attrField,
+                    out var unsupportedAttrField,
+                    checkDeclaringType: false
+                ) {
+                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                        namedArg.Syntax?.Location ?? attrLocation,
+                        unsupportedAttrField.SymbolName,
+                        unsupportedAttrField.FeatureName
+                    )
+                }
             }
         }
         return bound
@@ -805,7 +1117,7 @@ internal partial class DeclarationBinder {
             if resolved != nil {
                 return resolved
             }
-            if $scope.References!!.TryResolveType(name, out var clrType) && clrType != nil {
+            if $scope.TryResolveType(name, out var clrType) && clrType != nil {
                 return TypeSymbol.FromClrTypeWithoutNullability(clrType, NullabilityFreeReason.ResolvedTypeName)
             }
         }
@@ -829,39 +1141,79 @@ internal partial class DeclarationBinder {
                 } else {
                     -1
                 }
-                if $scope.TryLookupNestedTypeAlias(current, segments[i], arity, out var nested) {
+                if $scope.TryLookupNestedTypeAliasInHierarchy(current!!, segments[i], arity, out var nested, out _) {
                     current = nested
                     continue
                 }
-                if current is StructSymbol container && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                    container,
-                    segments[i],
-                    arity,
-                    out nested,
-                    out _
+                if DeclarationBinderHandleQueries.TryGetMetadataDefinition(current!!, out _) {
+                    let canAccessProtectedMeta = (
+                        declaring MetadataTypeSymbol
+                    ) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                        declaring,
+                        binderCtx.CurrentContainingType
+                    )
+                    if DeclarationBinderHandleQueries.TryResolveNestedMetadataType(
+                        current!!,
+                        segments[i],
+                        arity,
+                        $scope.ConsumerAssemblyName,
+                        out var nestedMeta,
+                        canAccessProtectedMeta
+                    ) {
+                        current = nestedMeta
+                        continue
+                    }
+                    resolved = false
+                    break
+                }
+                let containingType Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                    current!!,
+                    out var legacyContaining
                 ) {
-                    current = nested
-                    continue
+                    legacyContaining
+                } else {
+                    nil
                 }
-                let containingType Type? = current!!.ClrType
                 var nestedClrType Type? = nil
+                var nestedDeclaring Type? = nil
+                let canAccessProtected = (declaring Type) -> binderCtx.HasClrFamilyAccess(
+                    declaring,
+                    currentFunction: nil
+                )
                 if containingType != nil && arity > 0 {
-                    $scope.References!!.TryResolveNestedType(
+                    let _ = $scope.TryResolveNestedClrType(
                         containingType,
                         segments[i] + "`" + arity.ToString(),
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 }
                 if containingType == nil ||
                     (
-                    nestedClrType == nil && !$scope.References!!.TryResolveNestedType(
+                    nestedClrType == nil && !$scope.TryResolveNestedClrType(
                         containingType,
                         segments[i],
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 ) {
                     resolved = false
                     break
+                }
+                if nestedClrType.IsGenericTypeDefinition &&
+                    nestedDeclaring != nil &&
+                    nestedDeclaring.IsConstructedGenericType {
+                    let baseArgs = nestedDeclaring.GetGenericArguments()
+                    if nestedClrType.GetGenericArguments().Length == baseArgs.Length {
+                        try {
+                            nestedClrType = nestedClrType.MakeGenericType(baseArgs)
+                        } catch (ArgumentException) {
+                            resolved = false
+                            break
+                        }
+                    }
                 }
                 current = TypeSymbol.FromClrTypeWithoutNullability(
                     nestedClrType,
@@ -884,12 +1236,12 @@ internal partial class DeclarationBinder {
             case enum_ is EnumSymbol: enum_.PackageName
             case interface_ is InterfaceSymbol: interface_.PackageName
             case delegate is DelegateTypeSymbol: delegate.PackageName
-            default: type.ClrType?.Namespace
+            default: DeclarationBinderHandleQueries.GetContainingNamespace(type)
         }
         if containingNamespace == nil {
             return false
         }
-        let qualifier = string.Join(".", segments, 0, typeIndex)
+        let qualifier = string.Join(".", segments.Take(typeIndex))
         if string.Equals(qualifier, containingNamespace, StringComparison.Ordinal) {
             return true
         }
@@ -899,7 +1251,7 @@ internal partial class DeclarationBinder {
         let expandedQualifier = if typeIndex == 1 {
             import_.Target
         } else {
-            import_.Target + "." + string.Join(".", segments, 1, typeIndex - 1)
+            import_.Target + "." + string.Join(".", segments.Skip(1).Take(typeIndex - 1))
         }
         return string.Equals(expandedQualifier, containingNamespace, StringComparison.Ordinal)
     }
@@ -918,19 +1270,7 @@ internal partial class DeclarationBinder {
             EnsureStructDeclarationHeaderBound(structSym)
             return structSym.DerivesFromSystemAttribute()
         }
-        let clr Type? = typeSymbol?.ClrType
-        if clr == nil {
-            return false
-        }
-        let attributeFullName = typeof(Attribute).FullName
-        var t Type? = clr
-        while t != nil {
-            if t.FullName == attributeFullName {
-                return true
-            }
-            t = t.BaseType
-        }
-        return false
+        return DeclarationBinderHandleQueries.DerivesFromSystemAttribute(typeSymbol)
     }
 
     /// Issue #4143 (C#'s CS0181): reports
@@ -991,8 +1331,9 @@ internal partial class DeclarationBinder {
         value = nil
         type = nil
         switch syntax {
-            case literal is LiteralExpressionSyntax {
-                if bindExpression(literal) is BoundLiteralExpression bl {
+            case LiteralExpressionSyntax, DefinedExpressionSyntax {
+                if bindExpression(syntax) is BoundLiteralExpression bl {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bl, syntax, Diagnostics)
                     value = bl.Value
                     type = bl.Type
                     return true
@@ -1002,10 +1343,7 @@ internal partial class DeclarationBinder {
             case typeOfSyntax is TypeOfExpressionSyntax {
                 if bindTypeOfExpression(typeOfSyntax) is BoundTypeOfExpression bt &&
                     bt.OperandType is {} operandType &&
-                    (
-                    operandType.ClrType != nil ||
-                        (operandType is StructSymbol or InterfaceSymbol or EnumSymbol or DelegateTypeSymbol)
-                ) &&
+                    DeclarationBinderHandleQueries.IsBindableAttributeTypeOfOperand(operandType) &&
                     CanSerializeAttributeTypeOperand(operandType) {
                     // Issue #4073: a constructed generic over a same-compilation
                     // type ALWAYS has a non-null `ClrType` — the erased close is
@@ -1023,7 +1361,7 @@ internal partial class DeclarationBinder {
                         cast[object](operandType)
                     } else {
                         (
-                            if operandType.ClrType is {} clrType {
+                            if MetadataTypeSymbolQueries.TryGetLegacyClrType(operandType, out var clrType) {
                                 cast[object](clrType)
                             } else {
                                 cast[object](operandType)
@@ -1044,6 +1382,7 @@ internal partial class DeclarationBinder {
                     ConstantExpressionEvaluator.TryEvaluate(boundUnary, out var foldedValue) &&
                     foldedValue != nil &&
                     IsSerialisableAttributeConstant(unaryType) {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(boundUnary, unarySyntax, Diagnostics)
                     value = foldedValue
                     type = unaryType
                     return true
@@ -1056,6 +1395,7 @@ internal partial class DeclarationBinder {
                     ConstantExpressionEvaluator.TryEvaluate(boundBinary, out var foldedBinary) &&
                     foldedBinary != nil &&
                     IsSerialisableAttributeConstant(binaryType) {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(boundBinary, binarySyntax, Diagnostics)
                     value = foldedBinary
                     type = binaryType
                     return true
@@ -1075,21 +1415,20 @@ internal partial class DeclarationBinder {
             bound is BoundConversionExpression ||
                 (
                 (syntax is CallExpressionSyntax || syntax is AccessorExpressionSyntax) &&
-                    constantType
-                    .ClrType
-                    ?.IsPrimitive == true
+                    DeclarationBinderHandleQueries.IsPrimitiveType(constantType)
             )
         ) &&
             IsSerialisableAttributeConstant(constantType) {
             var unwrappedExpr = bound
-            while unwrappedExpr is BoundConversionExpression objConv && UnwrapAttributeConversionType(objConv.Type)
-                ?.ClrType
-                ?.IsSameAs(typeof(object)) == true {
+            while unwrappedExpr is BoundConversionExpression objConv && MetadataTypeSymbolQueries.IsObjectType(
+                UnwrapAttributeConversionType(objConv.Type)
+            ) {
                 unwrappedExpr = objConv.Expression
             }
             if !object.ReferenceEquals(unwrappedExpr, bound) &&
                 unwrappedExpr.Syntax is ExpressionSyntax innerSyntax &&
                 TryBindAttributeArgument(innerSyntax, out var innerValue, out var innerType) {
+                CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, syntax, Diagnostics)
                 value = if innerValue is not BoundAttributeArgument &&
                     ShouldPreserveBoxedAttributeElementType(innerValue, innerType) {
                     cast[object?](BoundAttributeArgument(nil, innerValue, innerType))
@@ -1107,6 +1446,7 @@ internal partial class DeclarationBinder {
             }
             if ConstantExpressionEvaluator.TryEvaluate(bound, out var convertedValue) &&
                 (convertedValue != nil || (bound is BoundConversionExpression && !constantType.IsValueType)) {
+                CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, syntax, Diagnostics)
                 value = if !object.ReferenceEquals(unwrappedExpr, bound) &&
                     ShouldPreserveBoxedAttributeElementType(convertedValue, unwrappedExpr.Type) {
                     cast[object?](BoundAttributeArgument(nil, convertedValue, unwrappedExpr.Type))
@@ -1122,6 +1462,7 @@ internal partial class DeclarationBinder {
         if bound is BoundLiteralExpression lit &&
             IsValidAttributeParameterType(lit.Type) &&
             (syntax is AccessorExpressionSyntax || IsEnumLikeType(lit.Type)) {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(lit, syntax, Diagnostics)
             value = lit.Value
             type = lit.Type
             return true
@@ -1138,6 +1479,9 @@ internal partial class DeclarationBinder {
         type = nil
         if bindArrayCreationExpression(syntax) is not BoundArrayCreationExpression bound {
             return false
+        }
+        if bound.LengthExpression is {} lengthExpression {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(lengthExpression, syntax, Diagnostics)
         }
         // Attribute arrays must be a serialisable SZARRAY (1-D) shape over an
         // otherwise-valid attribute parameter type per ECMA-335 II.23.3. Both
@@ -1196,14 +1540,11 @@ internal partial class DeclarationBinder {
         // values via Array.GetValue — so a runtime-equivalent container
         // element type is exact.
         var containerElementType Type
-        if elementType.ClrType is {} elementClrType {
-            containerElementType = ResolveRuntimeContainerElementType(elementClrType)
-        } else if IsEnumLikeType(elementType) {
-            // Issue #4144: a same-compilation enum element has no `ClrType`
-            // until it is emitted. Its underlying type is always `int32`
-            // (the fact #4097's scalar fix established), so the container
-            // can be built directly without touching `ClrType`.
-            containerElementType = typeof(int32)
+        if DeclarationBinderHandleQueries.TryResolveRuntimeContainerElementType(
+            elementType,
+            out var resolvedContainerElementType
+        ) {
+            containerElementType = resolvedContainerElementType
         } else {
             return false
         }
@@ -1263,8 +1604,7 @@ internal partial class DeclarationBinder {
                 continue
             }
             // Match the InlineDataAttribute by CLR type name (handles any xunit version).
-            let clrType = attr.AttributeType?.ClrType
-            if clrType?.FullName is not{} fullName || !fullName.EndsWith(
+            if !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) || !fullName.EndsWith(
                 "InlineDataAttribute",
                 StringComparison.Ordinal
             ) {
@@ -1281,7 +1621,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < positional.Length && i < parameters.Length; i++ {
                 if positional[i].Value == nil && positional[i].Type == TypeSymbol.Null {
                     let paramType TypeSymbol? = parameters[i].Type
-                    if paramType != nil && !(paramType is NullableTypeSymbol) {
+                    if paramType != nil && !paramType.IsStatedNullable {
                         // Get the source location of the nil literal in the argument list.
                         let argLocation = if i < argExpressions.Count {
                             argExpressions[i].Location
@@ -1534,12 +1874,9 @@ internal partial class DeclarationBinder {
             // pure-extension shape is built with neither a ReceiverType nor an
             // ExplicitReceiverParameter, so the syntax-level receiver clause is the
             // marker that is already final here.
-            if function
-                .Declaration
-                ?.Receiver != nil ||
+            if function.Declaration?.Receiver != nil ||
                 function.ExplicitReceiverParameter != nil ||
-                function
-                .IsExtension {
+                function.IsExtension {
                 return "cannot be applied to a receiver-clause function; every receiver clause declares an extension, whose receiver is an ordinary by-value parameter"
             }
             if function.ContainingType is InterfaceSymbol {
@@ -1616,7 +1953,9 @@ internal partial class DeclarationBinder {
         }
 
         private func IsAttributeConstructorParameterName(attributeType TypeSymbol, name string) bool {
-            if attributeType is StructSymbol{ClrType: nil} userAttribute {
+            if attributeType is StructSymbol userAttribute && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                userAttribute
+            ) {
                 if userAttribute.HasPrimaryConstructor && userAttribute.PrimaryConstructorParameters.Any(
                     (parameter ParameterSymbol) -> parameter.Name == name
                 ) {
@@ -1645,7 +1984,10 @@ internal partial class DeclarationBinder {
                 }
                 return false
             }
-            if attributeType.ClrType is not{} clrType {
+            if DeclarationBinderHandleQueries.TryGetMetadataDefinition(attributeType, out _) {
+                return DeclarationBinderHandleQueries.IsMetadataAttributeConstructorParameterName(attributeType, name)
+            }
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(attributeType, out var clrType) {
                 return false
             }
             for constructor in clrType.GetConstructors(BindingFlags.Public | BindingFlags.Instance) {
@@ -1723,30 +2065,17 @@ internal partial class DeclarationBinder {
             return annotation.Location
         }
 
-        private func IsEnumLikeType(type TypeSymbol) bool {
-            if type is EnumSymbol {
-                return true
-            }
-            // Issue #2327: `type.ClrType` may be a
-            // System.Reflection.Emit.TypeBuilderInstantiation whose `IsEnum`
-            // throws NotSupportedException. Route through the shared safe
-            // helper (generalizing the #1100/#2135 pattern established in
-            // Conversion.IsEnumLikeType / IsInterfaceLikeType) rather than
-            // probing `ClrType.IsEnum` directly.
-            return type?.ClrType is {} clrType && clrType.IsEnumSafe()
-        }
+        private func IsEnumLikeType(type TypeSymbol) bool -> DeclarationBinderHandleQueries.IsEnumLikeType(type)
 
         // Issue #2831: the CLR custom-attribute blob (ECMA-335 II.23.3) can carry
         // only primitives, `string`, `System.Type` and enums, so a folded constant
         // is accepted as an attribute argument only when its static type is one of
         // those serialisable shapes.
         private func IsSerialisableAttributeConstant(type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }
@@ -1761,8 +2090,7 @@ internal partial class DeclarationBinder {
             // pre-existing allowance kept as-is rather than folded into the
             // shared predicate below, which #4143/#4144 define against what
             // `csc`/ECMA-335 actually accept.
-            let clr Type? = unwrapped?.ClrType
-            return clr != nil && clr.IsSameAs(typeof(decimal))
+            return DeclarationBinderHandleQueries.IsDecimalType(unwrapped)
         }
 
         /// Issue #4143 / #4144: returns `true` when [`type`](paramref)
@@ -1783,48 +2111,45 @@ internal partial class DeclarationBinder {
         }
 
         /// Returns [`type`](paramref)'s element type when it is a 1-D array
-        /// shape ((cref:SliceTypeSymbol) or a fixed-length
-        /// (cref:ArrayTypeSymbol)); `null` for a scalar
-        /// type or a multi-dimensional (cref:RectangularArrayTypeSymbol)
-        /// (ECMA-335 II.23.3 permits only a 1-D array as an attribute argument).
-        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable):
-            GetOneDimensionalArrayElementType(nullable.UnderlyingType)
-            case platform is PlatformTypeSymbol: GetOneDimensionalArrayElementType(platform.UnderlyingType)
-            case slice is SliceTypeSymbol: slice.ElementType
-            case array is ArrayTypeSymbol: array.ElementType
-            default: default(TypeSymbol?)
+        /// shape ((cref:SliceTypeSymbol), (cref:ArrayTypeSymbol), or vector
+        /// (cref:MetadataArrayTypeSymbol)); `null` for a scalar type or a
+        /// multi-dimensional array (ECMA-335 II.23.3 permits only a 1-D SZ array).
+        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? {
+            if type == nil {
+                return nil
+            }
+            if type is MetadataModifiedTypeSymbol modified {
+                return GetOneDimensionalArrayElementType(modified.Unmodified)
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return GetOneDimensionalArrayElementType(annotatedBase)
+            }
+            if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                return GetOneDimensionalArrayElementType(refNullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return GetOneDimensionalArrayElementType(platformUnderlying)
+            }
+            return switch type {
+                case slice is SliceTypeSymbol: slice.ElementType
+                case array is ArrayTypeSymbol: array.ElementType
+                case metaArray is MetadataArrayTypeSymbol when metaArray.IsVector: metaArray.ElementType
+                default: default(TypeSymbol?)
+            }
         }
 
         private func IsScalarAttributeParameterType(type TypeSymbol?) bool {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                break
-            }
+            let current = type?.StripTopLevelReferenceNullability()
             // Issue #5771: a nullable value type `T?` (`NullableTypeSymbol` over a value type)
             // carries its underlying `ClrType` on `TypeSymbol.ClrType`, but its runtime type is
             // `System.Nullable<T>`, which ECMA-335 II.23.3 cannot encode in a custom-attribute blob.
-            if current == nil || current is NullableTypeSymbol {
+            if current == nil || current.IsStatedNullable {
                 return false
             }
             if IsEnumLikeType(current) {
                 return true
             }
-            let clr Type? = current.ClrType
-            return clr != nil && !clr.IsSameAs(typeof(nint)) && !clr.IsSameAs(typeof(nuint)) &&
-                (
-                clr.IsPrimitive || clr.IsSameAs(typeof(string)) || clr.IsSameAs(typeof(Type)) || clr.IsSameAs(
-                    typeof(object)
-                )
-            )
+            return DeclarationBinderHandleQueries.IsValidScalarNonEnumAttributeParameterType(current)
         }
 
         private func TryParseTargetKind(text string, out kind AttributeTargetKind) bool {
@@ -1942,7 +2267,9 @@ internal partial class DeclarationBinder {
         /// correct blob for no gain.
         /// @param type The bound `typeof` operand.
         /// @returns `true` when the CLR projection is a surrogate.
-        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> type.ClrType == nil ||
+        private func AttributeTypeArgumentIsErased(type TypeSymbol) bool -> !MetadataTypeSymbolQueries.HasLegacyClrType(
+            type
+        ) ||
             TypeSymbol.ContainsSameCompilationUserType(type)
 
         /// Issue #4095: returns `true` when a `typeof` operand
@@ -1974,35 +2301,21 @@ internal partial class DeclarationBinder {
         ) ||
             !TypeSymbol.ContainsTypeParameter(type)
 
-        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                return current
-            }
-        }
+        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? ->
+        type?.StripTopLevelReferenceNullability()
 
         private func ShouldPreserveBoxedAttributeElementType(value object?, type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }
             if IsEnumLikeType(unwrapped) {
                 return true
             }
-            if value == nil && unwrapped?.ClrType is {} nullScalarClr && nullScalarClr.IsSameAs(typeof(Type)) {
+            if value == nil && DeclarationBinderHandleQueries.IsSystemType(unwrapped) {
                 return true
             }
             let arrayElementType TypeSymbol? = GetOneDimensionalArrayElementType(unwrapped)
@@ -2013,8 +2326,11 @@ internal partial class DeclarationBinder {
                 return true
             }
             return value is Array array && array.GetType().GetElementType() is {} runtimeElementType &&
-                arrayElementType.ClrType is {} declaredElementType &&
-                !runtimeElementType.IsSameAs(ResolveRuntimeContainerElementType(declaredElementType))
+                DeclarationBinderHandleQueries.TryResolveRuntimeContainerElementType(
+                arrayElementType,
+                out var declaredRuntimeElementType
+            ) &&
+                !runtimeElementType.IsSameAs(declaredRuntimeElementType)
         }
 
         /// Maps a possibly-MetadataLoadContext array element type onto the

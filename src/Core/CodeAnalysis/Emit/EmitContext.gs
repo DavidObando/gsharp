@@ -5,9 +5,11 @@
 package GSharp.Core.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
+import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Reflection
 import System.Reflection.Metadata
@@ -108,6 +110,80 @@ internal class EmitContext {
         get;
     }
 
+    internal prop ConsumerAssemblyName string? -> if Program.HasExplicitConsumerAssemblyName {
+        AssemblyNameOverride ?? Program.ConsumerAssemblyName
+    } else {
+        AssemblyNameOverride ?? References.CurrentAssemblyName
+    }
+
+    internal func CanAccessInternalMembers(assembly Assembly?) bool -> References.CanAccessInternalMembers(
+        assembly,
+        ConsumerAssemblyName
+    )
+
+    internal func TryResolveType(fullName string, @NotNullWhen(true) out type Type?) bool -> References.TryResolveType(
+        fullName,
+        ConsumerAssemblyName,
+        out type
+    )
+
+    internal func TryResolveType(
+        fullName string,
+        requireExternalVisibility bool,
+        @NotNullWhen(true) out type Type?
+    ) bool -> References.TryResolveType(fullName, requireExternalVisibility, ConsumerAssemblyName, out type)
+
+    internal func TryResolvePublishedEmbeddableAttribute(
+        fullName string,
+        @NotNullWhen(true) out type Type?
+    ) bool -> References.TryResolvePublishedEmbeddableAttribute(fullName, ConsumerAssemblyName, out type)
+
+    private var importContext CompilationImportContext?
+
+    /// Gets the lazily initialized compilation-owned import context for consumer-dependent
+    /// handle-backed constructions and substitutions (ADR-0209 section 7c).
+    internal prop ImportContext CompilationImportContext? {
+        get {
+            if this.importContext != nil {
+                return this.importContext
+            }
+            if References.ImageSet is not{} imageSet {
+                return nil
+            }
+            let created = CompilationImportContext(imageSet, ConsumerAssemblyName)
+            this.importContext = created
+            return created
+        }
+    }
+
+    /// Resolves a handle-backed imported (cref:MetadataTypeSymbol) by full metadata name directly
+    /// from the compilation's (cref:ReferenceImageSet) without reflection (ADR-0209 PR 5).
+    internal func TryResolveMetadataType(fullName string, @NotNullWhen(true) out symbol MetadataTypeSymbol?) bool {
+        if References.ImageSet is {} imageSet {
+            let resolved = imageSet.WellKnown.TryGet(fullName) ?? imageSet.TryResolveName(fullName)
+            if resolved != nil && imageSet.GetTypeSymbol(resolved) is {} defined {
+                symbol = defined
+                return true
+            }
+        }
+        symbol = nil
+        return false
+    }
+
+    /// Resolves a handle-backed well-known (cref:MetadataTypeSymbol) directly from the
+    /// compilation's (cref:ReferenceImageSet) without reflection (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMetadataType(
+        special SpecialType,
+        @NotNullWhen(true) out symbol MetadataTypeSymbol?
+    ) bool {
+        if References.ImageSet is {} imageSet && imageSet.GetTypeSymbol(imageSet.WellKnown.Get(special)) is {} defined {
+            symbol = defined
+            return true
+        }
+        symbol = nil
+        return false
+    }
+
     /// Gets a value indicating whether this is a metadata-only reference-
     /// assembly emit (no method bodies, marked with
     /// `ReferenceAssemblyAttribute`).
@@ -127,6 +203,12 @@ internal class EmitContext {
             _optimize = value
         }
     }
+
+    /// Gets or sets whether .NET 11 Runtime Async emission is enabled (ADR-0232, #6340).
+    prop RuntimeAsync bool
+
+    /// Gets or sets the probed corlib capabilities when Runtime Async is enabled.
+    prop RuntimeAsyncCapabilities RuntimeAsyncCapabilities?
 
     /// Gets the ECMA-335 metadata builder used to assemble the PE's metadata
     /// tables for this emit.
@@ -296,7 +378,7 @@ internal class EmitContext {
     /// @param fullName The metadata full name to resolve.
     /// @param fallback The host type to use when resolution fails.
     /// @returns The resolved type; never `null`.
-    private func ResolveCoreType(fullName string, fallback Type) Type -> if this.References.TryResolveType(
+    private func ResolveCoreType(fullName string, fallback Type) Type -> if this.TryResolveType(
         fullName,
         requireExternalVisibility: false,
         out var resolved

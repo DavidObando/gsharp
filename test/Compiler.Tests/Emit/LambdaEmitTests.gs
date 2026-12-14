@@ -119,6 +119,25 @@ Console.WriteLine(addN(10))`
         Assert.Equal("15${Environment.NewLine}", output)
     }
 
+    @Fact
+    func LambdaReturningPrimaryCtorStructLiteralWithFieldInitializer_DoesNotCaptureCtorParameter() {
+        let source = `package P
+import System
+
+struct Box(Value int32) {
+    public var Copy int32 = Value
+}
+
+func Make() () -> Box {
+    return func() Box { return Box{Value: 7} }
+}
+
+let box = Make()()
+Console.WriteLine("${box.Value}:${box.Copy}")`
+        let output = CompileAndRun(source)
+        Assert.Equal("7:7${Environment.NewLine}", output)
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_lambda_emit_").FullName

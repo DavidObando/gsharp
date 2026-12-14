@@ -200,6 +200,69 @@ internal partial class MethodBodyEmitter {
         valueType TypeSymbol,
         failLabel LabelHandle
     ) {
+        if cp.UnionUnwrap is {} unwrap {
+            this.EmitUnionConstantPattern(cp, unwrap, loadValue, valueType, failLabel)
+            return
+        }
+        this.EmitConstantPatternCore(cp, loadValue, valueType, failLabel)
+    }
+
+    private func EmitUnionConstantPattern(
+        cp BoundConstantPattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if unwrap.Kind == UnionUnwrapKind.NullCheck {
+            let matchLabel = this.il.DefineLabel()
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: matchLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+            // Both `HasValue` (true when non-null) and `Value` (non-null ref when non-null) fail `nil` on brtrue.
+            this.il.Branch(ILOpCode.Brtrue, failLabel)
+            this.il.MarkLabel(matchLabel)
+            return
+        }
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            // Route non-primitive structs (for example Guid), type parameters, and non-string/broader references
+            // through the object comparison path so operands box cleanly and boxed-float rules hold (#6366).
+            let compareType = if !UnionTypeOperations.SupportsDirectConstantComparison(outType) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
+                TypeSymbol.Object
+            } else {
+                outType
+            }
+            let loadForCompare() -> void = if compareType == TypeSymbol.Object &&
+                (MethodBodyHandleQueries.IsValueType(outType) || outType is TypeParameterSymbol) {
+                () -> {
+                    this.il.LoadLocal(outSlot)
+                    this.il.OpCode(ILOpCode.Box)
+                    this.il.Token(this.ResolveElementTypeToken(outType))
+                }
+            } else {
+                () -> this.il.LoadLocal(outSlot)
+            }
+            this.EmitConstantPatternCore(cp, loadForCompare, compareType, failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.StoreLocal(valueSlot)
+        this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(valueSlot), TypeSymbol.Object, failLabel)
+    }
+
+    private func EmitConstantPatternCore(
+        cp BoundConstantPattern,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        failLabel LabelHandle
+    ) {
         // ADR-0208 (#5593): the narrowing effect collector reads the same classification.
         let test = BoundConstantPattern.ClassifyTest(valueType, cp.Value)
         // Special-case `nil`: compare against null reference.
@@ -225,9 +288,7 @@ internal partial class MethodBodyEmitter {
             this.il.Branch(ILOpCode.Brfalse, failLabel)
             return
         }
-        let isValueNullable = valueType is NullableTypeSymbol nullable && ReflectionMetadataEmitter.IsValueTypeNullable(
-            nullable
-        )
+        let isValueNullable = NullableLifting.IsValueTypeNullable(valueType)
         if test == ConstantPatternTestKind.BoxedFloatEquals || test == ConstantPatternTestKind.ObjectEquals {
             // PatternBinder adds at most one conversion to the discriminant type.
             // Strip only that carrier; inner conversions determine the runtime value type.
@@ -236,10 +297,10 @@ internal partial class MethodBodyEmitter {
                 loadValue()
                 if isValueNullable {
                     this.il.OpCode(ILOpCode.Box)
-                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
+                    this.il.Token(this.ResolveElementTypeToken(valueType))
                 }
                 this.il.OpCode(ILOpCode.Isinst)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(patternValue.Type))
+                this.il.Token(this.ResolveElementTypeToken(patternValue.Type))
                 let typeMatched = this.il.DefineLabel()
                 this.il.OpCode(ILOpCode.Dup)
                 this.il.Branch(ILOpCode.Brtrue, typeMatched)
@@ -247,21 +308,30 @@ internal partial class MethodBodyEmitter {
                 this.il.Branch(ILOpCode.Br, failLabel)
                 this.il.MarkLabel(typeMatched)
                 this.il.OpCode(ILOpCode.Unbox_any)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(patternValue.Type))
+                this.il.Token(this.ResolveElementTypeToken(patternValue.Type))
                 this.EmitExpression(patternValue)
                 this.il.OpCode(ILOpCode.Ceq)
                 this.il.Branch(ILOpCode.Brfalse, failLabel)
                 return
             }
             loadValue()
-            if isValueNullable {
+            if isValueNullable || valueType is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
+                this.il.Token(this.ResolveElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
-            if isValueNullable {
+            if isValueNullable || MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
+                cp.Value.Type is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
+                this.il.Token(
+                    this.ResolveElementTypeToken(
+                        if isValueNullable {
+                            valueType
+                        } else {
+                            cp.Value.Type
+                        }
+                    )
+                )
             }
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
             this.il.Branch(ILOpCode.Brfalse, failLabel)
@@ -275,6 +345,64 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitTypePattern(
+        tp BoundTypePattern,
+        loadValue() -> void,
+        sourceType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if tp.UnionUnwrap is {} unwrap {
+            this.EmitUnionTypePattern(tp, unwrap, loadValue, sourceType, failLabel)
+            return
+        }
+        this.EmitTypePatternCore(tp, loadValue, sourceType, failLabel)
+    }
+
+    private func EmitUnionTypePattern(
+        tp BoundTypePattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        sourceType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, sourceType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, tp.TargetType) {
+                if !MethodBodyHandleQueries.IsValueType(outType) {
+                    this.il.LoadLocal(outSlot)
+                    if outType is TypeParameterSymbol {
+                        this.il.OpCode(ILOpCode.Box)
+                        this.il.Token(this.ResolveElementTypeToken(outType))
+                    }
+                    this.il.Branch(ILOpCode.Brfalse, failLabel)
+                }
+                this.il.LoadLocal(outSlot)
+                this.EmitStoreVariable(tp.Variable)
+                if tp.PropertyPattern is {} propertyPattern {
+                    let variableSlot = this.locals[tp.Variable]
+                    this.EmitPropertyPattern(
+                        propertyPattern,
+                        loadValue: () -> this.il.LoadLocal(variableSlot),
+                        valueType: tp.TargetType,
+                        failLabel
+                    )
+                }
+                return
+            }
+            this.EmitTypePatternCore(tp, () -> this.il.LoadLocal(outSlot), outType, failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, sourceType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.StoreLocal(valueSlot)
+        this.EmitTypePatternCore(tp, () -> this.il.LoadLocal(valueSlot), TypeSymbol.Object, failLabel)
+    }
+
+    private func EmitTypePatternCore(
         tp BoundTypePattern,
         loadValue() -> void,
         sourceType TypeSymbol,
@@ -312,10 +440,8 @@ internal partial class MethodBodyEmitter {
         // change that lifts that restriction is forced to revisit the
         // emit strategy before this branch is entered with malformed
         // assumptions.
-        if tp.TargetType is NullableTypeSymbol nullableTarget &&
-            nullableTarget
-            .UnderlyingType
-            ?.ClrType is {IsValueType: true} {
+        if tp.TargetType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) &&
+            MethodBodyHandleQueries.IsValueType(nullableTargetUnderlying) {
             throw InvalidOperationException(
                 "Type-pattern emit does not support a Nullable<T> target type ('${tp.TargetType.Name}') over a value type. " +
                     "Per ECMA-335 the CLR boxes Nullable<T> as a boxed T (or null), so 'isinst Nullable<T>' " +
@@ -324,57 +450,33 @@ internal partial class MethodBodyEmitter {
         }
         let scratch = this.typePatternScratchSlots[tp]
         loadValue()
-        // A value-typed source must be boxed before `isinst`. So must a bare
-        // (unconstrained / class-constrained) type-parameter source: `isinst`
-        // over an unboxed `!!T` is unverifiable ("Expected an ObjRef on the
-        // stack, found T"), and `box !!T` is a verifiable no-op for a
-        // reference-type closure — the same rule EmitSimpleTypeIsExpression
-        // applies to `value is T`. ADR-0166 routes binding type tests over a
-        // type parameter (`if value is IDisposable d`) through this path.
-        var boxNeeded = ReflectionMetadataEmitter.IsValueTypeSymbol(sourceType)
+        var boxNeeded = MethodBodyHandleQueries.IsValueType(sourceType)
         var boxType = sourceType
         if !boxNeeded {
             if sourceType is TypeParameterSymbol {
                 boxNeeded = true
-            } else if sourceType is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol underlyingTypeParameter} {
+            } else if sourceType.TryGetStatedNullableUnderlying(out var sourceUnderlying) &&
+                sourceUnderlying is TypeParameterSymbol underlyingTypeParameter {
                 boxNeeded = true
                 boxType = underlyingTypeParameter
             }
         }
         if boxNeeded {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(boxType))
+            this.il.Token(this.ResolveElementTypeToken(boxType))
         }
         this.il.OpCode(ILOpCode.Isinst)
-        this.il.Token(this.outer.memberRefs.GetElementTypeToken(tp.TargetType))
+        this.il.Token(this.ResolveElementTypeToken(tp.TargetType))
         this.il.StoreLocal(scratch)
         this.il.LoadLocal(scratch)
         this.il.Branch(ILOpCode.Brfalse, failLabel)
-        // Bind the narrowed value into Variable.
-        //
-        // Issue #2335 (audit follow-up): a bare (any-constraint) open
-        // TYPE-PARAMETER pattern target — not just the struct/value-type-
-        // constrained shape that motivated this issue — cannot pick between
-        // `unbox.any` and `castclass` from its declared constraint alone: an
-        // UNCONSTRAINED (or class/interface-constrained) `T` may still close
-        // over a value type at a given call site (e.g. `case v is T` inside
-        // `func F[T](value object, fallback T) T`, instantiated as
-        // `F[int32]`), and `castclass !!T` is invalid IL — and silently wrong
-        // at runtime under the JIT's shared generic-code instantiation — for
-        // that closure. Per ECMA-335 III.4.32, `unbox.any` degrades to the
-        // exact `castclass` behavior when the closed type is a reference
-        // type, so it is the single opcode that is correct for every
-        // constraint/closure combination. Route every bare type-parameter
-        // target through it, in addition to the concrete value-type target
-        // shapes `IsValueTypeSymbol` already recognises (struct, enum,
-        // tuple, struct-constrained type parameter, etc.).
         this.il.LoadLocal(scratch)
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(tp.TargetType) || tp.TargetType is TypeParameterSymbol {
+        if MethodBodyHandleQueries.IsValueType(tp.TargetType) || tp.TargetType is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Unbox_any)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(tp.TargetType))
-        } else if tp.TargetType.ClrType?.IsSameAs(typeof(object)) != true {
+            this.il.Token(this.ResolveElementTypeToken(tp.TargetType))
+        } else if !MetadataTypeSymbolQueries.IsObjectType(tp.TargetType) {
             this.il.OpCode(ILOpCode.Castclass)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(tp.TargetType))
+            this.il.Token(this.ResolveElementTypeToken(tp.TargetType))
         }
         this.EmitStoreVariable(tp.Variable)
         if tp.PropertyPattern is {} propertyPattern {
@@ -401,17 +503,14 @@ internal partial class MethodBodyEmitter {
             this.il.StoreLocal(receiverSlot!!)
         }
         var receiverType = valueType
-        if valueType is NullableTypeSymbol nullableValueType {
-            if NullableLifting.IsAnyValueTypeNullable(nullableValueType) {
+        if valueType.TryGetStatedNullableUnderlying(out var valueUnderlying) {
+            if valueType.IsValueTypeNullable {
                 let inputSlot = receiverSlot ??
                     throw InvalidOperationException("Nullable value property pattern requires an input slot.")
                 this.il.LoadLocal(inputSlot)
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(nullableValueType))
+                this.il.Token(this.ResolveElementTypeToken(valueType))
                 this.il.Branch(ILOpCode.Brfalse, failLabel)
-                // The pattern allocates UnwrappedVariable under exactly the
-                // condition tested above, but against its own Type rather than
-                // the discriminant's; the two agree by construction.
                 let unwrapped = Invariant.Required(
                     pp.UnwrappedVariable,
                     "a property pattern over a nullable value type allocates an unwrapped-value local",
@@ -419,19 +518,8 @@ internal partial class MethodBodyEmitter {
                 )
                 receiverSlot = this.locals[unwrapped]
                 this.il.LoadLocalAddress(inputSlot)
-                if NullableLifting.RequiresSymbolicNullableGetValue(nullableValueType) {
-                    this.il.OpCode(ILOpCode.Call)
-                    this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullableValueType))
-                } else {
-                    let underlyingClr = nullableValueType
-                        .UnderlyingType
-                        .ClrType ??
-                        throw InvalidOperationException(
-                        "Nullable property-pattern input '$nullableValueType' has no CLR underlying type."
-                    )
-                    this.il.OpCode(ILOpCode.Call)
-                    this.il.Token(this.outer.wellKnown.GetNullableGetValueOrDefaultReference(underlyingClr))
-                }
+                this.il.OpCode(ILOpCode.Call)
+                this.il.Token(this.ResolveNullableGetValueOrDefaultToken(valueType))
                 this.il.StoreLocal(receiverSlot!!)
             } else {
                 if (receiverSlot != nil) {
@@ -441,29 +529,23 @@ internal partial class MethodBodyEmitter {
                 }
                 this.il.Branch(ILOpCode.Brfalse, failLabel)
             }
-            receiverType = nullableValueType.UnderlyingType
-        } else if !ReflectionMetadataEmitter.IsValueTypeSymbol(valueType) {
-            // Recursive patterns reject null even when the source annotation is
-            // non-nullable; runtime values can still arrive from oblivious code.
+            receiverType = valueUnderlying
+        } else if !MethodBodyHandleQueries.IsValueType(valueType) {
             if (receiverSlot != nil) {
                 this.il.LoadLocal(receiverSlot)
             } else {
                 loadValue()
             }
-            // A bare type-parameter value is not a verifiable `brfalse` operand
-            // (ADR-0166: `value is { } present` over `T`); box it first — a
-            // no-op for a reference-type closure, and a value-type closure can
-            // never be null so the branch simply falls through.
             if valueType is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
+                this.il.Token(this.ResolveElementTypeToken(valueType))
             }
             this.il.Branch(ILOpCode.Brfalse, failLabel)
         }
         var loadReceiver() -> void
         if (receiverSlot != nil) {
             let slot = receiverSlot
-            loadReceiver = if ReflectionMetadataEmitter.IsValueTypeSymbol(receiverType) {
+            loadReceiver = if MethodBodyHandleQueries.IsValueType(receiverType) {
                 () -> this.il.LoadLocalAddress(slot)
             } else {
                 () -> this.il.LoadLocal(slot)
@@ -472,31 +554,32 @@ internal partial class MethodBodyEmitter {
             loadReceiver = loadValue
         }
         if receiverType is TupleTypeSymbol tupleType {
-            // Issue #1887: cs2gs lowers a C# positional pattern over a raw
-            // tuple to a G# property pattern keyed on the tuple's Item1..ItemN
-            // fields. ValueTuple exposes those as public fields, so each field
-            // is a plain ldfld — same token resolution as EmitTupleElementAccess.
-            let tupleClr Type? = tupleType.ClrType
+            let tupleClr Type? = if !MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(tupleType) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(tupleType, out var resolvedTupleClr) {
+                resolvedTupleClr
+            } else {
+                nil
+            }
             for field in pp.Fields {
                 let fieldName = field.Name
                 let loadTupleChild() -> void = () -> {
-                    if tupleClr == nil {
-                        let index = int32.Parse(fieldName.AsSpan("Item".Length), CultureInfo.InvariantCulture) - 1
-                        this.EmitSymbolicTupleElementAccess(tupleType, index, loadReceiver, takeRestAddress: false)
-                    } else {
+                    if tupleClr is {} resolvedClr {
                         loadReceiver()
                         this.il.OpCode(ILOpCode.Ldfld)
-                        if tupleClr.IsConstructedGenericType {
+                        if resolvedClr.IsConstructedGenericType {
                             this.il.Token(
-                                this.outer.memberRefs.GetFieldReferenceOnConstructedGeneric(tupleClr, fieldName)
+                                this.outer.memberRefs.GetFieldReferenceOnConstructedGeneric(resolvedClr, fieldName)
                             )
                         } else {
-                            let clrField = tupleClr.GetField(fieldName) ??
+                            let clrField = resolvedClr.GetField(fieldName) ??
                                 throw InvalidOperationException(
-                                "ValueTuple type '${tupleClr.FullName}' has no public field '$fieldName'."
+                                "ValueTuple type '${resolvedClr.FullName}' has no public field '$fieldName'."
                             )
                             this.il.Token(this.outer.memberRefs.GetFieldReference(clrField))
                         }
+                    } else {
+                        let index = int32.Parse(fieldName.AsSpan("Item".Length), CultureInfo.InvariantCulture) - 1
+                        this.EmitSymbolicTupleElementAccess(tupleType, index, loadReceiver, takeRestAddress: false)
                     }
                 }
                 this.EmitPattern(field.Pattern, loadTupleChild, field.Type, failLabel)
@@ -521,7 +604,7 @@ internal partial class MethodBodyEmitter {
         receiverType TypeSymbol,
         loadReceiver() -> void
     ) {
-        let receiverIsValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(receiverType)
+        let receiverIsValueType = MethodBodyHandleQueries.IsValueType(receiverType)
         if field.ClrMember != nil {
             switch field.ClrMember {
                 case property is PropertyInfo {
@@ -579,18 +662,14 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .userTokens
                     .ResolveUserPropertyAccessorToken(getterContainer, field.Property!!, wantSetter: false)
-            } else if this
-                .outer
-                .cache
-                .PropertyAccessorHandles
-                .TryGetValue(field.Property!!, out var handles) &&
+            } else if this.outer.cache.PropertyAccessorHandles.TryGetValue(field.Property!!, out var handles) &&
                 (handles.Getter != nil) {
                 getterHandle = handles.Getter!!
-            } else if declaringStruct?.ClrType != nil {
+            } else if declaringStruct != nil && MetadataTypeSymbolQueries.IsImportedAggregate(declaringStruct) {
                 getterHandle = this
                     .outer
                     .userTokens
-                    .ResolveUserPropertyAccessorToken(declaringStruct!!, field.Property!!, wantSetter: false)
+                    .ResolveUserPropertyAccessorToken(declaringStruct, field.Property!!, wantSetter: false)
             } else {
                 throw InvalidOperationException(
                     "Property pattern property '${field.Property!!.Name}' has no emitted getter."
@@ -635,6 +714,138 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitRelationalPattern(rp BoundRelationalPattern, loadValue() -> void, failLabel LabelHandle) {
+        if rp.UnionUnwrap is {} unwrap {
+            this.EmitUnionRelationalPattern(rp, unwrap, loadValue, failLabel)
+            return
+        }
+        this.EmitRelationalPatternCore(rp, loadValue, failLabel)
+    }
+
+    private func EmitUnionRelationalPattern(
+        rp BoundRelationalPattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        failLabel LabelHandle
+    ) {
+        let inputType = unwrap.InputLocal!!.Type
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
+            let caseType = unwrap.MatchedCaseType!!
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, inputType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, caseType) {
+                this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+                return
+            }
+            // Narrow a broader reference TryGetValue output (for example object or IComparable) to the bound case type.
+            let caseSlot = this.locals[unwrap.ValueLocal!!]
+            let matchedLabel = this.il.DefineLabel()
+            this.il.LoadLocal(outSlot)
+            this.il.OpCode(ILOpCode.Isinst)
+            this.il.Token(this.ResolveElementTypeToken(caseType))
+            this.il.OpCode(ILOpCode.Dup)
+            this.il.Branch(ILOpCode.Brtrue, matchedLabel)
+            this.il.OpCode(ILOpCode.Pop)
+            this.il.Branch(ILOpCode.Br, failLabel)
+            this.il.MarkLabel(matchedLabel)
+            if MethodBodyHandleQueries.IsValueType(caseType) || caseType is TypeParameterSymbol {
+                this.il.OpCode(ILOpCode.Unbox_any)
+                this.il.Token(this.ResolveElementTypeToken(caseType))
+            } else if !MetadataTypeSymbolQueries.IsObjectType(caseType) {
+                this.il.OpCode(ILOpCode.Castclass)
+                this.il.Token(this.ResolveElementTypeToken(caseType))
+            }
+            this.il.StoreLocal(caseSlot)
+            this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(caseSlot), failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        let outSlot = this.locals[unwrap.OutLocal!!]
+        let caseType = unwrap.MatchedCaseType!!
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, inputType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.OpCode(ILOpCode.Isinst)
+        this.il.Token(this.ResolveElementTypeToken(caseType))
+        this.il.StoreLocal(valueSlot)
+        this.il.LoadLocal(valueSlot)
+        this.il.Branch(ILOpCode.Brfalse, failLabel)
+        this.il.LoadLocal(valueSlot)
+        if MethodBodyHandleQueries.IsValueType(caseType) || caseType is TypeParameterSymbol {
+            this.il.OpCode(ILOpCode.Unbox_any)
+            this.il.Token(this.ResolveElementTypeToken(caseType))
+        } else if !MetadataTypeSymbolQueries.IsObjectType(caseType) {
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.ResolveElementTypeToken(caseType))
+        }
+        this.il.StoreLocal(outSlot)
+        this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+    }
+
+    // Loads the non-null union receiver onto the stack (managed pointer for struct unions, ref for class unions).
+    // Branches to `onNullLabel` if a nullable struct union or class union carrier is null.
+    private func EmitUnionReceiverForAccess(
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        onNullLabel LabelHandle
+    ) {
+        let inputSlot = this.locals[unwrap.InputLocal!!]
+        loadValue()
+        this.il.StoreLocal(inputSlot)
+        if unwrap.IsNullableValueWrapper {
+            let nullableInput = valueType.StripNullabilityAnnotation().StripTopLevelPlatform()
+            let unwrappedSlot = this.locals[unwrap.UnwrappedLocal!!]
+            this.il.LoadLocalAddress(inputSlot)
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(this.GetNullableHasValueRef(nullableInput))
+            this.il.Branch(ILOpCode.Brfalse, onNullLabel)
+            this.il.LoadLocalAddress(inputSlot)
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(this.GetNullableValueRef(nullableInput))
+            this.il.StoreLocal(unwrappedSlot)
+            this.il.LoadLocalAddress(unwrappedSlot)
+            return
+        }
+        if unwrap.IsReferenceUnion {
+            this.il.LoadLocal(inputSlot)
+            this.il.Branch(ILOpCode.Brfalse, onNullLabel)
+            this.il.LoadLocal(inputSlot)
+            return
+        }
+        this.il.LoadLocalAddress(inputSlot)
+    }
+
+    // Invokes the union access method (`get_HasValue`, `TryGetValue`, or `get_Value`) on the receiver on stack.
+    private func EmitUnionAccessMethodCall(unwrap UnionPatternUnwrapPlan, pushExtraArg(() -> void)?) {
+        let methodHandle = this
+            .outer
+            .memberRefs
+            .GetMethodEntityHandle(unwrap.AccessMethod, unwrap.DeclaringContainerType)
+        if pushExtraArg != nil {
+            pushExtraArg()
+        }
+        if unwrap.DeclaringInterfaceType != nil {
+            if !unwrap.IsReferenceUnion {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.ResolveElementTypeToken(unwrap.UnionType))
+            }
+            this.il.OpCode(ILOpCode.Callvirt)
+            this.il.Token(methodHandle)
+            return
+        }
+        this.il.OpCode(
+            if unwrap.IsReferenceUnion {
+                ILOpCode.Callvirt
+            } else {
+                ILOpCode.Call
+            }
+        )
+        this.il.Token(methodHandle)
+    }
+
+    private func EmitRelationalPatternCore(rp BoundRelationalPattern, loadValue() -> void, failLabel LabelHandle) {
         if rp.Test is {} test {
             // Issue #5688: the test is the binary operation `input op value`. It converts the stored input, evaluates
             // the value, and applies the operator in the order of the expression.
@@ -670,12 +881,17 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(rp.Value)
             return
         }
-        let nullableInput = cast[NullableTypeSymbol](rp.Type)
+        let nullableInput = rp.Type
+        let nullableInputUnderlying = if nullableInput.TryGetStatedNullableUnderlying(out var underlying) {
+            underlying
+        } else {
+            nullableInput
+        }
         let getHasValue = this.GetNullableHasValueRef(nullableInput)
         let getValue = this.GetNullableValueRef(nullableInput)
         let kind = rp.Op.Kind
         // The binder gives the value the type `T` when only the input can be nil.
-        let valueIsNullable = rp.Value.Type != nullableInput.UnderlyingType
+        let valueIsNullable = rp.Value.Type != nullableInputUnderlying
         let inputSlot = this.locals[inputVariable]
         loadValue()
         this.il.StoreLocal(inputSlot)
@@ -707,7 +923,7 @@ internal partial class MethodBodyEmitter {
         } else {
             this.EmitExpression(rp.Value)
         }
-        this.EmitRelationalComparison(kind, nullableInput.UnderlyingType)
+        this.EmitRelationalComparison(kind, nullableInputUnderlying)
         this.il.Branch(ILOpCode.Brfalse, failLabel)
     }
 
@@ -807,7 +1023,7 @@ internal partial class MethodBodyEmitter {
         }
         let slice = cast[BoundSlicePattern](lp.Elements[sliceIndex])
         if slice.Variable != nil {
-            let elementToken = this.outer.memberRefs.GetExactTypeToken(lp.ElementType)
+            let elementToken = this.ResolveExactTypeToken(lp.ElementType)
             // dst = new T[len - (prefix + suffix)]
             loadValue()
             this.il.OpCode(ILOpCode.Ldlen)
@@ -849,7 +1065,7 @@ internal partial class MethodBodyEmitter {
         let inputSlot = this.locals[inputVariable]
         loadValue()
         this.il.StoreLocal(inputSlot)
-        let receiverIsValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(lp.Type)
+        let receiverIsValueType = MethodBodyHandleQueries.IsValueType(lp.Type)
         let loadReceiver() -> void = if receiverIsValueType {
             () -> this.il.LoadLocalAddress(inputSlot)
         } else {
@@ -970,20 +1186,33 @@ internal partial class MethodBodyEmitter {
         }
         let rest = cast[BoundSlicePattern](lp.Elements[sliceIndex])
         if rest.Variable != nil && NativeSliceTypes.TryGetElement(lp.Type, out _, out _) {
-            let clrType = Invariant.Required(
-                lp.Type.ClrType,
-                "the enclosing TryGetElement success establishes the native CLR type",
-                expression: "lp.Type.ClrType"
-            )
-            let subslice = clrType.GetMethods().Single(
-                (method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2
-            )
+            var subsliceToken EntityHandle
+            if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(lp.Type) &&
+                MethodBodyHandleQueries.TryFindMetadataMethod(
+                lp.Type,
+                "Subslice",
+                paramCount: 2,
+                requirePublicInstance: false,
+                out var mdSubslice
+            ) {
+                subsliceToken = this.GetMetadataTokenResolverFor(lp.Type).ResolveMethodToken(mdSubslice, lp.Type)
+            } else {
+                let clrType = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                    lp.Type,
+                    this.outer.emitCtx.References,
+                    "the enclosing TryGetElement success establishes the native CLR type"
+                )
+                let subslice = clrType.GetMethods().Single(
+                    (method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2
+                )
+                subsliceToken = this.outer.memberRefs.GetMethodEntityHandle(subslice, lp.Type)
+            }
             loadReceiver()
             this.il.LoadConstantI4(prefix)
             EmitLength()
             this.il.LoadConstantI4(suffix)
             this.il.OpCode(ILOpCode.Sub)
-            this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(subslice, lp.Type))
+            this.il.Call(subsliceToken)
             this.EmitStoreVariable(rest.Variable!!)
             if rest.Pattern != nil {
                 this.EmitPattern(rest.Pattern, () -> this.EmitLoadVariable(rest.Variable!!), lp.Type, failLabel)

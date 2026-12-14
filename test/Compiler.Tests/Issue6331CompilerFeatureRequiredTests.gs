@@ -1,0 +1,810 @@
+// Copyright (C) GSharp Authors. All rights reserved.
+
+package GSharp.Compiler.Tests
+
+import System
+import System.IO
+import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import Xunit
+
+/// Verifies general enforcement of imported `CompilerFeatureRequiredAttribute` (#6331).
+class Issue6331CompilerFeatureRequiredTests {
+    @Theory
+    @InlineData("ClosedBase()")
+    @InlineData("ClosedBase(42)")
+    @InlineData("ClosedBase{ Tag: 7 }")
+    func ClosedClass_DirectConstruction_IsRejectedWithGS0644(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = " + expression + " }\n",
+            "closed-direct-ctor",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("ClosedClasses"), output)
+    }
+
+    @Theory
+    @InlineData("class Evil : ClosedBase {}")
+    @InlineData("class Evil : ClosedBase { init() {} }")
+    @InlineData("class Evil : ClosedBase { init() : base(1) {} }")
+    @InlineData("class Evil(x int32) : ClosedBase(x) {}")
+    @InlineData("class Evil : ProtectedClosedBase {}")
+    @InlineData("class Evil : ProtectedClosedBase { init() : base(1) {} }")
+    func ClosedClass_Derivation_IsRejectedWithGS0644(declaration string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\n" + declaration + "\n",
+            "closed-derive",
+            executable: false,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("ClosedClasses"), output)
+    }
+
+    @Fact
+    func ClosedClass_TypeReferenceAndNonMarkedMembers_RemainAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(`import System
+import System.Collections.Generic
+import FeatureLib6331
+func Describe(item ClosedBase) int32 {
+    let list = List[ClosedBase]()
+    list.Add(item)
+    return item.Describe() + list.Count
+}
+let created = ClosedBase.Create()
+Console.WriteLine(Describe(created))
+`, "closed-allowed", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("11\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("func Use(x MarkedType?) {}")
+    @InlineData("class Sub : MarkedBase {}")
+    @InlineData("class Impl : IMarked {}")
+    @InlineData("func Use() { let _ = typeof(MarkedType) }")
+    @InlineData("func Use() { let _ = default(MarkedType?) }")
+    @InlineData("func Use(o object?) { let _ = cast[MarkedType?](o) }")
+    @InlineData("func Use(o object?) { let _ = o is MarkedType }")
+    @InlineData("func Use(o object?) { let _ = o as MarkedType }")
+    @InlineData("import System.Collections.Generic\nfunc Use(xs List[MarkedType]?) {}")
+    @InlineData("func Use(x MarkedBox[int32]?) {}")
+    @InlineData("func Use(x MarkedOuter.Inner?) {}")
+    @InlineData("func Use(x PlainDerivedFromMarked?) {}")
+    @InlineData("func Use(x PlainImplOfMarked?) {}")
+    @InlineData("func Use(x PlainDerivedFromGenericMarked?) {}")
+    @InlineData("func Use(x PlainImplOfGenericMarked?) {}")
+    @InlineData("func Use() { MarkedType.StaticPing() }")
+    @InlineData("func Use() { let _ = Factory.MakeMarked() }")
+    @InlineData("func Use() { let _ = MarkedPlainStruct() }")
+    @InlineData("type Alias = MarkedType")
+    func TypeLevelRequiredFeature_IsRejectedWithGS0644(sourceBody string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\n" + sourceBody + "\n",
+            "type-level-feature",
+            executable: false,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("FutureType"), output)
+    }
+
+    @Theory
+    @InlineData("MemberHost.MarkedStatic()")
+    @InlineData("MemberHost().MarkedInstance()")
+    @InlineData("MemberHost.MarkedGeneric[int32](1)")
+    @InlineData("MemberHost().MarkedExtension()")
+    @InlineData("let f () -> void = MemberHost.MarkedStatic")
+    @InlineData("let _ = MemberHost().MarkedField")
+    @InlineData("let h = MemberHost()\nh.MarkedField = 1")
+    @InlineData("let _ = MemberHost.MarkedConst")
+    @InlineData("let _ uint8 = MemberHost.MarkedConst")
+    @InlineData("let b uint8 = 1\nlet _ = b + MemberHost.MarkedConst")
+    @InlineData("let b uint8 = 1\nlet _ = b is MemberHost.MarkedConst")
+    @InlineData("let _ = MemberHost().MarkedProp")
+    @InlineData("let h = MemberHost()\nh.MarkedProp = 1")
+    @InlineData("let _ = MemberHost().GetterMarkedProp")
+    @InlineData("let h = MemberHost()\nh.SetterMarkedProp = 1")
+    @InlineData("let h = MemberHost()\nh.SetterMarkedProp += 1")
+    @InlineData("let _ = MemberHost()[0]")
+    @InlineData("let h = MemberHost()\nh[0] = 1")
+    @InlineData("let h = MemberHost()\nh.MarkedEvent += () -> {}")
+    @InlineData("let h = MemberHost()\nh.RemoveMarkedEvent -= () -> {}")
+    @InlineData("let _ = MarkedOps(1) + MarkedOps(2)")
+    @InlineData("let _ = -MarkedOps(1)")
+    @InlineData("let _ int32 = MarkedOps(1)")
+    @InlineData("DerivedHost().InheritedMarkedMethod()")
+    @InlineData("let _ = DerivedHost().InheritedMarkedProp")
+    @InlineData("GenericHost[int32]().MarkedMethod()")
+    @InlineData("let _ = MarkedCtorStruct()")
+    @InlineData("let _ = MarkedCtorStruct{ Value: 1 }")
+    @InlineData("let h = MemberHost()\nlet _ = h is { MarkedProp: 1 }")
+    @InlineData("let _ = MarkedLengthList() is [_]")
+    @InlineData("let _ = MarkedLengthGetterList() is [_]")
+    @InlineData("let _ = MarkedIndexerList() is [1]")
+    @InlineData("let _ = MarkedIndexerGetterList() is [1]")
+    @InlineData(`HandlerApi.LogCtor("hello ${1}")`)
+    @InlineData(`HandlerApi.LogLiteral("hello ${1}")`)
+    @InlineData(`HandlerApi.LogFormatted("hello ${1}")`)
+    @InlineData("for x in MarkedEnumerable() { let _ = x }")
+    @InlineData("for x in MarkedCurrentEnumerable() { let _ = x }")
+    @InlineData("for k, v in MarkedDict() { let _ = k; let _ = v }")
+    @InlineData("for x in InheritedMoveNextEnumerable() { let _ = x }")
+    @InlineData("for x in FieldCurrentEnumerable() { let _ = x }")
+    @InlineData("for x in MarkedStructDisposeEnumerable() { let _ = x }")
+    @InlineData("switch MemberHost.MarkedConst { case 99 { } default { } }")
+    @InlineData("switch 1 { case 1 { } case 2 { MemberHost.MarkedStatic() } }")
+    func MemberLevelRequiredFeature_IsRejectedWithGS0644(body string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import System\nimport FeatureLib6331\nfunc Run() {\n" + body + "\n}\n",
+            "member-level-feature",
+            executable: false,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("FutureMember"), output)
+    }
+
+    @Theory
+    @InlineData("class Sub : VirtualHost { public override func MarkedVirtual() {} }")
+    @InlineData("class Sub : VirtualHost { public override prop MarkedVirtualProp int32 { get -> 1 } }")
+    @InlineData("import System\nclass Sub : VirtualHost { public override event MarkedVirtualEvent Action? }")
+    @InlineData("class Impl : IMarkedMemberInterface { public func MarkedSlot() {} }")
+    @InlineData("class Impl : IMarkedMemberInterface { func (IMarkedMemberInterface) MarkedSlot() {} }")
+    @InlineData("class Impl : IMarkedPropInterface { public prop MarkedSlotProp int32 { get -> 1 } }")
+    @InlineData("class Impl : IMarkedPropInterface { prop (IMarkedPropInterface) MarkedSlotProp int32 { get -> 1 } }")
+    @InlineData("@MarkedCtorAttr()\nclass Tagged {}")
+    @InlineData("@PlainAttr(MemberHost.MarkedConst)\nclass Tagged {}")
+    @InlineData("@PlainAttr(Tag = MemberHost.MarkedConst)\nclass Tagged {}")
+    @InlineData("@PlainArrayAttr([]int32{MemberHost.MarkedConst})\nclass Tagged {}")
+    @InlineData("class ConstHolder { const X int32 = MemberHost.MarkedConst }")
+    @InlineData("interface IConstHolder { shared { const X int32 = MemberHost.MarkedConst } }")
+    @InlineData("func WithDefault(x int32 = MemberHost.MarkedConst) {}")
+    @InlineData("switch 1 { case 1 { } case 2 { MemberHost.MarkedStatic() } }")
+    @InlineData("import System.Threading.Tasks\nasync func Run() Task { await MarkedAwaitable() }")
+    @InlineData("import System.Threading.Tasks\nasync func Run(a IDerivedMarkedAwaitable) Task { await a }")
+    @InlineData("import System.Threading.Tasks\nasync func Run(a IInheritedAwaiterAwaitable) Task { await a }")
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedAsyncEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedFieldCurrentAsyncEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedMoveNextAwaitableEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedMoveNextIsCompletedEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedDisposeAwaitableEnumerable() { let _ = x } }"
+    )
+    func OverrideInterfaceAndAttributeRequiredFeature_IsRejectedWithGS0644(declaration string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\n" + declaration + "\n",
+            "override-iface-attr-feature",
+            executable: false,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("FutureMember"), output)
+    }
+
+    @Fact
+    func UnmarkedAccessorsOptionalFeaturesRefStructsAndDefaultStruct_RemainAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(`import System
+import System.Threading.Tasks
+import FeatureLib6331
+async func Drain(items async sequence[DateTime]) Task[int32] {
+    var count = 0
+    await for _ in items { count++ }
+    await for _ in DualOverloadAsyncEnumerable() { count++ }
+    await for _ in IfaceWithUnusedMarkedPatternAsyncEnumerable() { count++ }
+    return count
+}
+let h = MemberHost()
+h.GetterMarkedProp = 5
+let a = h.SetterMarkedProp
+h.RemoveMarkedEvent += () -> {}
+let opt = OptionalType()
+let b = opt.OptionalMethod()
+let d = default(MarkedCtorStruct)
+let rs = RealRefStruct(3)
+let reqOk = RealRequiredType(7)
+for _ in UnusedDisposeClassEnumerable() { }
+let _ = MarkedIndexerList() is [_]
+let _ = MarkedIndexerGetterList() is [_, ..]
+HandlerApi.LogLiteral("${1}")
+Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
+`, "allowed-features", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("15\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RealCSharpRequiredMembersConstructor_IsRejectedWithGS0644() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RealRequiredType() }\n",
+            "real-required-members",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0644") && output.Contains("RequiredMembers"), output)
+    }
+
+    @Theory
+    @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[ClosedBase]() }")
+    @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[RealRequiredType]() }")
+    @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[MarkedCtorStruct]() }")
+    @InlineData("func Main() { let _ = NewFactory[ClosedBase]() }")
+    @InlineData("func Main() { let _ = NewFactory[MarkedCtorStruct]() }")
+    func UnsupportedConstructorFeature_NewConstraintInstantiation_IsRejected(source string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\n" + source + "\n",
+            "unsupported-new-constraint",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("init()") || output.Contains("new()"), output)
+    }
+
+    shared {
+        private func CompileFeatureLibrary(fixture NativeSliceLanguageTests.Fixture) string {
+            let shim = fixture.CompileCSharp(`using System;
+namespace FeatureShim6331 {
+    [AttributeUsage(AttributeTargets.All, AllowMultiple = true, Inherited = false)]
+    public sealed class FeatureMarkerAttribute : Attribute {
+        public FeatureMarkerAttribute(string featureName) { FeatureName = featureName; }
+        public string FeatureName { get; }
+        public bool IsOptional { get; set; }
+    }
+}`, "FeatureShim6331")
+            let library = fixture.CompileCSharp(`using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using FeatureShim6331;
+
+namespace FeatureLib6331 {
+    public static class BclAnchor {
+        public static CompilerFeatureRequiredAttribute? Anchor => null;
+    }
+
+    public class ClosedBase {
+        [FeatureMarker("ClosedClasses")]
+        public ClosedBase() {}
+
+        [FeatureMarker("ClosedClasses")]
+        public ClosedBase(int x) { Tag = x; }
+
+        public int Tag { get; set; }
+        public int Describe() => 10;
+        public static ClosedBase Create() => new ClosedBase();
+    }
+
+    public class ProtectedClosedBase {
+        [FeatureMarker("ClosedClasses")]
+        protected ProtectedClosedBase() {}
+
+        [FeatureMarker("ClosedClasses")]
+        protected ProtectedClosedBase(int x) {}
+    }
+
+    [FeatureMarker("FutureType")]
+    public struct MarkedPlainStruct {
+        public int Value;
+    }
+
+    [FeatureMarker("FutureType")]
+    public class MarkedType {
+        public static void StaticPing() {}
+    }
+
+    [FeatureMarker("FutureType")]
+    public class MarkedBase {}
+
+    [FeatureMarker("FutureType")]
+    public interface IMarked {}
+
+    public class PlainDerivedFromMarked : MarkedBase {}
+    public class PlainImplOfMarked : IMarked {}
+    public class PlainDerivedFromGenericMarked : List<MarkedType> {}
+    public class PlainImplOfGenericMarked : IEnumerable<MarkedType> {
+        public IEnumerator<MarkedType> GetEnumerator() => throw new NotImplementedException();
+        IEnumerator IEnumerable.GetEnumerator() => throw new NotImplementedException();
+    }
+
+    [FeatureMarker("FutureType")]
+    public class MarkedBox<T> {}
+
+    [FeatureMarker("FutureType")]
+    public class MarkedOuter {
+        public class Inner {}
+    }
+
+    public static class Factory {
+        public static MarkedType MakeMarked() => new MarkedType();
+    }
+
+    public class MemberHost {
+        [FeatureMarker("FutureMember")]
+        public static void MarkedStatic() {}
+
+        [FeatureMarker("FutureMember")]
+        public void MarkedInstance() {}
+
+        [FeatureMarker("FutureMember")]
+        public static T MarkedGeneric<T>(T value) => value;
+
+        [FeatureMarker("FutureMember")]
+        public int MarkedField;
+
+        [FeatureMarker("FutureMember")]
+        public const int MarkedConst = 99;
+
+        [FeatureMarker("FutureMember")]
+        public int MarkedProp { get; set; }
+
+        public int GetterMarkedProp {
+            [FeatureMarker("FutureMember")]
+            get => 1;
+            set {}
+        }
+
+        public int SetterMarkedProp {
+            get => 2;
+            [FeatureMarker("FutureMember")]
+            set {}
+        }
+
+        [FeatureMarker("FutureMember")]
+        public int this[int index] {
+            get => index;
+            set {}
+        }
+
+        [FeatureMarker("FutureMember")]
+        public event Action? MarkedEvent { add {} remove {} }
+
+        public event Action? RemoveMarkedEvent {
+            add {}
+            [FeatureMarker("FutureMember")]
+            remove {}
+        }
+
+        [FeatureMarker("FutureMember")]
+        public void InheritedMarkedMethod() {}
+
+        [FeatureMarker("FutureMember")]
+        public int InheritedMarkedProp => 1;
+    }
+
+    public class DerivedHost : MemberHost {}
+
+    public static class MemberHostExtensions {
+        [FeatureMarker("FutureMember")]
+        public static void MarkedExtension(this MemberHost host) {}
+    }
+
+    public readonly struct MarkedOps {
+        public int Value { get; }
+        public MarkedOps(int value) { Value = value; }
+
+        [FeatureMarker("FutureMember")]
+        public static MarkedOps operator +(MarkedOps a, MarkedOps b) => new MarkedOps(a.Value + b.Value);
+
+        [FeatureMarker("FutureMember")]
+        public static MarkedOps operator -(MarkedOps a) => new MarkedOps(-a.Value);
+
+        [FeatureMarker("FutureMember")]
+        public static implicit operator int(MarkedOps a) => a.Value;
+    }
+
+    public class GenericHost<T> {
+        [FeatureMarker("FutureMember")]
+        public void MarkedMethod() {}
+    }
+
+    public struct MarkedCtorStruct {
+        public int Value;
+
+        [FeatureMarker("FutureMember")]
+        public MarkedCtorStruct() { Value = 1; }
+    }
+
+    public class VirtualHost {
+        [FeatureMarker("FutureMember")]
+        public virtual void MarkedVirtual() {}
+
+        [FeatureMarker("FutureMember")]
+        public virtual int MarkedVirtualProp => 0;
+
+        [FeatureMarker("FutureMember")]
+        public virtual event Action? MarkedVirtualEvent;
+    }
+
+    public interface IMarkedMemberInterface {
+        [FeatureMarker("FutureMember")]
+        void MarkedSlot();
+    }
+
+    public interface IMarkedPropInterface {
+        [FeatureMarker("FutureMember")]
+        int MarkedSlotProp { get; }
+    }
+
+    public class MarkedEnumerable {
+        [FeatureMarker("FutureMember")]
+        public MarkedEnumerator GetEnumerator() => new MarkedEnumerator();
+    }
+
+    public struct MarkedEnumerator {
+        public bool MoveNext() => false;
+        public int Current => 0;
+    }
+
+    public class MarkedCurrentEnumerable {
+        public MarkedCurrentEnumerator GetEnumerator() => new MarkedCurrentEnumerator();
+    }
+
+    public struct MarkedCurrentEnumerator {
+        public bool MoveNext() => false;
+        [FeatureMarker("FutureMember")]
+        public int Current => 0;
+    }
+
+    public class MarkedDict : Dictionary<int, int> {
+        [FeatureMarker("FutureMember")]
+        public new Enumerator GetEnumerator() => base.GetEnumerator();
+    }
+
+    public interface IMarkedMoveNextBase {
+        [FeatureMarker("FutureMember")]
+        bool MoveNext();
+    }
+
+    public interface IMarkedMoveNextDerived : IMarkedMoveNextBase {
+        int Current { get; }
+    }
+
+    public class InheritedMoveNextEnumerable {
+        public IMarkedMoveNextDerived GetEnumerator() => throw new NotImplementedException();
+    }
+
+    public class FieldCurrentEnumerable {
+        public FieldCurrentEnumerator GetEnumerator() => new FieldCurrentEnumerator();
+    }
+
+    public struct FieldCurrentEnumerator {
+        public bool MoveNext() => false;
+        [FeatureMarker("FutureMember")]
+        public int Current;
+    }
+
+    public class MarkedStructDisposeEnumerable {
+        public MarkedStructDisposeEnumerator GetEnumerator() => new MarkedStructDisposeEnumerator();
+    }
+
+    public struct MarkedStructDisposeEnumerator {
+        public bool MoveNext() => false;
+        public int Current => 0;
+        [FeatureMarker("FutureMember")]
+        public void Dispose() {}
+    }
+
+    public class UnusedDisposeClassEnumerable {
+        public UnusedDisposeClassEnumerator GetEnumerator() => new UnusedDisposeClassEnumerator();
+    }
+
+    public sealed class UnusedDisposeClassEnumerator {
+        public bool MoveNext() => false;
+        public int Current => 0;
+        [FeatureMarker("FutureMember")]
+        public void Dispose() {}
+    }
+
+    public class MarkedAsyncEnumerable {
+        [FeatureMarker("FutureMember")]
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
+    }
+
+    public sealed class MarkedAsyncEnumerator {
+        public int Current => 0;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+        public ValueTask DisposeAsync() => default;
+    }
+
+    public class MarkedFieldCurrentAsyncEnumerable {
+        public MarkedFieldCurrentAsyncEnumerator GetAsyncEnumerator() => new MarkedFieldCurrentAsyncEnumerator();
+    }
+
+    public sealed class MarkedFieldCurrentAsyncEnumerator {
+        [FeatureMarker("FutureMember")]
+        public int Current;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+    }
+
+    public class DualOverloadAsyncEnumerable {
+        [FeatureMarker("FutureMember")]
+        public MarkedAsyncEnumerator GetAsyncEnumerator(CancellationToken cancellationToken) =>
+            new MarkedAsyncEnumerator();
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
+    }
+
+    public class IfaceWithUnusedMarkedPatternAsyncEnumerable : IAsyncEnumerable<int> {
+        [FeatureMarker("FutureMember")]
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
+        IAsyncEnumerator<int> IAsyncEnumerable<int>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
+            new PlainInterfaceAsyncEnumerator();
+    }
+
+    public sealed class PlainInterfaceAsyncEnumerator : IAsyncEnumerator<int> {
+        public int Current => 0;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+        public ValueTask DisposeAsync() => default;
+    }
+
+    public interface IMarkedAwaitableBase {
+        [FeatureMarker("FutureMember")]
+        MarkedAwaiter GetAwaiter();
+    }
+
+    public interface IDerivedMarkedAwaitable : IMarkedAwaitableBase {}
+
+    public interface IMarkedAwaiterBase : INotifyCompletion {
+        bool IsCompleted { get; }
+        [FeatureMarker("FutureMember")]
+        void GetResult();
+    }
+
+    public interface IMarkedAwaiterDerived : IMarkedAwaiterBase {}
+
+    public interface IInheritedAwaiterAwaitable {
+        IMarkedAwaiterDerived GetAwaiter();
+    }
+
+    public struct MarkedAwaitable {
+        [FeatureMarker("FutureMember")]
+        public MarkedAwaiter GetAwaiter() => new MarkedAwaiter();
+    }
+
+    public struct MarkedAwaiter : INotifyCompletion {
+        public bool IsCompleted => true;
+        public void OnCompleted(Action continuation) {}
+        public void GetResult() {}
+    }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class MarkedCtorAttrAttribute : Attribute {
+        [FeatureMarker("FutureMember")]
+        public MarkedCtorAttrAttribute() {}
+    }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class PlainAttrAttribute : Attribute {
+        public PlainAttrAttribute() {}
+        public PlainAttrAttribute(int value) {}
+        public int Tag { get; set; }
+    }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class PlainArrayAttrAttribute : Attribute {
+        public PlainArrayAttrAttribute(int[] values) {}
+    }
+
+    [FeatureMarker("OptionalFuture", IsOptional = true)]
+    public class OptionalType {
+        [FeatureMarker("OptionalFuture", IsOptional = true)]
+        public OptionalType() {}
+
+        [FeatureMarker("OptionalFuture", IsOptional = true)]
+        public int OptionalMethod() => 3;
+    }
+
+    public ref struct RealRefStruct {
+        public int Value;
+        public RealRefStruct(int value) { Value = value; }
+    }
+
+    public class RealRequiredType {
+        public required int Value { get; init; }
+        public RealRequiredType() {}
+
+        [SetsRequiredMembers]
+        public RealRequiredType(int value) { Value = value; }
+    }
+
+    public class NewFactory<T> where T : new() {
+        public T Create() => new T();
+    }
+
+    public class MarkedLengthList {
+        [FeatureMarker("FutureMember")]
+        public int Length => 1;
+        public int this[int index] => index;
+    }
+
+    public class MarkedLengthGetterList {
+        public int Length {
+            [FeatureMarker("FutureMember")]
+            get => 1;
+        }
+        public int this[int index] => index;
+    }
+
+    public class MarkedIndexerList {
+        public int Length => 1;
+        [FeatureMarker("FutureMember")]
+        public int this[int index] => index;
+    }
+
+    public class MarkedIndexerGetterList {
+        public int Length => 1;
+        public int this[int index] {
+            [FeatureMarker("FutureMember")]
+            get => index;
+        }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedCtorHandler {
+        [FeatureMarker("FutureMember")]
+        public MarkedCtorHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedLiteralHandler {
+        public MarkedLiteralHandler(int literalLength, int formattedCount) {}
+        [FeatureMarker("FutureMember")]
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedFormattedHandler {
+        public MarkedFormattedHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        [FeatureMarker("FutureMember")]
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class HandlerApi {
+        public static void LogCtor(MarkedCtorHandler handler) {}
+        public static void LogLiteral(MarkedLiteralHandler handler) {}
+        public static void LogFormatted(MarkedFormattedHandler handler) {}
+    }
+
+    public struct MarkedBoolAwaitable {
+        [FeatureMarker("FutureMember")]
+        public PlainBoolAwaiter GetAwaiter() => new PlainBoolAwaiter();
+    }
+
+    public struct PlainBoolAwaiter : INotifyCompletion {
+        public bool IsCompleted => true;
+        public void OnCompleted(Action continuation) {}
+        public bool GetResult() => false;
+    }
+
+    public class MarkedMoveNextAwaitableEnumerable {
+        public MarkedMoveNextAwaitableEnumerator GetAsyncEnumerator() => new MarkedMoveNextAwaitableEnumerator();
+    }
+
+    public sealed class MarkedMoveNextAwaitableEnumerator {
+        public int Current => 0;
+        public MarkedBoolAwaitable MoveNextAsync() => new MarkedBoolAwaitable();
+    }
+
+    public struct MarkedIsCompletedBoolAwaitable {
+        public MarkedIsCompletedBoolAwaiter GetAwaiter() => new MarkedIsCompletedBoolAwaiter();
+    }
+
+    public struct MarkedIsCompletedBoolAwaiter : INotifyCompletion {
+        public bool IsCompleted {
+            [FeatureMarker("FutureMember")]
+            get => true;
+        }
+        public void OnCompleted(Action continuation) {}
+        public bool GetResult() => false;
+    }
+
+    public class MarkedMoveNextIsCompletedEnumerable {
+        public MarkedMoveNextIsCompletedEnumerator GetAsyncEnumerator() => new MarkedMoveNextIsCompletedEnumerator();
+    }
+
+    public sealed class MarkedMoveNextIsCompletedEnumerator {
+        public int Current => 0;
+        public MarkedIsCompletedBoolAwaitable MoveNextAsync() => new MarkedIsCompletedBoolAwaitable();
+    }
+
+    public struct MarkedGetResultVoidAwaitable {
+        public MarkedGetResultVoidAwaiter GetAwaiter() => new MarkedGetResultVoidAwaiter();
+    }
+
+    public struct MarkedGetResultVoidAwaiter : INotifyCompletion {
+        public bool IsCompleted => true;
+        public void OnCompleted(Action continuation) {}
+        [FeatureMarker("FutureMember")]
+        public void GetResult() {}
+    }
+
+    public class MarkedDisposeAwaitableEnumerable {
+        public MarkedDisposeAwaitableEnumerator GetAsyncEnumerator() => new MarkedDisposeAwaitableEnumerator();
+    }
+
+    public sealed class MarkedDisposeAwaitableEnumerator {
+        public int Current => 0;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+        public MarkedGetResultVoidAwaitable DisposeAsync() => new MarkedGetResultVoidAwaitable();
+    }
+}`, "FeatureLib6331", shim)
+            PromoteShimToCompilerFeatureRequired(library)
+            return library
+        }
+
+        private func PromoteShimToCompilerFeatureRequired(path string) {
+            let bytes = File.ReadAllBytes(path)
+            using let stream = MemoryStream(bytes)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let feature = reader.TypeReferences.Single(
+                (handle TypeReferenceHandle) ->
+                reader.GetString(reader.GetTypeReference(handle).Name) == "CompilerFeatureRequiredAttribute"
+            )
+            let constructor = reader.MemberReferences.Single(
+                (handle MemberReferenceHandle) -> {
+                    let member = reader.GetMemberReference(handle)
+                    return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
+                        reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
+                    ) ==
+                    "FeatureMarkerAttribute" && reader.GetString(member.Name) == ".ctor"
+                }
+            )
+            let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
+            let section = pe
+                .PEHeaders
+                .SectionHeaders
+                .Single(
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
+            let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
+            Assert.Equal(6, rowSize)
+            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
+                TableIndex.MemberRef
+            ) +
+                (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
+            let parent = (MetadataTokens.GetRowNumber(feature) << 3) | 1
+            bytes[offset] = uint8(parent & 255)
+            bytes[offset + 1] = uint8(parent >> 8)
+            File.WriteAllBytes(path, bytes)
+        }
+    }
+}

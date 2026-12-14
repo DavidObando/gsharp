@@ -145,7 +145,7 @@ namespace Native.Other {
             "--artifacts",
             manifests,
             "--gsc",
-            compiler,
+            compiler!!,
             "--config",
             "Debug",
             "--translate-only",
@@ -342,10 +342,7 @@ namespace Native.Other {
                 "native byte-load: " +
                     path +
                     " MVID " +
-                    assembly
-                    .ManifestModule
-                    .ModuleVersionId
-                    .ToString() +
+                    assembly.ManifestModule.ModuleVersionId.ToString() +
                     " SHA256 " +
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))
             )
@@ -359,12 +356,8 @@ namespace Native.Other {
             Assert.Same(typeof(TargetFrameworkAttribute).Assembly, target.AttributeType.Assembly)
             let configurationAttribute = Assert.Single(
                 assembly.GetCustomAttributesData(),
-                (a CustomAttributeData) -> a
-                    .AttributeType
-                    .FullName == "System.Reflection.AssemblyMetadataAttribute" &&
-                    a
-                    .ConstructorArguments[0]
-                    .Value is "ProducerConfiguration"
+                (a CustomAttributeData) -> a.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
+                    a.ConstructorArguments[0].Value is "ProducerConfiguration"
             )
             Assert.Equal("ProducerConfiguration", configurationAttribute.ConstructorArguments[0].Value)
             Assert.Equal(configuration, configurationAttribute.ConstructorArguments[1].Value)
@@ -389,7 +382,7 @@ namespace Native.Other {
             Console.WriteLine("native Csc/PDB source inventory: " + JsonSerializer.Serialize(inventory))
         }
 
-        private async func Run(cwd string, command string, args ...string?) {
+        private async func Run(cwd string, command string, args ...string) {
             let result = await ProcessRunner.RunAsync(command, args, cwd, TimeSpan.FromMinutes(2))
             Console.WriteLine(command + " " + string.Join(" ", args) + "\n" + result.Output)
             Assert.False(result.TimedOut)

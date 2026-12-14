@@ -77,9 +77,10 @@ internal class BlittableDetector {
     }
 
     private func ClassifyImpl(type TypeSymbol, visiting HashSet[TypeSymbol], unmanaged bool) bool {
-        if type is NullableTypeSymbol {
+        if type.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(type) {
             return false
         }
+        let type = MetadataModifiers.Strip(type.StripTopLevelPlatform())
         if IsBlittablePrimitive(type) {
             return true
         }
@@ -105,11 +106,34 @@ internal class BlittableDetector {
         // Issue #1336: a raw unmanaged pointer (`*T`) and an enum are unmanaged
         // (and blittable — a pointer is an address-sized integer, an enum is
         // its integral underlying type).
-        if type is PointerTypeSymbol or FunctionPointerTypeSymbol {
+        if type is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             return true
         }
         if type is EnumSymbol {
             return true
+        }
+        if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+            // Keep the handle-backed traversal memo query-local so depth-limited walks never poison
+            // this detector's persistent cache for valid descendants queried later.
+            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged)
+        }
+        if unmanaged && type is TypeParameterSymbol tp {
+            return Binder.IsUnmanagedTypeForConstraint(tp)
+        }
+        if unmanaged && type is TupleTypeSymbol tupleSym {
+            if !visiting.Add(tupleSym) {
+                return false
+            }
+            try {
+                for elem in tupleSym.ElementTypes {
+                    if !IsBlittableImpl(elem, visiting, unmanaged: true) {
+                        return false
+                    }
+                }
+                return true
+            } finally {
+                visiting.Remove(tupleSym)
+            }
         }
         if type is StructSymbol structSym {
             if structSym.IsGenericDefinition {
@@ -119,6 +143,24 @@ internal class BlittableDetector {
                 return IsImportedValueType(type, importedClr, visiting, unmanaged)
             }
             return IsBlittableStruct(structSym, visiting, unmanaged)
+        }
+        if unmanaged &&
+            type is ImportedTypeSymbol openImported &&
+            (openImported.OpenDefinition ?? openImported.ClrType) is {IsValueType: true} openValClr {
+            if openValClr.IsEnum {
+                return true
+            }
+            if openValClr.FullName == "System.Nullable`1" {
+                return false
+            }
+            if openValClr.IsGenericTypeDefinition &&
+                (
+                openImported.TypeArguments.IsDefaultOrEmpty ||
+                    openImported.TypeArguments.Length != openValClr.GetGenericArguments().Length
+            ) {
+                return false
+            }
+            return IsImportedValueType(openImported, openValClr, visiting, unmanaged: true)
         }
         let clr Type? = type.ClrType
         if clr?.IsPointer == true || clr?.IsFunctionPointer == true || clr?.IsEnum == true {
@@ -163,6 +205,25 @@ internal class BlittableDetector {
                     return false
                 }
             }
+            if !structSym.Properties.IsDefaultOrEmpty {
+                for property in structSym.Properties {
+                    if !property.IsStatic &&
+                        !property.IsIndexer &&
+                        (property.IsAutoProperty || property.BackingField != nil) {
+                        if property.Type is StructSymbol{IsClass: true} ||
+                            !IsBlittableImpl(property.Type, visiting, unmanaged) {
+                            return false
+                        }
+                    }
+                }
+            }
+            if !structSym.Events.IsDefaultOrEmpty {
+                for ev in structSym.Events {
+                    if !ev.IsStatic && (ev.IsFieldLike || ev.BackingField != nil) {
+                        return false
+                    }
+                }
+            }
             return true
         } finally {
             visiting.Remove(structSym)
@@ -175,8 +236,13 @@ internal class BlittableDetector {
             if !type.IsValueType ||
                 type.IsByRef ||
                 type.IsGenericParameter ||
-                type.ContainsGenericParameters ||
-                (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument) {
+                (
+                !unmanaged &&
+                    (
+                    type.ContainsGenericParameters ||
+                        (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument)
+                )
+            ) {
                 return false
             }
             if !unmanaged && !type.IsLayoutSequential && !type.IsExplicitLayout {
@@ -208,15 +274,14 @@ internal class BlittableDetector {
         /// @param type The candidate type.
         /// @returns Whether the type has a value-struct layout.
         internal func IsValueStruct(type TypeSymbol?) bool {
-            return type != nil &&
-                type is not NullableTypeSymbol &&
-                type is not EnumSymbol &&
-                (
-                type is StructSymbol{IsClass: false} ||
-                    (
-                    type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false} && type != TypeSymbol.Decimal
-                )
-            )
+            if type == nil || type.IsStatedNullable || type is EnumSymbol || type == TypeSymbol.Void {
+                return false
+            }
+            if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+                return MetadataStructLayout.IsValueStruct(type)
+            }
+            return type is StructSymbol{IsClass: false} ||
+                (type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false} && type != TypeSymbol.Decimal)
         }
 
         /// ADR-0122 §4 / issue #1034. Returns `true` when [`type`](paramref)
@@ -233,6 +298,8 @@ internal class BlittableDetector {
                 return false
             }
             let isValueStruct = (type is StructSymbol{IsClass: false}) ||
+                (type is MetadataTypeSymbol metaType && metaType.Kinds.IsValueType) ||
+                (type is ConstructedMetadataTypeSymbol constructed && constructed.Definition.Kinds.IsValueType) ||
                 (type is not StructSymbol && type.ClrType is {IsValueType: true})
             if !isValueStruct {
                 return false
@@ -250,6 +317,7 @@ internal class BlittableDetector {
                 type == TypeSymbol.String ||
                 type == TypeSymbol.Decimal ||
                 type == TypeSymbol.Object ||
+                type == TypeSymbol.Void ||
                 type == TypeSymbol.Null
         }
 

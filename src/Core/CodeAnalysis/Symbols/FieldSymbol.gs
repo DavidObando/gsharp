@@ -56,6 +56,11 @@ class FieldSymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataFieldSymbol? {
+        get;
+        set;
+    }
+
     internal prop OriginalDefinition FieldSymbol? {
         get;
         init;
@@ -63,11 +68,24 @@ class FieldSymbol : Symbol {
 
     override prop Kind SymbolKind -> SymbolKind.Field
 
+    private var _declaration SyntaxNode?
+
+    internal prop RawDeclaration SyntaxNode? -> _declaration
+
     /// Gets the declaring field or primary-constructor parameter syntax, or `null` for imported and
     /// synthesized fields.
     prop Declaration SyntaxNode? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FieldSymbol {
+        let clone = cast[FieldSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
     }
 
     /// ```xmldoc
@@ -219,13 +237,18 @@ class FieldSymbol : Symbol {
     /// Returns whether this static field may be addressed in the current
     /// static-constructor context.
     /// @param staticConstructorOwner The type whose `.cctor` is active, or `null`.
+    /// @param targetType The referenced static-field owner type, or `null` when unspecified.
     /// @returns `true` when taking the field address is legal.
-    internal func IsStaticAddressLegal(staticConstructorOwner Symbol?) bool {
+    internal func IsStaticAddressLegal(staticConstructorOwner Symbol?, targetType TypeSymbol? = nil) bool {
         if !(IsReadOnly && IsStatic) || IsConst {
             return true
         }
         return switch staticConstructorOwner {
-            case s is StructSymbol: !s.StaticFields.IsDefaultOrEmpty && s.StaticFields.Contains(this)
+            case s is StructSymbol: (
+                targetType == nil || (targetType is StructSymbol targetStruct && s.IsSameOpenOwner(targetStruct))
+            ) &&
+                !s.StaticFields.IsDefaultOrEmpty &&
+                s.StaticFields.Contains(this)
             case i is InterfaceSymbol: !i.StaticFields.IsDefaultOrEmpty && i.StaticFields.Contains(this)
             default: false
         }

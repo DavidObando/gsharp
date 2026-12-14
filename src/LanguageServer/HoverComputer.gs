@@ -8,7 +8,6 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
-import System.Reflection
 import System.Text
 import System.Threading
 import GSharp.Core.CodeAnalysis.Compilation
@@ -32,9 +31,11 @@ shared class HoverComputer {
     func ComputeHover(
         content DocumentContent,
         position Position,
-        ct CancellationToken = default(CancellationToken)
+        ct CancellationToken = default(CancellationToken),
+        compilation Compilation? = nil
     ) Hover? {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content, compilation)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         let token SyntaxToken? = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         if token == nil {
@@ -157,54 +158,33 @@ async sequence[T]
         // The imported member the binder bound the token to, else the member of the receiver's type,
         // wins over a type of the same name (`Single` in `items.Single(...)` is not `System.Single`).
         if MemberTokenResolver.TryResolveMember(tree, compilation, token, out var member, out var overloadCount) &&
-            BoundSemantics.GetMemberInfo(member) is {} memberInfo {
-            if member is ImportedFunctionSymbol imported {
-                return HoverModel(
-                    SymbolDisplay.ToDisplayString(imported, SymbolDisplayFormat.Hover, compilation),
-                    BuildDocumentation(imported),
-                    overloadCount
-                )
+            member != nil &&
+            BoundSemantics.IsImportedMember(member) {
+            let effectiveOverloads = if member is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(member) {
+                overloadCount
+            } else {
+                1
             }
-            return BuildMemberModel(memberInfo, overloadCount)
+            return HoverModel(
+                SymbolDisplay.ToImportedDisplayString(member, SymbolDisplayFormat.Hover, compilation),
+                HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.ResolveSymbol(member)),
+                effectiveOverloads
+            )
         }
-        let clrType Type? = SemanticLookup.ResolveImportedClrType(
+        let importedType TypeSymbol? = SemanticLookup.ResolveImportedType(
             tree,
             compilation,
             token,
             includeAttributeSuffixFallback: IsAnnotationNameToken(tree.Root, token)
         )
-        if clrType != nil {
-            let signature = SymbolDisplay.ToDisplayString(clrType, SymbolDisplayFormat.Hover)
-            let documentation = HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.Resolve(clrType))
+        if importedType != nil {
+            let signature = SymbolDisplay.ToImportedDisplayString(importedType, SymbolDisplayFormat.Hover, compilation)
+            let documentation = HoverDocumentationRenderer.Render(
+                AssemblyDocumentationProvider.ResolveSymbol(importedType)
+            )
             return HoverModel(signature, documentation, OverloadCount: 1)
         }
         return nil
-    }
-
-    private func BuildMemberModel(member MemberInfo, overloadCount int32) HoverModel? {
-        return switch member {
-            case property is PropertyInfo: HoverModel(
-                SymbolDisplay.ToDisplayString(property, SymbolDisplayFormat.Hover),
-                HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.Resolve(property)),
-                OverloadCount: 1
-            )
-            case field is FieldInfo: HoverModel(
-                SymbolDisplay.ToDisplayString(field, SymbolDisplayFormat.Hover),
-                HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.Resolve(field)),
-                OverloadCount: 1
-            )
-            case event is EventInfo: HoverModel(
-                SymbolDisplay.ToDisplayString(event, SymbolDisplayFormat.Hover),
-                HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.Resolve(event)),
-                OverloadCount: 1
-            )
-            case method is MethodInfo: HoverModel(
-                SymbolDisplay.ToDisplayString(method, SymbolDisplayFormat.Hover),
-                HoverDocumentationRenderer.Render(AssemblyDocumentationProvider.Resolve(method)),
-                overloadCount
-            )
-            default: default(HoverModel?)
-        }
     }
 
     private func IsAnnotationNameToken(root SyntaxNode, token SyntaxToken?) bool {
@@ -298,7 +278,7 @@ async sequence[T]
             (token.Parent is CallExpressionSyntax call && MatchesToken(call.Identifier, token)) ||
                 (token.Parent is StructLiteralExpressionSyntax sl && MatchesToken(sl.TypeIdentifier, token))
         ) &&
-            SemanticLookup.ResolveImportedClrType(tree, compilation, token) != nil {
+            SemanticLookup.ResolveImportedType(tree, compilation, token) != nil {
             return nil
         }
         // Case 3: implicit this — bare identifier inside a struct/class method body
@@ -357,17 +337,8 @@ async sequence[T]
         // Ensure the token is inside a method body, not in the struct's own declarations.
         let insideMethod = enclosingDecl.Methods.Any(
             (m FunctionDeclarationSyntax) -> m.Body != nil &&
-                m
-                .Body
-                .Span
-                .Start <= token
-                .Span
-                .Start &&
-                token
-                .Span
-                .End <= m.Body!!
-                .Span
-                .End
+                m.Body.Span.Start <= token.Span.Start &&
+                token.Span.End <= m.Body!!.Span.End
         )
         if !insideMethod {
             return nil
@@ -392,16 +363,8 @@ async sequence[T]
             (
             candidate != nil &&
                 token != nil &&
-                candidate
-                .Span
-                .Start == token
-                .Span
-                .Start &&
-                candidate
-                .Span
-                .End == token
-                .Span
-                .End &&
+                candidate.Span.Start == token.Span.Start &&
+                candidate.Span.End == token.Span.End &&
                 string.Equals(candidate.Text, token.Text, StringComparison.Ordinal)
         )
     }
@@ -518,7 +481,8 @@ shared class ReferencesComputer {
         includeDeclaration bool,
         ct CancellationToken = default(CancellationToken)
     ) IReadOnlyList[Location] {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         let token = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         let target Symbol? = SemanticLookup.ResolveSymbol(compilation, token, ct)
@@ -538,7 +502,8 @@ shared class ReferencesComputer {
         includeDeclaration bool,
         ct CancellationToken = default(CancellationToken)
     ) IReadOnlyList[SyntaxToken] {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         let token = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         let target Symbol? = SemanticLookup.ResolveSymbol(compilation, token, ct)
@@ -622,7 +587,8 @@ shared class RenameComputer {
         if !SemanticLookup.IsValidIdentifier(newName) {
             return nil
         }
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         let token = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         let target Symbol? = SemanticLookup.ResolveSymbol(compilation, token, ct)
@@ -694,7 +660,8 @@ shared class DefinitionComputer {
         position Position,
         ct CancellationToken = default(CancellationToken)
     ) IReadOnlyList[Location] {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         let token SyntaxToken? = SemanticLookup.FindTokenAt(content.SyntaxTree, offset)
         let symbol Symbol? = SemanticLookup.ResolveSymbol(compilation, token, ct)
@@ -723,9 +690,14 @@ shared class DefinitionComputer {
         // the same way HoverComputer does and map the result to a Location via
         // CrossAssemblyDefinitionResolver.
         if token != nil && token.Kind == SyntaxKind.IdentifierToken {
-            if MemberTokenResolver.TryResolveImportedType(content.SyntaxTree, compilation, token, out var clrType) &&
-                clrType != nil &&
-                CrossAssemblyDefinitionResolver.TryResolveType(workspace, clrType, out var typeLocation) &&
+            if MemberTokenResolver.TryResolveImportedType(
+                content.SyntaxTree,
+                compilation,
+                token,
+                out var importedType
+            ) &&
+                importedType != nil &&
+                CrossAssemblyDefinitionResolver.TryResolveType(workspace, importedType, out var typeLocation) &&
                 typeLocation != nil {
                 return []Location{typeLocation}
             }
@@ -733,10 +705,10 @@ shared class DefinitionComputer {
                 content.SyntaxTree,
                 compilation,
                 token,
-                out var clrMember
+                out var importedMember
             ) &&
-                clrMember != nil &&
-                TryResolveClrMember(workspace, clrMember, out var memberLocation) &&
+                importedMember != nil &&
+                CrossAssemblyDefinitionResolver.TryResolveMember(workspace, importedMember, out var memberLocation) &&
                 memberLocation != nil {
                 return []Location{memberLocation}
             }
@@ -778,52 +750,13 @@ shared class DefinitionComputer {
 
     private func TryResolveImportedSymbol(symbol Symbol?, workspace WorkspaceState?, out location Location?) bool {
         location = nil
-        switch symbol {
-            case importedClass is ImportedClassSymbol {
-                return CrossAssemblyDefinitionResolver.TryResolveType(workspace, importedClass.ClassType, out location)
-            }
-            case importedType is ImportedTypeSymbol {
-                return CrossAssemblyDefinitionResolver.TryResolveType(workspace, importedType.Type, out location)
-            }
-            case importedStruct is StructSymbol when importedStruct.ClrType is {} clrType {
-                return CrossAssemblyDefinitionResolver.TryResolveType(workspace, clrType, out location)
-            }
-            case importedFunction is ImportedFunctionSymbol {
-                return CrossAssemblyDefinitionResolver.TryResolveMethod(
-                    workspace,
-                    importedFunction.Method,
-                    out location
-                )
-            }
-            default {
-                return if BoundSemantics.GetMemberInfo(symbol) is {} member {
-                    TryResolveClrMember(workspace, member, out location)
-                } else {
-                    false
-                }
-            }
+        if ImportedSymbolQueries.IsImportedType(symbol) {
+            return CrossAssemblyDefinitionResolver.TryResolveType(workspace, symbol, out location)
         }
-    }
-
-    private func TryResolveClrMember(workspace WorkspaceState?, member MemberInfo, out location Location?) bool {
-        location = nil
-        switch member {
-            case method is MethodInfo {
-                return CrossAssemblyDefinitionResolver.TryResolveMethod(workspace, method, out location)
-            }
-            case property is PropertyInfo {
-                return CrossAssemblyDefinitionResolver.TryResolveProperty(workspace, property, out location)
-            }
-            case field is FieldInfo {
-                return CrossAssemblyDefinitionResolver.TryResolveField(workspace, field, out location)
-            }
-            case event is EventInfo {
-                return CrossAssemblyDefinitionResolver.TryResolveEvent(workspace, event, out location)
-            }
-            default {
-                return false
-            }
+        if ImportedSymbolQueries.TryGetMemberMetadata(symbol, out _) {
+            return CrossAssemblyDefinitionResolver.TryResolveMember(workspace, symbol, out location)
         }
+        return false
     }
 
     private func GetDocumentUri(token SyntaxToken, fallback DocumentUri) DocumentUri {
@@ -848,7 +781,11 @@ shared class DefinitionComputer {
             case p is PropertySymbol when p.Declaration != nil: p.Declaration!!.Identifier
             case ev is EventSymbol when ev.Declaration != nil: ev.Declaration!!.Identifier
             case ta is TypeAliasSymbol when ta.Declaration != nil: ta.Declaration!!.Identifier
-            case field is FieldSymbol when field.ImportedMember == nil: FindFieldToken(compilation, field, ct)
+            case field is FieldSymbol when !BoundSemantics.IsImportedMember(field): FindFieldToken(
+                compilation,
+                field,
+                ct
+            )
             case variable is VariableSymbol: FindVariableToken(compilation, variable, ct)
             default: default(SyntaxToken?)
         }
@@ -1066,7 +1003,8 @@ shared class SignatureHelpComputer {
         position Position,
         ct CancellationToken = default(CancellationToken)
     ) SignatureHelp? {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         // Walk backwards from cursor to find the function name token before the opening paren
         let source = content.SyntaxTree.Text.ToString()
@@ -1115,7 +1053,8 @@ shared class SignatureHelpComputer {
             funcToken
         )
         let resolved = boundSymbol ?? SemanticLookup.ResolveSymbol(compilation, funcToken, ct)
-        let candidates = group.Where((g Symbol) -> g is FunctionSymbol or ImportedFunctionSymbol).ToList()
+        let candidates = group.Where((g Symbol) -> g is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(g))
+            .ToList()
         if candidates.Count == 0 && resolved is FunctionSymbol single {
             candidates.Add(single)
         }
@@ -1132,23 +1071,8 @@ shared class SignatureHelpComputer {
                 )
             )
         }
-        if active < 0 && resolved is ImportedFunctionSymbol resolvedImported {
-            active = candidates.FindIndex(
-                (c Symbol) -> c is ImportedFunctionSymbol imported && imported.Method.MetadataToken ==
-                resolvedImported
-                    .Method
-                    .MetadataToken &&
-                    imported
-                    .Method
-                    .Module == resolvedImported
-                    .Method
-                    .Module &&
-                    imported
-                    .Method
-                    .DeclaringType == resolvedImported
-                    .Method
-                    .DeclaringType
-            )
+        if active < 0 && ImportedSymbolQueries.IsImportedMethod(resolved) {
+            active = candidates.FindIndex((c Symbol) -> ImportedSymbolQueries.SameImportedMethod(c, resolved))
         }
         let signatures = candidates.Select(
             (c Symbol, i int32) -> {
@@ -1206,10 +1130,10 @@ shared class SignatureHelpComputer {
             if SemanticLookup.ResolveSymbol(compilation, name.IdentifierToken) is TypeSymbol {
                 return false
             }
-            if SemanticLookup.ResolveImportedClrType(tree, compilation, name.IdentifierToken.Text) != nil {
+            if SemanticLookup.ResolveImportedType(tree, compilation, name.IdentifierToken.Text) != nil {
                 return false
             }
-        } else if SemanticLookup.ResolveImportedClrType(tree, compilation, accessor.LeftPart.ToString()) != nil {
+        } else if SemanticLookup.ResolveImportedType(tree, compilation, accessor.LeftPart.ToString()) != nil {
             return false
         }
         return true
@@ -1227,13 +1151,14 @@ shared class SignatureHelpComputer {
                 .Skip(skip)
                 .Select((p ParameterSymbol) -> ParameterInformation{Label: "${p.Name} ${FormatType(p.Type)}"})
                 .ToList()
-            case imported is ImportedFunctionSymbol: ImportedParameters(imported).Skip(skip).ToList()
+            case _ when ImportedSymbolQueries.IsImportedMethod(candidate): ImportedParameters(candidate).Skip(skip)
+                .ToList()
             default: List[ParameterInformation]()
         }
         return SignatureInformation{Label: FormatSignatureLabel(candidate, isReceiverExtension), Parameters: parameters}
     }
 
-    private func ImportedParameters(imported ImportedFunctionSymbol) List[ParameterInformation] {
+    private func ImportedParameters(imported Symbol) List[ParameterInformation] {
         let parameters = List[ParameterInformation]()
         let parts = SymbolDisplay.ToDisplayParts(imported, SymbolDisplayFormat.Signature)
         for var i = 0; i < parts.Length; i++ {
@@ -1300,9 +1225,19 @@ shared class CompletionComputer {
     func ComputeCompletions(
         content DocumentContent,
         position Position,
-        ct CancellationToken = default(CancellationToken)
+        ct CancellationToken = default(CancellationToken),
+        compilation Compilation? = nil
+    ) IReadOnlyList[CompletionItem] -> ComputeCompletionsWithContext(content, position, out _, ct, compilation)
+
+    func ComputeCompletionsWithContext(
+        content DocumentContent,
+        position Position,
+        out isUnqualified bool,
+        ct CancellationToken = default(CancellationToken),
+        compilation Compilation? = nil
     ) IReadOnlyList[CompletionItem] {
-        let compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+        using let lease = CompilationLease.AcquireFor(content, compilation)
+        let compilation = lease.Compilation
         let offset = SemanticLookup.ToOffset(content, position)
         // Issue #917: completion-as-you-type. When the caret sits in (or immediately
         // after) a partial identifier — e.g. `prin<caret>` or `x.To<caret>` — compute
@@ -1312,6 +1247,7 @@ shared class CompletionComputer {
         let replacementRange = ComputeReplacementRange(content, offset)
         let memberItems IReadOnlyList[CompletionItem]? = TryComputeMemberCompletions(content, compilation, offset)
         if memberItems != nil {
+            isUnqualified = false
             return ApplyReplacementRange(memberItems, replacementRange)
         }
         let initializerItems IReadOnlyList[CompletionItem]? = TryComputeObjectInitializerCompletions(
@@ -1320,8 +1256,10 @@ shared class CompletionComputer {
             offset
         )
         if initializerItems != nil {
+            isUnqualified = false
             return ApplyReplacementRange(initializerItems, replacementRange)
         }
+        isUnqualified = true
         let items = List[CompletionItem]()
         let seen = HashSet[string](StringComparer.Ordinal)
         // Issue #713: in a type-clause position, surface the `async func(...) R`
@@ -1485,11 +1423,7 @@ shared class CompletionComputer {
         .DotToken
         .Span
         .End &&
-        offset <= member
-        .Initializer
-        .ColonToken
-        .Span
-        .Start
+        offset <= member.Initializer.ColonToken.Span.Start
 
     /// Determines whether [`offset`](paramref) sits inside the braces of
     /// [`creation`](paramref) in a property-name position — i.e. not within the
@@ -1527,13 +1461,8 @@ shared class CompletionComputer {
             .OfType[BlockStatementSyntax]()
             .Where(
             (b BlockStatementSyntax) -> b.OpenBraceToken != nil &&
-                !b
-                .OpenBraceToken
-                .IsMissing &&
-                offset >= b
-                .OpenBraceToken
-                .Span
-                .End &&
+                !b.OpenBraceToken.IsMissing &&
+                offset >= b.OpenBraceToken.Span.End &&
                 offset <= (
                 if b.CloseBraceToken != nil && !b.CloseBraceToken.IsMissing {
                     b.CloseBraceToken.Span.Start
@@ -1558,9 +1487,7 @@ shared class CompletionComputer {
             if !((node is CallExpressionSyntax || node is ObjectCreationExpressionSyntax)) {
                 continue
             }
-            if candidate
-                .Span
-                .End <= braceStart &&
+            if candidate.Span.End <= braceStart &&
                 IsWhitespaceBetween(root.SyntaxTree, candidate.Span.End, braceStart) &&
                 (best == nil || candidate.Span.End > best.Span.End) {
                 best = candidate
@@ -1701,7 +1628,7 @@ shared class CompletionComputer {
                     "${enumMember.EnumType.Name}.${enumMember.Name}"
                 )
             }
-            case FunctionSymbol or ImportedFunctionSymbol {
+            case _ when member is FunctionSymbol || ImportedSymbolQueries.IsImportedMethod(member) {
                 AddItem(items, seen, member.Name, CompletionItemKind.Method, HoverComputer.FormatSymbol(member))
             }
         }
@@ -1725,9 +1652,7 @@ shared class CompletionComputer {
         let chainRoot = FindChainRoot(content.SyntaxTree.Root, accessor)
         let isSimpleNameReceiver = object.ReferenceEquals(chainRoot, accessor) &&
             accessor.LeftPart is NameExpressionSyntax simpleName &&
-            !simpleName
-            .IdentifierToken
-            .IsMissing
+            !simpleName.IdentifierToken.IsMissing
         if !isSimpleNameReceiver {
             // Complex or chained receivers — `(a + b).`, `foo().`, `arr[0].`,
             // `a.b.`, etc. Reconstruct the full receiver expression (chains parse
@@ -1814,21 +1739,13 @@ shared class CompletionComputer {
             }
             case nil {
                 // An imported CLR type referenced by name (e.g. `Console`).
-                let imported Type? = SemanticLookup.ResolveImportedClrType(
+                let imported TypeSymbol? = SemanticLookup.ResolveImportedType(
                     content.SyntaxTree,
                     compilation,
                     leftName.IdentifierToken.Text
                 )
                 if imported != nil {
-                    AddMembers(
-                        items,
-                        seen,
-                        content,
-                        compilation,
-                        offset,
-                        ImportedTypeSymbol.Get(imported),
-                        staticMembers: true
-                    )
+                    AddMembers(items, seen, content, compilation, offset, imported, staticMembers: true)
                 }
             }
         }
@@ -1847,21 +1764,9 @@ shared class CompletionComputer {
                 continue
             }
             let candidate = cast[ExpressionSyntax](node)
-            if candidate
-                .Span
-                .End == accessor
-                .Span
-                .End &&
-                candidate
-                .Span
-                .Start <= best
-                .Span
-                .Start &&
-                candidate
-                .Span
-                .Start <= accessor
-                .Span
-                .Start {
+            if candidate.Span.End == accessor.Span.End &&
+                candidate.Span.Start <= best.Span.Start &&
+                candidate.Span.Start <= accessor.Span.Start {
                 best = candidate
             }
         }

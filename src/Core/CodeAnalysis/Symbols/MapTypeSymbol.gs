@@ -44,10 +44,7 @@ class MapTypeSymbol : TypeSymbol {
         /// The full name of the CLR type a `map[K, V]` IS (ADR-0104).
         private const DictionaryFullName string = "System.Collections.Generic.Dictionary`2"
 
-        private let Cache ConcurrentDictionary[(TypeSymbol, TypeSymbol), MapTypeSymbol] = ConcurrentDictionary[
-            (TypeSymbol, TypeSymbol),
-            MapTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[MapTypeSymbol] = WeakTypeInternTable[MapTypeSymbol]()
 
         /// Issue #4023: per-reference-context projectors, registered by
         /// (cref:ReferenceResolver) for every assembly it loaded. Keyed
@@ -72,7 +69,7 @@ class MapTypeSymbol : TypeSymbol {
             if valueType == nil {
                 throw ArgumentNullException("valueType")
             }
-            return Cache.GetOrAdd((keyType, valueType), (k(TypeSymbol, TypeSymbol)) -> MapTypeSymbol(k.Item1, k.Item2))
+            return Cache.GetOrAdd(keyType, valueType, () -> MapTypeSymbol(keyType, valueType))
         }
 
         /// Issue #3987: recognizes a map-shaped type by SHAPE rather than by
@@ -101,13 +98,21 @@ class MapTypeSymbol : TypeSymbol {
         ) bool {
             keyType = nil
             valueType = nil
-            switch type {
-                case nil {
+            if type == nil {
+                return false
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                if !TryGetMapShape(annotatedBase, out keyType, out valueType) {
                     return false
                 }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    return TryGetMapShape(annotated.BaseType, out keyType, out valueType)
+                let positions = type.GetElementPositions()
+                if positions.Length == 2 {
+                    keyType = positions[0]
+                    valueType = positions[1]
                 }
+                return true
+            }
+            switch type {
                 case map_ is MapTypeSymbol {
                     keyType = map_.KeyType
                     valueType = map_.ValueType
@@ -372,9 +377,10 @@ class MapTypeSymbol : TypeSymbol {
         /// backed by `Dictionary<string, string>`.
         /// @param type The key or value type symbol.
         /// @returns `true` for a nullable value type.
-        private func IsNullableValueType(type TypeSymbol) bool -> (
-            type is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}
-        )
+        private func IsNullableValueType(type TypeSymbol) bool -> type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) &&
+            underlying.ClrType?.IsValueType == true
 
         /// Issue #4023: builds the backing `Dictionary<K, V>` inside the
         /// reflection context that [`keyClrType`](paramref) /

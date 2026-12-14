@@ -681,11 +681,12 @@ func Main() {
         Console.WriteLine(value)
     }
 }`
-        using let program = Compile(
-            Source,
-            "state_machines",
-            ignoredErrorScope: "<(Values|AfterFixed|ReturnFromFixed)>d__\\d+\\.MoveNext$$"
-        )
+        let fixedScope = if RuntimeAsyncTestHarness.IsEnabled {
+            "<Values>d__\\d+\\.MoveNext$$|<Program>\\.(AfterFixed|ReturnFromFixed)$$"
+        } else {
+            "<(Values|AfterFixed|ReturnFromFixed)>d__\\d+\\.MoveNext$$"
+        }
+        using let program = Compile(Source, "state_machines", ignoredErrorScope: fixedScope)
         Assert.Equal(
             "11${Environment.NewLine}10${Environment.NewLine}12${Environment.NewLine}10${Environment.NewLine}11${Environment.NewLine}",
             program.Run()
@@ -695,9 +696,7 @@ func Main() {
                 (method MethodIl) -> method.Regions.Any(
                     (region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally
                 ) &&
-                    method
-                    .Instructions
-                    .Any((instruction IlInstruction) -> instruction.OpCode == OpCodes.Endfinally)
+                    method.Instructions.Any((instruction IlInstruction) -> instruction.OpCode == OpCodes.Endfinally)
             ),
             "State-machine bodies must retain fixed cleanup regions."
         )

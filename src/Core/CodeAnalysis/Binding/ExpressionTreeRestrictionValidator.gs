@@ -22,8 +22,7 @@ internal shared class ExpressionTreeRestrictionValidator {
             return
         }
         if !MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(targetType, out var delegateType) ||
-            !MemberLookup
-            .TryGetDelegateFunctionTypeFromSymbol(delegateType, out _) {
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(delegateType, out _) {
             diagnostics.ReportExpressionTreeTargetMustBeDelegate(
                 if literal.Syntax != nil {
                     literal.Syntax!!.Location
@@ -164,12 +163,8 @@ internal shared class ExpressionTreeRestrictionValidator {
     /// @param diagnostics The bag to report into.
     private func ValidateReceiver(receiver BoundExpression?, diagnostics DiagnosticBag) {
         if receiver is BoundUnaryExpression check &&
-            check
-            .Op
-            .Kind == BoundUnaryOperatorKind.NullAssertion &&
-            check
-            .Operand
-            .Type is PlatformTypeSymbol {
+            check.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
+            check.Operand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             ValidateExpression(check.Operand, diagnostics)
             return
         }
@@ -177,7 +172,7 @@ internal shared class ExpressionTreeRestrictionValidator {
     }
 
     private func ValidateExpression(expression BoundExpression?, diagnostics DiagnosticBag) {
-        if expression == nil {
+        if expression == nil || expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
             return
         }
         if (expression.Type is ByRefTypeSymbol or PointerTypeSymbol) || TypeSymbol.IsByRefLike(expression.Type) {
@@ -194,15 +189,18 @@ internal shared class ExpressionTreeRestrictionValidator {
             BoundTypeOfExpression {
                 return
             }
-            case BoundFunctionLiteralExpression {
+            case literal is BoundFunctionLiteralExpression {
+                if literal.ClosedFirstArgument != nil {
+                    diagnostics.ReportExpressionTreeUnsupported(LocationOf(literal.Syntax), "a method group")
+                    return
+                }
                 // Nested delegate-valued lambdas are allowed; they become
                 // Expression.Constant(delegateValue, typeof(DelegateType)).
                 return
             }
             case conversion is BoundConversionExpression {
                 if conversion.Expression is BoundFunctionLiteralExpression nestedLiteral &&
-                    MemberLookup
-                    .TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _) {
+                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(conversion.Type, out _) {
                     Validate(nestedLiteral, conversion.Type, diagnostics)
                     return
                 }
@@ -215,12 +213,8 @@ internal shared class ExpressionTreeRestrictionValidator {
             case unary is BoundUnaryExpression {
                 if (unary.Op.Kind is BoundUnaryOperatorKind.ReferenceOf or BoundUnaryOperatorKind.DereferenceOf) {
                     diagnostics.ReportExpressionTreeUnsupported(LocationOf(unary.Syntax), "an unsafe pointer operation")
-                } else if unary
-                    .Op
-                    .Kind == BoundUnaryOperatorKind.NullAssertion &&
-                    unary
-                    .Operand
-                    .Type is PlatformTypeSymbol {
+                } else if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
+                    unary.Operand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                     // ADR-0186 §4: a null assertion over a PLATFORM operand is
                     // the one reference-typed `!!` that is not pure static
                     // annotation. It lowers to a real
@@ -253,9 +247,7 @@ internal shared class ExpressionTreeRestrictionValidator {
                         LocationOf(unary.Syntax),
                         "a nullability-oblivious value used where a non-null type is required"
                     )
-                } else if unary
-                    .Op
-                    .Kind == BoundUnaryOperatorKind.NullAssertion &&
+                } else if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
                     !unary.IsConversionUnwrap &&
                     !unary.IsNarrowingUnwrap &&
                     IsNullableValueTypeAssertion(unary) {
@@ -285,9 +277,7 @@ internal shared class ExpressionTreeRestrictionValidator {
                         LocationOf(binary.Syntax),
                         "a delegate combination operator"
                     )
-                } else if binary
-                    .Op
-                    .Kind == BoundBinaryOperatorKind.NullCoalesce &&
+                } else if binary.Op.Kind == BoundBinaryOperatorKind.NullCoalesce &&
                     (binary.Left is BoundLiteralExpression and {Value: nil} or BoundDefaultExpression) {
                     diagnostics.ReportExpressionTreeUnsupported(
                         LocationOf(binary.Syntax),
@@ -384,9 +374,7 @@ internal shared class ExpressionTreeRestrictionValidator {
                 return
             }
             case importedInstanceCall is BoundImportedInstanceCallExpression {
-                if importedInstanceCall
-                    .Method
-                    .Name == "<Clone>$$" &&
+                if importedInstanceCall.Method.Name == "<Clone>$$" &&
                     importedInstanceCall.Syntax is WithExpressionSyntax {
                     diagnostics.ReportExpressionTreeUnsupported(
                         LocationOf(importedInstanceCall.Syntax),
@@ -577,8 +565,7 @@ internal shared class ExpressionTreeRestrictionValidator {
         for var i = 0; i < arguments.Length; i++ {
             if !argumentRefKinds.IsDefaultOrEmpty &&
                 i < argumentRefKinds.Length &&
-                argumentRefKinds[i] != RefKind
-                .None {
+                argumentRefKinds[i] != RefKind.None {
                 diagnostics.ReportExpressionTreeUnsupported(
                     LocationOf(arguments[i].Syntax),
                     "a '${argumentRefKinds[i].ToString().ToLowerInvariant()}' argument"
@@ -721,8 +708,8 @@ internal shared class ExpressionTreeRestrictionValidator {
     // permitted (see the GS0473 site above). An unconstrained type parameter is
     // treated conservatively as a value type: it may be instantiated with one.
     private func IsNullableValueTypeAssertion(unary BoundUnaryExpression) bool {
-        let underlying = if unary.Operand.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let underlying = if unary.Operand.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             unary.Operand.Type
         }

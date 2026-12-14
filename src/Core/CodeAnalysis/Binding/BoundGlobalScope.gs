@@ -380,9 +380,15 @@ class BoundGlobalScope {
         get {
             return _preprocessorSymbols
         }
+
         internal set {
             _preprocessorSymbols = value
         }
+    }
+
+    internal prop ConditionalCompilation ConditionalCompilationMap? {
+        get;
+        set;
     }
 
     /// Gets the distinct set of friend-assembly names this compilation
@@ -432,6 +438,11 @@ class BoundGlobalScope {
             _moduleAttributes = value
         }
     }
+
+    /// Gets or sets the consumer assembly name this global scope was bound for (#6070).
+    internal prop ConsumerAssemblyName string?
+
+    internal prop HasExplicitConsumerAssemblyName bool
 
     /// Gets the interactive submission import set this scope was bound with
     /// (ADR-0156 Phase 2), or `null` for an ordinary
@@ -524,15 +535,9 @@ class BoundGlobalScope {
     internal prop HasNativeProtocols bool ->
     Interfaces.Any((type InterfaceSymbol) -> type.IsProtocol) ||
         StructuralAdapters.HasNativeProtocolDeclarations ||
-        StructuralAdapters
-        .ProtocolEntries
-        .Count != 0 ||
-        StructuralAdapters
-        .ImportedProtocolEntries
-        .Count != 0 ||
-        StructuralAdapters
-        .ProtocolOperations
-        .Count != 0
+        StructuralAdapters.ProtocolEntries.Count != 0 ||
+        StructuralAdapters.ImportedProtocolEntries.Count != 0 ||
+        StructuralAdapters.ProtocolOperations.Count != 0
 
     /// Gets or sets the ref-kind delegate cache (issue #3501 A2) shared with
     /// `BindProgram`'s body-binding pass so a function-type shape with
@@ -546,4 +551,163 @@ class BoundGlobalScope {
     /// to one synthesized type, and the two passes cannot both emit
     /// `<>AnonymousType0`.
     internal prop AnonymousTypeCache AnonymousTypeCache?
+
+    private sealed class CachedBodyParentScopeBox {
+        internal init(declScope BoundScope, references ReferenceResolver?) {
+            DeclScope = declScope
+            References = references
+        }
+
+        internal prop DeclScope BoundScope {
+            get;
+        }
+
+        internal prop References ReferenceResolver? {
+            get;
+        }
+    }
+
+    private var _treeIndex GlobalScopeTreeIndex?
+    private var _treeIndexAliases Dictionary[SyntaxTree, SyntaxTree]?
+    private var _cachedBodyParentScope CachedBodyParentScopeBox?
+
+    /// Returns a cached read-only declaration lookup scope for body-binding passes (#6426).
+    internal func GetOrCreateCachedBodyParentScope(
+        effectiveRefs ReferenceResolver?,
+        factory() -> BoundScope
+    ) BoundScope {
+        let existing = System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&_cachedBodyParentScope)
+        if existing != nil && object.ReferenceEquals(existing.References, effectiveRefs) {
+            return existing.DeclScope
+        }
+        let built = factory()
+        if existing == nil {
+            let box = CachedBodyParentScopeBox(built, effectiveRefs)
+            let winner = System.Threading.Interlocked.CompareExchange(&_cachedBodyParentScope, box, nil) ?? box
+            if object.ReferenceEquals(winner.References, effectiveRefs) {
+                return winner.DeclScope
+            }
+        }
+        return built
+    }
+
+    internal func ShareCachedBodyParentScopeFrom(other BoundGlobalScope) {
+        if System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&other._cachedBodyParentScope) is {} existing {
+            System.Threading.Volatile.Write[CachedBodyParentScopeBox?](&_cachedBodyParentScope, existing)
+        }
+    }
+
+    internal func RepointCachedParentScopeImports(oldTree SyntaxTree, newTree SyntaxTree) {
+        if System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&_cachedBodyParentScope) is {} cached {
+            cached.DeclScope.RepointCachedImportTree(oldTree, newTree)
+        }
+    }
+
+    /// Returns the lazily built per-tree symbol index for this scope (#6426).
+    internal func GetOrBuildTreeIndex() GlobalScopeTreeIndex {
+        let existing = System.Threading.Volatile.Read[GlobalScopeTreeIndex?](&_treeIndex)
+        if existing != nil {
+            return existing
+        }
+        let built = GlobalScopeTreeIndex.Build(this)
+        return System.Threading.Interlocked.CompareExchange(&_treeIndex, built, nil) ?? built
+    }
+
+    /// Returns the declaration slice for [`tree`](paramref), resolving fork tree aliases when present (#6426).
+    internal func GetTreeMembers(tree SyntaxTree) GlobalScopeTreeMembers {
+        let index = GetOrBuildTreeIndex()
+        if _treeIndexAliases is {} aliases && aliases.TryGetValue(tree, out var originTree) {
+            return index.GetMembers(originTree)
+        }
+        return index.GetMembers(tree)
+    }
+
+    internal prop ExistingTreeIndex GlobalScopeTreeIndex? -> System
+        .Threading
+        .Volatile
+        .Read[GlobalScopeTreeIndex?](&_treeIndex)
+
+    /// True when this scope has a shared per-tree index and fork tree-alias table covering every
+    /// repointed tree (`BuildBodyOnlyPlan`), distinguishing it from member-level forks (#6426).
+    internal prop HasMappedTreeIndex bool -> System
+        .Threading
+        .Volatile
+        .Read[GlobalScopeTreeIndex?](&_treeIndex) != nil &&
+        _treeIndexAliases != nil
+
+    internal var TopLevelCallEffects CallEffectDependencySnapshot?
+
+    /// Exact syntax trees from which (cref:Statements) were bound, preserving provenance even when
+    /// top-level lowering wraps the root block in a synthesized statement without syntax (e.g. `defer`) (#6178).
+    internal var GlobalStatementTrees ImmutableArray[SyntaxTree] = ImmutableArray[SyntaxTree].Empty
+
+    internal func AttachSharedTreeIndex(index GlobalScopeTreeIndex, aliases Dictionary[SyntaxTree, SyntaxTree]? = nil) {
+        System.Threading.Volatile.Write[GlobalScopeTreeIndex?](&_treeIndex, index)
+        _treeIndexAliases = aliases
+    }
+
+    /// Creates a shallow fork copy that shares immutable declaration tables with this scope
+    /// while isolating mutable caches and replacing functions, delegates, and diagnostics (#6269, #6270).
+    internal func CreateForkCopy(
+        diagnostics ImmutableArray[Diagnostic],
+        functions ImmutableArray[FunctionSymbol],
+        failedCalls ImmutableArray[BoundErrorExpression],
+        delegates ImmutableArray[DelegateTypeSymbol] = default(ImmutableArray[DelegateTypeSymbol]),
+        refDelegateCache SynthesizedRefDelegateCache? = nil
+    ) BoundGlobalScope {
+        let copy = BoundGlobalScope(
+            previous: nil,
+            Package,
+            Packages,
+            diagnostics,
+            Imports,
+            functions,
+            Variables,
+            TypeAliases,
+            Structs,
+            Interfaces,
+            Enums,
+            if delegates.IsDefault {
+                Delegates
+            } else {
+                delegates
+            },
+            EntryPoint,
+            Statements
+        )
+        copy.DeclaredTypeAliases = DeclaredTypeAliases
+        copy.AliasDeclaringPackages = AliasDeclaringPackages
+        copy.FailedCalls = failedCalls
+        copy.References = References
+        copy.SourceNullableAnnotationErrors = SourceNullableAnnotationErrors
+        copy.PreprocessorSymbols = PreprocessorSymbols
+        copy.ConditionalCompilation = ConditionalCompilation
+        copy.FriendAssemblies = FriendAssemblies
+        copy.AssemblyAttributes = AssemblyAttributes
+        copy.ModuleAttributes = ModuleAttributes
+        copy.ConsumerAssemblyName = ConsumerAssemblyName
+        copy.HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
+        copy.SubmissionImports = SubmissionImports
+        copy.AnonymousTypes = AnonymousTypes
+        copy.TopLevelCallEffects = TopLevelCallEffects
+        copy.GlobalStatementTrees = GlobalStatementTrees
+        if RichAnonymousClassMap.Count > 0 {
+            for kv in RichAnonymousClassMap {
+                copy.RichAnonymousClassMap[kv.Key] = kv.Value
+            }
+        }
+        if RichAnonymousObjectPlans.Count > 0 {
+            for kv in RichAnonymousObjectPlans {
+                copy.RichAnonymousObjectPlans[kv.Key] = kv.Value
+            }
+        }
+        if LatestRichAnonymousObjectPlans.Count > 0 {
+            for kv in LatestRichAnonymousObjectPlans {
+                copy.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
+            }
+        }
+        copy.RefDelegateCache = refDelegateCache ?? RefDelegateCache?.CreateSpeculativeCopy()
+        copy.AnonymousTypeCache = AnonymousTypeCache?.CreateBodyPassCopy()
+        return copy
+    }
 }

@@ -16,7 +16,7 @@ If you have written a Roslyn analyzer before, everything here will feel familiar
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:
 
 ```xml
-<Project Sdk="Gsharp.NET.Sdk/0.5.212">
+<Project Sdk="Gsharp.NET.Sdk/0.6.85">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -78,6 +78,27 @@ gsc src/*.gs /out:bin/app.dll \
 - `/nowarn:` and `/warnaserror` work on analyzer IDs exactly as they do on compiler diagnostics.
 
 Note that `/gsanalyzer:` is distinct from `/analyzer:`, which loads Roslyn *source generators* for the generator host.
+
+### Running analyzers in process
+
+Library hosts that check a `Compilation` in memory (without invoking `gsc`) can run a project's configured analyzers with build-equivalent severity settings through `CompilationWithAnalyzers`, `DiagnosticSeverityOptions`, `ProjectAnalyzerConfiguration`, and `AnalyzerAssemblyLoader`:
+
+```gsharp
+using let loader = AnalyzerAssemblyLoader()
+let config = ProjectAnalyzerConfiguration.FromResponseFile(rspPath)
+let withAnalyzers = CompilationWithAnalyzers.FromProjectConfiguration(
+    compilation,
+    config,
+    out var hostDiagnostics,
+    loader: loader
+)
+let analyzerDiagnostics = withAnalyzers.GetAnalyzerDiagnostics(cancellationToken)
+let allDiagnostics = withAnalyzers.GetAllDiagnostics(cancellationToken)
+```
+
+Hosts without a `.rsp` file can build severity options directly with `DiagnosticSeverityOptions.FromEditorConfig(projectDir)` and `.WithTreatWarningsAsErrors(...)`, `.WithNoWarn(...)`, `.WithWarningsAsErrors(...)`, `.WithWarningsNotAsErrors(...)`, and `.WithDiagnosticOption(...)`, then bind analyzers with `compilation.WithAnalyzers(analyzers, CompilationWithAnalyzersOptions(severityOptions: severity))`.
+
+`AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered type metadata by canonical path, file size, and UTC last-write timestamp, while creating isolated analyzer instances per load. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
 
 ### When an analyzer misbehaves
 

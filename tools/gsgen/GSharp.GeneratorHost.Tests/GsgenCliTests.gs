@@ -16,6 +16,7 @@ import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.Emit
 import Xunit
 import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharp.Core.CodeAnalysis.Compilation
 import GsSourceText = GSharp.Core.CodeAnalysis.Text.SourceText
 import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import GSharp.Core.CodeAnalysis
@@ -450,6 +451,103 @@ partial class Foo {
         Assert.Equal(0, exit)
         Assert.Equal(string.Empty, File.ReadAllText(manifest))
         Assert.False(Directory.Exists(outDir) && Directory.EnumerateFiles(outDir, "*.g.gs").Any())
+    }
+
+    @Fact
+    func MultiWorkerSourceLoading_ProducesIdenticalOutputAndValidatesWorkerFlags() {
+        let notes = List[string]()
+        let parsed = GsgenArgs.Parse([]string{"/gs:a.gs", "/out:gen", "--workers:4", "--worker-memory-mib:512"}, notes)
+        Assert.Equal(4, parsed.MaxWorkers)
+        Assert.Equal(512, parsed.WorkerMemoryBudgetMiB)
+        Assert.Empty(notes)
+
+        let invalidOut = StringWriter()
+        Assert.Equal(
+            1,
+            GsgenProgram.Run(
+                []string{"/gs:a.gs", "/out:${Path.Combine(this.workDir, "bad")}", "--workers:0"},
+                invalidOut
+            )
+        )
+        Assert.Contains("GS9200", invalidOut.ToString())
+        Assert.Contains("--workers", invalidOut.ToString())
+
+        let invalidMem = StringWriter()
+        Assert.Equal(
+            1,
+            GsgenProgram.Run(
+                []string{"/gs:a.gs", "/out:${Path.Combine(this.workDir, "badmem")}", "--worker-memory-mib:128"},
+                invalidMem
+            )
+        )
+        Assert.Contains("GS9200", invalidMem.ToString())
+        Assert.Contains("--worker-memory-mib", invalidMem.ToString())
+
+        let sources = List[string]()
+        for var i = 0; i < 6; i++ {
+            sources.Add(
+                this.WriteGs(
+                    "Type$i.gs",
+                    "package App\nimport System\n@Obsolete\npartial class Type$i {\n    func Id() int32 -> $i\n}\n"
+                )
+            )
+        }
+        let generatorDll = GeneratorDllFactory.Value
+        let outOne = Path.Combine(this.workDir, "gen-w1")
+        let manifestOne = Path.Combine(this.workDir, "manifest-w1.txt")
+        let outFour = Path.Combine(this.workDir, "gen-w4")
+        let manifestFour = Path.Combine(this.workDir, "manifest-w4.txt")
+
+        let argsOne = List[string]()
+        let argsFour = List[string]()
+        for src in sources {
+            argsOne.Add("/gs:$src")
+            argsFour.Add("/gs:$src")
+        }
+        argsOne.Add("/analyzer:$generatorDll")
+        argsOne.Add("/out:$outOne")
+        argsOne.Add("/manifest:$manifestOne")
+        argsOne.Add("--workers:1")
+
+        argsFour.Add("/analyzer:$generatorDll")
+        argsFour.Add("/out:$outFour")
+        argsFour.Add("/manifest:$manifestFour")
+        argsFour.Add("--workers:4")
+
+        let stdoutOne = StringWriter()
+        let stdoutFour = StringWriter()
+        using let measureOne = CompilationMeasurements.Start("gsgen")
+        Assert.Equal(0, GsgenProgram.Run(argsOne.ToArray(), stdoutOne))
+        let oneWorkers = measureOne.GetCounter("generator.parse.workers.active")
+        let oneBatches = measureOne.GetCounter("workers.parallel-batches")
+        measureOne.Dispose()
+
+        using let measureFour = CompilationMeasurements.Start("gsgen")
+        Assert.Equal(0, GsgenProgram.Run(argsFour.ToArray(), stdoutFour))
+        let fourBatches = measureFour.GetCounter("workers.parallel-batches")
+        measureFour.Dispose()
+
+        Assert.Equal(1L, oneWorkers)
+        Assert.Equal(0L, oneBatches)
+        if Environment.ProcessorCount > 1 {
+            Assert.Equal(1L, fourBatches)
+        }
+        Assert.Equal(stdoutOne.ToString(), stdoutFour.ToString())
+
+        let filesOne = File.ReadAllLines(manifestOne).Select(Path.GetFileName).ToArray()
+        let filesFour = File.ReadAllLines(manifestFour).Select(Path.GetFileName).ToArray()
+        Assert.Equal(6, filesOne.Length)
+        Assert.Equal(filesOne, filesFour)
+        for var i = 0; i < 6; i++ {
+            let expectedName = "Type$i.g.gs"
+            Assert.Contains(expectedName, filesOne)
+            let generatedText = File.ReadAllText(Path.Combine(outOne, expectedName))
+            Assert.Contains("partial class Type$i", generatedText)
+            Assert.Contains("prop Greeting string", generatedText)
+        }
+        for name in filesOne {
+            Assert.Equal(File.ReadAllBytes(Path.Combine(outOne, name)), File.ReadAllBytes(Path.Combine(outFour, name)))
+        }
     }
 
     private func WriteGs(name string, source string) string {

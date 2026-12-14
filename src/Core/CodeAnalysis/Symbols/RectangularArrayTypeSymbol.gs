@@ -6,6 +6,8 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Represents a CLR rectangular array type such as `[,]T` or `[,,]T`.
 class RectangularArrayTypeSymbol : TypeSymbol {
@@ -28,10 +30,14 @@ class RectangularArrayTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[
-            (Element TypeSymbol, Rank int32),
-            RectangularArrayTypeSymbol
-        ] = ConcurrentDictionary[(Element TypeSymbol, Rank int32), RectangularArrayTypeSymbol]()
+        private var cache ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[int32, RectangularArrayTypeSymbol]
+        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, RectangularArrayTypeSymbol]]()
+        private let CreateBucketCallback ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[int32, RectangularArrayTypeSymbol]
+        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[int32, RectangularArrayTypeSymbol]()
 
         /// Gets cached rectangular array symbol.
         /// @param elementType Element type.
@@ -42,12 +48,13 @@ class RectangularArrayTypeSymbol : TypeSymbol {
             if rank < 2 || rank > 32 {
                 throw ArgumentOutOfRangeException("rank", "Rectangular arrays require rank 2 through 32.")
             }
-            return Cache.GetOrAdd(
-                (elementType, rank),
-                (key(Element TypeSymbol, Rank int32)) -> RectangularArrayTypeSymbol(key.Element, key.Rank)
-            )
+            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
+            return bucket.GetOrAdd(rank, (r int32, elem TypeSymbol) -> RectangularArrayTypeSymbol(elem, r), elementType)
         }
 
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(
+            &cache,
+            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, RectangularArrayTypeSymbol]]()
+        )
     }
 }

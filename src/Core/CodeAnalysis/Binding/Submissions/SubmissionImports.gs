@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Globalization
@@ -37,11 +38,22 @@ class SubmissionImports {
     /// @param name The bare function name.
     /// @param programType The container CLR type on success.
     /// @returns Whether a prior submission declares the function.
-    func TryFindFunctionContainer(references ReferenceResolver, name string, out programType Type?) bool {
+    func TryFindFunctionContainer(
+        references ReferenceResolver,
+        name string,
+        out programType Type?
+    ) bool -> TryFindFunctionContainer(references, name, references.CurrentAssemblyName, out programType)
+
+    internal func TryFindFunctionContainer(
+        references ReferenceResolver,
+        name string,
+        consumerAssemblyName string?,
+        out programType Type?
+    ) bool {
         programType = nil
         for submission in NewestFirst {
             if DeclaresFunction(submission, name) {
-                return TryResolveProgramType(references, submission, out programType)
+                return TryResolveProgramType(references, submission, consumerAssemblyName, out programType)
             }
             // A same-named global in a newer submission shadows an older
             // submission's function, mirroring the evaluator scope chain
@@ -66,6 +78,14 @@ class SubmissionImports {
         name string,
         out programType Type?,
         out declared VariableSymbol?
+    ) bool -> TryFindGlobalVariable(references, name, references.CurrentAssemblyName, out programType, out declared)
+
+    internal func TryFindGlobalVariable(
+        references ReferenceResolver,
+        name string,
+        consumerAssemblyName string?,
+        out programType Type?,
+        out declared VariableSymbol?
     ) bool {
         programType = nil
         declared = nil
@@ -73,7 +93,7 @@ class SubmissionImports {
             let match VariableSymbol? = FindGlobal(submission, name)
             if match != nil {
                 declared = match
-                return TryResolveProgramType(references, submission, out programType)
+                return TryResolveProgramType(references, submission, consumerAssemblyName, out programType)
             }
             // A same-named function in a newer submission shadows an older
             // submission's global (newest declaration wins regardless of kind).
@@ -92,11 +112,22 @@ class SubmissionImports {
     /// @param name The bare member name.
     /// @param programType The container CLR type on success.
     /// @returns Whether a prior submission declares the member.
-    func TryFindMemberContainer(references ReferenceResolver, name string, out programType Type?) bool {
+    func TryFindMemberContainer(
+        references ReferenceResolver,
+        name string,
+        out programType Type?
+    ) bool -> TryFindMemberContainer(references, name, references.CurrentAssemblyName, out programType)
+
+    internal func TryFindMemberContainer(
+        references ReferenceResolver,
+        name string,
+        consumerAssemblyName string?,
+        out programType Type?
+    ) bool {
         programType = nil
         for submission in NewestFirst {
             if DeclaresFunction(submission, name) || DeclaresGlobal(submission, name) {
-                return TryResolveProgramType(references, submission, out programType)
+                return TryResolveProgramType(references, submission, consumerAssemblyName, out programType)
             }
         }
         return false
@@ -115,6 +146,14 @@ class SubmissionImports {
         name string,
         preferredArity int32,
         @NotNullWhen(true) out clrType Type?
+    ) bool -> TryResolveType(references, name, preferredArity, references.CurrentAssemblyName, out clrType)
+
+    internal func TryResolveType(
+        references ReferenceResolver,
+        name string,
+        preferredArity int32,
+        consumerAssemblyName string?,
+        @NotNullWhen(true) out clrType Type?
     ) bool {
         clrType = nil
         for submission in NewestFirst {
@@ -130,10 +169,39 @@ class SubmissionImports {
             return references.TryResolveTypeInAssembly(
                 submission.AssemblyName,
                 submission.PackageName + "." + metadataName,
+                consumerAssemblyName,
                 out clrType
             )
         }
         return false
+    }
+
+    /// Collects all positive generic arities declared for [`name`](paramref) across prior
+    /// submissions (#6282).
+    internal func CollectGenericTypeArities(name string, ref arities SortedSet[int32]?) {
+        var collected = arities
+        for submission in NewestFirst {
+            let scope_ = submission.GlobalScope
+            for s in scope_.Structs {
+                if string.Equals(s.Name, name, StringComparison.Ordinal) && !s.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(s.TypeParameters.Length)
+                }
+            }
+            for i in scope_.Interfaces {
+                if string.Equals(i.Name, name, StringComparison.Ordinal) && !i.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(i.TypeParameters.Length)
+                }
+            }
+            for d in scope_.Delegates {
+                if string.Equals(d.Name, name, StringComparison.Ordinal) && !d.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(d.TypeParameters.Length)
+                }
+            }
+        }
+        arities = collected
     }
 
     shared {
@@ -191,7 +259,9 @@ class SubmissionImports {
                 .GlobalScope
                 .Variables
                 .FirstOrDefault(
-                (v VariableSymbol) -> v is GlobalVariableSymbol && string.Equals(v.Name, name, StringComparison.Ordinal)
+                (v VariableSymbol) -> v is GlobalVariableSymbol gv &&
+                    !gv.RequiresEntryPointLocalStorage &&
+                    string.Equals(v.Name, name, StringComparison.Ordinal)
             )
         }
 
@@ -269,10 +339,13 @@ class SubmissionImports {
         private func TryResolveProgramType(
             references ReferenceResolver,
             submission SubmissionReference,
+            consumerAssemblyName string?,
             out programType Type?
-        ) bool -> references.TryResolveTypeInAssembly(
+        ) bool -> references
+            .TryResolveTypeInAssembly(
             submission.AssemblyName,
             GetProgramTypeName(submission.PackageName),
+            consumerAssemblyName,
             out programType
         )
     }

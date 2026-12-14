@@ -1,0 +1,1556 @@
+// <copyright file="Issue6335ExtensionBlockMetadataTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata.Ecma335
+import System.Text
+import Xunit
+
+/// Issue #6335 (Part of #5765): verifies C# 14/15 extension-block metadata import across both
+/// reflection (`MetadataLoadContext`) and handle-backed (ADR-0209) readers, synthetic nested-type
+/// hiding, and `SemanticModel.LookupMembers` exposure.
+class Issue6335ExtensionBlockMetadataTests {
+    @Fact
+    func ReflectionAndHandleReaders_DiscoverAllExtensionBlockMembersWithZeroDisagreements() {
+        let dir = CreateWorkDir("meta")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtMeta6335", LibrarySource)
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ExtMeta6335")!!
+
+            // ADR-0209 parity: reflection and handle-backed models must agree with zero disagreements.
+            let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+            Assert.True(disagreements.Count == 0, MetadataModelComparison.FormatReport(disagreements))
+
+            // Verify reflection reader discovers all properties, indexers, and static methods deterministically.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.BasicExtensions", out var basicType))
+            let basicMembers = resolver.GetExtensionBlockMembers(basicType)
+            let instPropNames = basicMembers
+                .AllInstanceProperties
+                .Select((p ImportedExtensionProperty) -> p.Name)
+                .ToArray()
+            Assert.Contains("Doubled", instPropNames)
+            Assert.Contains("MutableValue", instPropNames)
+            Assert.Contains("WriteOnly", instPropNames)
+            Assert.Contains("IsEmpty", instPropNames)
+            Assert.Contains("Sum", instPropNames)
+            Assert.Contains("FirstStructOrNull", instPropNames)
+
+            let staticPropNames = basicMembers
+                .AllStaticProperties
+                .Select((p ImportedExtensionProperty) -> p.Name)
+                .ToArray()
+            Assert.Contains("DefaultSeed", staticPropNames)
+            Assert.Contains("EmptyList", staticPropNames)
+
+            Assert.True(basicMembers.InstanceIndexers.Length >= 3)
+            Assert.Contains(
+                basicMembers.InstanceIndexers,
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 1 && idx.Getter !=
+                nil && idx.Setter != nil
+            )
+            Assert.Contains(
+                basicMembers.InstanceIndexers,
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 2 && idx.Getter !=
+                nil && idx.Setter != nil
+            )
+            Assert.Contains(basicMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "StaticAdder")
+
+            // Verify custom DefaultMemberAttribute indexer name.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.CustomIndexerExtensions", out var customType))
+            let customMembers = resolver.GetExtensionBlockMembers(customType)
+            Assert.Single(customMembers.InstanceIndexers)
+            Assert.Equal("CustomAt", customMembers.InstanceIndexers[0].Name)
+            Assert.NotNull(customMembers.InstanceIndexers[0].Getter)
+            Assert.NotNull(customMembers.InstanceIndexers[0].Setter)
+
+            // Verify handle-backed reader directly on the same holder.
+            Assert.True(module.TryGetDefinition("ExtMeta6335.BasicExtensions", out var basicHandle))
+            let basicSymbol = module.GetTypeSymbol(basicHandle)
+            let handleMembers = set.GetExtensionBlockMembers(basicSymbol)
+            Assert.Equal(
+                ImportedExtensionBlockMetadata.Describe(basicMembers),
+                ImportedExtensionBlockMetadata.Describe(handleMembers)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SyntheticGroupingAndMarkerNestedTypes_NeverLeakThroughTypeLookup() {
+        let dir = CreateWorkDir("hide")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtHide6335", LibrarySource)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            Assert.True(resolver.TryResolveType("ExtMeta6335.BasicExtensions", out var holderType))
+            let rawNested = holderType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+            Assert.NotEmpty(rawNested)
+            for nested in rawNested {
+                Assert.True(ImportedExtensionBlockMetadata.IsSyntheticExtensionType(nested))
+                Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _))
+                Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _, out _))
+                Assert.False(resolver.TryResolveType(nested.FullName ?? nested.Name, out _))
+                Assert.True(
+                    resolver.TryResolveType(
+                        nested.FullName ?? nested.Name,
+                        requireExternalVisibility: false,
+                        out var rawNested
+                    )
+                )
+                Assert.Equal(nested.FullName, rawNested.FullName)
+                let nestedMarkers = nested.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                Assert.NotEmpty(nestedMarkers)
+                for marker in nestedMarkers {
+                    Assert.True(ImportedExtensionBlockMetadata.IsSyntheticExtensionType(marker))
+                    Assert.False(resolver.TryResolveNestedType(nested, marker.Name, out _))
+                    Assert.False(resolver.TryResolveType(marker.FullName ?? marker.Name, out _))
+                    Assert.True(
+                        resolver.TryResolveType(
+                            marker.FullName ?? marker.Name,
+                            requireExternalVisibility: false,
+                            out var rawMarker
+                        )
+                    )
+                    Assert.Equal(marker.FullName, rawMarker.FullName)
+                }
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SemanticModel_LookupMembers_IncludesImportedExtensionPropertiesWithNullability() {
+        let dir = CreateWorkDir("sem")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtSem6335", LibrarySource)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package SemTest6335
+import System
+import System.Collections.Generic
+import ExtMeta6335
+
+class MyGsItem { }
+
+struct MyGsVal {
+    public let X int32
+}
+
+func MakeBox() Box -> Box()
+
+func Inspect(b Box) {
+    let itemCell = Cell[MyGsItem]()
+    let _ = itemCell
+    let valList = List[MyGsVal]()
+    let _ = valList
+    let clsList = List[MyGsItem]()
+    let _ = clsList
+    let v = b.Doubled
+    b.MutableValue = v
+    Box.StaticWriteOnly = v
+    b.PrivateGetProp = v
+    b["a", "b"] = v
+    let refVal = b[cast[byte](0)]
+    b[cast[byte](0)] = 42
+    let blockRefVal = MakeBox()[cast[byte](0)]
+    MakeBox()[cast[byte](0)] = 43
+    b.RefFirst += 1
+    b.RefFirst++
+    b[cast[byte](0)] += 2
+    let opt int32? = 7
+    let uod = opt.UnwrappedOrDefault
+    var pt = Point{ X: 1, Y: 2 }
+    let rx = pt.RefX
+    pt.RefX = rx + 1
+    let n int32 = 5
+    let lp = n.LongProp
+    n.LongProp = lp + 1
+    let sum1 = Box.StaticAdder(1, 2)
+    let sum2 = Box.StaticAdder(3, 4)
+    let elem = List[string].DefaultElem()
+    Console.WriteLine(v + refVal + blockRefVal + sum1 + sum2 + uod)
+    Console.WriteLine(elem)
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("b.Doubled", StringComparison.Ordinal) + 2
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Box", out var boxClr))
+            let boxSymbol = ImportedTypeSymbol.GetWithoutNullability(boxClr, NullabilityFreeReason.TypeStructure)
+            let members = model.LookupMembers(offset, boxSymbol)
+            Assert.NotEmpty(members)
+            let doubled = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "Doubled")
+            )
+            Assert.Equal(TypeSymbol.Int32, doubled.Type)
+            Assert.True(doubled.HasGetter)
+            Assert.False(doubled.HasSetter)
+
+            // Round-13 Finding 1: LookupMembers must enumerate applicable static extension properties and methods.
+            let defaultSeed = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "DefaultSeed")
+            )
+            Assert.True(defaultSeed.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, defaultSeed.Type)
+            Assert.True(defaultSeed.HasGetter)
+            Assert.False(defaultSeed.HasSetter)
+            let staticAdder = Assert.Single(
+                members.OfType[ImportedFunctionSymbol]().Where((f ImportedFunctionSymbol) -> f.Name == "StaticAdder")
+            )
+            Assert.Equal(TypeSymbol.Int32, staticAdder.Type)
+            let defaultSeedByName = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "DefaultSeed").OfType[PropertySymbol]()
+            )
+            let staticAdderByName = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "StaticAdder").OfType[ImportedFunctionSymbol]()
+            )
+
+            // Round-14 Finding 1: repeated LookupMembers and GetSymbolInfo queries must intern symbols so
+            // SymbolEqualityComparer.Default correlates properties, static methods, and indexers.
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultSeed, defaultSeedByName))
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, staticAdderByName))
+
+            // Finding 3: GetSymbolInfo on `b.Doubled` and the `Doubled` token must return PropertySymbol, not get_Doubled.
+            let doubledToken = tree.Root.FindToken(offset)!!
+            Assert.Equal("Doubled", doubledToken.ValueText)
+            let tokenSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(doubledToken).Symbol)
+            Assert.Equal("Doubled", tokenSym.Name)
+            Assert.Equal(TypeSymbol.Int32, tokenSym.Type)
+            let accessorExpr = Assert.IsType[AccessorExpressionSyntax](doubledToken.Parent?.Parent)
+            let exprSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(accessorExpr).Symbol)
+            Assert.Equal("Doubled", exprSym.Name)
+            Assert.Equal(TypeSymbol.Int32, exprSym.Type)
+            Assert.True(SymbolEqualityComparer.Default.Equals(doubled, tokenSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(doubled, exprSym))
+            let mutableOffset = source.IndexOf("b.MutableValue", StringComparison.Ordinal) + 2
+            let mutableToken = tree.Root.FindToken(mutableOffset)!!
+            let mutableSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(mutableToken).Symbol)
+            Assert.Equal("MutableValue", mutableSym.Name)
+            Assert.True(mutableSym.HasSetter)
+
+            // Round-8 Finding 6: write-only static extension property has 1-param lowered setter and must expose int32, not Error.
+            let staticWriteOffset = source.IndexOf("Box.StaticWriteOnly", StringComparison.Ordinal) + 4
+            let staticWriteToken = tree.Root.FindToken(staticWriteOffset)!!
+            let staticWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(staticWriteToken).Symbol)
+            Assert.Equal("StaticWriteOnly", staticWriteSym.Name)
+            Assert.Equal(TypeSymbol.Int32, staticWriteSym.Type)
+            Assert.False(staticWriteSym.HasGetter)
+            Assert.True(staticWriteSym.HasSetter)
+
+            // Round-11 Finding 3: public property/indexer with `private get; set;` reports Public declared accessibility.
+            let privGetPropOffset = source.IndexOf("b.PrivateGetProp", StringComparison.Ordinal) + 2
+            let privGetPropToken = tree.Root.FindToken(privGetPropOffset)!!
+            let privGetPropSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(privGetPropToken).Symbol)
+            Assert.Equal("PrivateGetProp", privGetPropSym.Name)
+            Assert.Equal(Accessibility.Public, privGetPropSym.Accessibility)
+            Assert.Equal(Accessibility.Private, privGetPropSym.GetterAccessibility)
+            Assert.Equal(Accessibility.Public, privGetPropSym.SetterAccessibility)
+
+            let privGetIdxOffset = source.IndexOf("b[\"a\", \"b\"] = v", StringComparison.Ordinal)
+            var privGetIdxNode SyntaxNode? = tree.Root.FindToken(privGetIdxOffset)?.Parent
+            while privGetIdxNode != nil && !(privGetIdxNode is IndexAssignmentExpressionSyntax) {
+                privGetIdxNode = privGetIdxNode.Parent
+            }
+            Assert.NotNull(privGetIdxNode)
+            let privGetIdxSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(privGetIdxNode!!).Symbol)
+            Assert.Equal(Accessibility.Public, privGetIdxSym.Accessibility)
+            Assert.Equal(Accessibility.Private, privGetIdxSym.GetterAccessibility)
+            Assert.Equal(Accessibility.Public, privGetIdxSym.SetterAccessibility)
+
+            // Round-12 Findings 5 & 6: GetSymbolInfo on ref-returning extension indexer read and write returns PropertySymbol.
+            let refIdxReadOffset = source.IndexOf("b[cast[byte](0)]", StringComparison.Ordinal)
+            var refIdxReadNode SyntaxNode? = tree.Root.FindToken(refIdxReadOffset)?.Parent
+            while refIdxReadNode != nil && !(refIdxReadNode is IndexExpressionSyntax) {
+                refIdxReadNode = refIdxReadNode.Parent
+            }
+            Assert.NotNull(refIdxReadNode)
+            let refIdxReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxReadNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, refIdxReadSym.Type)
+            Assert.Equal(RefKind.Ref, refIdxReadSym.ReturnRefKind)
+
+            let refIdxWriteOffset = source.IndexOf("b[cast[byte](0)] = 42", StringComparison.Ordinal)
+            var refIdxWriteNode SyntaxNode? = tree.Root.FindToken(refIdxWriteOffset)?.Parent
+            while refIdxWriteNode != nil && !(refIdxWriteNode is IndexAssignmentExpressionSyntax) {
+                refIdxWriteNode = refIdxWriteNode.Parent
+            }
+            Assert.NotNull(refIdxWriteNode)
+            let refIdxWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxWriteNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, refIdxWriteSym.Type)
+            Assert.Equal(RefKind.Ref, refIdxWriteSym.ReturnRefKind)
+
+            // Round-16 Finding 2: LookupMembers exposes applicable extension indexers with correlated symbol identity.
+            let boxItemIndexers = model
+                .LookupMembers(offset, boxSymbol, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.NotEmpty(boxItemIndexers)
+            Assert.Contains(
+                boxItemIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, refIdxReadSym)
+            )
+            Assert.Contains(
+                boxItemIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, privGetIdxSym)
+            )
+            let allBoxIndexers = members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.IsIndexer).ToArray()
+            Assert.Contains(
+                allBoxIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, refIdxReadSym)
+            )
+            Assert.Contains(allBoxIndexers, (p PropertySymbol) -> p.Name == "CustomAt")
+            let customAtLookup = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "CustomAt").OfType[PropertySymbol]()
+            )
+            Assert.True(customAtLookup.IsIndexer)
+
+            let blockRefReadOffset = source.IndexOf("MakeBox()[cast[byte](0)]", StringComparison.Ordinal)
+            var blockRefReadNode SyntaxNode? = tree.Root.FindToken(blockRefReadOffset)?.Parent
+            while blockRefReadNode != nil && !(blockRefReadNode is IndexExpressionSyntax) {
+                blockRefReadNode = blockRefReadNode.Parent
+            }
+            Assert.NotNull(blockRefReadNode)
+            let blockRefReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(blockRefReadNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, blockRefReadSym.Type)
+            Assert.Equal(RefKind.Ref, blockRefReadSym.ReturnRefKind)
+
+            let blockRefWriteOffset = source.IndexOf("MakeBox()[cast[byte](0)] = 43", StringComparison.Ordinal)
+            var blockRefWriteNode SyntaxNode? = tree.Root.FindToken(blockRefWriteOffset)?.Parent
+            while blockRefWriteNode != nil &&
+                !(blockRefWriteNode is IndexAssignmentExpressionSyntax or MemberIndexAssignmentExpressionSyntax) {
+                blockRefWriteNode = blockRefWriteNode.Parent
+            }
+            Assert.NotNull(blockRefWriteNode)
+            let blockRefWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(blockRefWriteNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, blockRefWriteSym.Type)
+            Assert.Equal(RefKind.Ref, blockRefWriteSym.ReturnRefKind)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, refIdxWriteSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, blockRefReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, blockRefWriteSym))
+
+            let nullableLabel = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
+            )
+            Assert.IsType[NullableTypeSymbol](nullableLabel.Type)
+
+            // Generic extension-block properties must substitute method type parameters from the receiver (#6335).
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openListClr))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listOfString = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{strClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let stringListMembers = model.LookupMembers(offset, listOfString)
+            let firstOrNullString = Assert.Single(
+                stringListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "FirstOrNull")
+            )
+            let nullableStr = Assert.IsType[NullableTypeSymbol](firstOrNullString.Type)
+            Assert.Equal(TypeSymbol.String, nullableStr.UnderlyingType)
+
+            // Generic static extension properties and methods must substitute extension-block type arguments (#6335).
+            let emptyListProp = Assert.Single(
+                stringListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "EmptyList")
+            )
+            Assert.True(emptyListProp.IsStatic)
+            let emptyListType = Assert.IsType[ImportedTypeSymbol](emptyListProp.Type)
+            Assert.Equal(TypeSymbol.String, Assert.Single(emptyListType.TypeArguments))
+            let defaultElemMethod = Assert.Single(
+                stringListMembers.OfType[ImportedFunctionSymbol]().Where(
+                    (f ImportedFunctionSymbol) -> f.Name == "DefaultElem"
+                )
+            )
+            Assert.Equal(TypeSymbol.String, defaultElemMethod.Type)
+            let emptyListByName = Assert.Single(
+                model.LookupMembers(offset, listOfString, "EmptyList").OfType[PropertySymbol]()
+            )
+            let defaultElemByName = Assert.Single(
+                model.LookupMembers(offset, listOfString, "DefaultElem").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(emptyListProp, emptyListByName))
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultElemMethod, defaultElemByName))
+            Assert.DoesNotContain(stringListMembers, (m Symbol) -> m.Name == "DefaultSeed" || m.Name == "StaticAdder")
+
+            // Round-15 Finding 3: ref receiver and converted by-value receiver share symbol identity across read, write, and LookupMembers.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Point", out var pointClr))
+            let pointSymbol = ImportedTypeSymbol.GetWithoutNullability(pointClr, NullabilityFreeReason.TypeStructure)
+            let refXLookup = Assert.Single(model.LookupMembers(offset, pointSymbol, "RefX").OfType[PropertySymbol]())
+            let refXReadTok = tree.Root.FindToken(source.IndexOf("pt.RefX", StringComparison.Ordinal) + 3)!!
+            let refXWriteTok = tree.Root.FindToken(source.IndexOf("pt.RefX =", StringComparison.Ordinal) + 3)!!
+            let refXReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refXReadTok).Symbol)
+            let refXWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refXWriteTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refXLookup, refXReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refXLookup, refXWriteSym))
+
+            let longPropLookup = Assert.Single(
+                model.LookupMembers(offset, TypeSymbol.Int32, "LongProp").OfType[PropertySymbol]()
+            )
+            let longPropReadTok = tree.Root.FindToken(source.IndexOf("n.LongProp", StringComparison.Ordinal) + 2)!!
+            let longPropWriteTok = tree.Root.FindToken(source.IndexOf("n.LongProp =", StringComparison.Ordinal) + 2)!!
+            let longPropReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(longPropReadTok).Symbol)
+            let longPropWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(longPropWriteTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(longPropLookup, longPropReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(longPropLookup, longPropWriteSym))
+
+            // Round-15 Finding 4: GetSymbolInfo on static extension calls correlates with LookupMembers and other call sites.
+            let adder1Tok = tree.Root.FindToken(source.IndexOf("Box.StaticAdder(1, 2)", StringComparison.Ordinal) + 4)!!
+            let adder2Tok = tree.Root.FindToken(source.IndexOf("Box.StaticAdder(3, 4)", StringComparison.Ordinal) + 4)!!
+            let adder1Sym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder1Tok).Symbol)
+            let adder2Sym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder2Tok).Symbol)
+            var adder1CallNode SyntaxNode? = adder1Tok.Parent
+            while adder1CallNode != nil && !(adder1CallNode is CallExpressionSyntax) {
+                adder1CallNode = adder1CallNode.Parent
+            }
+            Assert.NotNull(adder1CallNode)
+            let adder1CallSym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder1CallNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, adder1Sym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, adder1CallSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(adder1Sym, adder2Sym))
+
+            let defElemTok = tree.Root.FindToken(
+                source.IndexOf("List[string].DefaultElem()", StringComparison.Ordinal) + 13
+            )!!
+            let defElemCallSym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(defElemTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultElemMethod, defElemCallSym))
+
+            let listOfInt = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{intClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let intListMembers = model.LookupMembers(offset, listOfInt)
+            let firstOrNullInt = Assert.Single(
+                intListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "FirstOrNull")
+            )
+            Assert.Equal(TypeSymbol.Int32, firstOrNullInt.Type)
+
+            // Round-18 Finding 3: LookupMembers on value-nullable `int32?` finds `extension<T>(T? value) where T : struct`
+            // properties with substituted type `int32` and correlates with GetSymbolInfo.
+            let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+            let nullableIntMembers = model.LookupMembers(offset, nullableInt)
+            let unwrappedProp = Assert.Single(
+                nullableIntMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "UnwrappedOrDefault")
+            )
+            Assert.Equal(TypeSymbol.Int32, unwrappedProp.Type)
+            let unwrappedByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "UnwrappedOrDefault").OfType[PropertySymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(unwrappedProp, unwrappedByName))
+            let uodTok = tree.Root.FindToken(source.IndexOf("opt.UnwrappedOrDefault", StringComparison.Ordinal) + 4)!!
+            let uodSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(uodTok).Symbol)
+            Assert.Equal(TypeSymbol.Int32, uodSym.Type)
+            Assert.True(SymbolEqualityComparer.Default.Equals(unwrappedProp, uodSym))
+
+            // Round-18 Finding 4: GetSymbolInfo on ref-returning extension property/indexer compound assignments
+            // (`b.RefFirst += 1`, `b.RefFirst++`, `b[cast[byte](0)] += 2`) recovers the PropertySymbol.
+            let refFirstLookup = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "RefFirst").OfType[PropertySymbol]()
+            )
+            let refCompoundOffset = source.IndexOf("b.RefFirst += 1", StringComparison.Ordinal)
+            var refCompoundNode SyntaxNode? = tree.Root.FindToken(refCompoundOffset)?.Parent
+            while refCompoundNode != nil && !(refCompoundNode.Parent is ExpressionStatementSyntax) {
+                refCompoundNode = refCompoundNode.Parent
+            }
+            Assert.NotNull(refCompoundNode)
+            let refCompoundSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refCompoundNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refCompoundSym))
+            let refCompoundTok = tree.Root.FindToken(refCompoundOffset + 2)!!
+            let refCompoundTokSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refCompoundTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refCompoundTokSym))
+
+            let refPostOffset = source.IndexOf("b.RefFirst++", StringComparison.Ordinal)
+            var refPostNode SyntaxNode? = tree.Root.FindToken(refPostOffset)?.Parent
+            while refPostNode != nil && !(refPostNode.Parent is ExpressionStatementSyntax) {
+                refPostNode = refPostNode.Parent
+            }
+            Assert.NotNull(refPostNode)
+            let refPostSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refPostNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refPostSym))
+
+            let refIdxCompoundOffset = source.IndexOf("b[cast[byte](0)] += 2", StringComparison.Ordinal)
+            var refIdxCompoundNode SyntaxNode? = tree.Root.FindToken(refIdxCompoundOffset)?.Parent
+            while refIdxCompoundNode != nil && !(refIdxCompoundNode.Parent is ExpressionStatementSyntax) {
+                refIdxCompoundNode = refIdxCompoundNode.Parent
+            }
+            Assert.NotNull(refIdxCompoundNode)
+            let refIdxCompoundSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxCompoundNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, refIdxCompoundSym))
+
+            // Round-21 Finding 1: LookupMembers validates the original symbolic receiver so `Cell[MyGsItem]`
+            // (erased to `Cell<object>`) omits properties and indexers from `extension(ref Cell<object>)`,
+            // while `Cell[object]` still exposes them.
+            let itemCellTok = tree.Root.FindToken(source.IndexOf("let _ = itemCell", StringComparison.Ordinal) + 8)!!
+            let itemCellVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(itemCellTok).Symbol)
+            let itemCellMembers = model.LookupMembers(offset, itemCellVar.Type)
+            Assert.DoesNotContain(itemCellMembers, (m Symbol) -> m.Name == "RefObjWriteOnly")
+            Assert.DoesNotContain(
+                itemCellMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Name == "Item"
+            )
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Cell`1", out var openCellClr))
+            let objClr = resolver.GetCoreType("System.Object")
+            let cellOfObject = ImportedTypeSymbol.GetConstructed(
+                openCellClr.MakeGenericType([]Type{objClr}),
+                openCellClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Object)
+            )
+            let objCellMembers = model.LookupMembers(offset, cellOfObject)
+            Assert.Contains(objCellMembers.OfType[PropertySymbol](), (p PropertySymbol) -> p.Name == "RefObjWriteOnly")
+            Assert.Contains(
+                objCellMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Name == "Item"
+            )
+
+            // Round-22 Finding 1: LookupMembers validates generic constraints on recovered symbolic type arguments,
+            // so `List[MyGsVal]` (struct) omits `where T : class` properties/indexers while `List[MyGsItem]` includes them.
+            let valListTok = tree.Root.FindToken(source.IndexOf("let _ = valList", StringComparison.Ordinal) + 8)!!
+            let valListVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(valListTok).Symbol)
+            let valListMembers = model.LookupMembers(offset, valListVar.Type)
+            Assert.DoesNotContain(valListMembers, (m Symbol) -> m.Name == "FirstClassOrNull")
+            Assert.DoesNotContain(
+                valListMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 && p.Parameters[0].Type == TypeSymbol.Bool
+            )
+            let clsListTok = tree.Root.FindToken(source.IndexOf("let _ = clsList", StringComparison.Ordinal) + 8)!!
+            let clsListVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(clsListTok).Symbol)
+            let clsListMembers = model.LookupMembers(offset, clsListVar.Type)
+            Assert.Contains(clsListMembers.OfType[PropertySymbol](), (p PropertySymbol) -> p.Name == "FirstClassOrNull")
+            Assert.Contains(
+                clsListMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 && p.Parameters[0].Type == TypeSymbol.Bool
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericFunctionPointerExtensionMembers_DiscoveredByReflectionAndHandleReaders() {
+        let dir = CreateWorkDir("fnptr")
+        try {
+            const fnPtrSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtFnPtr6335;
+
+public static class FnPtrExtensions
+{
+    extension<T>(List<T> xs)
+    {
+        public static unsafe T ApplyManaged(delegate*<T, T> fn, T value) => fn(value);
+        public static unsafe T ApplyCdecl(delegate* unmanaged[Cdecl]<T, T> fn, T value) => fn(value);
+        public static unsafe int OverloadRefConv(ref delegate* unmanaged[Cdecl]<T, T> fn) => 1;
+        public static unsafe int OverloadRefConv(ref delegate* unmanaged[Stdcall]<T, T> fn) => 2;
+        public static unsafe int OverloadPtrConv(delegate* unmanaged[Cdecl]<T, T>* fn) => 3;
+        public static unsafe int OverloadPtrConv(delegate* unmanaged[Stdcall]<T, T>* fn) => 4;
+        public static unsafe int OverloadArrConv(delegate* unmanaged[Cdecl]<T, T>[] fns) => 5;
+        public static unsafe int OverloadArrConv(delegate* unmanaged[Stdcall]<T, T>[] fns) => 6;
+        public static unsafe int ApplyIn(delegate*<in T, T> fn) => 7;
+        public static unsafe int ApplyRef(delegate*<ref T, T> fn) => 8;
+        public unsafe delegate*<T, T> ManagedFnProp => null;
+        public unsafe T this[delegate*<T, T> fn] => xs[0];
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtFnPtr6335", fnPtrSrc, allowUnsafe: true)
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ExtFnPtr6335")!!
+
+            let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+            Assert.True(disagreements.Count == 0, MetadataModelComparison.FormatReport(disagreements))
+
+            Assert.True(resolver.TryResolveType("ExtFnPtr6335.FnPtrExtensions", out var holderType))
+            let reflMembers = resolver.GetExtensionBlockMembers(holderType)
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyManaged")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyCdecl")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyIn")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyRef")
+            Assert.Contains(
+                reflMembers.AllInstanceProperties,
+                (p ImportedExtensionProperty) -> p.Name == "ManagedFnProp"
+            )
+            Assert.Single(reflMembers.InstanceIndexers)
+
+            // Round-17 Finding 1: overloaded function-pointer signatures differing only by calling convention
+            // under ref/pointer/array wrappers must map to distinct lowered implementation methods in BOTH readers.
+            for overloadName in[]string{"OverloadRefConv", "OverloadPtrConv", "OverloadArrConv"} {
+                let reflTokens = reflMembers
+                    .AllStaticMethods
+                    .Where((m ImportedStaticExtensionMethod) -> m.Name == overloadName)
+                    .Select((m ImportedStaticExtensionMethod) -> m.Implementation.MetadataToken)
+                    .Distinct()
+                    .ToArray()
+                Assert.Equal(2, reflTokens.Length)
+            }
+
+            Assert.True(module.TryGetDefinition("ExtFnPtr6335.FnPtrExtensions", out var holderHandle))
+            let holderSymbol = module.GetTypeSymbol(holderHandle)
+            let handleMembers = set.GetExtensionBlockMembers(holderSymbol)
+            for overloadName in[]string{"OverloadRefConv", "OverloadPtrConv", "OverloadArrConv"} {
+                let handleTokens = handleMembers
+                    .StaticMethods
+                    .Where((m MetadataStaticExtensionMethod) -> m.Name == overloadName)
+                    .Select((m MetadataStaticExtensionMethod) -> MetadataTokens.GetToken(m.Implementation.Handle))
+                    .Distinct()
+                    .ToArray()
+                Assert.Equal(2, handleTokens.Length)
+            }
+            Assert.Equal(
+                ImportedExtensionBlockMetadata.Describe(reflMembers),
+                ImportedExtensionBlockMetadata.Describe(handleMembers)
+            )
+
+            // Round-17 Finding 2: `delegate*<in T, T>` and `delegate*<ref T, T>` differ only by `modreq(InAttribute)`
+            // inside the function-pointer parameter and must NOT match each other in either reader.
+            let reflApplyIn = Assert.Single(
+                reflMembers.AllStaticMethods,
+                (m ImportedStaticExtensionMethod) -> m.Name == "ApplyIn"
+            )
+            let reflApplyRef = Assert.Single(
+                reflMembers.AllStaticMethods,
+                (m ImportedStaticExtensionMethod) -> m.Name == "ApplyRef"
+            )
+            let reflSkelInParam = ClrNullability.GetSignatureType(reflApplyIn.SkeletonMethod.GetParameters()[0])
+            let reflImplInParam = ClrNullability.GetSignatureType(reflApplyIn.Implementation.GetParameters()[0])
+            let reflImplRefParam = ClrNullability.GetSignatureType(reflApplyRef.Implementation.GetParameters()[0])
+            Assert.True(
+                ImportedExtensionBlockMetadata.ReflectionSignatureTypesMatch(reflSkelInParam, reflImplInParam, 1)
+            )
+            Assert.False(
+                ImportedExtensionBlockMetadata.ReflectionSignatureTypesMatch(reflSkelInParam, reflImplRefParam, 1)
+            )
+
+            let metaApplyIn = Assert.Single(
+                handleMembers.StaticMethods,
+                (m MetadataStaticExtensionMethod) -> m.Name == "ApplyIn"
+            )
+            let metaApplyRef = Assert.Single(
+                handleMembers.StaticMethods,
+                (m MetadataStaticExtensionMethod) -> m.Name == "ApplyRef"
+            )
+            let metaSkelInParam = metaApplyIn.SkeletonMethod.Signature.Parameters[0].Type
+            let metaImplInParam = metaApplyIn.Implementation.Signature.Parameters[0].Type
+            let metaImplRefParam = metaApplyRef.Implementation.Signature.Parameters[0].Type
+            Assert.True(ImportedExtensionBlockMetadata.MetadataSignatureTypesMatch(metaSkelInParam, metaImplInParam, 1))
+            Assert.False(
+                ImportedExtensionBlockMetadata.MetadataSignatureTypesMatch(metaSkelInParam, metaImplRefParam, 1)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_LookupMembers_ArgumentDependentGenericExtensionIndexers_PreservesOpenParamsAndChecksReceiverConstraints() {
+        let dir = CreateWorkDir("issue6388-open-idx")
+        try {
+            const openIdxSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtOpenIdx6388;
+
+public class Box { }
+
+public static class OpenIndexerExtensions
+{
+    extension<T>(Box b)
+    {
+        public T this[T key] => key;
+    }
+
+    extension<TKey>(Box b) where TKey : struct
+    {
+        public TKey this[TKey key, int tag] => key;
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : class
+    {
+        public TItem this[TKey key] => list[0];
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : struct
+    {
+        public TItem this[TKey key, bool flag] => list[0];
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : IEnumerable<TKey>
+    {
+        public TItem this[TKey key, long marker] => list[0];
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtOpenIdx6388", openIdxSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package OpenIdxTest6388
+import System.Collections.Generic
+import ExtOpenIdx6388
+
+func Inspect(b Box) {
+    let _ = b
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "OpenIdxTest6388.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = b", StringComparison.Ordinal)
+
+            Assert.True(resolver.TryResolveType("ExtOpenIdx6388.Box", out var boxClr))
+            let boxSymbol = ImportedTypeSymbol.GetWithoutNullability(boxClr, NullabilityFreeReason.TypeStructure)
+            let boxIndexers = model
+                .LookupMembers(offset, boxSymbol, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Equal(2, boxIndexers.Length)
+
+            let singleParamIdx = Assert.Single(boxIndexers, (p PropertySymbol) -> p.Parameters.Length == 1)
+            Assert.True(singleParamIdx.Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("T", singleParamIdx.Type.Name)
+            Assert.True(singleParamIdx.Parameters[0].Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("T", singleParamIdx.Parameters[0].Type.Name)
+
+            let constrainedArgIdx = Assert.Single(boxIndexers, (p PropertySymbol) -> p.Parameters.Length == 2)
+            Assert.True(constrainedArgIdx.Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("TKey", constrainedArgIdx.Type.Name)
+            Assert.Equal(TypeSymbol.Int32, constrainedArgIdx.Parameters[1].Type)
+
+            // Verify SymbolDisplay handles open argument-inferred indexers cleanly.
+            for idx in boxIndexers {
+                Assert.False(
+                    string.IsNullOrEmpty(
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Symbols
+                            .Display
+                            .SymbolDisplay
+                            .ToDisplayString(idx, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat.Hover)
+                    )
+                )
+            }
+
+            // Receiver-derived constraint validation: List[string] surfaces class-constrained indexer only;
+            // List[int32] surfaces struct-constrained indexer only.
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openListClr))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listOfString = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{strClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let strListIndexers = model
+                .LookupMembers(offset, listOfString, "Item")
+                .OfType[PropertySymbol]()
+                .Where(
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                )
+            )
+                .ToArray()
+            Assert.Equal(2, strListIndexers.Length)
+            let strListIdx = Assert.Single(strListIndexers, (p PropertySymbol) -> p.Parameters.Length == 1)
+            Assert.Equal(TypeSymbol.String, strListIdx.Type)
+            Assert.Equal("TKey", strListIdx.Parameters[0].Type.Name)
+            let strSeqIdx = Assert.Single(strListIndexers, (p PropertySymbol) -> p.Parameters.Length == 2)
+            Assert.Equal(TypeSymbol.String, strSeqIdx.Type)
+            Assert.Equal(TypeSymbol.Int64, strSeqIdx.Parameters[1].Type)
+
+            let listOfInt = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{intClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let intListIndexers = model
+                .LookupMembers(offset, listOfInt, "Item")
+                .OfType[PropertySymbol]()
+                .Where(
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                )
+            )
+                .ToArray()
+            let intListIdx = Assert.Single(intListIndexers)
+            Assert.Equal(TypeSymbol.Int32, intListIdx.Type)
+            Assert.Equal(2, intListIdx.Parameters.Length)
+            Assert.Equal("TKey", intListIdx.Parameters[0].Type.Name)
+            Assert.Equal(TypeSymbol.Bool, intListIdx.Parameters[1].Type)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_LookupMembers_NullableValueTypeStaticExtensions_PreservesValueNullableIdentity() {
+        let dir = CreateWorkDir("issue6388-nullable-static")
+        try {
+            const nullableStaticSrc = `#nullable enable
+namespace ExtNullableStatic6388;
+
+public struct Point
+{
+    public int X;
+}
+
+public static class NullableStaticExtensions
+{
+    extension(int?)
+    {
+        public static int NullableIntSeed => 42;
+        public static int AddNullableSeed(int x) => 42 + x;
+    }
+
+    extension(int)
+    {
+        public static int PlainIntSeed => 7;
+        public static int AddPlainSeed(int x) => 7 + x;
+    }
+
+    extension<T>(T?) where T : struct
+    {
+        public static T? GenericNullableEmpty => null;
+        public static T GenericNullableOr(T fallback) => fallback;
+    }
+
+    extension(Point?)
+    {
+        public static Point NullablePointOrigin => default;
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtNullableStatic6388", nullableStaticSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package NullableStaticTest6388
+import ExtNullableStatic6388
+
+func Inspect(n int32?) {
+    let _ = n
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "NullableStaticTest6388.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = n", StringComparison.Ordinal)
+
+            let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+            let allNullableInt = model.LookupMembers(offset, nullableInt)
+            let seedByAll = Assert.Single(
+                allNullableInt.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableIntSeed")
+            )
+            Assert.True(seedByAll.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, seedByAll.Type)
+            let seedByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "NullableIntSeed").OfType[PropertySymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(seedByAll, seedByName))
+
+            let addByAll = Assert.Single(
+                allNullableInt.OfType[ImportedFunctionSymbol]().Where(
+                    (f ImportedFunctionSymbol) -> f.Name == "AddNullableSeed"
+                )
+            )
+            Assert.Equal(TypeSymbol.Int32, addByAll.Type)
+            let addByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "AddNullableSeed").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(addByAll, addByName))
+
+            let genericEmpty = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "GenericNullableEmpty").OfType[PropertySymbol]()
+            )
+            Assert.True(genericEmpty.IsStatic)
+            let genericEmptyType = Assert.IsType[NullableTypeSymbol](genericEmpty.Type)
+            Assert.Equal(TypeSymbol.Int32, genericEmptyType.UnderlyingType)
+
+            let genericOr = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "GenericNullableOr").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.Equal(TypeSymbol.Int32, genericOr.Type)
+
+            Assert.True(resolver.TryResolveType("ExtNullableStatic6388.Point", out var pointClr))
+            let pointSymbol = ImportedTypeSymbol.GetWithoutNullability(pointClr, NullabilityFreeReason.TypeStructure)
+            let nullablePoint = NullableTypeSymbol.Get(pointSymbol)
+            let originProp = Assert.Single(
+                model.LookupMembers(offset, nullablePoint, "NullablePointOrigin").OfType[PropertySymbol]()
+            )
+            Assert.True(originProp.IsStatic)
+            Assert.Equal(pointSymbol, originProp.Type)
+
+            // Negative isolation: Nullable<T> and T must NOT cross-surface each other's static extension members.
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "NullableIntSeed"))
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "AddNullableSeed"))
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "GenericNullableEmpty"))
+            Assert.Empty(model.LookupMembers(offset, pointSymbol, "NullablePointOrigin"))
+            Assert.Empty(model.LookupMembers(offset, nullableInt, "PlainIntSeed"))
+            Assert.Empty(model.LookupMembers(offset, nullableInt, "AddPlainSeed"))
+
+            let plainSeed = Assert.Single(
+                model.LookupMembers(offset, TypeSymbol.Int32, "PlainIntSeed").OfType[PropertySymbol]()
+            )
+            Assert.True(plainSeed.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, plainSeed.Type)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R13_LookupMembers_ClosedInvariantNullableLeaf_RejectsNonNullReceiver() {
+        let dir = CreateWorkDir("r13_closed_leaf")
+        try {
+            let libSrc = `#nullable enable
+namespace ExtClosedLeaf13;
+
+public interface IBox13<A, B> { }
+public class DualBoxNonNull13 : IBox13<string, int>, IBox13<string, long> { }
+public class DualBoxNullable13 : IBox13<string?, int>, IBox13<string?, long> { }
+
+public static class ClosedLeafExt13
+{
+    extension<T, U>(T box) where T : IBox13<string?, U>
+    {
+        public U this[U key] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtClosedLeaf13", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtClosedLeaf13
+
+class SrcBoxNonNull13 : IBox13[string, int32] { }
+class SrcBoxNullable13 : IBox13[string?, int32] { }
+
+func Probe(a DualBoxNonNull13, b DualBoxNullable13, sa SrcBoxNonNull13, sb SrcBoxNullable13) {
+    let _ = a
+    let _ = b
+    let _ = sa
+    let _ = sb
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "ClosedLeaf13.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = a", StringComparison.Ordinal)
+
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.DualBoxNonNull13", out var nonNullClr))
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.DualBoxNullable13", out var nullableClr))
+            let nonNullSym = ImportedTypeSymbol.GetWithoutNullability(nonNullClr, NullabilityFreeReason.TypeStructure)
+            let nullableSym = ImportedTypeSymbol.GetWithoutNullability(nullableClr, NullabilityFreeReason.TypeStructure)
+
+            // Invariant IBox13<string, int>/IBox13<string, long> must NOT satisfy IBox13<string?, U> while U is open.
+            let nonNullIndexers = model
+                .LookupMembers(offset, nonNullSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Empty(nonNullIndexers)
+
+            // Invariant IBox13<string?, int>/IBox13<string?, long> MUST satisfy IBox13<string?, U> while U is open.
+            let nullableIndexers = model
+                .LookupMembers(offset, nullableSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Single(nullableIndexers)
+
+            // Constructed IBox13[string, int32] vs IBox13[string?, int32] directly exercise
+            // MaySatisfyOpenTypeArgument closed-leaf validation while U stays open.
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.IBox13`2", out var openBoxClr))
+            let stringClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let closedBoxClr = openBoxClr.MakeGenericType([]Type{stringClr, intClr})
+            let boxNonNullSym = ImportedTypeSymbol.GetConstructed(
+                closedBoxClr,
+                openBoxClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+            )
+            let boxNullableSym = ImportedTypeSymbol.GetConstructed(
+                closedBoxClr,
+                openBoxClr,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String), TypeSymbol.Int32)
+            )
+            let boxNonNullIndexers = model
+                .LookupMembers(offset, boxNonNullSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Empty(boxNonNullIndexers)
+            let boxNullableIndexers = model
+                .LookupMembers(offset, boxNullableSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Single(boxNullableIndexers)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R29_LookupMembers_NullableSourceValueTypes_UnmanagedNullable_OuterReceiverShape_AndPartialOpenConstraints() {
+        let dir = CreateWorkDir("issue6388-r29-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR29Meta
+{
+    public interface IShape29<A, B> { }
+    public sealed class GoodShape29 : IShape29<string, object> { }
+    public sealed class BadIntShape29 : IShape29<int, object> { }
+    public sealed class BadNullShape29 : IShape29<string?, object> { }
+
+    public static class Ext29
+    {
+        // Static nullable value-type generic vs concrete int? vs IDisposable vs unmanaged
+        extension<T>(T?) where T : struct
+        {
+            public static T? GenericNullableEmpty29 => null;
+        }
+        extension(int?)
+        {
+            public static int? ConcreteIntNullableOnly29 => null;
+        }
+        extension<T>(T?) where T : struct, IDisposable
+        {
+            public static T? DispNullableOnly29 => null;
+        }
+        extension<T>(T?) where T : unmanaged
+        {
+            public static T? UnmanagedNullableOnly29 => null;
+        }
+        // Outer receiver shape filter
+        extension(string value)
+        {
+            public int StringOnlyExt29() => value.Length;
+        }
+        // Open argument-inferred indexers validated via canonical SatisfiesPartialOpenGenericConstraint
+        extension<T, U>(T value) where T : IList<U>
+        {
+            public int this[U key] => 1;
+        }
+        extension<T, U>(T value) where T : IShape29<string, U>
+        {
+            public int this[U key, int tag] => 2;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR29Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import System
+import System.Collections.Generic
+import ExtR29Meta
+
+struct MyVal29 { public let X int32 }
+struct MyBadRefStruct29 { public var Name string }
+struct MyDispVal29 : IDisposable {
+    public func Dispose() { }
+}
+enum MyEnum29 { A, B }
+
+func Probe[T struct, TUnman unmanaged, XUncon](
+    valNull MyVal29?,
+    badRefNull MyBadRefStruct29?,
+    dispNull MyDispVal29?,
+    enumNull MyEnum29?,
+    tpNull T?,
+    unmanTpNull TUnman?,
+    listOfUncon List[XUncon],
+    strVal string,
+    intList List[int32]
+) {
+    let _ = valNull
+    let _ = badRefNull
+    let _ = dispNull
+    let _ = enumNull
+    let _ = tpNull
+    let _ = unmanTpNull
+    let _ = listOfUncon
+    let _ = strVal
+    let _ = intList
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta29.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = valNull", StringComparison.Ordinal)
+            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let LookupPropNames = func (sym TypeSymbol) HashSet[string] {
+                return HashSet[string](
+                    model.LookupMembers(offset, sym).OfType[PropertySymbol]().Select((p PropertySymbol) -> p.Name),
+                    StringComparer.Ordinal
+                )
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // 1. Nullable source structs, enums, and T? (T : struct) surface generic T? members cleanly without int? leak.
+            let valNullProps = LookupPropNames(ParamType("valNull"))
+            Assert.Contains("GenericNullableEmpty29", valNullProps)
+            Assert.Contains("UnmanagedNullableOnly29", valNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly29", valNullProps)
+            Assert.DoesNotContain("DispNullableOnly29", valNullProps)
+
+            let dispNullProps = LookupPropNames(ParamType("dispNull"))
+            Assert.Contains("GenericNullableEmpty29", dispNullProps)
+            Assert.Contains("DispNullableOnly29", dispNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly29", dispNullProps)
+
+            let enumNullProps = LookupPropNames(ParamType("enumNull"))
+            Assert.Contains("GenericNullableEmpty29", enumNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly29", enumNullProps)
+
+            // 2. Unmanaged constraint rejects reference-bearing source struct and plain T : struct, accepts T : unmanaged.
+            let badRefProps = LookupPropNames(ParamType("badRefNull"))
+            Assert.Contains("GenericNullableEmpty29", badRefProps)
+            Assert.DoesNotContain("UnmanagedNullableOnly29", badRefProps)
+
+            let tpNullProps = LookupPropNames(ParamType("tpNull"))
+            Assert.Contains("GenericNullableEmpty29", tpNullProps)
+            Assert.DoesNotContain("UnmanagedNullableOnly29", tpNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly29", tpNullProps)
+
+            let unmanTpProps = LookupPropNames(ParamType("unmanTpNull"))
+            Assert.Contains("GenericNullableEmpty29", unmanTpProps)
+            Assert.Contains("UnmanagedNullableOnly29", unmanTpProps)
+
+            // 3. Outer concrete receiver shape: LookupMembers(List[X]) excludes string-only extensions.
+            Assert.Empty(model.LookupMembers(offset, ParamType("listOfUncon"), "StringOnlyExt29"))
+            Assert.Single(model.LookupMembers(offset, ParamType("strVal"), "StringOnlyExt29"))
+
+            // 4. Decidable partial open generic constraint checks: top-level open def + closed slots (with nullability).
+            Assert.Equal(0, LookupIdxCount(ParamType("strVal"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("intList"), 1))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR29Meta.GoodShape29"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR29Meta.BadIntShape29"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR29Meta.BadNullShape29"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R28_LookupMembers_ExpansiveRecursiveConstraintGrowth_TerminatesCleanly() {
+        let dir = CreateWorkDir("issue6388-r28-expansive-growth")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR28Grow
+{
+    public interface IProdGrow28<out X> { }
+    public interface IBoxGrow28<out X> { }
+
+    public class Grow28<X> : IBoxGrow28<Grow28<Grow28<X>>> { }
+    public sealed class GrowSealed28<X> : IBoxGrow28<GrowSealed28<GrowSealed28<X>>> { }
+    public class Mut28<X> : IBoxGrow28<Mut28<List<X>>> { }
+
+    public static class ExtGrow28
+    {
+        extension<T, U>(T value) where T : IProdGrow28<U> where U : IBoxGrow28<U>
+        {
+            public int this[U a, int t1] => 1;
+        }
+        extension<T, U>(T value) where T : IProdGrow28<U> where U : IBoxGrow28<U>, IDisposable
+        {
+            public int this[U a, int t1, int t2] => 2;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR28Grow", cs)
+            using let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR28Grow
+
+func Probe(
+    g IProdGrow28[Grow28[int32]],
+    gs IProdGrow28[GrowSealed28[int32]],
+    m IProdGrow28[Mut28[int32]],
+    deep IProdGrow28[Mut28[List[List[List[List[List[List[List[List[int32]]]]]]]]]]
+) {
+    let _ = g
+    let _ = gs
+    let _ = m
+    let _ = deep
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta28Grow.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = g", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Must terminate cleanly without stack overflow / OOM on expansive recursive & deep nested types.
+            let growMembers = LookupIdxCount(ParamType("g"), 1)
+            let mutMembers = LookupIdxCount(ParamType("m"), 1)
+            let deepMembers = LookupIdxCount(ParamType("deep"), 1)
+            Assert.True(growMembers >= 0)
+            Assert.True(mutMembers >= 0)
+            Assert.True(deepMembers >= 0)
+            Assert.True(LookupIdxCount(ParamType("gs"), 2) >= 0)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R61_LookupMembers_OpenSlotDeferral_PreservesValidOpenArrayReceiverAndCallSiteEnforcesConstraints() {
+        let dir = CreateWorkDir("issue6388-r61-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR61Meta
+{
+    public interface IConsumer61<in A> { }
+    public interface IOuter61<A> { }
+    public interface IBox61<A> { }
+
+    public static class ExtR61
+    {
+        // PRRT_kwDOCzQNb87DFrNw: valid for V = int; open-slot deferral must NOT falsely hide this indexer.
+        extension<T, U>(T x) where T : IOuter61<U> where U : IConsumer61<int[]>
+        {
+            public int this[U a] => 1;
+        }
+
+        // Closed slot on receiver-bound constraint (IDictionary<int, U>) still enforced during LookupMembers.
+        extension<T, U>(T x) where T : IDictionary<int, U>
+        {
+            public int this[U a, int b] => 2;
+        }
+
+        // Open-slot constraint (U : struct) deferred in LookupMembers (#6475), enforced strictly at call site.
+        extension<T, U>(T x) where T : IBox61<List<U>> where U : struct
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR61Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR61Meta
+
+class InnerArr61[V] : IConsumer61[[]V] { }
+class OuterArr61[V] : IOuter61[InnerArr61[V]] { }
+class BadListBox61 : IBox61[List[string]] { }
+class GoodListBox61 : IBox61[List[int32]] { }
+
+func Probe[V](
+    outerArr OuterArr61[V],
+    goodDict Dictionary[int32, string],
+    badDict Dictionary[string, int32],
+    goodListBox GoodListBox61
+) {
+    let _ = outerArr
+    let _ = goodListBox[1, 2, 3]
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta61.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = outerArr", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, arity int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == arity)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // 1. Valid open receiver `OuterArr61[V]` (`V = int` satisfies `IConsumer61<int[]>`) stays exposed.
+            Assert.Equal(1, LookupIdxCount(ParamType("outerArr"), 1))
+
+            // 2. Closed slot in `IDictionary<int, U>` still accepts int key and rejects string key.
+            Assert.Equal(1, LookupIdxCount(ParamType("goodDict"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("badDict"), 2))
+
+            // 3. Unsatisfiable open-slot constraint (`U : struct` on `IBox61[List[string]]`) rejected at call site.
+            let badCallSrc = `package main
+import System.Collections.Generic
+import ExtR61Meta
+
+class BadListBox61 : IBox61[List[string]] { }
+
+func BadCall(b BadListBox61) int32 -> b["x", 1, 2]
+`
+            let badTree = SyntaxTree.Parse(SourceText.From(badCallSrc, "Meta61Bad.gs"))
+            let badComp = Compilation(resolver, badTree)
+            Assert.NotEmpty(badComp.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    shared {
+        private func CreateWorkDir(tag string) string {
+            let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(dir)
+            return dir
+        }
+
+        internal func CompileCSharp15(dir string, assemblyName string, source string, allowUnsafe bool = false) string {
+            let srcPath = Path.Combine(dir, assemblyName + ".cs")
+            let outPath = Path.Combine(dir, assemblyName + ".dll")
+            let rspPath = Path.Combine(dir, assemblyName + ".rsp")
+            File.WriteAllText(srcPath, source)
+            let rsp = StringBuilder()
+            rsp.AppendLine("/nologo")
+            rsp.AppendLine("/target:library")
+            rsp.AppendLine("/langversion:15")
+            rsp.AppendLine("/nullable:enable")
+            rsp.AppendLine("/deterministic")
+            if allowUnsafe {
+                rsp.AppendLine("/unsafe")
+            }
+            rsp.AppendLine("/out:\"" + outPath + "\"")
+            for reference in ReferenceResolver.HostTrustedPlatformAssemblyPaths() {
+                rsp.AppendLine("/r:\"" + reference + "\"")
+            }
+            rsp.AppendLine("\"" + srcPath + "\"")
+            File.WriteAllText(rspPath, rsp.ToString())
+            let cscDll = FindCSharp15Compiler()
+            let psi = ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = dir
+            }
+            using let proc = Process.Start(psi)!!
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+            let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            Assert.True(proc.ExitCode == 0 && File.Exists(outPath), "C# 15 fixture failed:\n" + output)
+            return outPath
+        }
+
+        private func FindCSharp15Compiler() string {
+            let psi = ProcessStartInfo("dotnet", "--list-sdks"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            using let proc = Process.Start(psi)!!
+            let output = proc.StandardOutput.ReadToEnd()
+            Assert.True(proc.WaitForExit(15000))
+            var bestPath string? = nil
+            for rawLine in output.Split('\n') {
+                let line = rawLine.Trim()
+                let bracket = line.IndexOf('[')
+                let close = line.LastIndexOf(']')
+                if bracket <= 0 || close <= bracket {
+                    continue
+                }
+                let version = line.Substring(0, bracket).Trim()
+                let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                if File.Exists(candidate) {
+                    if version.StartsWith("11.", StringComparison.Ordinal) {
+                        return candidate
+                    }
+                    bestPath = candidate
+                }
+            }
+            Assert.True(bestPath != nil, "Could not locate .NET 11 SDK csc.dll from `dotnet --list-sdks`:\n" + output)
+            return bestPath!!
+        }
+        private const LibrarySource string = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace ExtMeta6335;
+
+public class Box
+{
+    public int Value { get; set; }
+    public int[] Items { get; } = new int[16];
+    public static int StaticSink;
+}
+
+public struct Point
+{
+    public int X;
+    public int Y;
+}
+
+public struct Cell<T>
+{
+    public T Value;
+}
+
+public static class BasicExtensions
+{
+    extension(Box b)
+    {
+        public int Doubled => b.Value * 2;
+        public int MutableValue
+        {
+            get => b.Value;
+            set => b.Value = value;
+        }
+        public int WriteOnly
+        {
+            set => b.Value = value;
+        }
+        public int PrivateGetProp
+        {
+            private get => b.Value;
+            set => b.Value = value;
+        }
+        public int this[string a, string c]
+        {
+            private get => a.Length + c.Length;
+            set => b.Value = value;
+        }
+        public ref int RefFirst => ref b.Items[0];
+        public ref int this[byte slot] => ref b.Items[slot];
+        public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;
+        public int this[int index]
+        {
+            get => b.Items[index];
+            set => b.Items[index] = value;
+        }
+        public int this[int row, int col]
+        {
+            get => b.Items[row * 4 + col];
+            set => b.Items[row * 4 + col] = value;
+        }
+        public static int DefaultSeed => 42;
+        public static int StaticWriteOnly { set => Box.StaticSink = value; }
+        public static int StaticAdder(int a, int c) => a + c;
+    }
+
+    extension<T>(List<T> list) where T : notnull
+    {
+        public bool IsEmpty => list.Count == 0;
+        public T? FirstOrNull => list.Count > 0 ? list[0] : default;
+        public T this[string tag]
+        {
+            get => list[int.Parse(tag)];
+            set => list[int.Parse(tag)] = value;
+        }
+        public static List<T> EmptyList => new List<T>();
+        public static T DefaultElem() => default!;
+    }
+
+    extension<T>(List<T> list) where T : struct
+    {
+        public T? FirstStructOrNull => list.Count > 0 ? list[0] : null;
+    }
+
+    extension<T>(List<T> list) where T : class
+    {
+        public T? FirstClassOrNull => list.Count > 0 ? list[0] : null;
+        public T? this[bool classOnly] => list.Count > 0 ? list[0] : null;
+    }
+
+    extension(ref Point p)
+    {
+        public int Sum => p.X + p.Y;
+        public int RefX
+        {
+            get => p.X;
+            set => p.X = value;
+        }
+    }
+
+    extension(ref Cell<object> c)
+    {
+        public object? RefObjWriteOnly { set => c.Value = value!; }
+        public object? this[string key] { set => c.Value = value!; }
+    }
+
+    extension<T>(T? value) where T : struct
+    {
+        public T UnwrappedOrDefault => value ?? default;
+    }
+
+    extension(long n)
+    {
+        public int LongProp
+        {
+            get => (int)n;
+            set { }
+        }
+    }
+}
+
+public static class CustomIndexerExtensions
+{
+    extension(Box b)
+    {
+        [IndexerName("CustomAt")]
+        public int this[long index]
+        {
+            get => b.Items[(int)index];
+            set => b.Items[(int)index] = value;
+        }
+    }
+}
+`
+    }
+}

@@ -171,9 +171,9 @@ public var result = Point{X: 3, Y: 4}.Twice()`
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             return int32(resultField!!.GetValue(nil)!!)

@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 
 /// A generic type-parameter declared on a generic function or type (Phase 4.1 / ADR-0020).
 /// At the binder level it behaves like a stand-in (cref:TypeSymbol); at call sites
@@ -84,7 +85,7 @@ class TypeParameterSymbol : TypeSymbol {
     internal prop HasNullableClassBound bool
 
     internal prop EffectiveClassConstraint TypeSymbol? -> if ClassConstraint is {} classBound {
-        if HasNullableClassBound && !(classBound is NullableTypeSymbol) {
+        if HasNullableClassBound && !classBound.IsStatedNullable {
             cast[TypeSymbol](NullableTypeSymbol.Get(classBound))
         } else {
             classBound
@@ -93,8 +94,9 @@ class TypeParameterSymbol : TypeSymbol {
         nil
     }
 
-    internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is NullableTypeSymbol nullableClass {
-        nullableClass.UnderlyingType as StructSymbol
+    internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is {} classConstraint &&
+        classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
+        nullableClass as StructSymbol
     } else {
         ClassConstraint as StructSymbol
     }
@@ -206,6 +208,17 @@ class TypeParameterSymbol : TypeSymbol {
 
     internal prop HasNotNullConstraint bool
 
+    /// Gets or sets the (cref:ReferenceImageSet) that owns this type parameter when decoded from
+    /// imported metadata, or `null` for a source-declared type parameter (ADR-0209 section 7c).
+    internal prop OwnerImageSet ReferenceImageSet?
+
+    /// Gets or sets whether this type parameter declares `allows ref struct` (`GenericParameterAttributes.AllowByRefLike`).
+    internal prop AllowsByRefLike bool
+
+    /// Gets or sets every decoded constraint type row of a metadata-backed type parameter, in table order (ADR-0209 Q13).
+    /// Remains default for source-declared type parameters.
+    internal prop MetadataConstraintTypes ImmutableArray[TypeSymbol]
+
     internal prop ProvesNotNullConstraint bool {
         get {
             var current TypeParameterSymbol? = this
@@ -217,14 +230,10 @@ class TypeParameterSymbol : TypeSymbol {
                     p.HasValueTypeConstraint ||
                     p.HasUnmanagedConstraint ||
                     (p.InterfaceConstraint != nil && !p.HasNullableInterfaceConstraint) ||
-                    p
-                    .ClrInterfaceConstraint
-                    ?.ReferenceNullability == ReferenceNullabilityKind.NotNull ||
+                    p.ClrInterfaceConstraint?.ReferenceNullability == ReferenceNullabilityKind.NotNull ||
                     (
                     !p.HasNullableClassBound &&
-                        p
-                        .ClassConstraint
-                        ?.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+                        p.ClassConstraint?.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
                         !(p.ClassConstraint is TypeParameterSymbol)
                 ) {
                     return true
@@ -254,8 +263,8 @@ class TypeParameterSymbol : TypeSymbol {
                 if p.HasNullableReferenceTypeConstraint ||
                     p.HasNullableClassBound ||
                     p.HasNullableInterfaceConstraint ||
-                    p.ClassConstraint is NullableTypeSymbol ||
-                    p.ClrInterfaceConstraint is NullableTypeSymbol {
+                    p.ClassConstraint?.IsStatedNullable == true ||
+                    p.ClrInterfaceConstraint?.IsStatedNullable == true {
                     return true
                 }
                 if p.TypeParameterBound is {} tpBound && visited.Add(tpBound) {
@@ -327,8 +336,8 @@ class TypeParameterSymbol : TypeSymbol {
             if classConstraint == nil {
                 return false
             }
-            let unwrapped = if classConstraint is NullableTypeSymbol nullableClass {
-                nullableClass.UnderlyingType
+            let unwrapped = if classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
+                nullableClass
             } else {
                 classConstraint
             }

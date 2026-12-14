@@ -161,9 +161,7 @@ internal shared class AccessibilityChecker {
                 return true
             }
             if declaringType.ClrType is Type declaringClrType &&
-                t
-                .ImportedBaseType
-                ?.ClrType is Type importedBaseClrType &&
+                t.ImportedBaseType?.ClrType is Type importedBaseClrType &&
                 IsClrTypeInHierarchy(importedBaseClrType, declaringClrType) {
                 return true
             }
@@ -231,9 +229,7 @@ internal shared class AccessibilityChecker {
             }
             case staticField is ImplicitStaticFieldVariableSymbol {
                 declaringType = cast[TypeSymbol?](staticField.StructType) ??
-                    staticField
-                    .InterfaceType
-                    ?.Definition ??
+                    staticField.InterfaceType?.Definition ??
                     staticField.InterfaceType
                 memberName = staticField.Field.Name
                 accessibility = staticField.Field.Accessibility
@@ -283,15 +279,17 @@ internal shared class AccessibilityChecker {
         var visited HashSet[TypeParameterSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                current = nullableUnderlying
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
             switch current {
                 case structType is StructSymbol {
                     return structType
-                }
-                case nullable is NullableTypeSymbol {
-                    current = nullable.UnderlyingType
-                }
-                case platform is PlatformTypeSymbol {
-                    current = platform.UnderlyingType
                 }
                 case typeParameter is TypeParameterSymbol {
                     visited ??= HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
@@ -313,7 +311,7 @@ internal shared class AccessibilityChecker {
     internal func NormalizeAccessContext(
         currentFunction FunctionSymbol?
     ) FunctionSymbol? -> if currentFunction?.LocalDeclaration != nil &&
-        !currentFunction!!.HasNonGenericLexicalOwner {
+        !currentFunction.HasNonGenericLexicalOwner {
         default(FunctionSymbol?)
     } else {
         currentFunction

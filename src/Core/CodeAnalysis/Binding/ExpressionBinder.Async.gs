@@ -99,12 +99,9 @@ internal partial class ExpressionBinder {
                     }
                 )
             ) ||
-                ClrTypeUtilities
-                .SafeGetProperties(level, DeclaredInstance).Any(
+                ClrTypeUtilities.SafeGetProperties(level, DeclaredInstance).Any(
                 (property PropertyInfo) -> string.Equals(property.Name, name, StringComparison.Ordinal) &&
-                    property
-                    .GetIndexParameters()
-                    .Length == 0 &&
+                    property.GetIndexParameters().Length == 0 &&
                     (
                     if fromDerived {
                         ClrMemberVisibility.IsVisibleFromDerived(property.GetMethod, includeInternal) ||
@@ -183,7 +180,9 @@ internal partial class ExpressionBinder {
             }
         )
         var hidden EventInfo? = nil
-        for var level Type? = receiverClrType; level != nil && hidden == nil; level = level!!.BaseType {
+        for var level Type? = receiverClrType; level != nil && hidden == nil; level = ClrTypeUtilities.SafeGetBaseType(
+            level
+        ) {
             hidden = ClrTypeUtilities.SafeGetEvent(level, name, declared)
         }
         if hidden == nil {
@@ -278,12 +277,8 @@ internal partial class ExpressionBinder {
         // member-access LHS can never denote an event and must go straight to
         // compound-assignment (operator-overload) resolution below, carrying
         // the actual base operator instead of the +/- `isAdd` bool.
-        let isEventCapableOperator = syntax
-            .OperatorToken
-            .Kind == SyntaxKind.PlusEqualsToken ||
-            syntax
-            .OperatorToken
-            .Kind == SyntaxKind.MinusEqualsToken
+        let isEventCapableOperator = syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken ||
+            syntax.OperatorToken.Kind == SyntaxKind.MinusEqualsToken
         SyntaxFacts.TryGetCompoundAssignmentBaseOperator(syntax.OperatorToken.Kind, out var baseOpSyntaxKind)
         // `base.Member op= rhs` and `base.Member++` / `++base.Member`: the
         // parser desugars every compound form of a member target to this node,
@@ -461,8 +456,12 @@ internal partial class ExpressionBinder {
             // to the compound-assignment fallback.
             if isEventCapableOperator &&
                 !SourceStaticValueMemberPrecedesInheritedEvent(staticStruct, eventName) &&
-                TypeMemberModel
-                .TryGetStaticEventIncludingInherited(staticStruct, eventName, out var ev, out var eventOwner) {
+                TypeMemberModel.TryGetStaticEventIncludingInherited(
+                staticStruct,
+                eventName,
+                out var ev,
+                out var eventOwner
+            ) {
                 if !AccessibilityChecker.IsAccessible(ev.Accessibility, eventOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         eventNameSyntax.Location,
@@ -500,7 +499,11 @@ internal partial class ExpressionBinder {
                 receiverClrType = importedBaseClr
                 flags = BindingFlags.Public | BindingFlags.Static
             } else {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, staticStruct)
+                )
                 return BoundErrorExpression(nil)
             }
         } else if staticLeftName != nil &&
@@ -518,7 +521,11 @@ internal partial class ExpressionBinder {
                 ifaceCompound is {} resolvedIfaceCompound {
                 return resolvedIfaceCompound
             }
-            Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+            Diagnostics.ReportUnableToFindMember(
+                eventNameSyntax.Location,
+                eventName,
+                DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, staticInterface)
+            )
             return BoundErrorExpression(nil)
         } else if staticLeftName != nil &&
             EventReceiverNameCanBindAsType(staticLeftName, eventNameSyntax) &&
@@ -548,8 +555,12 @@ internal partial class ExpressionBinder {
             if ctorStruct != nil &&
                 isEventCapableOperator &&
                 !SourceStaticValueMemberPrecedesInheritedEvent(ctorStruct, eventName) &&
-                TypeMemberModel
-                .TryGetStaticEventIncludingInherited(ctorStruct, eventName, out var ctorEvent, out var ctorEventOwner) {
+                TypeMemberModel.TryGetStaticEventIncludingInherited(
+                ctorStruct,
+                eventName,
+                out var ctorEvent,
+                out var ctorEventOwner
+            ) {
                 if !AccessibilityChecker.IsAccessible(ctorEvent.Accessibility, ctorEventOwner, function) {
                     Diagnostics.ReportMemberInaccessible(
                         eventNameSyntax.Location,
@@ -605,7 +616,12 @@ internal partial class ExpressionBinder {
                 staticSymbolicContainer = ctorImported.SymbolicReceiver
                 flags = BindingFlags.Public | BindingFlags.Static
             } else {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                let ctorReceiver TypeSymbol? = cast[TypeSymbol?](ctorStruct) ?? cast[TypeSymbol?](ctorInterface)
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, ctorReceiver)
+                )
                 return BoundErrorExpression(nil)
             }
         } else {
@@ -617,11 +633,13 @@ internal partial class ExpressionBinder {
             // index expression and reports `Handler` and `string` as two
             // missing variables. The construction already explained itself.
             if constructedReceiverFailureHandled {
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
-                return BoundErrorExpression(nil)
+                let _ = ReportUnresolvedTargetlessValues(boundReceiver)
+                // A receiver that is itself a failed member access keeps its receiver (#6127) and RHS.
+                return BoundErrorExpression.WithFailedOperands(boundReceiver, BindExpression(syntax.Value))
             }
             // ADR-0186 §4/§5, issue #4325: this method binds BOTH event
             // subscription (`x.E += h`) and compound member assignment
@@ -710,8 +728,12 @@ internal partial class ExpressionBinder {
             // constraint as the event owner while the receiver remains T.
             if isEventCapableOperator &&
                 boundReceiver.Type is TypeParameterSymbol{ClassConstraint: StructSymbol classConstraint} &&
-                TypeMemberModel
-                .TryGetEvent(classConstraint, eventName, out var constrainedUserEvent, out var constrainedEventOwner) {
+                TypeMemberModel.TryGetEvent(
+                classConstraint,
+                eventName,
+                out var constrainedUserEvent,
+                out var constrainedEventOwner
+            ) {
                 if ReportInaccessibleSourceEvent(
                     constrainedUserEvent,
                     constrainedEventOwner,
@@ -759,8 +781,7 @@ internal partial class ExpressionBinder {
                 boundReceiver.Type is TypeParameterSymbol tpReceiver &&
                 tpReceiver.ClrInterfaceConstraint is TypeSymbol clrInterfaceConstraint &&
                 clrInterfaceConstraint.ClrType is Type clrInterface &&
-                clrInterface
-                .IsInterface {
+                clrInterface.IsInterface {
                 let constrainedEvent EventInfo? = ClrTypeUtilities.SafeGetEventIncludingInterfaces(
                     clrInterface,
                     eventName,
@@ -883,6 +904,35 @@ internal partial class ExpressionBinder {
                     receiverClrType = resolvedImportedEventTarget?.ClrType
                 }
                 if eventInfo == nil {
+                    let derivedBaseClr Type? = boundReceiver?.Type?.ClrType ??
+                        (
+                        if boundReceiver?.Type is StructSymbol derivedStruct {
+                            GetInheritedClrBaseType(derivedStruct)
+                        } else {
+                            default(Type?)
+                        }
+                    )
+                    if boundReceiver != nil &&
+                        derivedBaseClr != nil &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        eventNameSyntax.Location,
+                        derivedBaseClr,
+                        eventName,
+                        isStatic: false,
+                        canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                    ) {
+                        let _ = BindExpression(syntax.Value)
+                        return BoundErrorExpression(nil)
+                    }
+                    if boundReceiver != nil &&
+                        TryBindImportedExtensionPropertyCompoundAssignment(
+                        boundReceiver,
+                        eventNameSyntax,
+                        syntax,
+                        baseOpSyntaxKind
+                    ) is {} extPropCompound {
+                        return extPropCompound
+                    }
                     ReportUnableToFindMemberOrNilableReceiver(
                         boundReceiver,
                         eventNameSyntax,
@@ -896,28 +946,34 @@ internal partial class ExpressionBinder {
                         },
                         compoundSyntax: syntax
                     )
-                    return BoundErrorExpression(nil)
+                    return BoundErrorExpression.ForFailedMemberAccess(
+                        boundReceiver,
+                        GetRightmostMemberNameSyntax(accessor.LeftPart)
+                    )
                 }
             }
             flags = BindingFlags.Public | BindingFlags.Instance
         }
+        var eventBlockedByUnavailable = false
         if eventInfo == nil && isEventCapableOperator && receiverClrType != nil {
             // Issue #3705: friend-visible `internal` events are candidates
             // here exactly as friend-visible methods/properties/fields are.
             let eventsIncludeInternal = CanAccessInternalsOf(receiverClrType)
             eventInfo = if boundReceiver != nil {
-                MemberLookup.SafeGetEventIncludingSelfAndInterfaces(
+                MemberLookup.SafeGetEventIncludingSelfAndInterfacesCore(
                     receiverClrType,
                     eventName,
+                    out eventBlockedByUnavailable,
                     eventsIncludeInternal,
                     CanAccessInternalsOf,
                     (declaringType Type?) -> IsFamilyAccessibleClrMember(declaringType, boundReceiver)
                 )
             } else {
-                ClrTypeUtilities.SafeGetEvent(
+                ClrTypeUtilities.SafeGetEventCore(
                     receiverClrType,
                     eventName,
-                    ClrMemberVisibility.Widen(flags, eventsIncludeInternal)
+                    ClrMemberVisibility.Widen(flags, eventsIncludeInternal),
+                    out eventBlockedByUnavailable
                 )
             }
             if eventInfo != nil &&
@@ -929,6 +985,23 @@ internal partial class ExpressionBinder {
                 }
             ) {
                 eventInfo = nil
+            }
+        }
+        if eventInfo == nil && eventBlockedByUnavailable && receiverClrType != nil {
+            let eventFamilyAccess((Type?) -> bool)? = if boundReceiver != nil {
+                (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+            } else {
+                WithFamilyAccess($scope.CreateImportedClassSymbol(receiverClrType, eventNameSyntax)).IsFamilyAccessible
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                eventNameSyntax.Location,
+                receiverClrType,
+                eventName,
+                isStatic: boundReceiver == nil,
+                canAccessProtectedOf: eventFamilyAccess
+            ) {
+                let _ = BindExpression(syntax.Value)
+                return BoundErrorExpression(nil)
             }
         }
         if eventInfo == nil {
@@ -978,7 +1051,56 @@ internal partial class ExpressionBinder {
                 }
             }
             if eventInfo == nil {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                if boundReceiver != nil &&
+                    receiverClrType != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    eventNameSyntax.Location,
+                    receiverClrType,
+                    eventName,
+                    isStatic: false,
+                    canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
+                if boundReceiver != nil &&
+                    TryBindImportedExtensionPropertyCompoundAssignment(
+                    boundReceiver,
+                    eventNameSyntax,
+                    syntax,
+                    baseOpSyntaxKind
+                ) is {} clrExtPropCompound {
+                    return clrExtPropCompound
+                }
+                if receiverClrType != nil {
+                    let fallbackFamilyAccess((Type?) -> bool)? = if boundReceiver != nil {
+                        (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                    } else {
+                        WithFamilyAccess(
+                            $scope.CreateImportedClassSymbol(receiverClrType, eventNameSyntax)
+                        ).IsFamilyAccessible
+                    }
+                    if TryReportMissingAssemblyReferenceForMember(
+                        eventNameSyntax.Location,
+                        receiverClrType,
+                        eventName,
+                        isStatic: boundReceiver == nil,
+                        canAccessProtectedOf: fallbackFamilyAccess
+                    ) {
+                        let _ = BindExpression(syntax.Value)
+                        return BoundErrorExpression(nil)
+                    }
+                }
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(
+                        eventName,
+                        accessor.LeftPart.Span,
+                        boundReceiver?.Type ?? staticSymbolicContainer,
+                        clrReceiverType: receiverClrType
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
         }
@@ -1092,43 +1214,6 @@ internal partial class ExpressionBinder {
                 return conversions.BindConversion(handlerSyntax.Location, group, targetDelegateType)
             }
         }
-        // `recv.OnHit` where recv is a user-defined class: bind the receiver
-        // once, then surface the named instance method as a method group
-        // captured against that receiver. We bind the LeftPart inline so the
-        // fallback `BindExpression(handlerSyntax)` doesn't re-emit any
-        // diagnostics produced during LeftPart binding.
-        if handlerSyntax is AccessorExpressionSyntax memberAccess &&
-            memberAccess.RightPart is NameExpressionSyntax memberName &&
-            !memberAccess
-            .IsNullConditional {
-            let boundReceiver = BindExpression(memberAccess.LeftPart)
-            if boundReceiver is BoundErrorExpression || boundReceiver.Type == TypeSymbol.Error {
-                // LeftPart already reported its own diagnostic; surface the
-                // error directly to avoid re-binding (and re-reporting) below.
-                return boundReceiver
-            }
-            if boundReceiver.Type is StructSymbol receiverStruct {
-                let methods = TypeMemberModel.GetMethods(
-                    receiverStruct,
-                    memberName.IdentifierToken.ValueText,
-                    MemberQuery.Instance(MemberKinds.Method)
-                )
-                if !methods.IsDefaultOrEmpty {
-                    let group = BuildInstanceMethodGroup(boundReceiver, methods)
-                    return conversions.BindConversion(handlerSyntax.Location, group, targetDelegateType)
-                }
-            }
-            // Not an instance method on a user class — fall through to the
-            // standard accessor binder via a synthetic accessor reusing the
-            // already-bound LeftPart. The fast path is `recv.MemberName`
-            // where the rebind is cheap; the slower path materializes the
-            // bound receiver into a synthetic local so it isn't re-evaluated.
-            return ConvertEventSubscriptionHandler(
-                handlerSyntax,
-                BindEventSubscriptionHandlerFromBoundAccessor(memberAccess, boundReceiver, targetDelegateType),
-                targetDelegateType
-            )
-        }
         // Issue #2389: an untyped arrow lambda handler (`Ticked += (count) ->
         // ...`) omits its parameter type clauses and relies entirely on a
         // target function type to infer them (ADR-0076 / issue #716). The
@@ -1179,29 +1264,6 @@ internal partial class ExpressionBinder {
         } else {
             handler
         }
-    }
-
-    /// Helper for (cref:BindEventSubscriptionHandler): completes
-    /// binding for an `obj.Member` handler when `obj` has already
-    /// been bound (so we don't re-bind it and double-report diagnostics) and
-    /// the member isn't a user-instance method. Defers to the standard
-    /// accessor binder for the simple `name.member` shape; for any
-    /// other shape we still re-bind the full syntax (no duplicate diagnostic
-    /// risk since this branch is entered only when `boundReceiver`
-    /// produced no errors).
-    private func BindEventSubscriptionHandlerFromBoundAccessor(
-        memberAccess AccessorExpressionSyntax,
-        boundReceiver BoundExpression,
-        targetDelegateType TypeSymbol
-    ) BoundExpression {
-        let bound = BindExpression(memberAccess)
-        if bound is BoundClrMethodGroupExpression clrGroup && clrGroup.ResolvedMethod == nil {
-            return conversions.BindConversion(memberAccess.Location, clrGroup, targetDelegateType)
-        }
-        if bound is BoundMethodGroupExpression userGroup {
-            return conversions.BindConversion(memberAccess.Location, userGroup, targetDelegateType)
-        }
-        return bound
     }
 
     internal func BindConditionalRefParts(
@@ -1305,15 +1367,15 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let (condition, whenTrue, whenFalse) = BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax)
         if whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression || condition is BoundErrorExpression {
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenTrue) {
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenTrueSyntax.Location, whenTrueSyntax.ToString())
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !IsLvalueIgnoringConditionalTypeMatch(whenFalse) {
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(whenFalseSyntax.Location, whenFalseSyntax.ToString())
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         // Branch storage types must match — no implicit widening, since the
         // resulting byref selects between slots whose physical type must agree.
@@ -1334,7 +1396,7 @@ internal partial class ExpressionBinder {
             useEffectiveNullability,
             out var falseStorageType
         ) {
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if !ConditionalStorageTypesMatch(
             trueStorageType,
@@ -1346,17 +1408,24 @@ internal partial class ExpressionBinder {
                 trueStorageType?.Name ?? "?",
                 falseStorageType?.Name ?? "?"
             )
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         let requiresWritable = outerText == "ref" || outerText == "out" || outerText == "&"
         if requiresWritable {
-            if RefCapabilities.IsReadOnlyStorage(whenTrue) {
+            let ownReceiver = function?.ThisParameter
+            if RefCapabilities.IsReadOnlyStorage(whenTrue) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
+                whenTrue,
+                ownReceiver
+            ) {
                 Diagnostics.ReportCannotTakeAddressOfConstant(whenTrueSyntax.Location, whenTrueSyntax.ToString())
-                return BoundErrorExpression(nil)
+                return FailedConditional(condition, whenTrue, whenFalse)
             }
-            if RefCapabilities.IsReadOnlyStorage(whenFalse) {
+            if RefCapabilities.IsReadOnlyStorage(whenFalse) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
+                whenFalse,
+                ownReceiver
+            ) {
                 Diagnostics.ReportCannotTakeAddressOfConstant(whenFalseSyntax.Location, whenFalseSyntax.ToString())
-                return BoundErrorExpression(nil)
+                return FailedConditional(condition, whenTrue, whenFalse)
             }
         }
         let mergedStorageType = MergeConditionalStorageType(trueStorageType, falseStorageType)
@@ -1365,7 +1434,8 @@ internal partial class ExpressionBinder {
             condition,
             whenTrue,
             whenFalse,
-            Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType")
+            Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType"),
+            isReadOnly: !requiresWritable
         )
     }
 
@@ -1508,6 +1578,10 @@ internal partial class ExpressionBinder {
         if call is BoundErrorExpression || call.Type == nil || call.Type == TypeSymbol.Error {
             return call
         }
+        let target = ApplyConditionalCallElision(call)
+        if target is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+            return target
+        }
         if function != nil && (function!!.IsAsyncOrSuspending || isAsyncIteratorReturnType(function!!.Type)) {
             return BoundAwaitExpression.CreateImplicitCompletion(
                 nil,
@@ -1605,14 +1679,14 @@ internal partial class ExpressionBinder {
         /// @param targetDelegateType The event's declared delegate type.
         /// @returns The conversion target for the handler.
         private func NilTolerantHandlerTarget(handler BoundExpression, targetDelegateType TypeSymbol) TypeSymbol {
-            if targetDelegateType is NullableTypeSymbol || NullableTypeSymbol.GetEffectiveClrType(
-                targetDelegateType
-            ) is {IsValueType: true} {
+            if targetDelegateType.IsStatedNullable || NullableTypeSymbol.GetEffectiveClrType(targetDelegateType) is {
+                IsValueType: true
+            } {
                 // Already nilable, or not a managed reference at all: leave the
                 // target exactly as the caller computed it.
                 return targetDelegateType
             }
-            let isNilableHandler = handler.Type is NullableTypeSymbol ||
+            let isNilableHandler = handler.Type.IsStatedNullable ||
                 handler.Type == TypeSymbol.Null ||
                 handler is BoundLiteralExpression &&
                 handler.Value == nil
@@ -1647,22 +1721,41 @@ internal partial class ExpressionBinder {
         private func IsAwaiterTypeArgumentCandidate(a TypeSymbol) bool -> TypeSymbol.RequiresSymbolicProjection(a)
 
         internal func TryGetAwaiterTypeSymbol(awaitableType TypeSymbol) TypeSymbol? {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(awaitableType, out var imageSet) {
+                if !MetadataTypeSymbolQueries.TryGetConstructedGenericShape(
+                    awaitableType,
+                    out _,
+                    out var metadataArgs
+                ) ||
+                    metadataArgs.IsDefaultOrEmpty ||
+                    !metadataArgs.Any(IsAwaiterTypeArgumentCandidate) {
+                    return nil
+                }
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, awaitableType)
+                return if MetadataPatternShapes.TryResolveAwaitableShape(
+                    imageSet,
+                    awaitableType,
+                    out var metadataShape,
+                    context
+                ) &&
+                    metadataShape != nil {
+                    metadataShape.AwaiterType
+                } else {
+                    nil
+                }
+            }
             if awaitableType is not ImportedTypeSymbol importedAwaitable ||
                 importedAwaitable.OpenDefinition == nil ||
-                importedAwaitable
-                .TypeArguments
-                .IsDefaultOrEmpty ||
-                !importedAwaitable
-                .TypeArguments
-                .Any(IsAwaiterTypeArgumentCandidate) {
+                importedAwaitable.TypeArguments.IsDefaultOrEmpty ||
+                !importedAwaitable.TypeArguments.Any(IsAwaiterTypeArgumentCandidate) {
                 return nil
             }
             let shape = AwaitableShape.Resolve(importedAwaitable.ClrType)
-            if shape?.AwaiterType == nil || !shape!!.AwaiterType.IsConstructedGenericType {
+            if shape?.AwaiterType == nil || !shape.AwaiterType.IsConstructedGenericType {
                 return nil
             }
-            let awaiterOpen = shape!!.AwaiterType.GetGenericTypeDefinition()
-            return ImportedTypeSymbol.GetConstructed(shape!!.AwaiterType, awaiterOpen, importedAwaitable.TypeArguments)
+            let awaiterOpen = shape.AwaiterType.GetGenericTypeDefinition()
+            return ImportedTypeSymbol.GetConstructed(shape.AwaiterType, awaiterOpen, importedAwaitable.TypeArguments)
         }
     }
 }

@@ -4,6 +4,7 @@
 
 package Cs2Gs.Translator
 
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import Cs2Gs.CodeModel.Ast
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -35,9 +36,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if type.IsReferenceType != true ||
-                (
-                type.NullableAnnotation != NullableAnnotation.Annotated && !this.IsTranslatorWidenedDeclaration(symbol)
-            ) {
+                (!NullabilityImportAdapter.IsDeclaredNullable(type) && !this.IsTranslatorWidenedDeclaration(symbol)) {
                 return false
             }
             // Share completed queries only within one analysis pass. Emission state can change before the next pass.
@@ -83,13 +82,29 @@ partial class CSharpToGSharpTranslator {
             $scope SyntaxNode,
             requireRuntimeNonNullProof bool
         ) bool {
+            let writeIndex = this.GetScopeWriteIndex($scope)
+            let gotoIndex = this.GetScopeGotoIndex($scope)
+            let includeContinueGuards = effectiveTarget is ContinueStatementSyntax || this.incrementorContinue != nil
+            if !TryGetNextAssignmentNarrowingSourceStart(
+                0,
+                symbol,
+                writeIndex,
+                gotoIndex,
+                includeContinueGuards,
+                out var earliestSourceStart
+            ) {
+                return false
+            }
             let proof = this.GetGSharpAssignmentPrefixProof(
                 expression,
                 effectiveTarget,
                 symbol,
                 $scope,
                 nil,
-                requireRuntimeNonNullProof
+                requireRuntimeNonNullProof,
+                writeIndex,
+                gotoIndex,
+                earliestSourceStart
             )
             return proof != nil && this.AssignmentNarrowingSurvivesToRead(
                 symbol,
@@ -100,41 +115,229 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func FindFirstNodeStartAtOrAfter(
+            nodes IReadOnlyList[SyntaxNode],
+            minPosition int32,
+            out start int32
+        ) bool {
+            if nodes.Count == 0 {
+                start = 0
+                return false
+            }
+            if minPosition <= nodes[0].SpanStart {
+                CompilationMeasurements.Count("translation.assignment_narrowing_source_probes")
+                start = nodes[0].SpanStart
+                return true
+            }
+            var low = 0
+            var high = nodes.Count
+            while low < high {
+                CompilationMeasurements.Count("translation.assignment_narrowing_source_probes")
+                let mid = low + (high - low) / 2
+                if nodes[mid].SpanStart < minPosition {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            if low < nodes.Count {
+                CompilationMeasurements.Count("translation.assignment_narrowing_source_probes")
+                start = nodes[low].SpanStart
+                return true
+            }
+            start = 0
+            return false
+        }
+
+        private func TryGetNextAssignmentNarrowingSourceStart(
+            minPosition int32,
+            symbol ISymbol,
+            writeIndex ScopeWriteIndex,
+            gotoIndex ScopeGotoIndex,
+            includeContinueGuards bool,
+            out nextStart int32
+        ) bool {
+            nextStart = int32.MaxValue
+            var found = false
+            if FindFirstNodeStartAtOrAfter(writeIndex.AssignmentsFor(symbol), minPosition, out var assignmentStart) {
+                nextStart = System.Math.Min(nextStart, assignmentStart)
+                found = true
+            }
+            if FindFirstNodeStartAtOrAfter(gotoIndex.ExitingNullGuardsFor(symbol), minPosition, out var guardStart) {
+                nextStart = System.Math.Min(nextStart, guardStart)
+                found = true
+            }
+            if includeContinueGuards {
+                if FindFirstNodeStartAtOrAfter(gotoIndex.BinaryTestsFor(symbol), minPosition, out var binaryStart) {
+                    nextStart = System.Math.Min(nextStart, binaryStart)
+                    found = true
+                }
+                if FindFirstNodeStartAtOrAfter(gotoIndex.PatternsFor(symbol), minPosition, out var patternStart) {
+                    nextStart = System.Math.Min(nextStart, patternStart)
+                    found = true
+                }
+            }
+            return found
+        }
+
+        private func FindFirstStatementIndexAtOrAfter(
+            statements Microsoft.CodeAnalysis.SyntaxList[StatementSyntax],
+            position int32,
+            startIndex int32 = 0
+        ) int32 {
+            var low = startIndex
+            var high = statements.Count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if statements[mid].Span.End <= position {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            return low
+        }
+
+        private func AdvanceAssignmentNarrowingStatementList(
+            statements Microsoft.CodeAnalysis.SyntaxList[StatementSyntax],
+            stopStart int32,
+            symbol ISymbol,
+            expression ExpressionSyntax,
+            $scope SyntaxNode,
+            inherited SyntaxNode?,
+            requireRuntimeNonNullProof bool,
+            writeIndex ScopeWriteIndex?,
+            gotoIndex ScopeGotoIndex?,
+            includeContinueGuards bool
+        ) SyntaxNode? {
+            var proof = inherited
+            var i = 0
+            while i < statements.Count {
+                if proof == nil && writeIndex != nil && gotoIndex != nil {
+                    let minPosition = statements[i].SpanStart
+                    if !TryGetNextAssignmentNarrowingSourceStart(
+                        minPosition,
+                        symbol,
+                        writeIndex,
+                        gotoIndex,
+                        includeContinueGuards,
+                        out var nextSourceStart
+                    ) ||
+                        nextSourceStart >= stopStart {
+                        break
+                    }
+                    i = FindFirstStatementIndexAtOrAfter(statements, nextSourceStart, i)
+                    if i >= statements.Count {
+                        break
+                    }
+                }
+                let statement = statements[i]
+                if statement.SpanStart >= stopStart {
+                    break
+                }
+                proof = this.GetGSharpAssignmentNarrowingProof(
+                    statement,
+                    symbol,
+                    expression,
+                    $scope,
+                    proof,
+                    requireRuntimeNonNullProof
+                )
+                i++
+            }
+            return proof
+        }
+
         private func GetGSharpAssignmentPrefixProof(
             expression ExpressionSyntax,
             effectiveTarget SyntaxNode,
             symbol ISymbol,
             $scope SyntaxNode,
             inherited SyntaxNode?,
-            requireRuntimeNonNullProof bool
+            requireRuntimeNonNullProof bool,
+            writeIndex ScopeWriteIndex? = nil,
+            gotoIndex ScopeGotoIndex? = nil,
+            earliestSourceStart int32 = 0
         ) SyntaxNode? {
             var proof = inherited
+            let includeContinueGuards = effectiveTarget is ContinueStatementSyntax || this.incrementorContinue != nil
             let steps = this.GetStatementSteps(effectiveTarget, $scope)
             if $scope is StatementSyntax root && root is not BlockSyntax {
                 steps.Insert(0, ($scope, root))
             }
             for step in steps {
-                let statements IEnumerable[StatementSyntax] = switch step.Owner {
-                    case block is BlockSyntax: block.Statements
-                    case section is SwitchSectionSyntax: section.Statements
-                    case unit is CompilationUnitSyntax: unit
-                        .Members
-                        .OfType[GlobalStatementSyntax]()
-                        .Select((global GlobalStatementSyntax) -> global.Statement)
-                    default: Enumerable.Empty[StatementSyntax]()
-                }
-                for statement in statements {
-                    if statement.SpanStart >= step.Statement.SpanStart {
-                        break
+                if proof != nil ||
+                    writeIndex == nil ||
+                    gotoIndex == nil ||
+                    step.Statement.SpanStart > earliestSourceStart {
+                    switch step.Owner {
+                        case block is BlockSyntax {
+                            proof = this.AdvanceAssignmentNarrowingStatementList(
+                                block.Statements,
+                                step.Statement.SpanStart,
+                                symbol,
+                                expression,
+                                $scope,
+                                proof,
+                                requireRuntimeNonNullProof,
+                                writeIndex,
+                                gotoIndex,
+                                includeContinueGuards
+                            )
+                        }
+                        case section is SwitchSectionSyntax {
+                            proof = this.AdvanceAssignmentNarrowingStatementList(
+                                section.Statements,
+                                step.Statement.SpanStart,
+                                symbol,
+                                expression,
+                                $scope,
+                                proof,
+                                requireRuntimeNonNullProof,
+                                writeIndex,
+                                gotoIndex,
+                                includeContinueGuards
+                            )
+                        }
+                        case unit is CompilationUnitSyntax {
+                            var nextSourceStart int32 = earliestSourceStart
+                            var hasNextSource = writeIndex != nil && gotoIndex != nil
+                            for global in unit.Members.OfType[GlobalStatementSyntax]() {
+                                let statement = global.Statement
+                                if statement.SpanStart >= step.Statement.SpanStart {
+                                    break
+                                }
+                                if proof == nil && writeIndex != nil && gotoIndex != nil {
+                                    if hasNextSource && statement.Span.End <= nextSourceStart {
+                                        continue
+                                    }
+                                    if !TryGetNextAssignmentNarrowingSourceStart(
+                                        statement.SpanStart,
+                                        symbol,
+                                        writeIndex,
+                                        gotoIndex,
+                                        includeContinueGuards,
+                                        out nextSourceStart
+                                    ) ||
+                                        nextSourceStart >= step.Statement.SpanStart {
+                                        break
+                                    }
+                                    hasNextSource = true
+                                    if statement.Span.End <= nextSourceStart {
+                                        continue
+                                    }
+                                }
+                                proof = this.GetGSharpAssignmentNarrowingProof(
+                                    statement,
+                                    symbol,
+                                    expression,
+                                    $scope,
+                                    proof,
+                                    requireRuntimeNonNullProof
+                                )
+                            }
+                        }
                     }
-                    proof = this.GetGSharpAssignmentNarrowingProof(
-                        statement,
-                        symbol,
-                        expression,
-                        $scope,
-                        proof,
-                        requireRuntimeNonNullProof
-                    )
                 }
                 var transferredLoopBody = false
                 let nativePost = step.Statement is ForStatementSyntax nativeLoop && nativeLoop.Incrementors.Any(
@@ -164,9 +367,7 @@ partial class CSharpToGSharpTranslator {
                     if !nativePost &&
                         step.Statement is ForStatementSyntax forLoop &&
                         child is ExpressionSyntax clause &&
-                        forLoop
-                        .Incrementors
-                        .Contains(clause) {
+                        forLoop.Incrementors.Contains(clause) {
                         if !forLoop.Incrementors.Any(
                             (incrementor ExpressionSyntax) -> incrementor.Span.Contains(effectiveTarget.Span)
                         ) {
@@ -236,11 +437,7 @@ partial class CSharpToGSharpTranslator {
                                 )
                             ) ||
                                 (
-                                conditional
-                                    .Else
-                                    ?.Statement
-                                    .Span
-                                    .Contains(effectiveTarget.Span) == true &&
+                                conditional.Else?.Statement.Span.Contains(effectiveTarget.Span) == true &&
                                     this.IsNullCheckOf(condition, symbol)
                             )
                         ) {
@@ -357,6 +554,7 @@ partial class CSharpToGSharpTranslator {
             inherited SyntaxNode?,
             requireRuntimeNonNullProof bool
         ) SyntaxNode? {
+            CompilationMeasurements.Count("translation.assignment_narrowing_statement_visits")
             if statement is LocalFunctionStatementSyntax || this.IsDroppedStatementOrLoopClause(statement) {
                 return inherited
             }
@@ -573,8 +771,7 @@ partial class CSharpToGSharpTranslator {
                         assignment.Left,
                         $scope
                     ) &&
-                        !this
-                        .AssignmentRegionInvalidatesNarrowing(
+                        !this.AssignmentRegionInvalidatesNarrowing(
                         symbol,
                         assignment.Right,
                         assignment.Right.SpanStart,
@@ -644,8 +841,7 @@ partial class CSharpToGSharpTranslator {
                 statement.SpanStart,
                 statement.Span.End
             ) &&
-                this
-                .AssignmentNarrowingSurvivesToRead(
+                this.AssignmentNarrowingSurvivesToRead(
                 symbol,
                 inherited,
                 use,
@@ -671,8 +867,7 @@ partial class CSharpToGSharpTranslator {
         !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && !assignment.IsKind(
             SyntaxKind.CoalesceAssignmentExpression
         ) &&
-            this
-            .GetDeclaredValueType(assignment.Left)?.TypeKind != TypeKind.Delegate
+            this.GetDeclaredValueType(assignment.Left)?.TypeKind != TypeKind.Delegate
 
         private func GetGSharpInitializerMutationProof(
             node SyntaxNode,
@@ -699,15 +894,10 @@ partial class CSharpToGSharpTranslator {
                 return proof
             }
             if node is ExpressionSyntax expression &&
-                this
-                .context
-                .SemanticModel
-                .GetConversion(expression)
-                .IsUserDefined {
+                this.context.SemanticModel.GetConversion(expression).IsUserDefined {
                 // gsc exports no inner assignment facts through conversion calls. Keep only unaffected incoming provenance.
                 return if proof != nil && !node.Span.Contains(proof.Span) &&
-                    !this
-                    .ExecutionEffectInvalidatesAssignmentNarrowing(
+                    !this.ExecutionEffectInvalidatesAssignmentNarrowing(
                     node,
                     this.IsClosureAssignedVariable(symbol),
                     this.IsByReferenceVariable(symbol)
@@ -874,8 +1064,8 @@ partial class CSharpToGSharpTranslator {
             if node is InterpolatedStringExpressionSyntax interpolation {
                 var operation = this.context.SemanticModel.GetOperation(interpolation)
                 while operation != nil && operation.Syntax.Span.Contains(interpolation.Span) {
-                    if operation is IInterpolatedStringHandlerCreationOperation {
-                        // gsc treats every custom-handler hole as optional, including handlers without explicit gates.
+                    if operation is IInterpolatedStringHandlerCreationOperation handlerOp &&
+                        (handlerOp.HandlerCreationHasSuccessParameter || handlerOp.HandlerAppendCallsReturnBool) {
                         return this.GetGSharpOptionalOperandMutationProof(
                             nil,
                             interpolation,
@@ -1091,9 +1281,7 @@ partial class CSharpToGSharpTranslator {
                         (initializer ExpressionSyntax) -> initializer.Span.Contains(proof.Span)
                     )
                 ) ||
-                    !loop
-                    .Span
-                    .Contains(effectiveTarget.Span) {
+                    !loop.Span.Contains(effectiveTarget.Span) {
                     continue
                 }
                 // A for-initializer runs once. It cannot restore a fact removed at the loop's region entry.
@@ -1129,16 +1317,12 @@ partial class CSharpToGSharpTranslator {
             let index = this.GetScopeGotoIndex($scope)
             for entry in index.Jumps {
                 if entry.Target is {} target &&
-                    target.SpanStart >= proof
-                    .Span
-                    .End &&
+                    target.SpanStart >= proof.Span.End &&
                     target.SpanStart <= (readPosition ?? use.SpanStart) {
                     if entry.Jump.SpanStart < proof.SpanStart {
                         return true
                     }
-                    if entry
-                        .Jump
-                        .SpanStart > (readPosition ?? use.SpanStart) &&
+                    if entry.Jump.SpanStart > (readPosition ?? use.SpanStart) &&
                         index.BackwardSpan is {} span &&
                         this.AssignmentRegionInvalidatesNarrowing(symbol, $scope, span.Start, span.End) {
                         return true
@@ -1164,9 +1348,7 @@ partial class CSharpToGSharpTranslator {
             )
                 .Any(
                 (node SyntaxNode) -> node.SpanStart >= start &&
-                    node
-                    .Span
-                    .End <= end &&
+                    node.Span.End <= end &&
                     this.NodeInvalidatesAssignmentNarrowing(node, symbol, closureAssigned, byReference)
             )
         }
@@ -1202,9 +1384,7 @@ partial class CSharpToGSharpTranslator {
                     receiver
                 )
             ) ||
-                arguments
-                .Arguments
-                .Any(
+                arguments.Arguments.Any(
                 (argument ArgumentSyntax) -> this.WritableReferenceArgumentTarget(argument) is {} target &&
                     this.WritableReferenceMayInvalidateAnyRoot(target)
             )
@@ -1261,19 +1441,13 @@ partial class CSharpToGSharpTranslator {
         private func WritableReferenceMayInvalidateAnyRoot(target ExpressionSyntax) bool {
             let stripped = UnwrapParenthesesAndSuppressions(target)!!
             if stripped is MemberAccessExpressionSyntax member &&
-                this
-                .context
-                .GetSymbolInfo(member)
-                .Symbol is IFieldSymbol{ContainingType: {IsTupleType: true}} {
+                this.context.GetSymbolInfo(member).Symbol is IFieldSymbol{ContainingType: {IsTupleType: true}} {
                 return this.WritableReferenceMayInvalidateAnyRoot(member.Expression)
             }
             return this.WritesThroughStorage(stripped, isArgument: true) &&
                 !(
                 stripped is ElementAccessExpressionSyntax element &&
-                    this
-                    .context
-                    .GetTypeInfo(element.Expression)
-                    .Type is IArrayTypeSymbol
+                    this.context.GetTypeInfo(element.Expression).Type is IArrayTypeSymbol
             ) &&
                 !this.IsSameStableAccessPath(stripped, stripped)
         }
@@ -1285,20 +1459,10 @@ partial class CSharpToGSharpTranslator {
             includeReferenceStorageWrites bool = false
         ) bool ->
         node is AssignmentExpressionSyntax assignment &&
-            assignment
-            .Right
-            .Span
-            .Contains(proof.Span) &&
+            assignment.Right.Span.Contains(proof.Span) &&
             (
-            this
-                .context
-                .GetSymbolInfo(assignment.Left)
-                .Symbol is IPropertySymbol ||
-                this
-                .context
-                .SemanticModel
-                .GetConversion(assignment.Right)
-                .IsUserDefined ||
+            this.context.GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol ||
+                this.context.SemanticModel.GetConversion(assignment.Right).IsUserDefined ||
                 this
                 .context
                 .SemanticModel
@@ -1317,17 +1481,12 @@ partial class CSharpToGSharpTranslator {
         ) bool ->
         EvaluationEffectEnd(node) <= (readPosition ?? use.SpanStart) &&
             (
-            node.SpanStart >= proof
-                .Span
-                .End ||
+            node.SpanStart >= proof.Span.End ||
                 (node.Span.Contains(proof.Span) && EvaluationEffectEnd(node) > proof.Span.End) ||
                 (
                 includeDirectStores &&
                     node is AssignmentExpressionSyntax assignment &&
-                    assignment
-                    .Right
-                    .Span
-                    .Contains(proof.Span)
+                    assignment.Right.Span.Contains(proof.Span)
             ) ||
                 this.AssignmentStoreCompletesAfterProof(node, proof, includeReferenceStorageWrites) ||
                 this.CleanupCompletesAfterProof(node, proof, use, readPosition)
@@ -1346,9 +1505,7 @@ partial class CSharpToGSharpTranslator {
                 default: default(SyntaxNode?)
             }
             return cleanupScope != nil && cleanupScope.Span.Contains(proof.Span) &&
-                cleanupScope
-                .Span
-                .End <= (readPosition ?? use.SpanStart)
+                cleanupScope.Span.End <= (readPosition ?? use.SpanStart)
         }
 
         private func AssignmentHasNullableTargetTypedRhs(assignment AssignmentExpressionSyntax) bool {
@@ -1361,9 +1518,7 @@ partial class CSharpToGSharpTranslator {
             let target = this.context.GetSymbolInfo(assignment.Left).Symbol
             let type = this.GetAssignmentTargetType(assignment.Left, target)
             // gsc target-types bare conditionals and switches, but binds parenthesized values without the assignment target.
-            return type?.NullableAnnotation == NullableAnnotation.Annotated || this.IsTranslatorWidenedDeclaration(
-                target
-            ) ||
+            return NullabilityImportAdapter.IsDeclaredNullable(type) || this.IsTranslatorWidenedDeclaration(target) ||
                 this.PatternLocalUsesNullableStorage(assignment.Left)
         }
 
@@ -1435,8 +1590,7 @@ partial class CSharpToGSharpTranslator {
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 // A nullable sink erases C#'s suppression. It does not emit the runtime check that could narrow G#.
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
-                    this
-                    .GSharpExpressionIsStaticallyNonNull(suppression.Operand) {
+                    this.GSharpExpressionIsStaticallyNonNull(suppression.Operand) {
                     this.GSharpValueHasNonNullType(suppression.Operand, allowPlatform)
                 } else {
                     this.GSharpExpressionIsStaticallyNonNull(suppression)
@@ -1488,8 +1642,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 let (targetType, targetSymbol) = this.FindNullForgivingTarget(suppression)
                 return if this.NullForgivingTargetAcceptsNil(targetType, targetSymbol) ||
-                    this
-                    .GSharpExpressionIsStaticallyNonNull(suppression.Operand) {
+                    this.GSharpExpressionIsStaticallyNonNull(suppression.Operand) {
                     this.GSharpValueHasRuntimeNonNullProof(suppression.Operand)
                 } else {
                     !IsNullOrSuppressedNull(suppression.Operand)

@@ -97,6 +97,7 @@ The typedef ordering within the module is:
 
 - [ADR-0023](adr/0023-async-state-machine.md) — async state-machine strategy and implementation summary.
 - [ADR-0040](adr/0040-sequence-type-and-yield.md) — `sequence[T]` type alias and `yield` statement.
+- [ADR-0232](adr/0232-runtime-async-emission.md) — proposed opt-in `.NET 11` Runtime Async emission design (`MethodImplAttributes.Async` / `AsyncHelpers`).
 
 ## Portable PDB / debug-info pipeline
 

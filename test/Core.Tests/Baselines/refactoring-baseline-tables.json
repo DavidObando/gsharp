@@ -1,8 +1,8 @@
 {
   "samples/AddressBook.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=D3E49AA02F8C4730"
@@ -28,10 +28,10 @@
   },
   "samples/AllowsRefStruct.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Memory, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Memory, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=25 sha256=EFD86029CF3C5BFC"
@@ -57,20 +57,20 @@
   },
   "samples/AnonymousVariadicFunctionType.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=A6F80CAFACBF54E4"
+      "rows=3 sha256=FF19436B7074A129"
     ],
     "FieldDef": [
       "rows=2 sha256=EFCD763D0DFFA711"
     ],
     "MemberRef": [
-      "rows=9 sha256=75BC2080675F57E3"
+      "rows=8 sha256=EBA705E204D001E7"
     ],
     "MethodBodies": [
-      "rows=4 sha256=AF6A1F0E301ACD3A"
+      "rows=4 sha256=7116DBA9A2C29EF3"
     ],
     "MethodDef": [
       "rows=4 sha256=47376A6BFB6D3828"
@@ -79,13 +79,13 @@
       "rows=2 sha256=4AFA87763067F1DE"
     ],
     "TypeRef": [
-      "rows=10 sha256=F9D3709C8C0BE4BF"
+      "rows=9 sha256=8C2413E79FC0D2AB"
     ]
   },
   "samples/Arithmetic.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -111,8 +111,8 @@
   },
   "samples/Arrays.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=0922E4BC292B0E64"
@@ -138,8 +138,8 @@
   },
   "samples/ArrowFunctionTypeClause.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=12 sha256=996A6B5851502631"
@@ -165,8 +165,8 @@
   },
   "samples/ArrowLambda.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=F32298A77C9E1E99"
@@ -192,8 +192,8 @@
   },
   "samples/AsyncAwaitInLoop.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=2204FFFA61C012D5"
@@ -219,8 +219,8 @@
   },
   "samples/AsyncAwaitInNestedLoop.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=18FD81C0FA8783EA"
@@ -246,8 +246,8 @@
   },
   "samples/AsyncClassMethod.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=16 sha256=AE66E30BFCD2D75F"
@@ -273,9 +273,9 @@
   },
   "samples/AsyncGoScopeJoin.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=D3921BE2BD76207C"
@@ -301,28 +301,28 @@
   },
   "samples/AsyncLet.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=17 sha256=944C3B978D7A9DE1"
     ],
     "FieldDef": [
-      "rows=35 sha256=1F7A0897B74DD9D3"
+      "rows=36 sha256=089A5B43B43F43A0"
     ],
     "MemberRef": [
       "rows=56 sha256=11706CF8B9E6FC25"
     ],
     "MethodBodies": [
-      "rows=14 sha256=CF57F46B654D474E"
+      "rows=14 sha256=95F4FB46A8BC9A00"
     ],
     "MethodDef": [
       "rows=14 sha256=3FA3FCFBC56A0B2E"
     ],
     "TypeDef": [
-      "rows=7 sha256=326B9235AC7085FB"
+      "rows=7 sha256=1EC6DA21DD9D3B41"
     ],
     "TypeRef": [
       "rows=33 sha256=D0EFFC8553650A93"
@@ -330,8 +330,8 @@
   },
   "samples/AsyncMultiAwaitInLoop.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=438A6FB4E9E7BD22"
@@ -357,9 +357,9 @@
   },
   "samples/AsyncTask.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=C12753B2AC53AAC4"
@@ -385,9 +385,9 @@
   },
   "samples/AsyncValueReturns.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=16 sha256=57B631B927922A51"
@@ -413,8 +413,8 @@
   },
   "samples/BaseConstructor.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=11 sha256=11E60E52AB536DC5"
@@ -440,10 +440,10 @@
   },
   "samples/ChannelOwnership.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=A979ABB02465A2CF"
@@ -469,10 +469,10 @@
   },
   "samples/Channels.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=C819BBCF23A687CF"
@@ -498,8 +498,8 @@
   },
   "samples/Class.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=16 sha256=67C976D87909580F"
@@ -525,8 +525,8 @@
   },
   "samples/ClrMethodGroupToDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=E3EB5B38A11F4A88"
@@ -552,9 +552,9 @@
   },
   "samples/CollectionInitializers.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1566ABC5BC6097A4"
@@ -580,8 +580,8 @@
   },
   "samples/ConversionOperators.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=CECC691861DB5E0B"
@@ -607,9 +607,9 @@
   },
   "samples/CountWords.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=97680C317B5C9693"
@@ -635,9 +635,9 @@
   },
   "samples/DataStruct.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=999328CC9DB8DF18"
@@ -663,9 +663,9 @@
   },
   "samples/DataStructErgonomics.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=BAFFDE50B6CC3EDF"
@@ -691,8 +691,8 @@
   },
   "samples/DefaultExpression.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=885C7C90D09F5A55"
@@ -718,8 +718,8 @@
   },
   "samples/DefaultInterfaceMethods.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=872E2B9671401F36"
@@ -745,21 +745,20 @@
   },
   "samples/Defer.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=DF608D716A4090AD"
+      "rows=3 sha256=1FB851082472A7FA"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
     ],
     "MemberRef": [
-      "rows=12 sha256=02DE825E2160E4F0"
+      "rows=9 sha256=B8DBADFC0840210B"
     ],
     "MethodBodies": [
-      "rows=3 sha256=14DA29DBC47C5313"
+      "rows=3 sha256=98BE0E96592B0BB7"
     ],
     "MethodDef": [
       "rows=3 sha256=4B07CEBEEA674BF6"
@@ -768,13 +767,13 @@
       "rows=2 sha256=1A46BA779BB20A7E"
     ],
     "TypeRef": [
-      "rows=9 sha256=A9C55C390EF491A7"
+      "rows=9 sha256=0A1F9EBF36C72D1E"
     ]
   },
   "samples/Deinit.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=E4ABB9DED52A011B"
@@ -800,8 +799,8 @@
   },
   "samples/DelegateCallSyntax.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=32A019C40D69FE82"
@@ -827,35 +826,35 @@
   },
   "samples/DiscriminatedUnion.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=11 sha256=DC9E68882BFF7878"
+      "rows=13 sha256=7304C26ABB7C9D23"
     ],
     "FieldDef": [
       "rows=5 sha256=42DCB762A0F4E9FF"
     ],
     "MemberRef": [
-      "rows=6 sha256=FD27F965444FB52A"
+      "rows=8 sha256=97417498763BD048"
     ],
     "MethodBodies": [
-      "rows=9 sha256=C3075DB97739B734"
+      "rows=9 sha256=741F617AAC18B79E"
     ],
     "MethodDef": [
-      "rows=9 sha256=337F539A8ACEF34B"
+      "rows=9 sha256=F08246FD91927D5D"
     ],
     "TypeDef": [
-      "rows=6 sha256=BDD5F7E4491E3412"
+      "rows=6 sha256=3F9937751A76AFC1"
     ],
     "TypeRef": [
-      "rows=7 sha256=C417E9D113E261C4"
+      "rows=9 sha256=2742C36E69F84714"
     ]
   },
   "samples/Enum.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=19690855FEF0CE6A"
@@ -881,8 +880,8 @@
   },
   "samples/EventSubscription.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=A67D9CE3FBDCD02F"
@@ -908,8 +907,8 @@
   },
   "samples/Exceptions.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=0D51AEA14BCF6003"
@@ -935,8 +934,8 @@
   },
   "samples/Exhaustiveness.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=BDC2441388024628"
@@ -962,8 +961,8 @@
   },
   "samples/ExplicitConstructor.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=13 sha256=E79D8553F461F42A"
@@ -989,8 +988,8 @@
   },
   "samples/ExpressionEval.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=BF456D9B6BD90638"
@@ -1016,8 +1015,8 @@
   },
   "samples/ExtensionFunctions.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=904C36567348FB4B"
@@ -1043,10 +1042,10 @@
   },
   "samples/FanInMerge.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=20 sha256=8BD3180DA7205E29"
@@ -1072,9 +1071,9 @@
   },
   "samples/ForIn.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=523C07B96B8A41E4"
@@ -1100,8 +1099,8 @@
   },
   "samples/FriendlyNumericAliases.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=25F5AE57C68942AA"
@@ -1127,8 +1126,8 @@
   },
   "samples/FuncToDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=F29B539420FE4F40"
@@ -1154,8 +1153,8 @@
   },
   "samples/FuncToSystemDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1BF8A75A7B68A167"
@@ -1181,9 +1180,9 @@
   },
   "samples/GenericConstruction.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=8A751A85EE6975C0"
@@ -1209,8 +1208,8 @@
   },
   "samples/GenericEquality.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=3F4BF0AA3F175E8D"
@@ -1236,8 +1235,8 @@
   },
   "samples/GenericExtensionFunctions.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=69CBF5E19D9C1AA1"
@@ -1263,8 +1262,8 @@
   },
   "samples/GenericLocalRecursion.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=15 sha256=3BA5E808BFA8334D"
@@ -1290,8 +1289,8 @@
   },
   "samples/GenericMethodDelegates.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=122D2ABF4F981188"
@@ -1317,22 +1316,22 @@
   },
   "samples/GenericMethodTypeArgs.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Linq, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=4 sha256=F044CF5CF1690A5B"
+      "rows=4 sha256=457C47EA91EA4EE0"
     ],
     "FieldDef": [
       "rows=6 sha256=7C8A18F5562E1587"
     ],
     "MemberRef": [
-      "rows=17 sha256=4C49C51327682187"
+      "rows=16 sha256=9D547DE35826ABFB"
     ],
     "MethodBodies": [
-      "rows=2 sha256=93013373438D0510"
+      "rows=2 sha256=D966452DC4E7C661"
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
@@ -1346,20 +1345,20 @@
   },
   "samples/GenericMethodUserTypeArg.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=5 sha256=17A7E187503E42AB"
+      "rows=5 sha256=AE0687461C254BCA"
     ],
     "FieldDef": [
       "rows=4 sha256=9A8FE943DFF4B99B"
     ],
     "MemberRef": [
-      "rows=8 sha256=4ADC3A5A061C889E"
+      "rows=7 sha256=C307764DE5CCB4D4"
     ],
     "MethodBodies": [
-      "rows=4 sha256=29DAF71416FDF05C"
+      "rows=4 sha256=F24E6DC1484618F3"
     ],
     "MethodDef": [
       "rows=4 sha256=BBFEC6762B37D7CC"
@@ -1373,8 +1372,8 @@
   },
   "samples/GenericMethods.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=15 sha256=F271935127B3AACB"
@@ -1400,8 +1399,8 @@
   },
   "samples/GenericNamedDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=C5C970216BD75750"
@@ -1427,21 +1426,21 @@
   },
   "samples/GenericTypeParameterAsTypeArgument.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=6 sha256=5EE736D8DCAFAB63"
+      "rows=6 sha256=D26430212CE9D3AD"
     ],
     "FieldDef": [
       "rows=4 sha256=6EE6139831FBD66B"
     ],
     "MemberRef": [
-      "rows=14 sha256=A9DBA98A1A63E084"
+      "rows=15 sha256=36DA3A48E36AF7EC"
     ],
     "MethodBodies": [
-      "rows=5 sha256=8910BE33B3AAF965"
+      "rows=5 sha256=E10F627A7610CBC1"
     ],
     "MethodDef": [
       "rows=5 sha256=660F140E0C8C847A"
@@ -1450,14 +1449,14 @@
       "rows=2 sha256=DC27A84C16CDCFA6"
     ],
     "TypeRef": [
-      "rows=10 sha256=695AD7A8FB0EB332"
+      "rows=8 sha256=6D92F3E13FFE8469"
     ]
   },
   "samples/GetOnlyCollectionInit.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=11 sha256=20122010C9FC0E73"
@@ -1483,10 +1482,10 @@
   },
   "samples/GoScope.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=83BF3736C1121E65"
@@ -1512,8 +1511,8 @@
   },
   "samples/HelloWorld.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -1539,8 +1538,8 @@
   },
   "samples/IfExpression.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=E2E15D8743AF3F26"
@@ -1566,8 +1565,8 @@
   },
   "samples/IfLetGuardLet.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=1798D9907F71CA80"
@@ -1593,8 +1592,8 @@
   },
   "samples/ImplicitImport.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -1620,8 +1619,8 @@
   },
   "samples/ImportAlias.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -1647,20 +1646,20 @@
   },
   "samples/ImportedBaseClass.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=7 sha256=031677FF9FB8F0EB"
+      "rows=7 sha256=CEC51F8F5891F3EB"
     ],
     "FieldDef": [
       "rows=3 sha256=C861371CF2BD8AFF"
     ],
     "MemberRef": [
-      "rows=17 sha256=4CF20F009D9E4479"
+      "rows=16 sha256=47CFDD10E6565EF3"
     ],
     "MethodBodies": [
-      "rows=5 sha256=AC16965CF61E24C5"
+      "rows=5 sha256=FFC75299B5A00A5E"
     ],
     "MethodDef": [
       "rows=5 sha256=5F1740447D616701"
@@ -1669,13 +1668,13 @@
       "rows=4 sha256=50611DD74C978C71"
     ],
     "TypeRef": [
-      "rows=9 sha256=58B9EEBAA5EDE9E0"
+      "rows=8 sha256=0F4F79B744395D59"
     ]
   },
   "samples/ImportedTypeCtorInFunc.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=954D7EA376E34A9B"
@@ -1701,8 +1700,8 @@
   },
   "samples/InPlaceElementWrites.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=43D1C115153E14D5"
@@ -1728,8 +1727,8 @@
   },
   "samples/InlineStruct.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=25 sha256=DE3791AD7AD603FF"
@@ -1755,8 +1754,8 @@
   },
   "samples/InterfaceDiamondDisambiguation.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=10 sha256=1E10881FCA04B8C3"
@@ -1782,8 +1781,8 @@
   },
   "samples/InterfaceUpcast.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=D2F11161C61E0C74"
@@ -1809,8 +1808,8 @@
   },
   "samples/InterpolatedString.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
@@ -1836,8 +1835,8 @@
   },
   "samples/InterpolatedStringFormat.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=D7EB7DD66F668A06"
@@ -1863,8 +1862,8 @@
   },
   "samples/InterpolatedStringFormattable.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=EF08538A42624005"
@@ -1890,8 +1889,8 @@
   },
   "samples/InterpolatedStringRichHoles.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=CE4899658820C31D"
@@ -1917,8 +1916,8 @@
   },
   "samples/LambdaBindingInference.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1A8273BE1984A9D2"
@@ -1944,10 +1943,10 @@
   },
   "samples/LinqExtensions.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Linq, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=A2CBD0EFACB74439"
@@ -1973,8 +1972,8 @@
   },
   "samples/Loop.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
@@ -2000,9 +1999,9 @@
   },
   "samples/MapForIn.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=7ECA3D191A139080"
@@ -2028,8 +2027,8 @@
   },
   "samples/MethodGroupToDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=B9C09A5E297381B1"
@@ -2055,8 +2054,8 @@
   },
   "samples/MethodsWithReceivers.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=4B24E865EADA1D3F"
@@ -2082,9 +2081,9 @@
   },
   "samples/MixedInitializers.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=9B41022552A2D2F3"
@@ -2110,8 +2109,8 @@
   },
   "samples/MutuallyRecursiveGenericTypes.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=24 sha256=B7FA14DDB32A4EDE"
@@ -2137,8 +2136,8 @@
   },
   "samples/NamedArguments.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=CBFEAC27842665A0"
@@ -2164,8 +2163,8 @@
   },
   "samples/NamedDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=1658EB8519F7719E"
@@ -2191,8 +2190,8 @@
   },
   "samples/NamedTupleElements.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=EC93D2D0A1C8B98E"
@@ -2218,9 +2217,9 @@
   },
   "samples/NativeSlices.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=6D4A288AE41F7F93"
@@ -2246,9 +2245,9 @@
   },
   "samples/NestedTypeOfConstructedGeneric.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=4BE9C4F1F4535BEA"
@@ -2274,8 +2273,8 @@
   },
   "samples/NullCoalescingAssignment.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=5869AD21BAD6DC8D"
@@ -2301,9 +2300,9 @@
   },
   "samples/NullConditionalIndexing.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=46C34A176754158B"
@@ -2329,8 +2328,8 @@
   },
   "samples/NullableFlow.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=D86A76F02D6D1438"
@@ -2356,8 +2355,8 @@
   },
   "samples/Operators.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=44148B3EFC9A3699"
@@ -2383,10 +2382,10 @@
   },
   "samples/OptionalExtensionArgs.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Linq, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=D42CE41BE0717114"
@@ -2412,8 +2411,8 @@
   },
   "samples/PInvoke.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -2439,9 +2438,9 @@
   },
   "samples/PInvokeFunctionPointer.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Runtime.InteropServices, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=70629615680E24F1"
@@ -2467,9 +2466,9 @@
   },
   "samples/PInvokeLibraryImport.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Runtime.InteropServices, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=D601D95D1980C5AF"
@@ -2495,9 +2494,9 @@
   },
   "samples/PInvokeLibraryImportStringReturn.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Runtime.InteropServices, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=064D0AE25E8F780C"
@@ -2523,8 +2522,8 @@
   },
   "samples/PInvokeMarshalAs.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -2550,8 +2549,8 @@
   },
   "samples/PInvokeRefOutIn.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=F4D482725C2D5A9F"
@@ -2577,8 +2576,8 @@
   },
   "samples/PInvokeStructMarshalling.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=AC29098DA9B5CF65"
@@ -2604,8 +2603,8 @@
   },
   "samples/ParenthesizedReceiver.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6016328CBDC99B7D"
@@ -2631,9 +2630,9 @@
   },
   "samples/PatternSwitch.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=20 sha256=0452D1ED2E910F01"
@@ -2659,8 +2658,8 @@
   },
   "samples/Patterns.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6016328CBDC99B7D"
@@ -2686,10 +2685,10 @@
   },
   "samples/Pipeline.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=13 sha256=BA75274E27D2440F"
@@ -2715,11 +2714,11 @@
   },
   "samples/PortScan.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Thread, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=11 sha256=6BB2F19B201CAFAE"
@@ -2745,21 +2744,21 @@
   },
   "samples/PrimaryCtorVariadic.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=45 sha256=723A210B092D3607"
+      "rows=45 sha256=8983CE9054844BD0"
     ],
     "FieldDef": [
       "rows=14 sha256=F6064DD17146AC07"
     ],
     "MemberRef": [
-      "rows=30 sha256=E7B686F7B38A5528"
+      "rows=29 sha256=968E21E7791E5960"
     ],
     "MethodBodies": [
-      "rows=30 sha256=B29C886D30A9029D"
+      "rows=30 sha256=5FC629027808E2D6"
     ],
     "MethodDef": [
       "rows=30 sha256=BB2AF4A81A4D3160"
@@ -2768,13 +2767,13 @@
       "rows=6 sha256=461C3B34D380C3A6"
     ],
     "TypeRef": [
-      "rows=20 sha256=27032AC93132F3B2"
+      "rows=19 sha256=C806E8DA1952FE3C"
     ]
   },
   "samples/PrivateInterfaceHelpers.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=A080499503CCFAF8"
@@ -2800,8 +2799,8 @@
   },
   "samples/RawString.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -2827,9 +2826,9 @@
   },
   "samples/Records.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=999328CC9DB8DF18"
@@ -2855,8 +2854,8 @@
   },
   "samples/RefIncrement.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
@@ -2882,8 +2881,8 @@
   },
   "samples/RefStructGenericField.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=7 sha256=21149A31C784AAFF"
@@ -2909,9 +2908,9 @@
   },
   "samples/RefStructSpan.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Memory, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Memory, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=5D4DE3B6A4D3E30B"
@@ -2937,9 +2936,9 @@
   },
   "samples/ReifiedGenerics.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=29 sha256=8FCC5A9A574EF73A"
@@ -2965,10 +2964,10 @@
   },
   "samples/ScopeAll.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=3091B6F5BEA948B6"
@@ -2994,8 +2993,8 @@
   },
   "samples/Sealed.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=496428E2339E7F61"
@@ -3021,11 +3020,11 @@
   },
   "samples/Select.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Thread, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=8F6D99B9EE07A1B6"
@@ -3051,10 +3050,10 @@
   },
   "samples/SliceLinqUntypedLambda.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Linq, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=3371B7BA4FE1405E"
@@ -3080,20 +3079,20 @@
   },
   "samples/SlicePattern.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=5D4DE3B6A4D3E30B"
+      "rows=3 sha256=6016328CBDC99B7D"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=385B9DA7A2744B91"
+      "rows=9 sha256=4B1A2CCC0113204C"
     ],
     "MethodBodies": [
-      "rows=6 sha256=8537BC0727ADEEAD"
+      "rows=6 sha256=96A1B9477BB20B92"
     ],
     "MethodDef": [
       "rows=6 sha256=E9AAD7FD6F09CFA3"
@@ -3107,21 +3106,21 @@
   },
   "samples/Slices.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=DEFBBF84875E9EBC"
+      "rows=3 sha256=8394B463081FCD5D"
     ],
     "FieldDef": [
       "rows=4 sha256=8A1641ED36D29664"
     ],
     "MemberRef": [
-      "rows=15 sha256=5D1B90B69959B768"
+      "rows=14 sha256=0DEAF38ECE450817"
     ],
     "MethodBodies": [
-      "rows=2 sha256=A0E6128B9F4A7B94"
+      "rows=2 sha256=A4C33A7AD3425A4E"
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
@@ -3130,13 +3129,13 @@
       "rows=2 sha256=30C66D6DA3FF2FCC"
     ],
     "TypeRef": [
-      "rows=9 sha256=2928E6F1061B559D"
+      "rows=8 sha256=D784AF8765D906AA"
     ]
   },
   "samples/SmartCast.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=39C6AF1532B24DAD"
@@ -3162,8 +3161,8 @@
   },
   "samples/SmartCastExtensions.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=12C6A5F225F9CA2A"
@@ -3189,8 +3188,8 @@
   },
   "samples/SpanComprehensive.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=5 sha256=BB710D101CA1FE4C"
@@ -3216,8 +3215,8 @@
   },
   "samples/SpanIndexing.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1FB851082472A7FA"
@@ -3243,8 +3242,8 @@
   },
   "samples/StaticVirtualInterfaces.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=A080499503CCFAF8"
@@ -3270,8 +3269,8 @@
   },
   "samples/Struct.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=D6A5175AA28172A8"
@@ -3297,9 +3296,9 @@
   },
   "samples/SwitchExpression.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=20 sha256=715AE2B5D45EA1A7"
@@ -3325,8 +3324,8 @@
   },
   "samples/TryParseOutVar.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=012C8D505752315C"
@@ -3352,8 +3351,8 @@
   },
   "samples/TupleArrowElements.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=11 sha256=5279E1FBE5754C6C"
@@ -3379,8 +3378,8 @@
   },
   "samples/TupleEquality.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=3277690B518230A5"
@@ -3406,8 +3405,8 @@
   },
   "samples/TupleSequenceIterators.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=17 sha256=BADE00B62B00FA94"
@@ -3433,8 +3432,8 @@
   },
   "samples/UserRefStruct.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=73B711D665417D23"
@@ -3460,8 +3459,8 @@
   },
   "samples/ValueTypeObjectMethods.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=4F364FF67368AAD1"
@@ -3487,20 +3486,20 @@
   },
   "samples/Variadic.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=6 sha256=FBC9279D037DBFBA"
+      "rows=6 sha256=C80BDD3179915BB3"
     ],
     "FieldDef": [
       "rows=3 sha256=FE9FA3171FE35EA1"
     ],
     "MemberRef": [
-      "rows=7 sha256=D7E33DEB8D234574"
+      "rows=6 sha256=9CCA896C2102156B"
     ],
     "MethodBodies": [
-      "rows=4 sha256=4E6CC9B7725A4738"
+      "rows=4 sha256=1EADBCAB63BB39AB"
     ],
     "MethodDef": [
       "rows=4 sha256=70B20868A6D410FE"
@@ -3509,14 +3508,14 @@
       "rows=2 sha256=9594732CC410F61B"
     ],
     "TypeRef": [
-      "rows=9 sha256=DF31EE64630364A1"
+      "rows=8 sha256=9E648D65F451898A"
     ]
   },
   "samples/VariadicCarriers.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=0E091CA26CA61BE4"
@@ -3542,20 +3541,20 @@
   },
   "samples/VariadicDelegate.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=6 sha256=70142C2D1DA961D2"
+      "rows=6 sha256=19059D4925F86726"
     ],
     "FieldDef": [
       "rows=1 sha256=3936FB503565973E"
     ],
     "MemberRef": [
-      "rows=7 sha256=C2319894EB03260E"
+      "rows=6 sha256=F51B4120A5F2BB32"
     ],
     "MethodBodies": [
-      "rows=5 sha256=519FB853501FAAF1"
+      "rows=5 sha256=11DE3890D274628E"
     ],
     "MethodDef": [
       "rows=5 sha256=05183E3211322EA8"
@@ -3564,25 +3563,25 @@
       "rows=3 sha256=8F2CC3FC6218DB74"
     ],
     "TypeRef": [
-      "rows=9 sha256=C4DA4DEC5EDB2B13"
+      "rows=8 sha256=74604756FD639206"
     ]
   },
   "samples/VariadicMethods.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=19 sha256=46C1D202500FAFBE"
+      "rows=19 sha256=F3E7A1F03A276EE8"
     ],
     "FieldDef": [
-      "rows=12 sha256=532BE8678B82B1BE"
+      "rows=12 sha256=420651FCBADA4460"
     ],
     "MemberRef": [
-      "rows=12 sha256=B98ECA1F387D77FD"
+      "rows=11 sha256=D1F51BC851C1B5DC"
     ],
     "MethodBodies": [
-      "rows=12 sha256=AF740C37CDF8ABA3"
+      "rows=12 sha256=6522C9E61148EC61"
     ],
     "MethodDef": [
       "rows=12 sha256=C130D0CEE04A8D09"
@@ -3591,13 +3590,13 @@
       "rows=7 sha256=797902598B9B0D16"
     ],
     "TypeRef": [
-      "rows=12 sha256=4940DCC79BFFF489"
+      "rows=11 sha256=73B498B95D253046"
     ]
   },
   "samples/WebsiteBindings.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=668891165734E5A8"
@@ -3623,10 +3622,10 @@
   },
   "samples/WebsiteConcurrency.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=7EC419D6DC820C77"
@@ -3652,9 +3651,9 @@
   },
   "samples/WebsiteData.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=24 sha256=7914BCD60BB55D53"
@@ -3680,8 +3679,8 @@
   },
   "samples/WebsiteFallthrough.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=0A92E2E8886C8580"
@@ -3705,12 +3704,67 @@
       "rows=6 sha256=522E0FACDDBDF313"
     ]
   },
+  "samples/WebsiteGo.gs": {
+    "AssemblyRef": [
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+    ],
+    "CustomAttribute": [
+      "rows=6 sha256=26E764BB001DBD34"
+    ],
+    "FieldDef": [
+      "rows=4 sha256=1622FB83DFE5A1FD"
+    ],
+    "MemberRef": [
+      "rows=9 sha256=0BA0FDC95E4B9D11"
+    ],
+    "MethodBodies": [
+      "rows=7 sha256=524475925145546A"
+    ],
+    "MethodDef": [
+      "rows=7 sha256=BFC50BE33F29F1EE"
+    ],
+    "TypeDef": [
+      "rows=3 sha256=BA217B4A0C32B4F4"
+    ],
+    "TypeRef": [
+      "rows=9 sha256=17AC4FCBE20BB515"
+    ]
+  },
+  "samples/WebsiteHero.gs": {
+    "AssemblyRef": [
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+    ],
+    "CustomAttribute": [
+      "rows=30 sha256=605A6CE23F8B7168"
+    ],
+    "FieldDef": [
+      "rows=4 sha256=734A8A433314CCCA"
+    ],
+    "MemberRef": [
+      "rows=19 sha256=FD24EBB35549B267"
+    ],
+    "MethodBodies": [
+      "rows=19 sha256=8587CB09AEF7258A"
+    ],
+    "MethodDef": [
+      "rows=19 sha256=1B005478F7A6C2AC"
+    ],
+    "TypeDef": [
+      "rows=3 sha256=FB490937D2088E5D"
+    ],
+    "TypeRef": [
+      "rows=16 sha256=7105A7B2F33724FE"
+    ]
+  },
   "samples/WebsiteInterop.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Linq, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=E886F13B20F5DC31"
@@ -3736,9 +3790,9 @@
   },
   "samples/WebsiteKotlin.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=25 sha256=5D9064A146599DEB"
@@ -3764,9 +3818,9 @@
   },
   "samples/WebsiteNativeSlices.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=F47A4A1E8B1DA5C7"
@@ -3792,8 +3846,8 @@
   },
   "samples/WebsiteNullable.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=74F7E68227CACFA9"
@@ -3819,22 +3873,22 @@
   },
   "samples/WebsiteReleaseContracts.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Values, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Extensions, 1.0.0.0, , flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "Gsharp.Extensions, 0.6.73.0, , flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=9 sha256=6EDF591863770451"
+      "rows=9 sha256=361F12E08BE64AC2"
     ],
     "FieldDef": [
       "rows=6 sha256=C4FD0CA23D368D1C"
     ],
     "MemberRef": [
-      "rows=27 sha256=D83ED042467B0693"
+      "rows=26 sha256=AA850B4908E13159"
     ],
     "MethodBodies": [
-      "rows=8 sha256=54965B518853BBFA"
+      "rows=8 sha256=FFD719C2298135B6"
     ],
     "MethodDef": [
       "rows=8 sha256=4E569C404F702A50"
@@ -3843,14 +3897,14 @@
       "rows=4 sha256=70064533CF274B89"
     ],
     "TypeRef": [
-      "rows=19 sha256=1F601A20DC39174C"
+      "rows=18 sha256=F022DFEF1911CDE5"
     ]
   },
   "samples/WebsiteSwift.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=488946AEAAAE5C10"
@@ -3876,8 +3930,8 @@
   },
   "samples/WhileAndLabeledLoops.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
@@ -3903,10 +3957,10 @@
   },
   "samples/WorkerPool.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Threading.Channels, 10.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
-      "Gsharp.Runtime.Channels, 0.5.0.0, , flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
+      "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=8 sha256=0CE8E7C440A5FC03"
@@ -3932,8 +3986,8 @@
   },
   "samples/ZeroValues.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
@@ -3959,8 +4013,8 @@
   },
   "samples/refactoring-baseline/AwaitInFieldAssignment.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=11 sha256=641A23B6C29D8E6D"
@@ -3986,8 +4040,8 @@
   },
   "samples/refactoring-baseline/AwaitInIndexAssignment.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=8BD4A9EB197F4420"
@@ -4013,8 +4067,8 @@
   },
   "samples/refactoring-baseline/AwaitInUnary.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=6FB2FC24BBEFF7CD"
@@ -4040,8 +4094,8 @@
   },
   "samples/refactoring-baseline/EnumBitwise.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=0F3DC4B6EEB18ECE"
@@ -4067,9 +4121,9 @@
   },
   "samples/refactoring-baseline/ForInIEnumerable.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Collections, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=F340F4BB165B8B62"
@@ -4095,20 +4149,20 @@
   },
   "samples/refactoring-baseline/GenericMethodSpec.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=5 sha256=032EC5EC8BEC0F49"
+      "rows=5 sha256=4B8FBE2A4559CA65"
     ],
     "FieldDef": [
       "rows=3 sha256=B794E61DDEA18AEA"
     ],
     "MemberRef": [
-      "rows=10 sha256=1BEF767BB664E12F"
+      "rows=9 sha256=9DA7EDD9B1893C63"
     ],
     "MethodBodies": [
-      "rows=3 sha256=B45645AA616D8408"
+      "rows=3 sha256=609E146ED6D8CC40"
     ],
     "MethodDef": [
       "rows=3 sha256=E7BEC0BA637A511A"
@@ -4122,8 +4176,8 @@
   },
   "samples/refactoring-baseline/NullablePropertyRead.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=3F361145DB8A8CAA"
@@ -4149,8 +4203,8 @@
   },
   "samples/refactoring-baseline/NullableValueMember.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=B121E8FEE178C09B"
@@ -4176,8 +4230,8 @@
   },
   "samples/refactoring-baseline/ReadOnlyAttr.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=14 sha256=AD5D208EB12F1CF5"
@@ -4203,8 +4257,8 @@
   },
   "samples/refactoring-baseline/RefStructByRefLike.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=6 sha256=6DCB6C730688E476"
@@ -4230,8 +4284,8 @@
   },
   "samples/refactoring-baseline/ReturnInTryFinally.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=789A71C9EFACE8F6"
@@ -4257,8 +4311,8 @@
   },
   "samples/refactoring-baseline/ShortCircuitAnd.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=CA6AE7C7491F70CB"
@@ -4284,8 +4338,8 @@
   },
   "samples/refactoring-baseline/ShortCircuitOr.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=3 sha256=CA6AE7C7491F70CB"
@@ -4311,8 +4365,8 @@
   },
   "samples/refactoring-baseline/YieldInTryFinally.gs": {
     "AssemblyRef": [
-      "System.Runtime, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "System.Console, 10.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
+      "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
+      "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=4 sha256=656CAF84AB1DB858"

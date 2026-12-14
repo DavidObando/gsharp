@@ -34,11 +34,13 @@ import Xunit
 open class Issue3745UserClassInterfaceArgumentInferenceEmitTests {
     /// The minimal repro reduced from
     /// `test/Compiler.Tests/LanguageConformance/NormalizedIlDump.cs`: a G#
-    /// class implementing `ISignatureTypeProvider[string, object]` passed
+    /// class implementing `ISignatureTypeProvider[string, object?]` passed
     /// as an ordinary argument to the imported generic instance method
-    /// `MethodDefinition.DecodeSignature`. The test EXECUTES the decode
-    /// against this test assembly's own metadata, so it proves the inferred
-    /// `TType = string` reaches emit and not merely the binder.
+    /// `MethodDefinition.DecodeSignature` alongside a `nil` generic context
+    /// (`ISignatureTypeProvider` is invariant in `TGenericContext` and
+    /// `DecodeSignature` is `[NullableContext(1)]`, so #4321 requires `object?`
+    /// when `nil` is forwarded). The test EXECUTES the decode against this test
+    /// assembly's own metadata, proving `TType = string` reaches emit.
     @Fact
     func UserClassImplementingImportedInterface_InfersGenericArgument_Runs() {
         const source = (`package i3745provider
@@ -48,7 +50,143 @@ import System.IO
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 
-class NameProvider3745 : ISignatureTypeProvider[string, object] {
+class NameProvider3745 : ISignatureTypeProvider[string, object?] {
+    func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
+    func GetByReferenceType(elementType string) string -> "ref " + elementType
+    func GetFunctionPointerType(signature MethodSignature[string]) string -> "fnptr"
+    func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType + "<...>"
+    func GetGenericMethodParameter(genericContext object?, index int32) string -> "m" + index.ToString()
+    func GetGenericTypeParameter(genericContext object?, index int32) string -> "t" + index.ToString()
+    func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
+    func GetPinnedType(elementType string) string -> elementType
+    func GetPointerType(elementType string) string -> elementType + "*"
+    func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> typeCode.ToString()
+    func GetSZArrayType(elementType string) string -> elementType + "[]"
+    func GetTypeFromDefinition(metadataReader MetadataReader, handle TypeDefinitionHandle, rawTypeKind uint8) string -> "def"
+    func GetTypeFromReference(metadataReader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string -> "ref"
+
+    func GetTypeFromSpecification(
+        metadataReader MetadataReader,
+        genericContext object?,
+        handle TypeSpecificationHandle,
+        rawTypeKind uint8) string -> "spec"
+}
+
+func Main() {
+    let path = Environment.GetCommandLineArgs()[0]
+    using let stream = File.OpenRead(path)
+    using let pe = PEReader(stream)
+    let reader = pe.GetMetadataReader()
+    let provider = NameProvider3745()
+    for handle in reader.MethodDefinitions {
+        let method = reader.GetMethodDefinition(handle)
+        if reader.GetString(method.Name) == "Main" {
+            // ` + "`" + `sig` + "`" + ` is MethodSignature[string] only when TType was
+            // inferred from the provider's implemented interface.
+            let sig = method.DecodeSignature(provider, nil)
+            Console.WriteLine(sig.ReturnType)
+            return
+        }
+    }
+
+    Console.WriteLine("not-found")
+}`)
+        Assert.Equal("Void${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// Issue #4321 soundness control: passing `nil` as `TGenericContext` with a
+    /// provider declaring non-null `ISignatureTypeProvider[string, object]` must
+    /// fail with `GS0155` rather than delivering `nil` into non-null `object` slots.
+    @Fact
+    func UserClassImplementingNonNullImportedInterface_PassingNilContext_ReportsGS0155() {
+        const source = `package i3745provider_bad
+import System
+import System.Collections.Immutable
+import System.Reflection.Metadata
+
+class NonNullProvider3745 : ISignatureTypeProvider[string, object] {
+    func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
+    func GetByReferenceType(elementType string) string -> "ref " + elementType
+    func GetFunctionPointerType(signature MethodSignature[string]) string -> "fnptr"
+    func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType + "<...>"
+    func GetGenericMethodParameter(genericContext object, index int32) string -> "m" + index.ToString()
+    func GetGenericTypeParameter(genericContext object, index int32) string -> "t" + index.ToString()
+    func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
+    func GetPinnedType(elementType string) string -> elementType
+    func GetPointerType(elementType string) string -> elementType + "*"
+    func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> typeCode.ToString()
+    func GetSZArrayType(elementType string) string -> elementType + "[]"
+    func GetTypeFromDefinition(metadataReader MetadataReader, handle TypeDefinitionHandle, rawTypeKind uint8) string -> "def"
+    func GetTypeFromReference(metadataReader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string -> "ref"
+
+    func GetTypeFromSpecification(
+        metadataReader MetadataReader,
+        genericContext object,
+        handle TypeSpecificationHandle,
+        rawTypeKind uint8) string -> "spec"
+}
+
+func Check(method MethodDefinition) {
+    let provider = NonNullProvider3745()
+    let sig = method.DecodeSignature(provider, nil)
+    Console.WriteLine(sig.ReturnType)
+}`
+        let tempDir = Directory.CreateTempSubdirectory("gs_3745_bad_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "test.gs")
+            let dllPath = Path.Combine(tempDir, "test.dll")
+            File.WriteAllText(srcPath, source)
+            let args = []string{
+                "/out:" + dllPath,
+                "/target:library",
+                "/targetframework:net10.0",
+                "/nowarn:GS9100",
+                "/r:" + typeof(MetadataReader).Assembly.Location,
+                "/r:" + typeof(ImmutableArray).Assembly.Location,
+                srcPath
+            }
+            using let stdoutWriter = StringWriter()
+            using let stderrWriter = StringWriter()
+            let prevOut = Console.Out
+            let prevErr = Console.Error
+            Console.SetOut(stdoutWriter)
+            Console.SetError(stderrWriter)
+            var compileExit int32
+            try {
+                compileExit = Program.Main(args)
+            } finally {
+                Console.SetOut(prevOut)
+                Console.SetError(prevErr)
+            }
+            let output = stdoutWriter.ToString() + stderrWriter.ToString()
+            Assert.NotEqual(0, compileExit)
+            Assert.Contains(
+                "test.gs(30,48,30,51): error GS0155: Cannot convert type 'nil' to 'object'.",
+                output,
+                StringComparison.Ordinal
+            )
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(dllPath))
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    /// Paired positive control for #3745 + #4321: the same non-null
+    /// `ISignatureTypeProvider[string, object]` compiles, verifies, and executes
+    /// when a non-null `object` generic context is supplied.
+    @Fact
+    func UserClassImplementingNonNullImportedInterface_WithNonNullContext_Runs() {
+        const source = (`package i3745provider_nonnull
+import System
+import System.Collections.Immutable
+import System.IO
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
+
+class NonNullProvider3745Run : ISignatureTypeProvider[string, object] {
     func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
     func GetByReferenceType(elementType string) string -> "ref " + elementType
     func GetFunctionPointerType(signature MethodSignature[string]) string -> "fnptr"
@@ -75,13 +213,11 @@ func Main() {
     using let stream = File.OpenRead(path)
     using let pe = PEReader(stream)
     let reader = pe.GetMetadataReader()
-    let provider = NameProvider3745()
+    let provider = NonNullProvider3745Run()
     for handle in reader.MethodDefinitions {
         let method = reader.GetMethodDefinition(handle)
         if reader.GetString(method.Name) == "Main" {
-            // ` + "`" + `sig` + "`" + ` is MethodSignature[string] only when TType was
-            // inferred from the provider's implemented interface.
-            let sig = method.DecodeSignature(provider, nil)
+            let sig = method.DecodeSignature(provider, "ctx")
             Console.WriteLine(sig.ReturnType)
             return
         }

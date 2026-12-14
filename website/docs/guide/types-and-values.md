@@ -15,12 +15,12 @@ G# combines concise aggregate and collection syntax with CLR type identity. Use 
 
 If you type the C# spelling `null` in a value position and no symbol named `null` exists in scope, the binder reports `GS0273` ("`'null'` is not a literal in G#. Did you mean `'nil'`?") and recovers by treating the identifier as `nil`, so target-type contexts (`let x string? = null`, `Foo(null)` where `Foo` takes `T?`, `x == null`) continue to typecheck. The diagnostic is suppressed when `null` resolves to a real symbol (a function, local, or field named `null` is legal because `null` is not a keyword).
 
-## Native protocols (Next, ADR-0205)
+## Native protocols {/* #native-protocols-next-adr-0205 */}
 
-The bounded native protocol core is a development feature, not part of the
-published 0.5.212 SDK. `protocol` is contextual: ordinary identifiers with that
-name remain legal. A protocol currently contains only nongeneric, synchronous,
-by-value method signatures.
+The bounded native protocol core is available in the published SDK for
+0.5.767. `protocol` is contextual: ordinary identifiers with that name remain
+legal. A protocol currently contains only nongeneric, synchronous, by-value
+method signatures.
 
 ```gsharp
 protocol Advance { func Next() int32; }
@@ -121,6 +121,8 @@ let names = map[int32,string]{1: "one", 2: "two"}
 
 The `[n]T` expression allocates a fresh zero-initialized slice of runtime length `n`; `[n]T{...}` keeps the fixed-count initializer check, and `[]T{...}` infers the length from the initializer. Nullability position matters for arrays and slices: `[]T?` means a non-nil slice whose elements are nullable, `[]?T` means the slice itself is nullable, and `[]?T?` means both. The same rule applies to `[N]T`.
 
+Arrays (`[]T`, `[N]T`) and invariant mutable containers (`List[T]`, `IList[T]`, `map[K, V]`, `Dictionary[K, V]`) are **invariant in element reference nullability**: `[]string` does not convert to `[]string?`, and `List[string]` does not convert to `List[string?]`. This is an intentional soundness difference from C# (where `string?[] b = a` compiles without a nullable warning even though `b[0] = null` would corrupt the non-null `string[]`). For read-only access, accept a covariant interface such as `IReadOnlyList[string?]` or `IEnumerable[string?]`; otherwise declare the source with matching element nullability (`[]string?`) or copy the elements.
+
 Native slice assignment and ranges share storage; element writes are visible through aliases. `Append` returns a new descriptor: retain its result, because growth may allocate new storage. `Clone()` copies elements into independent storage. A readonly slice prevents slot writes, not mutation of referenced objects. Use explicit `slice[T].FromArray(array)` (shares an exact CLR array) / `ToArray()` (copies) boundaries; there is no implicit array/slice conversion. See the [native slice contract](../ref/spec.md#native-shared-storage-slices) and [Tour example](../tour/types.md#arrays-and-slices).
 
 Unsafe code can use raw pointers (`*T`) inside an `unsafe` context. Generic low-level code can constrain `T` with `unmanaged` and use `sizeof(T)`:
@@ -220,7 +222,7 @@ func Apply[T IAdd](w T, a int32, b int32) int32 {
 Console.WriteLine(Apply(Plus{}, 3, 4))              // 7
 ```
 
-The witness-T parameter `w T` lets the type-argument-inference pipeline pick `T` from the call site; explicit type arguments (`Apply[Plus](Plus{}, 3, 4)`) work too. Static-virtual members map directly onto the .NET runtime's "static abstract / static virtual" support (e.g. `INumber<T>`, `IParsable<T>`, `IAdditionOperators<TL, TR, TR>`), so G# generic-math code interoperates with C# 11+ assemblies on either side. Diagnostics `GS0330`–`GS0333` flag the common failure modes (a non-`func` member inside the interface's `shared { }` block, missing implementation, instance method for a static slot, dispatch on the wrong type) — see the [diagnostics reference](../ref/diagnostics.md#static-virtual-interface-member-diagnostics-gs0330gs0333-gs0396gs0397).
+The witness-T parameter `w T` lets the type-argument-inference pipeline pick `T` from the call site; explicit type arguments (`Apply[Plus](Plus{}, 3, 4)`) work too. Static-virtual members map directly onto the .NET runtime's "static abstract / static virtual" support (e.g. `INumber<T>`, `IParsable<T>`, `IAdditionOperators<TL, TR, TR>`), so G# generic-math code interoperates with C# 11+ assemblies on either side. Diagnostics `GS0330`–`GS0333` flag the common failure modes (an unsupported member inside the interface's `shared { }` block, missing implementation, instance method for a static slot, dispatch on the wrong type) — see the [diagnostics reference](../ref/diagnostics.md#static-virtual-interface-member-diagnostics-gs0330gs0333-gs0396gs0397).
 
 ### Private interface helper methods
 

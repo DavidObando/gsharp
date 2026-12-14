@@ -66,6 +66,25 @@ internal class ReferenceImageSet {
         MissingTypeKey,
         MissingTypeSymbol
     ]()
+    private let extensionBlockMembers ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers] =
+    ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+    private var extensionHolders MetadataExtensionHolderIndex?
+
+    /// Returns cached handle-backed C# 14/15 extension-block members for [`holder`](paramref) (ADR-0209, #6335).
+    internal func GetExtensionBlockMembers(holder MetadataTypeSymbol) MetadataExtensionBlockMembers ->
+    extensionBlockMembers.GetOrAdd(holder, ImportedExtensionBlockMetadata.Read)
+
+    /// Gets the lazily published whole-set extension-holder index in reference-set table order (ADR-0209 Q26).
+    internal prop ExtensionHolders MetadataExtensionHolderIndex {
+        get {
+            let existing = Volatile.Read(&extensionHolders)
+            if existing != nil {
+                return existing
+            }
+            let created = MetadataExtensionHolderIndex.Build(this)
+            return Interlocked.CompareExchange(&extensionHolders, created, nil) ?? created
+        }
+    }
 
     /// Creates a set. The searched images must come before the others.
     /// @param images The images in reference order.
@@ -205,17 +224,30 @@ internal class ReferenceImageSet {
         var blob = module.Reader.GetBlobReader(
             module.Reader.GetTypeSpecification(cast[TypeSpecificationHandle](entity)).Signature
         )
-        if blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance {
-            return nil
+        var code = blob.ReadSignatureTypeCode()
+        while code == SignatureTypeCode.RequiredModifier || code == SignatureTypeCode.OptionalModifier {
+            let _ = blob.ReadTypeHandle()
+            code = blob.ReadSignatureTypeCode()
         }
-        // The kind byte (class or value type) comes before the type handle.
-        blob.ReadByte()
-        let head = blob.ReadTypeHandle()
-        return if head.Kind == HandleKind.TypeSpecification {
-            nil
-        } else {
-            ResolveTypeEntity(module, head)
+        if code == SignatureTypeCode.GenericTypeInstance {
+            // The kind byte (class or value type) comes before the type handle.
+            blob.ReadByte()
+            let head = blob.ReadTypeHandle()
+            return if head.Kind == HandleKind.TypeSpecification {
+                nil
+            } else {
+                ResolveTypeEntity(module, head)
+            }
         }
+        if code == SignatureTypeCode.TypeHandle {
+            let head = blob.ReadTypeHandle()
+            return if head.Kind == HandleKind.TypeSpecification {
+                nil
+            } else {
+                ResolveTypeEntity(module, head)
+            }
+        }
+        return nil
     }
 
     /// Tells whether a definition is the well-known type with this tag.
@@ -239,16 +271,153 @@ internal class ReferenceImageSet {
         return module != nil && IsWellKnown(module, resolved.Handle, special)
     }
 
-    /// Gets the interned construction of a definition over type arguments.
+    /// Tells whether [`type`](paramref) can be stored in the shared (cref:ReferenceImageSet) tables
+    /// without pinning any compilation-owned symbol (ADR-0209 sections 5 and 7c).
+    /// @remarks Iterative with O(1) fast paths for already-owned metadata composites so rebuilding deep jagged arrays
+    /// runs in O(n) total time and O(1) CLR call-stack depth.
+    internal func IsConsumerIndependent(type TypeSymbol) bool {
+        var stack Stack[TypeSymbol]? = nil
+        var current TypeSymbol? = type
+        while current != nil {
+            let node = current
+            current = nil
+            if MetadataTypeKeys.IsBuiltIn(node) || object.ReferenceEquals(node, TypeSymbol.Error) ||
+                object.ReferenceEquals(node, TypeSymbol.Null) || object.ReferenceEquals(node, TypeSymbol.Never) ||
+                node is MissingTypeSymbol {
+                // Consumer-independent leaf.
+
+            } else if node is MetadataTypeSymbol metadataType {
+                if !object.ReferenceEquals(metadataType.Module.Set, this) {
+                    return false
+                }
+            } else if node is TypeParameterSymbol parameter {
+                if !object.ReferenceEquals(parameter.OwnerImageSet, this) {
+                    return false
+                }
+            } else if node is ConstructedMetadataTypeSymbol constructed {
+                if constructed.IsCompilationOwned {
+                    return false
+                }
+                if constructed.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(constructed.OwnerImageSet, this) {
+                        return false
+                    }
+                } else {
+                    if !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
+                        return false
+                    }
+                    for arg in constructed.TypeArguments {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(arg)
+                    }
+                }
+            } else if node is MetadataArrayTypeSymbol array {
+                if array.IsCompilationOwned {
+                    return false
+                }
+                if array.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(array.OwnerImageSet, this) {
+                        return false
+                    }
+                } else {
+                    current = array.ElementType
+                    continue
+                }
+            } else if node is MetadataModifiedTypeSymbol modified {
+                if modified.IsCompilationOwned {
+                    return false
+                }
+                if modified.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(modified.OwnerImageSet, this) {
+                        return false
+                    }
+                } else {
+                    for modifier in modified.Modifiers {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(modifier.Type)
+                    }
+                    current = modified.Unmodified
+                    continue
+                }
+            } else if node is MetadataFunctionPointerTypeSymbol fp {
+                if fp.IsCompilationOwned {
+                    return false
+                }
+                if fp.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(fp.OwnerImageSet, this) {
+                        return false
+                    }
+                } else {
+                    for paramType in fp.ParameterTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(paramType)
+                    }
+                    current = fp.ReturnType
+                    continue
+                }
+            } else if node is RectangularArrayTypeSymbol rectangular {
+                current = rectangular.ElementType
+                continue
+            } else if node is PointerTypeSymbol pointer {
+                current = pointer.PointeeType
+                continue
+            } else if node is ByRefTypeSymbol byRef {
+                current = byRef.PointeeType
+                continue
+            } else if node is PinnedTypeSymbol pinned {
+                current = pinned.UnderlyingType
+                continue
+            } else if node is TupleTypeSymbol tuple {
+                for element in tuple.ElementTypes {
+                    stack ??= Stack[TypeSymbol]()
+                    stack.Push(element)
+                }
+            } else if node.HasNullabilityAnnotation {
+                return false
+            } else if node.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                current = nullableUnderlying
+                continue
+            } else if node.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            } else {
+                return false
+            }
+
+            if stack != nil && stack.Count > 0 {
+                current = stack.Pop()
+            }
+        }
+        return true
+    }
+
+    private func EnsureSetOwned(type TypeSymbol) {
+        if !IsConsumerIndependent(type) {
+            throw InvalidOperationException(
+                "Consumer-dependent symbols must be interned in CompilationImportContext (ADR-0209 section 7c)."
+            )
+        }
+    }
+
+    /// Gets the interned construction of a definition over consumer-independent type arguments.
     /// Two lists of the same argument objects give the same object.
     internal func GetConstructed(
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol]
-    ) ConstructedMetadataTypeSymbol -> constructions
-        .GetOrAdd(
-        (definition, TypeArgsKey(typeArguments)),
-        (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(definition, typeArguments)
-    )
+    ) ConstructedMetadataTypeSymbol {
+        EnsureSetOwned(definition)
+        for arg in typeArguments {
+            EnsureSetOwned(arg)
+        }
+        return constructions.GetOrAdd(
+            (definition, TypeArgsKey(typeArguments)),
+            (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(
+                definition,
+                typeArguments,
+                ownerImageSet: this
+            )
+        )
+    }
 
     /// Gets the interned function pointer type of a full header, a required count, a return type and parameter types.
     internal func GetFunctionPointer(
@@ -257,6 +426,10 @@ internal class ReferenceImageSet {
         returnType TypeSymbol,
         parameterTypes ImmutableArray[TypeSymbol]
     ) MetadataFunctionPointerTypeSymbol {
+        EnsureSetOwned(returnType)
+        for paramType in parameterTypes {
+            EnsureSetOwned(paramType)
+        }
         // The return type is the first part of the key, so one list of objects holds the whole signature.
         let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
         parts.Add(returnType)
@@ -267,7 +440,8 @@ internal class ReferenceImageSet {
                 header,
                 requiredParameterCount,
                 returnType,
-                parameterTypes
+                parameterTypes,
+                ownerImageSet: this
             )
         )
     }
@@ -277,9 +451,11 @@ internal class ReferenceImageSet {
         unmodified TypeSymbol,
         modifiers ImmutableArray[MetadataCustomModifier]
     ) MetadataModifiedTypeSymbol {
+        EnsureSetOwned(unmodified)
         let types = ImmutableArray.CreateBuilder[TypeSymbol](modifiers.Length)
         let required = System.Text.StringBuilder()
         for modifier in modifiers {
+            EnsureSetOwned(modifier.Type)
             types.Add(modifier.Type)
             required.Append(
                 if modifier.IsRequired {
@@ -291,21 +467,28 @@ internal class ReferenceImageSet {
         }
         return modifiedTypes.GetOrAdd(
             (unmodified, TypeArgsKey(types.ToImmutable()), required.ToString()),
-            (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(unmodified, modifiers)
+            (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(
+                unmodified,
+                modifiers,
+                ownerImageSet: this
+            )
         )
     }
 
-    /// Gets the interned single-dimensional array of an element type.
-    internal func GetArray(elementType TypeSymbol) MetadataArrayTypeSymbol -> arrays.GetOrAdd(
-        elementType,
-        (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true)
-    )
+    /// Gets the interned single-dimensional array of a consumer-independent element type.
+    internal func GetArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
+        EnsureSetOwned(elementType)
+        return arrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true, ownerImageSet: this))
+    }
 
-    /// Gets the interned rank-one non-vector array of an element type (`ARRAY` with rank 1).
-    internal func GetNonVectorArray(elementType TypeSymbol) MetadataArrayTypeSymbol -> nonVectorArrays.GetOrAdd(
-        elementType,
-        (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false)
-    )
+    /// Gets the interned rank-one non-vector array of a consumer-independent element type (`ARRAY` with rank 1).
+    internal func GetNonVectorArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
+        EnsureSetOwned(elementType)
+        return nonVectorArrays.GetOrAdd(
+            elementType,
+            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false, ownerImageSet: this)
+        )
+    }
 
     /// Gets the interned missing type for a pair of assembly identity and full name.
     internal func GetMissing(identity AssemblyIdentity?, fullName string) MissingTypeSymbol -> missingTypes.GetOrAdd(

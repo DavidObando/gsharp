@@ -178,7 +178,7 @@ let value = ` + "$receiver" + `.Kind(Counter.Next())
     @InlineData("Host.Kind(\"invalid\")", "GS0155", int32(10))
     @InlineData("Host.Kind()", "GS0144", int32(5))
     @InlineData("Host.Kind(1, 2)", "GS0144", int32(5))
-    @InlineData("Host.Kind[int32](1)", "GS0148", int32(9))
+    @InlineData("Host.Kind[int32](1)", "GS0643", int32(9))
     func InvalidNestedEnumConversion_ReportsDiagnostic(expression string, diagnostic string, character int32) {
         let result = EmittedOracle.Evaluate("class Host { enum Kind { First } }\n" + expression)
         let rejected = Assert.Single(

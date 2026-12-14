@@ -24,6 +24,7 @@ class DiscoveredProject {
     /// @param rootNamespace The project's effective `RootNamespace` (ADR-0142, issue #2200), used
     /// as the base namespace when generating a `.resx`'s codebehind class.
     /// Defaults to (cref:AssemblyName) when undeclared, mirroring MSBuild.
+    /// @param targetingPacks Targeting-pack roots (`/targetingpack:`) from the response file (ADR-0208 A5, #6371).
     init(
         projectFilePath string,
         sourceFiles IReadOnlyList[string],
@@ -32,7 +33,8 @@ class DiscoveredProject {
         referenceSourcePath string? = nil,
         assemblyName string? = nil,
         targetFramework string? = nil,
-        rootNamespace string? = nil
+        rootNamespace string? = nil,
+        targetingPacks IReadOnlyList[string]? = nil
     ) {
         ProjectFilePath = projectFilePath
         SourceFiles = sourceFiles
@@ -42,6 +44,7 @@ class DiscoveredProject {
         AssemblyName = assemblyName
         TargetFramework = targetFramework
         RootNamespace = rootNamespace
+        TargetingPacks = targetingPacks ?? Array.Empty[string]()
     }
 
     /// Gets the absolute path to the `.gsproj` file.
@@ -101,6 +104,12 @@ class DiscoveredProject {
     /// (cref:AssemblyName) when the `.gsproj` declares no
     /// `<RootNamespace>`, matching MSBuild's own default.
     prop RootNamespace string? {
+        get;
+    }
+
+    /// Gets the targeting-pack roots (`/targetingpack:`) resolved by MSBuild for this
+    /// project (ADR-0208 A5, #6371). Empty when no `.rsp` or targeting pack was found.
+    prop TargetingPacks IReadOnlyList[string] {
         get;
     }
 }

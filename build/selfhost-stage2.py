@@ -165,10 +165,10 @@ ALLOWED_IMPORT_TARGETS = {
         "bfddf78318f0ff1f89b6129a527838031625d098b450ac6729040b440d9b67cb",
     ("src/Sdk/Gsharp.NET.Sdk.Bootstrap/build/Gsharp.NET.Sdk.Bootstrap.targets",
      "_GsharpCreateCoreCompileInputsCache"):
-        "231402dc60a522d4fde916f1b7936c34f7bb6382f38b85f568f5ebc92a8f0492",
+        "5f59c8d22354a5e7dd5b40f22ec3ec63f41a21c56cacc9c28bb1ceb188f1f396",
     ("src/Sdk/Gsharp.NET.Sdk.Bootstrap/build/Gsharp.NET.Sdk.Bootstrap.targets",
      "CoreCompile"):
-        "da5835b156c1c1b1137ec64b2d33c273868a60c58b695f73c266ea1fcbc1c8dd",
+        "63be98abd40ad4922eaa95e08bd5e324fe22ebe8a4d15be580665cef8720ae87",
     ("src/Sdk/Gsharp.NET.Sdk.Bootstrap/build/Gsharp.NET.Sdk.Bootstrap.targets",
      "_PopulateGsharpDocFileItems"):
         "b093eb333e93fb6f1f4403e1fbc4fcb65e352749bf40aeb1a7f62d6d2a6b9879",

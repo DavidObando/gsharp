@@ -152,10 +152,7 @@ class FunctionTypeSymbol : TypeSymbol {
             return false
         }
 
-        private let Cache ConcurrentDictionary[string, FunctionTypeSymbol] = ConcurrentDictionary[
-            string,
-            FunctionTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[FunctionTypeSymbol] = WeakTypeInternTable[FunctionTypeSymbol]()
         private let TypeParameterIds ConditionalWeakTable[TypeParameterSymbol, object] = ConditionalWeakTable[
             TypeParameterSymbol,
             object
@@ -256,28 +253,58 @@ class FunctionTypeSymbol : TypeSymbol {
             // open delegate type is shared only when its type parameters are the
             // same symbol instances, while concrete delegate types (keyed by their
             // stable type names) stay shared across the whole program.
-            let keyBuilder = StringBuilder()
-            keyBuilder.Append('(')
-            for var i = 0; i < parameterTypes.Length; i++ {
-                if i > 0 {
-                    keyBuilder.Append(',')
+            let effectiveReturn = returnType ?? TypeSymbol.Void
+            var hasAnyVariadic = false
+            if hasVariadicFlags {
+                for var i = 0; i < isVariadic.Length; i++ {
+                    if isVariadic[i] {
+                        hasAnyVariadic = true
+                        break
+                    }
                 }
-                if (hasVariadicFlags && isVariadic[i]) {
-                    keyBuilder.Append("...")
-                }
-                AppendIdentityKey(keyBuilder, parameterTypes[i])
             }
-            keyBuilder.Append(")->")
-            AppendIdentityKey(keyBuilder, returnType ?? TypeSymbol.Void)
-            let cacheKey = keyBuilder.ToString()
-            let normalizedFlags = if hasVariadicFlags {
+            var needsSuffix = hasAnyVariadic || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
+                effectiveReturn
+            )
+            if !needsSuffix {
+                for var i = 0; i < parameterTypes.Length; i++ {
+                    if WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(parameterTypes[i]) {
+                        needsSuffix = true
+                        break
+                    }
+                }
+            }
+            var suffix string? = nil
+            if needsSuffix {
+                let keyBuilder = StringBuilder()
+                keyBuilder.Append('(')
+                for var i = 0; i < parameterTypes.Length; i++ {
+                    if i > 0 {
+                        keyBuilder.Append(',')
+                    }
+                    if (hasAnyVariadic && isVariadic[i]) {
+                        keyBuilder.Append("...")
+                    }
+                    AppendIdentityKey(keyBuilder, parameterTypes[i])
+                }
+                keyBuilder.Append(")->")
+                AppendIdentityKey(keyBuilder, effectiveReturn)
+                suffix = keyBuilder.ToString()
+            }
+            let normalizedFlags = if hasAnyVariadic {
+                isVariadic
+            } else if parameterTypes.Length == 0 {
+                ImmutableArray[bool].Empty
+            } else if hasVariadicFlags {
                 isVariadic
             } else {
-                ImmutableArray[bool].Empty
+                ImmutableArray.CreateRange([parameterTypes.Length]bool)
             }
-            return Cache.GetOrAdd(
-                cacheKey,
-                (_ string) -> FunctionTypeSymbol(name, parameterTypes, normalizedFlags, returnType ?? TypeSymbol.Void)
+            return Cache.GetOrAddWithSuffix(
+                effectiveReturn,
+                parameterTypes,
+                suffix,
+                () -> FunctionTypeSymbol(name, parameterTypes, normalizedFlags, effectiveReturn)
             )
         }
 
@@ -323,10 +350,26 @@ class FunctionTypeSymbol : TypeSymbol {
             if type != nil &&
                 !(type is TypeParameterSymbol) &&
                 !(type is FunctionTypeSymbol) &&
-                TypeSymbol
-                .ContainsSameCompilationUserType(type) {
+                !WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type) &&
+                TypeSymbol.ContainsSameCompilationUserType(type) {
                 let uid = int64(UserTypeIds.GetValue(type, (_ TypeSymbol) -> NextTypeParameterId()))
                 builder.Append("!ut").Append(uid)
+                return
+            }
+            if type != nil && type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                builder.Append("!nullable(")
+                AppendIdentityKey(builder, nullableUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type != nil && type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                builder.Append("!platform(")
+                AppendIdentityKey(builder, platformUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type != nil && type.HasNullabilityAnnotation {
+                AppendStructuralKey(builder, type)
                 return
             }
             switch type {
@@ -354,16 +397,6 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(")->")
                     AppendIdentityKey(builder, fn.ReturnType)
                 }
-                case nt is NullableTypeSymbol {
-                    builder.Append("!nullable(")
-                    AppendIdentityKey(builder, nt.UnderlyingType)
-                    builder.Append(')')
-                }
-                case pt is PlatformTypeSymbol {
-                    builder.Append("!platform(")
-                    AppendIdentityKey(builder, pt.UnderlyingType)
-                    builder.Append(')')
-                }
                 case SliceTypeSymbol,
                 ArrayTypeSymbol,
                 RectangularArrayTypeSymbol,
@@ -372,17 +405,22 @@ class FunctionTypeSymbol : TypeSymbol {
                 AsyncSequenceTypeSymbol,
                 ChannelTypeSymbol,
                 PinnedTypeSymbol,
-                NullabilityAnnotatedTypeSymbol,
                 TupleTypeSymbol,
                 ByRefTypeSymbol,
                 PointerTypeSymbol,
-                FunctionPointerTypeSymbol {
+                FunctionPointerTypeSymbol,
+                MetadataTypeSymbol,
+                ConstructedMetadataTypeSymbol,
+                MetadataArrayTypeSymbol,
+                MetadataModifiedTypeSymbol,
+                MetadataFunctionPointerTypeSymbol {
                     AppendStructuralKey(builder, type!!)
                 }
                 case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
                     AppendStructuralKey(builder, imported)
                 }
-                case not nil when TypeSymbol.ContainsTypeParameter(type!!) {
+                case not nil when TypeSymbol.ContainsTypeParameter(type!!) ||
+                    WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type!!) {
                     AppendStructuralKey(builder, type!!)
                 }
                 default {
@@ -413,6 +451,36 @@ class FunctionTypeSymbol : TypeSymbol {
             var appendLeaf = appendLeaf
             appendComponent ??= AppendIdentityKey
             appendLeaf ??= AppendNameOrClrIdentityKey
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                builder.Append("!nullable(")
+                appendComponent(builder, nullableUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                // ADR-0186: see the matching arm in `AppendIdentityKey`. This
+                // copy is reachable through the `ContainsTypeParameter` /
+                // same-compilation-user-type routes, which come here directly.
+                builder.Append("!platform(")
+                appendComponent(builder, platformUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+                out var annotatedFlags
+            ) {
+                // Include NullableFlags so two annotations of the same base
+                // type with different inner-position nullability (e.g. key
+                // vs. value nullable in Dictionary<K,V>) also key distinctly,
+                // not just annotated-vs-bare.
+                builder.Append("!nann(")
+                for var i = 0; i < annotatedFlags.Length; i++ {
+                    builder.Append(annotatedFlags[i]).Append(',')
+                }
+                appendComponent(builder, annotatedBase)
+                builder.Append(')')
+                return
+            }
             switch type {
                 case function is FunctionTypeSymbol {
                     builder.Append("!function(")
@@ -425,19 +493,6 @@ class FunctionTypeSymbol : TypeSymbol {
                     }
                     builder.Append(")->")
                     appendComponent(builder, function.ReturnType)
-                }
-                case n is NullableTypeSymbol {
-                    builder.Append("!nullable(")
-                    appendComponent(builder, n.UnderlyingType)
-                    builder.Append(')')
-                }
-                case p2 is PlatformTypeSymbol {
-                    // ADR-0186: see the matching arm in `AppendIdentityKey`. This
-                    // copy is reachable through the `ContainsTypeParameter` /
-                    // same-compilation-user-type routes, which come here directly.
-                    builder.Append("!platform(")
-                    appendComponent(builder, p2.UnderlyingType)
-                    builder.Append(')')
                 }
                 case s is SliceTypeSymbol {
                     builder.Append("!slice(")
@@ -461,18 +516,6 @@ class FunctionTypeSymbol : TypeSymbol {
                 case p is PinnedTypeSymbol {
                     builder.Append("!pinned(")
                     appendComponent(builder, p.UnderlyingType)
-                    builder.Append(')')
-                }
-                case na is NullabilityAnnotatedTypeSymbol {
-                    // Include NullableFlags so two annotations of the same base
-                    // type with different inner-position nullability (e.g. key
-                    // vs. value nullable in Dictionary<K,V>) also key distinctly,
-                    // not just annotated-vs-bare.
-                    builder.Append("!nann(")
-                    for var i = 0; i < na.NullableFlags.Length; i++ {
-                        builder.Append(na.NullableFlags[i]).Append(',')
-                    }
-                    appendComponent(builder, na.BaseType)
                     builder.Append(')')
                 }
                 case seq is SequenceTypeSymbol {
@@ -561,13 +604,15 @@ class FunctionTypeSymbol : TypeSymbol {
                     appendComponent(builder, functionPointer.ReturnType)
                     builder.Append(')')
                 }
-                case st is StructSymbol when !st
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty ||
-                    !st
-                    .TypeArguments
-                    .IsDefaultOrEmpty {
-                    builder.Append("!struct:").Append(st.Definition?.Name ?? st.Name).Append('(')
+                case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !st.TypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!struct:")
+                    if st.Definition is {} def && !object.ReferenceEquals(def, st) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(st.Name)
+                    }
+                    builder.Append('(')
                     let effectiveArgs = GSharp.Core.CodeAnalysis.Binding.Conversion.GetEffectiveStructTypeArguments(st)
                     for var i = 0; i < effectiveArgs.Length; i++ {
                         if i > 0 {
@@ -577,13 +622,15 @@ class FunctionTypeSymbol : TypeSymbol {
                     }
                     builder.Append(')')
                 }
-                case iface is InterfaceSymbol when !iface
-                    .EnclosingTypeArguments
-                    .IsDefaultOrEmpty ||
-                    !iface
-                    .TypeArguments
-                    .IsDefaultOrEmpty {
-                    builder.Append("!iface:").Append(iface.Definition?.Name ?? iface.Name).Append('(')
+                case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !iface.TypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!iface:")
+                    if iface.Definition is {} def && !object.ReferenceEquals(def, iface) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(iface.Name)
+                    }
+                    builder.Append('(')
                     let effectiveArgs = GSharp
                         .Core
                         .CodeAnalysis
@@ -595,6 +642,38 @@ class FunctionTypeSymbol : TypeSymbol {
                             builder.Append(',')
                         }
                         appendComponent(builder, effectiveArgs[i])
+                    }
+                    builder.Append(')')
+                }
+                case en is EnumSymbol when !en.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!enum:")
+                    if en.Definition is {} def && !object.ReferenceEquals(def, en) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(en.Name)
+                    }
+                    builder.Append('(')
+                    for var i = 0; i < en.EnclosingTypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, en.EnclosingTypeArguments[i])
+                    }
+                    builder.Append(')')
+                }
+                case del is DelegateTypeSymbol when !del.TypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!delegate:")
+                    if del.Definition is {} def && !object.ReferenceEquals(def, del) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(del.Name)
+                    }
+                    builder.Append('(')
+                    for var i = 0; i < del.TypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, del.TypeArguments[i])
                     }
                     builder.Append(')')
                 }
@@ -617,6 +696,58 @@ class FunctionTypeSymbol : TypeSymbol {
                         }
                         appendComponent(builder, it.TypeArguments[i])
                     }
+                    builder.Append(')')
+                }
+                case mod is MetadataModifiedTypeSymbol {
+                    appendComponent(builder, mod.Unmodified)
+                }
+                case metaDef is MetadataTypeSymbol {
+                    builder.Append("!mdef:").Append(MetadataTypeKeys.Of(metaDef))
+                }
+                case metaCon is ConstructedMetadataTypeSymbol {
+                    builder.Append("!mcon:").Append(MetadataTypeKeys.Of(metaCon.Definition)).Append('(')
+                    for var i = 0; i < metaCon.TypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, metaCon.TypeArguments[i])
+                    }
+                    builder.Append(')')
+                }
+                case metaArr is MetadataArrayTypeSymbol {
+                    builder.Append(
+                        if metaArr.IsVector {
+                            "!mvec("
+                        } else {
+                            "!marr("
+                        }
+                    )
+                    appendComponent(builder, metaArr.ElementType)
+                    builder.Append(')')
+                }
+                case metaFp is MetadataFunctionPointerTypeSymbol {
+                    builder
+                        .Append("!mfp:")
+                        .Append(metaFp.Header.RawValue)
+                        .Append(':')
+                        .Append(metaFp.RequiredParameterCount)
+                        .Append('[')
+                    let convs = metaFp.UnmanagedConventions
+                    for var i = 0; i < convs.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, convs[i])
+                    }
+                    builder.Append("](")
+                    for var i = 0; i < metaFp.ParameterTypes.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, metaFp.ParameterTypes[i])
+                    }
+                    builder.Append(")->")
+                    appendComponent(builder, metaFp.ReturnType)
                     builder.Append(')')
                 }
                 default {

@@ -80,7 +80,7 @@ open class ConcurrencyTests {
     @Fact
     func After_FiresOnce() {
         let timer = cast[AfterTimer](
-            Helpers.GetMethod("after")!!.Invoke(nil, []object{TimeSpan.FromMilliseconds(30)})!!
+            Helpers.GetMethod("after")!!.Invoke(nil, []object? {TimeSpan.FromMilliseconds(30)})!!
         )
         Assert.False(timer.HasFired)
         let deadline = Stopwatch.StartNew()
@@ -97,7 +97,7 @@ open class ConcurrencyTests {
     @Fact
     func Tick_FiresRepeatedly_AndStopsWhenDisposed() {
         using let timer = cast[TickTimer](
-            Helpers.GetMethod("tick")!!.Invoke(nil, []object{TimeSpan.FromMilliseconds(20)})!!
+            Helpers.GetMethod("tick")!!.Invoke(nil, []object? {TimeSpan.FromMilliseconds(20)})!!
         )
         var fires = 0
         let deadline = Stopwatch.StartNew()
@@ -186,7 +186,7 @@ scope {
 
         private func ChunksOf(source Chan[int32], size int32) ChannelReader[ReadOnlyMemory[int32]] {
             let chunks = Helpers.GetMethod("chunks")!!.MakeGenericMethod(typeof(int32))
-            return cast[ChannelReader[ReadOnlyMemory[int32]]](chunks.Invoke(nil, []object{source, size})!!)
+            return cast[ChannelReader[ReadOnlyMemory[int32]]](chunks.Invoke(nil, []object? {source, size})!!)
         }
 
         private func Merge(inputs ...Chan[int32]) ChannelReader[int32] {
@@ -195,7 +195,7 @@ scope {
             for var i = 0; i < inputs.Length; i++ {
                 packed.SetValue(inputs[i], i)
             }
-            return cast[ChannelReader[int32]](merge.Invoke(nil, []object{packed})!!)
+            return cast[ChannelReader[int32]](merge.Invoke(nil, []object? {packed})!!)
         }
     }
 }

@@ -64,11 +64,12 @@ internal sealed class PrefixTokenStream {
             let documentationTokens = ImmutableArray.CreateBuilder[SyntaxToken]()
             let diagnostics = List[Diagnostic]()
             let atCut = List[Diagnostic]()
-            Lex(prefixTree, 0, cut, tokens, documentationTokens, diagnostics, atCut)
+            let lastPrefixRawToken = Lex(prefixTree, 0, cut, tokens, documentationTokens, diagnostics, atCut)
             let openers = OpenDelimiters(tokens)
             let textLength = prefixTree.Text.Length
             var sealFrom = 0
             var laterDeclarationsPossible = remainder == PrefixRemainder.Nothing
+            var laterOverloadsPossible = remainder == PrefixRemainder.Nothing
             var openMemberStart = -1
             let kept = List[TextSpan]()
             if remainder == PrefixRemainder.KeepDeclarations {
@@ -99,10 +100,16 @@ internal sealed class PrefixTokenStream {
                     // The source tree does not match the delimiters before the cut (an unbalanced
                     // source). Nothing is kept, so a later declaration stays possible.
                     laterDeclarationsPossible = true
+                    laterOverloadsPossible = true
                 }
             }
             let lastToken = if tokens.Count > 0 {
                 tokens[tokens.Count - 1]
+            } else {
+                default(SyntaxToken?)
+            }
+            let previousToken = if tokens.Count >= 2 {
+                tokens[tokens.Count - 2]
             } else {
                 default(SyntaxToken?)
             }
@@ -114,7 +121,7 @@ internal sealed class PrefixTokenStream {
             }
             var endOfFile = cut
             for span in kept {
-                Lex(prefixTree, span.Start, span.End, tokens, documentationTokens, diagnostics)
+                let _ = Lex(prefixTree, span.Start, span.End, tokens, documentationTokens, diagnostics)
                 endOfFile = span.End
             }
             tokens.Add(SyntaxToken(prefixTree, SyntaxKind.EndOfFileToken, endOfFile, string.Empty, nil))
@@ -123,6 +130,7 @@ internal sealed class PrefixTokenStream {
             } else {
                 textLength
             }
+            let sealedArray = sealedTokens.ToImmutable()
             let facts = PrefixCut(
                 prefixTree.Text,
                 cut,
@@ -130,17 +138,25 @@ internal sealed class PrefixTokenStream {
                 Math.Max(keptStart, cut),
                 laterDeclarationsPossible,
                 openMemberStart,
-                sealedTokens.ToImmutable()
+                sealedArray
             )
             if lastToken != nil {
                 facts.LastToken = lastToken.Span
-                facts.LastTokenIsWord = lastToken
-                    .Text
-                    .Length > 0 &&
+                facts.LastTokenIsWord = lastToken.Text.Length > 0 &&
                     IsWordCharacter(lastToken.Text[lastToken.Text.Length - 1])
             }
+            if previousToken != nil {
+                facts.PreviousToken = previousToken.Span
+            }
             facts.HasKeptText = kept.Count > 0
+            facts.LaterOverloadsPossible = laterOverloadsPossible
             facts.UnfinishedTokenDiagnostics = atCut.ToImmutableArray()
+            facts.RemovedIsSealOnly = remainder == PrefixRemainder.KeepDeclarations &&
+                kept.Count == 1 &&
+                kept[0].End == textLength &&
+                atCut.Count == 0 &&
+                IsRemovedRegionSealOnly(prefixTree.Text, cut, Math.Max(keptStart, cut), sealedArray) &&
+                CutPreservesLastPrefixToken(prefixTree, lastPrefixRawToken, cut)
             return PrefixTokenStream(
                 tokens.ToImmutableArray(),
                 documentationTokens.ToImmutable(),
@@ -149,7 +165,50 @@ internal sealed class PrefixTokenStream {
             )
         }
 
+        // Returns true when cutting at `cut` does not split the last raw token before `cut`
+        // (e.g. inside `//` or `///`, between `/` and `/` or `*`, or mid-identifier/operator/literal).
+        private func CutPreservesLastPrefixToken(tree SyntaxTree, lastRawToken SyntaxToken?, cut int32) bool {
+            if lastRawToken == nil || lastRawToken.Kind == SyntaxKind.WhitespaceToken {
+                return true
+            }
+            let probe = Lexer(tree, lastRawToken.Position, tree.Text.Length)
+            let fullToken = probe.Lex()
+            return fullToken.Kind == lastRawToken.Kind && fullToken.Span.End == cut
+        }
+
+        // Returns true when [cut, keptStart) contains only whitespace and the exact closing delimiter
+        // characters synthesized in sealedTokens in the same order (#6442).
+        private func IsRemovedRegionSealOnly(
+            text SourceText,
+            cut int32,
+            keptStart int32,
+            sealedTokens ImmutableArray[SyntaxToken]
+        ) bool {
+            var sealIndex = 0
+            for var pos = cut; pos < keptStart; pos++ {
+                let c = text[pos]
+                if char.IsWhiteSpace(c) {
+                    continue
+                }
+                if sealIndex >= sealedTokens.Length {
+                    return false
+                }
+                let expectedChar = switch sealedTokens[sealIndex].Kind {
+                    case SyntaxKind.CloseBraceToken: '}'
+                    case SyntaxKind.CloseParenthesisToken: ')'
+                    case SyntaxKind.CloseSquareBracketToken: ']'
+                    default: '\0'
+                }
+                if c != expectedChar {
+                    return false
+                }
+                sealIndex++
+            }
+            return sealIndex == sealedTokens.Length
+        }
+
         // Lexes [start, end) as the parser does, without the end-of-file token.
+        // Returns the last raw token lexed before end (including whitespace and comments), or nil if none.
         private func Lex(
             tree SyntaxTree,
             start int32,
@@ -158,13 +217,15 @@ internal sealed class PrefixTokenStream {
             documentationTokens ImmutableArray[SyntaxToken].Builder,
             diagnostics List[Diagnostic],
             atEndOfInput List[Diagnostic]? = nil
-        ) {
+        ) SyntaxToken? {
             let lexer = Lexer(tree, start, end)
+            var lastRawToken SyntaxToken? = nil
             while true {
                 let token = lexer.Lex()
                 if token.Kind == SyntaxKind.EndOfFileToken {
                     break
                 }
+                lastRawToken = token
                 if token.Kind == SyntaxKind.DocumentationCommentToken {
                     documentationTokens.Add(token)
                 } else if token.Kind != SyntaxKind.WhitespaceToken &&
@@ -175,6 +236,7 @@ internal sealed class PrefixTokenStream {
             }
             diagnostics.AddRange(lexer.Diagnostics)
             atEndOfInput?.AddRange(lexer.DiagnosticsAtEndOfInput)
+            return lastRawToken
         }
 
         // The opening delimiters that no later token closes, outermost first.

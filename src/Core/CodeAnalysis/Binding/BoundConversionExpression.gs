@@ -19,7 +19,7 @@ class BoundConversionExpression : BoundExpression {
     /// exists so the emitter is ready when the binder begins distinguishing checked vs.
     /// unchecked conversions.
     init(syntax SyntaxNode?, type TypeSymbol, expression BoundExpression, isChecked bool = false) : base(syntax) {
-        _type = type
+        _type = ConversionMetadataHelpers.CanonicalizeValueNullable(type) ?? type
         Expression = expression
         IsChecked = isChecked
     }

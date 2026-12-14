@@ -17,6 +17,7 @@ import System.Reflection
 /// borrowed address is emitted or suspension state is planned.
 internal class ManagedReferenceLowerer : BoundTreeRewriter {
     private let references ReferenceResolver
+    private let typeProjector Func[Type, Type]
     private let helpers List[StructSymbol] = List[StructSymbol]()
     private let methods Dictionary[FunctionSymbol, BoundBlockStatement] = Dictionary[
         FunctionSymbol,
@@ -25,17 +26,19 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
     private var function FunctionSymbol?
     private var counter int32
 
-    private init(references ReferenceResolver) {
+    private init(references ReferenceResolver, consumerAssemblyName string?) {
         this.references = references
+        this.typeProjector = references.GetTypeProjector(consumerAssemblyName)
     }
 
     protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
         let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
-        return if body == node.Body {
-            node
+        let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+            this.RewriteExpression(node.ClosedFirstArgument)
         } else {
-            BoundFunctionLiteralExpression(node.Syntax, node.Function, node.FunctionType, body, node.CapturedVariables)
+            default(BoundExpression?)
         }
+        return node.WithRewritten(body, node.CapturedVariables, closedArg)
     }
 
     protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
@@ -182,15 +185,9 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
             isClass: true
         )
         helper.SetImportedBaseType(type)
-        let enclosing = this
-            .function
-            ?.ReceiverType ??
-            this
-            .function
-            ?.StaticOwnerType ??
-            this
-            .function
-            ?.LexicalEnclosingType
+        let enclosing = this.function?.ReceiverType ??
+            this.function?.StaticOwnerType ??
+            this.function?.LexicalEnclosingType
         let enclosingDefinition TypeSymbol? = switch enclosing {
             case aggregate is StructSymbol: cast[TypeSymbol](aggregate.Definition)
             case interfaceType is InterfaceSymbol: cast[TypeSymbol](interfaceType.Definition)
@@ -312,7 +309,7 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
         let construction = if parameters.IsDefaultOrEmpty {
             helper
         } else {
-            SynthesizedClosureReifier.Reify(helper, parameters, this.references.MapClrTypeToReferences)
+            SynthesizedClosureReifier.Reify(helper, parameters, this.typeProjector)
         }
         if (enclosingDefinition is StructSymbol or InterfaceSymbol) {
             helper.SetContainingType(enclosingDefinition!!)
@@ -354,9 +351,40 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
         )
     }
 
+    private func RequiredClr(type TypeSymbol) Type -> MetadataTypeSymbolQueries.GetRequiredReflectionType(
+        type,
+        this.references,
+        "the compiler-facing runtime has a CLR type"
+    )
+
+    private func OverrideBase(type TypeSymbol) Type -> if type is ImportedTypeSymbol{
+        OpenDefinition: not nil,
+        HasSubstitutableTypeArgument: true
+    } imported {
+        imported.OpenDefinition!!
+    } else if type is ConstructedMetadataTypeSymbol constructed {
+        RequiredClr(constructed.Definition)
+    } else {
+        RequiredClr(type)
+    }
+
+    private func Call(
+        receiver BoundExpression,
+        name string,
+        type TypeSymbol
+    ) BoundExpression -> BoundImportedInstanceCallExpression(
+        nil,
+        receiver,
+        RequiredClr(receiver.Type).GetMethods().Single(
+            (m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0
+        ),
+        type,
+        ImmutableArray[BoundExpression].Empty
+    )
+
     shared {
         internal func Lower(program BoundProgram, references ReferenceResolver) BoundProgram {
-            let rewriter = ManagedReferenceLowerer(references)
+            let rewriter = ManagedReferenceLowerer(references, program.ConsumerAssemblyName)
             let functions = program.Functions.ToBuilder()
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Functions(program) {
@@ -395,42 +423,14 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,
                 ModuleAttributes = program.ModuleAttributes,
+                ConsumerAssemblyName = program.ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
                 NativeProtocols = program.NativeProtocols
             }
         }
 
-        private func RequiredClr(type TypeSymbol) Type -> Invariant.Required(
-            type.ClrType,
-            "the compiler-facing runtime has a CLR type",
-            expression: "type.ClrType"
-        )
-
-        private func OverrideBase(type TypeSymbol) Type -> if type is ImportedTypeSymbol{
-            OpenDefinition: not nil,
-            HasSubstitutableTypeArgument: true
-        } imported {
-            imported.OpenDefinition!!
-        } else {
-            RequiredClr(type)
-        }
-
-        private func Call(
-            receiver BoundExpression,
-            name string,
-            type TypeSymbol
-        ) BoundExpression -> BoundImportedInstanceCallExpression(
-            nil,
-            receiver,
-            RequiredClr(receiver.Type).GetMethods().Single(
-                (m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0
-            ),
-            type,
-            ImmutableArray[BoundExpression].Empty
-        )
-
         private func ParametersMatch(left[]ParameterInfo, right[]ParameterInfo) bool -> left.Length == right.Length &&
-            left
-            .Zip(right).All(
+            left.Zip(right).All(
             (pair(First ParameterInfo, Second ParameterInfo)) -> ClrTypeUtilities.AreSame(
                 pair.First.ParameterType,
                 pair.Second.ParameterType

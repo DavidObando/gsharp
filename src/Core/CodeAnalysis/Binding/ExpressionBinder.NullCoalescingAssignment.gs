@@ -35,7 +35,7 @@ internal partial class ExpressionBinder {
         Read BoundExpression?,
         Rhs BoundExpression?,
         RhsTargetType TypeSymbol?,
-        NullableType NullableTypeSymbol?,
+        NullableType TypeSymbol?,
         NonNullableReferenceTarget bool,
         IncomingTargetNarrowedType TypeSymbol?
     ) {
@@ -44,35 +44,39 @@ internal partial class ExpressionBinder {
         // on the write side, and surfaces the type to validate nullability.
         var boundRead = BindExpression(syntax.Target)
         var incomingTargetNarrowedType TypeSymbol? = nil
-        if boundRead is BoundVariableExpression{
-            NarrowedType: not nil,
-            Variable: {Type: NullableTypeSymbol or PlatformTypeSymbol}
-        } narrowedVar {
+        if boundRead is BoundVariableExpression{NarrowedType: not nil} narrowedVar &&
+            (
+            narrowedVar.Variable.Type.IsStatedNullable ||
+                narrowedVar.Variable.Type.ReferenceNullability == ReferenceNullabilityKind.Platform
+        ) {
             incomingTargetNarrowedType = narrowedVar.NarrowedType
             boundRead = BoundVariableExpression(narrowedVar.Syntax, narrowedVar.Variable)
-        } else if boundRead is BoundFieldAccessExpression{NarrowedType: not nil} narrowedField &&
-            (narrowedField.SubstitutedType ?? narrowedField.Field.Type) is NullableTypeSymbol or
-            PlatformTypeSymbol {
-            boundRead = if narrowedField.InterfaceType != nil {
-                BoundFieldAccessExpression(
-                    narrowedField.Syntax,
-                    narrowedField.Field,
-                    narrowedField.InterfaceType,
-                    narrowedField.SubstitutedType
-                )
-            } else {
-                BoundFieldAccessExpression(
-                    narrowedField.Syntax,
-                    narrowedField.Receiver,
-                    narrowedField.StructType,
-                    narrowedField.Field,
-                    narrowedField.SubstitutedType
-                )
+        } else if boundRead is BoundFieldAccessExpression{NarrowedType: not nil} narrowedField {
+            let fieldDeclaredType = narrowedField.SubstitutedType ?? narrowedField.Field.Type
+            if fieldDeclaredType.IsStatedNullable ||
+                fieldDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                boundRead = if narrowedField.InterfaceType != nil {
+                    BoundFieldAccessExpression(
+                        narrowedField.Syntax,
+                        narrowedField.Field,
+                        narrowedField.InterfaceType,
+                        narrowedField.SubstitutedType
+                    )
+                } else {
+                    BoundFieldAccessExpression(
+                        narrowedField.Syntax,
+                        narrowedField.Receiver,
+                        narrowedField.StructType,
+                        narrowedField.Field,
+                        narrowedField.SubstitutedType
+                    )
+                }
             }
-        } else if boundRead is BoundClrPropertyAccessExpression{
-            NarrowedType: not nil,
-            EffectiveDeclaredType: NullableTypeSymbol or PlatformTypeSymbol
-        } narrowedClr {
+        } else if boundRead is BoundClrPropertyAccessExpression{NarrowedType: not nil} narrowedClr &&
+            (
+            narrowedClr.EffectiveDeclaredType.IsStatedNullable ||
+                narrowedClr.EffectiveDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform
+        ) {
             boundRead = BoundClrPropertyAccessExpression(
                 narrowedClr.Syntax,
                 narrowedClr.Receiver,
@@ -86,26 +90,29 @@ internal partial class ExpressionBinder {
             )
         }
         if boundRead is BoundErrorExpression || boundRead.Type == TypeSymbol.Error {
+            let _ = ReportUnresolvedTargetlessValues(boundRead)
             let _ = BindExpression(syntax.Value)
             return (nil, nil, nil, nil, false, nil)
         }
-        var nullableType NullableTypeSymbol? = boundRead.Type as NullableTypeSymbol
-        // ADR-0186 §6: `??=` accepts a `T!` left operand and GS0298 does not
-        // fire. GS0298 exists to reject a target that can never be nil, and a
-        // platform target genuinely can be — that is what oblivious means.
-        // The target's `T?` view drives the rest of this method unchanged:
-        // the two wrappers share one CLR representation (§1), so the
-        // synthesized nil test and the write-back are identical.
-        if nullableType == nil && boundRead.Type is PlatformTypeSymbol platformTarget {
-            nullableType = NullableTypeSymbol.Get(platformTarget.UnderlyingType)
+        var nullableType TypeSymbol? = if boundRead.Type.IsStatedNullable {
+            boundRead.Type
+        } else {
+            default(TypeSymbol?)
         }
+        if nullableType == nil && boundRead.Type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            nullableType = NullableTypeSymbol.Get(platformUnderlying)
+        }
+        let unwrappedRead = UnwrapSyntheticReceiverCaptureBlock(boundRead)
         let isNonNullableReferenceTarget = nullableType == nil && Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
-            boundRead is BoundIndexExpression or
+            unwrappedRead is BoundIndexExpression or
                 BoundClrIndexExpression ||
                 (
-                boundRead is BoundUserInstanceCallExpression userIdxRead &&
-                    FindIndexerByGetter(userIdxRead.Receiver.Type, userIdxRead.Method) != nil
+                unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
+                    FindIndexerByGetter(
+                    userIdxRead.ConstrainedInterfaceType ?? userIdxRead.Receiver.Type,
+                    userIdxRead.Method
+                ) != nil
             )
         )
         if nullableType == nil && !isNonNullableReferenceTarget {
@@ -125,6 +132,7 @@ internal partial class ExpressionBinder {
         MergeBranchExpressionNarrowingFrames(beforeRhsFrames)
         intersectNarrowingWithSnapshot?(preRhsSnapshot)
         if boundRhs is BoundErrorExpression || boundRhs.Type == TypeSymbol.Error {
+            let _ = ReportUnresolvedTargetlessValues(boundRhs)
             return (nil, nil, nil, nil, false, nil)
         }
         return (
@@ -172,7 +180,13 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = nullableType?.UnderlyingType
+        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) {
+            nullableUnderlying
+        } else {
+            default(TypeSymbol?)
+        }
         let assignedValueType = if underlying != nil &&
             (
             ProvesNestedNonNil(preConversion, underlying) ||
@@ -183,7 +197,7 @@ internal partial class ExpressionBinder {
             underlying != nil &&
             StatementBinder.AssignmentTypePreservesNarrowing(incomingTargetNarrowedType, underlying) {
             incomingTargetNarrowedType
-        } else if preConversion.Type is PlatformTypeSymbol {
+        } else if preConversion.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             boundRhs.Type
         } else {
             preConversion.Type
@@ -331,7 +345,13 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = nullableType?.UnderlyingType
+        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) {
+            nullableUnderlying
+        } else {
+            default(TypeSymbol?)
+        }
         if underlying != nil &&
             !ProvesNonNil(preConversion.Type, underlying) &&
             TryRewriteNonNilRhsToUnderlying(preConversion, rhsTargetType, underlying, out var rewrittenPreConversion) {
@@ -372,7 +392,7 @@ internal partial class ExpressionBinder {
             underlying != nil &&
             StatementBinder.AssignmentTypePreservesNarrowing(incomingTargetNarrowedType, underlying) {
             incomingTargetNarrowedType
-        } else if preConversion.Type is PlatformTypeSymbol {
+        } else if preConversion.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             boundRhs.Type
         } else {
             preConversion.Type
@@ -470,7 +490,22 @@ internal partial class ExpressionBinder {
         createVariableMutationChecker((BoundExpression) -> (VariableSymbol) -> bool)? = nil,
         assignedValueType TypeSymbol? = nil
     )(Read BoundExpression?, Write BoundExpression?) {
-        let memberReceiver = GetNullCoalescingReceiver(boundRead)
+        var boundRead = boundRead
+        while boundRead is BoundBlockExpression readBlock &&
+            IsSyntheticReceiverCaptureBlock(readBlock) &&
+            readBlock.Expression is {} innerRead {
+            preStatements.AddRange(readBlock.Statements)
+            boundRead = innerRead
+        }
+        let rawMemberReceiver = GetNullCoalescingReceiver(boundRead)
+        let memberReceiver = if rawMemberReceiver is BoundDereferenceExpression{
+            Operand: BoundConditionalAddressExpression condAddr
+        } &&
+            SideEffectSpiller.IsCapturedRuntimeGenericStorageReceiver(rawMemberReceiver) {
+            condAddr.WhenTrueOperand
+        } else {
+            rawMemberReceiver
+        }
         if memberReceiver != nil &&
             !ReceiverTypeIsReference(memberReceiver.Type) &&
             !IsWritableStructFieldReceiver(memberReceiver) {
@@ -559,31 +594,16 @@ internal partial class ExpressionBinder {
                         )
                         return (interfaceRead, interfaceWrite)
                     }
-                    // Issue #947: a read-only (`let`) instance field may be written
-                    // by a compound assignment inside the declaring type's
-                    // constructor when the receiver is `this`; everywhere else the
-                    // read-only field write remains a GS0127 error.
-                    if fieldAccess.Field.IsReadOnly {
-                        let fn FunctionSymbol? = this.function
-                        let inCtor = fn != nil &&
-                            fn.Name == ".ctor" &&
-                            fn.ThisParameter != nil &&
-                            !fieldAccess
-                            .Field
-                            .IsStatic
-                        let receiverIsThis = fieldAccess.Receiver == nil ||
-                            (
-                            fieldAccess.Receiver is BoundVariableExpression rbve &&
-                                fn?.ThisParameter != nil &&
-                                object.ReferenceEquals(rbve.Variable, fn!!.ThisParameter)
-                        )
-                        let declaredByThisType = fieldAccess.StructType == nil ||
-                            fn?.ReceiverType == nil ||
-                            object.ReferenceEquals(fieldAccess.StructType, fn!!.ReceiverType)
-                        if !inCtor || !receiverIsThis || !declaredByThisType {
-                            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, fieldAccess.Field.Name)
-                            return (nil, nil)
-                        }
+                    // Issue #947 / #6319: funnel read-only instance and static field
+                    // null-coalescing writes through the shared permission rule.
+                    if fieldAccess.Field.IsReadOnly &&
+                        !IsReadOnlyFieldAssignmentAllowed(
+                        fieldAccess.Field,
+                        fieldAccess.StructType,
+                        ReceiverExpressionIsThis(fieldAccess.Receiver)
+                    ) {
+                        Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, fieldAccess.Field.Name)
+                        return (nil, nil)
                     }
                     // Issue #2043: a static field's bound read has a null
                     // Receiver (there is no instance to dereference); only
@@ -653,8 +673,11 @@ internal partial class ExpressionBinder {
                     // declares the property.
                     if propAccess.StructType is {} propertyReceiverType &&
                         FindPropertyDeclaringType(propertyReceiverType, propAccess.Property) is {} propertyOwner &&
-                        !AccessibilityChecker
-                        .IsAccessible(propAccess.Property.SetterAccessibility, propertyOwner, function) {
+                        !AccessibilityChecker.IsAccessible(
+                        propAccess.Property.SetterAccessibility,
+                        propertyOwner,
+                        function
+                    ) {
                         Diagnostics.ReportMemberInaccessible(
                             syntax.OperatorToken.Location,
                             propAccess.Property.Name,
@@ -672,7 +695,7 @@ internal partial class ExpressionBinder {
                             (
                             propAccess.Receiver is BoundVariableExpression rbve &&
                                 fn?.ThisParameter != nil &&
-                                object.ReferenceEquals(rbve.Variable, fn!!.ThisParameter)
+                                object.ReferenceEquals(rbve.Variable, fn.ThisParameter)
                         )
                         if !inInitContext || !receiverIsThis {
                             Diagnostics.ReportInitOnlyPropertyAssignment(
@@ -801,6 +824,17 @@ internal partial class ExpressionBinder {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrIdx.Indexer.Name)
                         return (nil, nil)
                     }
+                    if !HasCallableClrSetter(clrIdx.Indexer, clrIdx.Target) {
+                        if !TryReportProtectedClrInstanceMemberWrite(
+                            clrIdx.Indexer.DeclaringType,
+                            clrIdx.Indexer.Name,
+                            clrIdx.Target,
+                            syntax.OperatorToken.Location
+                        ) {
+                            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrIdx.Indexer.Name)
+                        }
+                        return (nil, nil)
+                    }
                     let hasSuspendedClrRhs = rhsHasAwait || AsyncBoundTreeQueries.HasAwait(boundRhs)
                     var hasNonReconstructableClrArg = false
                     for arg in clrIdx.Arguments {
@@ -912,15 +946,14 @@ internal partial class ExpressionBinder {
                 }
             }
             case BoundUserInstanceCallExpression userIdx when FindIndexerByGetter(
-                userIdx.Receiver.Type,
+                userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type,
                 userIdx.Method
             ) is {} userIndexer {
                 {
                     if userIndexer.SetterSymbol == nil &&
                         !(
-                        userIdx
-                            .Receiver
-                            .Type is StructSymbol &&
+                        (userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type) is StructSymbol or
+                            InterfaceSymbol &&
                             userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref}
                     ) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, "this[]")
@@ -940,7 +973,7 @@ internal partial class ExpressionBinder {
                         let inInitContext = fn != nil && (fn.Name == ".ctor" || fn.IsInitOnlySetter)
                         let receiverIsThis = userIdx.Receiver is BoundVariableExpression rbve &&
                             fn?.ThisParameter != nil &&
-                            object.ReferenceEquals(rbve.Variable, fn!!.ThisParameter)
+                            object.ReferenceEquals(rbve.Variable, fn.ThisParameter)
                         if !inInitContext || !receiverIsThis {
                             Diagnostics.ReportInitOnlyPropertyAssignment(syntax.OperatorToken.Location, "this[]")
                             return (nil, nil)
@@ -987,7 +1020,9 @@ internal partial class ExpressionBinder {
                         target,
                         userIdx.Method,
                         args,
-                        userIdx.Type
+                        userIdx.Type,
+                        userIdx.ConstrainedReceiverTypeParameter,
+                        userIdx.ConstrainedInterfaceType
                     )
                     if userIndexer.SetterSymbol is {} setter {
                         let write = BoundUserInstanceCallExpression(
@@ -995,7 +1030,9 @@ internal partial class ExpressionBinder {
                             target,
                             setter,
                             args.Add(boundRhs),
-                            TypeSymbol.Void
+                            TypeSymbol.Void,
+                            userIdx.ConstrainedReceiverTypeParameter,
+                            userIdx.ConstrainedInterfaceType
                         )
                         return (getterCall, write)
                     }
@@ -1064,10 +1101,8 @@ internal partial class ExpressionBinder {
                     // The same derived-member visibility plain `base.P = v` uses:
                     // public, protected, or a friend assembly's internal setter.
                     let setter MethodInfo? = clrBaseProperty.SetMethod
-                    let friendInternals = clrBaseProperty
-                        .DeclaringType
-                        ?.Assembly is {} declaringAssembly &&
-                        $scope.References!!.CanAccessInternalMembers(declaringAssembly)
+                    let friendInternals = clrBaseProperty.DeclaringType?.Assembly is {} declaringAssembly &&
+                        $scope.CanAccessInternalMembers(declaringAssembly)
                     if setter == nil || setter.IsAbstract || !ClrMemberVisibility.IsVisibleFromDerived(
                         setter,
                         friendInternals
@@ -1099,10 +1134,8 @@ internal partial class ExpressionBinder {
     /// @param property The imported property.
     /// @returns `true` when the setter is callable here.
     private func HasCallableClrSetter(property PropertyInfo, receiver BoundExpression?) bool {
-        let friendInternals = property
-            .DeclaringType
-            ?.Assembly is {} declaringAssembly &&
-            $scope.References!!.CanAccessInternalMembers(declaringAssembly)
+        let friendInternals = property.DeclaringType?.Assembly is {} declaringAssembly &&
+            $scope.CanAccessInternalMembers(declaringAssembly)
         let visible MethodInfo? = if IsFamilyAccessibleClrMember(property.DeclaringType, receiver) {
             ClrMemberVisibility.GetDerivedVisibleSetter(property, friendInternals)
         } else {
@@ -1177,6 +1210,9 @@ internal partial class ExpressionBinder {
         preStatements ImmutableArray[BoundStatement].Builder,
         forceCapture bool
     ) BoundExpression {
+        if SideEffectSpiller.IsCapturedRuntimeGenericStorageReceiver(receiver) {
+            return receiver
+        }
         if ReceiverTypeIsReference(receiver.Type) {
             return CaptureReceiver(anchor, receiver, preStatements, forceCapture)
         }
@@ -1341,9 +1377,7 @@ internal partial class ExpressionBinder {
             }
             case block is BoundBlockExpression {
                 if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultVar} &&
-                    resultVar
-                    .Name
-                    .StartsWith("<blockResult", StringComparison.Ordinal) &&
+                    resultVar.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                     TryRewriteNonNilCleanupBlockResult(
                     block.Statements,
                     resultVar,
@@ -1377,13 +1411,8 @@ internal partial class ExpressionBinder {
                     !ProvesNonNil(op.Type, underlying) {
                     return false
                 }
-                let rightLocation = coalesce
-                    .Right
-                    .Syntax
-                    ?.Location ??
-                    coalesce
-                    .Syntax
-                    ?.Location ??
+                let rightLocation = coalesce.Right.Syntax?.Location ??
+                    coalesce.Syntax?.Location ??
                     default(TextLocation)
                 let convertedRight = if rewrittenRight!!.Type == op.Type || rewrittenRight!!.Type == TypeSymbol.Never {
                     rewrittenRight!!
@@ -1474,14 +1503,29 @@ internal partial class ExpressionBinder {
     }
 
     shared {
-        private func GetNullCoalescingReceiver(read BoundExpression) BoundExpression? -> switch read {
+        private func IsSyntheticReceiverCaptureBlock(block BoundBlockExpression) bool ->
+        block.IsSyntheticCapture || block.Syntax is not BlockExpressionSyntax
+
+        private func UnwrapSyntheticReceiverCaptureBlock(expression BoundExpression) BoundExpression {
+            var current = expression
+            while current is BoundBlockExpression block &&
+                IsSyntheticReceiverCaptureBlock(block) &&
+                block.Expression is {} inner {
+                current = inner
+            }
+            return current
+        }
+
+        private func GetNullCoalescingReceiver(
+            read BoundExpression
+        ) BoundExpression? -> switch UnwrapSyntheticReceiverCaptureBlock(read) {
             case field is BoundFieldAccessExpression: field.Receiver
             case property is BoundPropertyAccessExpression: property.Receiver
             case imported is BoundClrPropertyAccessExpression: imported.Receiver
             case tuple is BoundTupleElementAccessExpression: tuple.Receiver
             case index is BoundClrIndexExpression: index.Target
             case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
-                userCall.Receiver.Type,
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
                 userCall.Method
             ) != nil: userCall.Receiver
             default: default(BoundExpression?)
@@ -1498,7 +1542,7 @@ internal partial class ExpressionBinder {
         /// @param underlying The target's underlying non-nullable type.
         /// @returns `true` when the value is statically non-nil.
         private func ProvesNonNil(valueType TypeSymbol?, underlying TypeSymbol) bool -> valueType != nil &&
-            valueType is not PlatformTypeSymbol &&
+            valueType.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             StatementBinder.AssignmentTypePreservesNarrowing(valueType, underlying)
 
         private func ProvesNestedNonNil(
@@ -1543,9 +1587,7 @@ internal partial class ExpressionBinder {
                 }
                 case block is BoundBlockExpression {
                     if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultVar} &&
-                        resultVar
-                        .Name
-                        .StartsWith("<blockResult", StringComparison.Ordinal) {
+                        resultVar.Name.StartsWith("<blockResult", StringComparison.Ordinal) {
                         return CleanupBlockResultProvesNonNil(block.Statements, resultVar, rhsTargetType, underlying)
                     }
                     return RhsArmsProveNonNil(block.Expression, rhsTargetType, underlying)
@@ -1633,8 +1675,8 @@ internal partial class ExpressionBinder {
             if getter == nil {
                 return nil
             }
-            let rawType = if receiverType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let rawType = if receiverType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                nullableUnderlying
             } else {
                 receiverType
             }
@@ -1693,6 +1735,9 @@ internal partial class ExpressionBinder {
                     case BoundDereferenceExpression{Operand: {} operand} {
                         current = operand
                     }
+                    case BoundConditionalAddressExpression{WhenTrueOperand: {} whenTrue} {
+                        current = whenTrue
+                    }
                     case BoundVariableExpression{Variable: {} variable} when variable.IsReadOnly ||
                         RefCapabilities.IsReadOnlyReference(current) {
                         return variable.Name
@@ -1724,7 +1769,7 @@ internal partial class ExpressionBinder {
         private func GetNullCoalescingTargetMemberName(
             boundRead BoundExpression,
             targetSyntax ExpressionSyntax
-        ) string -> switch boundRead {
+        ) string -> switch UnwrapSyntheticReceiverCaptureBlock(boundRead) {
             case field is BoundFieldAccessExpression: field.Field.Name
             case property is BoundPropertyAccessExpression: property.Property.Name
             case clr is BoundClrPropertyAccessExpression: clr.Member.Name
@@ -1737,7 +1782,7 @@ internal partial class ExpressionBinder {
             }
             case index is BoundClrIndexExpression: index.Indexer.Name
             case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
-                userCall.Receiver.Type,
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
                 userCall.Method
             ) != nil: "this[]"
             default: targetSyntax.SyntaxTree.Text.ToString(targetSyntax.Span)

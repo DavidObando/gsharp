@@ -50,7 +50,17 @@ class BoundClrConstructorCallExpression : BoundExpression {
         get;
     }
 
+    /// Gets the candidate constructors considered before binding (#6223).
+    internal prop ConstructorGroup ImmutableArray[object] {
+        get;
+        set;
+    }
+
     private var _type TypeSymbol
     override prop Type TypeSymbol -> _type
     override prop Kind BoundNodeKind -> BoundNodeKind.ClrConstructorCallExpression
+
+    /// Creates a copy of this constructor call with rewritten arguments.
+    internal func WithArguments(arguments ImmutableArray[BoundExpression]) BoundClrConstructorCallExpression ->
+    BoundClrConstructorCallExpression(Syntax, ClrType, Constructor, arguments, _type, ArgumentRefKinds)
 }

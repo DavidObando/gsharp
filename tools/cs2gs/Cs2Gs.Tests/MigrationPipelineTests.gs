@@ -325,7 +325,7 @@ open class MigrationPipelineTests {
                 generatedProjectPath,
                 "-c",
                 "Release",
-                "-p:RestoreConfigFile=" + Path.Combine(repoRoot, "nuget.config")
+                "-p:RestoreConfigFile=" + GsharpTestProjectRunner.ResolveRestoreConfigFile(projectDir, repoRoot)
             },
             projectDir,
             TimeSpan.FromMinutes(5)
@@ -528,7 +528,7 @@ public delegate void GlobalCallback();`)
             Assert.NotNull(method)
             let result IReadOnlyDictionary[string, List[TriageRetryEntry]]? = cast[
                 IReadOnlyDictionary[string, List[TriageRetryEntry]]
-            ](method!!.Invoke(nil, []object{outputRoot, "2026-01-02T00-00-00Z_bbbbbb"}))
+            ](method!!.Invoke(nil, []object? {outputRoot, "2026-01-02T00-00-00Z_bbbbbb"}))
             let entry = Assert.Single(Assert.Single(result!!).Value)
             Assert.Equal("2026-01-01T00-00-00Z_aaaaaa", entry.RunId)
             Assert.Single(result!!) // exactly the one real fingerprint, nothing from the decoys

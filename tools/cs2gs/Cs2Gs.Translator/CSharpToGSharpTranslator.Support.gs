@@ -33,6 +33,8 @@ partial class CSharpToGSharpTranslator {
                 FieldInitializers = Dictionary[string, GExpression]()
                 BodyFieldInitializers = Dictionary[IPropertySymbol, GExpression](SymbolEqualityComparer.Default)
                 ResidualInitStatements = List[GStatement]()
+                InstanceSynthHelpers = List[MethodDeclaration]()
+                StaticSynthHelpers = List[MethodDeclaration]()
             }
 
             prop Constructor ConstructorDeclarationSyntax? {
@@ -100,6 +102,16 @@ partial class CSharpToGSharpTranslator {
                 init;
             }
 
+            prop InstanceSynthHelpers IReadOnlyList[MethodDeclaration] {
+                get;
+                init;
+            }
+
+            prop StaticSynthHelpers IReadOnlyList[MethodDeclaration] {
+                get;
+                init;
+            }
+
             shared {
                 let None ConstructorLift = ConstructorLift()
             }
@@ -161,7 +173,7 @@ partial class CSharpToGSharpTranslator {
         // A class rather than a nullable tuple so the self-migrated G# needs
         // no tuple conversion and no nil array.
         private class PositionalSlots {
-            init(isTuple bool, names[]string, members[]ISymbol, failures[]string) {
+            init(isTuple bool, names[]string?, members[]ISymbol?, failures[]string?) {
                 this.IsTuple = isTuple
                 this.Names = names
                 this.Members = members
@@ -172,15 +184,15 @@ partial class CSharpToGSharpTranslator {
                 get;
             }
 
-            prop Names[]string {
+            prop Names[]string? {
                 get;
             }
 
-            prop Members[]ISymbol {
+            prop Members[]ISymbol? {
                 get;
             }
 
-            prop Failures[]string {
+            prop Failures[]string? {
                 get;
             }
         }

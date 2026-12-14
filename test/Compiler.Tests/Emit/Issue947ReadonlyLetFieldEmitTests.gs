@@ -186,6 +186,364 @@ Console.WriteLine(p.x)`
         }
     }
 
+    @Fact
+    func SharedLetField_AssignedInOwnSharedInit_RunsOnceAndVerifies() {
+        // Issue #6319: assigning an owning type's static `let` field directly inside
+        // `shared { init { ... } }` (bare, own-qualified, compound, null-coalescing,
+        // multi-assignment, struct-member write, shared class, partial class, struct,
+        // generic open self-construction, and nested generic) must compile, strictly
+        // verify, execute `.cctor` side effects once, and retain CLR `InitOnly`.
+        let source = `package P
+import System
+
+struct Pair {
+    var X int32
+    func Bump() int32 {
+        X = X + 1
+        return X
+    }
+}
+
+class A {
+    shared {
+        private let T int32
+        private let Q int32
+        private let Overwritten int32 = 10
+        private let Label string?
+        private let M int32
+        private let N int32
+        private let Holder Pair
+        init {
+            T = 5
+            A.Q = 7
+            Overwritten = 12
+            A.Overwritten += 3
+            Label ??= "ok"
+            M, N = 13, 14
+            Holder.X = 15
+        }
+    }
+    func Read() string -> "${T}:${Q}:${Overwritten}:${Label}:${M}:${N}:${Holder.X}"
+}
+
+class B {
+    shared {
+        private let U int32
+        init {
+            Console.WriteLine(1)
+            U = 6
+        }
+    }
+    func Read() int32 -> U
+}
+
+shared class S {
+    private let V int32
+    init {
+        V = 8
+    }
+    func Read() int32 -> V
+}
+
+struct Val {
+    shared {
+        private let W int32
+        init {
+            Val.W = 9
+        }
+        func Read() int32 -> W
+    }
+}
+
+partial class Part {
+    shared {
+        private let Z int32
+    }
+}
+
+partial class Part {
+    shared {
+        init {
+            Z = 16
+        }
+        func Read() int32 -> Z
+    }
+}
+
+class Box[T] {
+    shared {
+        private let Tag int32
+        private let Info string
+        public let Holder Pair
+        public let Observed int32
+        init {
+            Tag = 20
+            Box[T].Tag += 1
+            Box[T].Info = typeof(T).Name
+            Holder = Pair{X: 10}
+            Holder.X = 11
+            Box[T].Holder.X = 12
+            Observed = Box[int32].Holder.Bump()
+        }
+        func Read() string -> "${Tag}:${Info}:${Holder.X}:${Observed}"
+    }
+}
+
+class Outer[U] {
+    class Inner[T] {
+        shared {
+            private let Key string
+            init {
+                Outer[U].Inner[T].Key = "${typeof(U).Name}-${typeof(T).Name}"
+            }
+            func Read() string -> Key
+        }
+    }
+}
+
+func Main() {
+    Console.WriteLine(A().Read())
+    Console.WriteLine(B().Read())
+    Console.WriteLine(B().Read())
+    Console.WriteLine(S.Read())
+    Console.WriteLine(Val.Read())
+    Console.WriteLine(Part.Read())
+    Console.WriteLine(Box[int32].Read())
+    Console.WriteLine(Box[string].Read())
+    Console.WriteLine(Box[int32].Holder.X)
+    Console.WriteLine(Outer[int32].Inner[string].Read())
+}`
+        let tempDir = Directory.CreateTempSubdirectory("gs_issue6319_pos_").FullName
+        try {
+            let outPath = Path.Combine(tempDir, "test.dll")
+            let (exit, output) = Compile(source, outPath, tempDir)
+            Assert.True(exit == 0, "gsc failed: $output")
+            Assert.True(File.Exists(outPath))
+            IlVerifier.Verify(outPath)
+            let stdout = RunEmitted(outPath, tempDir)
+            let expected = string.Join(
+                Environment.NewLine,
+                []string{
+                    "5:7:15:ok:13:14:15",
+                    "1",
+                    "6",
+                    "6",
+                    "8",
+                    "9",
+                    "16",
+                    "21:Int32:12:13",
+                    "21:String:12:13",
+                    "12",
+                    "Int32-String",
+                    ""
+                }
+            )
+            Assert.Equal(expected, stdout)
+            let alc = AssemblyLoadContext("issue6319-initonly", isCollectible: true)
+            try {
+                let asm = alc.LoadFromStream(MemoryStream(File.ReadAllBytes(outPath)))
+                let typeA = asm.GetTypes().Single((t Type) -> t.Name == "A")
+                let fieldT = typeA.GetField("T", BindingFlags.NonPublic | BindingFlags.Static) ??
+                    throw InvalidOperationException("field 'T' not found")
+                Assert.True(fieldT.IsInitOnly, "shared `let` field must retain CLR InitOnly")
+                Assert.True(fieldT.IsStatic, "shared `let` field must be static")
+                Assert.NotNull(typeA.TypeInitializer)
+                Assert.Equal(0, int32(typeA.Attributes & TypeAttributes.BeforeFieldInit))
+                let typeBox = asm.GetTypes().Single((t Type) -> t.Name == "Box`1")
+                let fieldTag = typeBox.GetField("Tag", BindingFlags.NonPublic | BindingFlags.Static) ??
+                    throw InvalidOperationException("field 'Tag' not found")
+                Assert.True(fieldTag.IsInitOnly, "generic shared `let` field must retain CLR InitOnly")
+                let fieldHolder = typeBox.GetField("Holder", BindingFlags.Public | BindingFlags.Static) ??
+                    throw InvalidOperationException("field 'Holder' not found")
+                Assert.True(fieldHolder.IsInitOnly, "generic shared readonly struct field must retain CLR InitOnly")
+            } finally {
+                alc.Unload()
+            }
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func SharedLetField_ForbiddenWrites_ReportGS0127WithExactSpansAndNoImage() {
+        // Issue #6319 negative controls: outside own direct `shared { init { ... } }`,
+        // static `let` fields remain read-only (`GS0127`) with no emitted image.
+        let source = `package P
+import System
+
+struct Pair {
+    var X int32
+}
+
+open class Base {
+    shared {
+        protected let B int32
+        init {
+            B = 1
+        }
+    }
+}
+
+class Other {
+    shared {
+        public let X int32
+        init {
+            X = 2
+        }
+    }
+}
+
+class Host : Base {
+    shared {
+        private let T int32
+        private let N string?
+        private let Holder Pair
+        private const C int32 = 1
+        private let BadInit int32 = {
+            T = 16
+            0
+        }
+        init {
+            let f = () -> {
+                T = 4
+            }
+            let g = func() {
+                T = 5
+            }
+            func Set() {
+                T = 6
+            }
+            Base.B = 7
+            Host.B = 8
+            Other.X = 12
+            C = 15
+            let loc = 1
+            loc = 2
+            String.Empty = "x"
+            f()
+            g()
+            Set()
+        }
+        func SharedMethod() {
+            T = 1
+            T += 1
+            N ??= "x"
+            Holder.X = 1
+        }
+        prop SharedProp int32 {
+            get {
+                T = 3
+                return T
+            }
+        }
+    }
+    init() {
+        T = 2
+    }
+    class Nested {
+        shared {
+            public let InnerField int32
+            init {
+                T = 9
+                Host.T = 10
+                InnerField = 1
+            }
+        }
+    }
+}
+
+class OuterHost {
+    shared {
+        init {
+            Nested.InnerField = 11
+        }
+    }
+    class Nested {
+        shared {
+            public let InnerField int32
+            init {
+                InnerField = 1
+            }
+        }
+    }
+}
+
+class Box[T] {
+    shared {
+        public let Tag int32
+        public let Holder Pair
+        init {
+            Box[int32].Tag = 13
+            Box[int32].Holder.X = 14
+        }
+    }
+}
+
+class GenOuter[U] {
+    class GenInner[T] {
+        shared {
+            public let V int32
+            init {
+                GenOuter[int32].GenInner[T].V = 17
+            }
+        }
+    }
+}`
+        let tempDir = Directory.CreateTempSubdirectory("gs_issue6319_neg_").FullName
+        try {
+            let outPath = Path.Combine(tempDir, "test.dll")
+            let (exit, output) = Compile(source, outPath, tempDir)
+            Assert.NotEqual(0, exit)
+            Assert.False(File.Exists(outPath), "rejected program must emit no output image")
+            let expectedSpans = []string{
+                "test.gs(33,15,33,16): error GS0127: Variable 'T'",
+                "test.gs(38,19,38,20): error GS0127: Variable 'T'",
+                "test.gs(41,19,41,20): error GS0127: Variable 'T'",
+                "test.gs(44,19,44,20): error GS0127: Variable 'T'",
+                "test.gs(46,20,46,21): error GS0127: Variable 'B'",
+                "test.gs(47,20,47,21): error GS0127: Variable 'B'",
+                "test.gs(48,21,48,22): error GS0127: Variable 'X'",
+                "test.gs(49,15,49,16): error GS0127: Variable 'C'",
+                "test.gs(51,17,51,18): error GS0127: Variable 'loc'",
+                "test.gs(52,26,52,27): error GS0127: Variable 'Empty'",
+                "test.gs(58,15,58,16): error GS0127: Variable 'T'",
+                "test.gs(59,15,59,17): error GS0127: Variable 'T'",
+                "test.gs(60,15,60,18): error GS0127: Variable 'N'",
+                "test.gs(61,22,61,23): error GS0127: Variable 'Holder'",
+                "test.gs(65,19,65,20): error GS0127: Variable 'T'",
+                "test.gs(71,11,71,12): error GS0127: Variable 'T'",
+                "test.gs(77,19,77,20): error GS0127: Variable 'T'",
+                "test.gs(78,24,78,25): error GS0127: Variable 'T'",
+                "test.gs(88,31,88,32): error GS0127: Variable 'InnerField'",
+                "test.gs(106,28,106,29): error GS0127: Variable 'Tag'",
+                "test.gs(117,47,117,48): error GS0127: Variable 'V'"
+            }
+            Assert.NotEmpty(expectedSpans)
+            for expectedSpan in expectedSpans {
+                Assert.Contains(expectedSpan, output, StringComparison.Ordinal)
+            }
+            // Closed generic struct-member write (`Box[int32].Holder.X = 14`) must also be rejected.
+            Assert.Contains("test.gs(107,33,107,34): error GS0499:", output, StringComparison.Ordinal)
+            // Interface `shared` blocks do not support `init` blocks (`GS0330`), so interface static
+            // `let` fields remain declaration-initializer-only.
+            let ifaceOutPath = Path.Combine(tempDir, "iface.dll")
+            let (ifaceExit, ifaceOutput) = Compile(`package P
+interface I {
+    shared {
+        let X int32
+        init {
+            X = 1
+        }
+    }
+}`, ifaceOutPath, tempDir)
+            Assert.NotEqual(0, ifaceExit)
+            Assert.False(File.Exists(ifaceOutPath), "rejected interface shared init must emit no output image")
+            Assert.Contains("test.gs(5,9,5,13): error GS0330:", ifaceOutput, StringComparison.Ordinal)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
     shared {
         private func Emit(source string) IReadOnlyList[Diagnostic] {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue947.gs"))
@@ -202,29 +560,33 @@ Console.WriteLine(p.x)`
                 let (exit, output) = Compile(source, outPath, tempDir)
                 Assert.True(exit == 0, "gsc failed: $output")
                 IlVerifier.Verify(outPath)
-                let psi = ProcessStartInfo("dotnet"){
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    WorkingDirectory = tempDir
-                }
-                psi.ArgumentList.Add("exec")
-                psi.ArgumentList.Add("--runtimeconfig")
-                psi.ArgumentList.Add(Path.ChangeExtension(outPath, ".runtimeconfig.json"))
-                psi.ArgumentList.Add(outPath)
-                using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec")
-                let stdout = proc.StandardOutput.ReadToEnd()
-                let stderr = proc.StandardError.ReadToEnd()
-                Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out")
-                Assert.True(proc.ExitCode == 0, (`exited ` + "${proc.ExitCode}" + `
+                return RunEmitted(outPath, tempDir)
+            } finally {
+                TryDeleteDirectory(tempDir)
+            }
+        }
+
+        private func RunEmitted(outPath string, tempDir string) string {
+            let psi = ProcessStartInfo("dotnet"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = tempDir
+            }
+            psi.ArgumentList.Add("exec")
+            psi.ArgumentList.Add("--runtimeconfig")
+            psi.ArgumentList.Add(Path.ChangeExtension(outPath, ".runtimeconfig.json"))
+            psi.ArgumentList.Add(outPath)
+            using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec")
+            let stdout = proc.StandardOutput.ReadToEnd()
+            let stderr = proc.StandardError.ReadToEnd()
+            Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out")
+            Assert.True(proc.ExitCode == 0, (`exited ` + "${proc.ExitCode}" + `
 stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-                return stdout.ReplaceLineEndings(Environment.NewLine)
-            } finally {
-                TryDeleteDirectory(tempDir)
-            }
+            return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
         private func Compile(source string, outPath string, tempDir string)(Exit int32, Output string) {

@@ -109,10 +109,10 @@ shared class MoveNextBodyRewriter {
             // Everything that targets exprReturnLabel must be INSIDE the try
             // because br cannot leave a protected region.
             let tryBodyStatements = ImmutableArray.CreateBuilder[BoundStatement]()
-            EmitStateDispatch(tryBodyStatements, tryDispatch)
             // Rewritten user body.
             let rewriter = MoveNextBodyRewriter.RewriteContext.InnerRewriter(this, tryDispatch)
             let rewrittenBody = rewriter.RewriteStatement(plan.LoweredBody)
+            EmitStateDispatch(tryBodyStatements, tryDispatch, FindLeadingLabel(rewrittenBody))
             if rewrittenBody is BoundBlockStatement block {
                 tryBodyStatements.AddRange(block.Statements)
             } else {
@@ -151,12 +151,30 @@ shared class MoveNextBodyRewriter {
             )
         }
 
-        private func EmitStateDispatch(statements ImmutableArray[BoundStatement].Builder, tryDispatch TryDispatchPlan) {
+        private func EmitStateDispatch(
+            statements ImmutableArray[BoundStatement].Builder,
+            tryDispatch TryDispatchPlan,
+            fallthroughLabel BoundLabel?
+        ) {
             statements.Add(BoundLabelStatement(nil, plan.MoveNextPlan.DispatchLabel))
             if plan.MoveNextPlan.AwaitResumePoints.IsEmpty {
                 return
             }
-            for rp in plan.MoveNextPlan.AwaitResumePoints {
+            let points = plan.MoveNextPlan.AwaitResumePoints
+            var emitCount = points.Length
+            // Trim trailing branches to the immediately following label: falling through
+            // reaches the same label without emitting a zero-offset conditional branch
+            // onto a nested try start (which crashes .NET 11 RyuJIT on try/catch/finally).
+            while emitCount > 0 {
+                let rp = points[emitCount - 1]
+                let target = tryDispatch.GetOuterDispatchTarget(rp.State) ?? rp.ResumeLabel
+                if !object.ReferenceEquals(target, fallthroughLabel) {
+                    break
+                }
+                emitCount--
+            }
+            for var i = 0; i < emitCount; i++ {
+                let rp = points[i]
                 // If this await is inside a user try, route to the outermost
                 // containing try's entry label (placed just before that try);
                 // otherwise jump directly to the resume label.
@@ -173,6 +191,33 @@ shared class MoveNextBodyRewriter {
                 )
                 statements.Add(BoundConditionalGotoStatement(nil, target, condition, jumpIfTrue: true))
             }
+        }
+
+        private func FindLeadingLabel(statement BoundStatement) BoundLabel? {
+            let (label, _) = FindLeadingLabelCore(statement)
+            return label
+        }
+
+        private func FindLeadingLabelCore(statement BoundStatement)(Label BoundLabel?, EmitsCode bool) {
+            if statement is BoundLabelStatement labelStmt {
+                return (labelStmt.Label, false)
+            }
+            if statement is BoundLocalFunctionDeclaration {
+                return (nil, false)
+            }
+            if statement is BoundBlockStatement block {
+                for stmt in block.Statements {
+                    let (label, emitsCode) = FindLeadingLabelCore(stmt)
+                    if label != nil {
+                        return (label, false)
+                    }
+                    if emitsCode {
+                        return (nil, true)
+                    }
+                }
+                return (nil, false)
+            }
+            return (nil, true)
         }
 
         private func BuildCatchBody(exLocal LocalVariableSymbol) BoundBlockStatement {
@@ -250,6 +295,7 @@ shared class MoveNextBodyRewriter {
             private let ctx RewriteContext
             private let tryDispatch TryDispatchPlan
             private var aliasOrdinal int32
+            private var finallySkipOrdinal int32
 
             init(ctx RewriteContext, tryDispatch TryDispatchPlan) {
                 this.ctx = ctx
@@ -444,8 +490,7 @@ shared class MoveNextBodyRewriter {
                 if rewrittenTargetExpression != node.TargetExpression || !rewrittenIndices.SequenceEqual(
                     node.Indices
                 ) ||
-                    rewrittenValue != node
-                    .Value {
+                    rewrittenValue != node.Value {
                     // Preserve the node's form (see #3333): the expression-target
                     // form carries no Target.
                     return if node.TargetExpression != nil {
@@ -632,7 +677,13 @@ shared class MoveNextBodyRewriter {
                 }
                 let newTryBodyStmts = ImmutableArray.CreateBuilder[BoundStatement]()
                 if !dispatchEntries.IsDefaultOrEmpty {
-                    for entry in dispatchEntries {
+                    let leadingLabel = ctx.FindLeadingLabel(result.TryBlock)
+                    var emitCount = dispatchEntries.Length
+                    while emitCount > 0 && object.ReferenceEquals(dispatchEntries[emitCount - 1].Target, leadingLabel) {
+                        emitCount--
+                    }
+                    for var i = 0; i < emitCount; i++ {
+                        let entry = dispatchEntries[i]
                         let cond = BoundBinaryExpression(
                             nil,
                             BoundVariableExpression(nil, ctx.cachedStateLocal),
@@ -655,11 +706,12 @@ shared class MoveNextBodyRewriter {
                 } else {
                     newTryBodyStmts.Add(result.TryBlock)
                 }
+                let guardedFinally = GuardFinally(result.FinallyBlock, !dispatchEntries.IsDefaultOrEmpty)
                 let rebuiltTry = BoundTryStatement(
                     nil,
                     BoundBlockStatement(nil, newTryBodyStmts.ToImmutable()),
                     result.CatchClauses,
-                    result.FinallyBlock
+                    guardedFinally
                 )
                 if entryLabel == nil {
                     return rebuiltTry
@@ -669,6 +721,36 @@ shared class MoveNextBodyRewriter {
                     nil,
                     ImmutableArray.Create[BoundStatement](BoundLabelStatement(nil, entryLabel), rebuiltTry)
                 )
+            }
+
+            private func GuardFinally(finallyBlock BoundStatement?, hasAwaits bool) BoundStatement? {
+                if finallyBlock == nil || !hasAwaits {
+                    return finallyBlock
+                }
+                // Async suspension leaves the protected region with cachedState >= 0;
+                // normal, return, branch, throw, and rethrow exits have cachedState < 0 (#6476).
+                // MoveNextBodyRewriter runs post-Lowerer, so emit a conditional goto + label
+                // rather than a BoundIfStatement.
+                let skipLabel = BoundLabel("<>sm_finally_skip_" + (finallySkipOrdinal++).ToString())
+                let notSuspended = BoundBinaryExpression(
+                    nil,
+                    BoundVariableExpression(nil, ctx.cachedStateLocal),
+                    Invariant.Required(
+                        BoundBinaryOperator.Bind(SyntaxKind.LessToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                        "int32 less-than operator exists for async finally suspension guard",
+                        expression: "BoundBinaryOperator.Bind(SyntaxKind.LessToken, TypeSymbol.Int32, TypeSymbol.Int32)"
+                    ),
+                    RewriteContext.Literal(StateMachineStates.FirstResumableAsyncState)
+                )
+                let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
+                stmts.Add(BoundConditionalGotoStatement(nil, skipLabel, notSuspended, jumpIfTrue: false))
+                if finallyBlock is BoundBlockStatement block {
+                    stmts.AddRange(block.Statements)
+                } else {
+                    stmts.Add(finallyBlock)
+                }
+                stmts.Add(BoundLabelStatement(nil, skipLabel))
+                return BoundBlockStatement(nil, stmts.ToImmutable())
             }
 
             protected override func RewriteAwaitExpression(node BoundAwaitExpression) BoundExpression {
@@ -687,17 +769,16 @@ shared class MoveNextBodyRewriter {
                 if !ctx.awaitResumeMap.TryGetValue(awaitExpr, out var resumePoint) {
                     throw InvalidOperationException("Await expression has no assigned resume state.")
                 }
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type?.ClrType)
+                let shape AwaitableShape? = AwaitableShape.Resolve(awaitExpr.Expression?.Type, ctx.plan.References)
                 if shape == nil {
                     throw InvalidOperationException(
                         "Cannot resolve awaitable shape for type '${awaitExpr.Expression?.Type?.Name}'."
                     )
                 }
                 let awaiterClrType = shape.AwaiterType
-                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    awaiterClrType,
-                    NullabilityFreeReason.EmitShape
-                )
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ??
+                    shape.SubstitutedAwaiterType ??
+                    TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
                 let awaiterLocal = LocalVariableSymbol(
                     "<>awaiter_" + resumePoint.State.ToString(),
                     isReadOnly: false,
@@ -722,28 +803,17 @@ shared class MoveNextBodyRewriter {
                     )
                 )
                 var getAwaiterReceiver BoundExpression
-                let awaitableClrType Type? = awaitExpr.Expression?.Type?.ClrType
-                if awaitableClrType != nil && awaitableClrType.IsValueType {
+                let awaitableType = awaitExpr.Expression?.Type
+                if awaitableType != nil && MetadataTypeSymbolQueries.IsValueType(awaitableType) {
                     // Value-type awaitables require a managed pointer (byref) for the
                     // instance GetAwaiter() call. Spill to a temp local and take address.
-                    // Issue #2195: use the operand's SYMBOLIC type (e.g.
+                    // Issue #2195: use the operand's symbolic type (e.g.
                     // `ValueTask[Box]` / `ValueTask[T]`) for the spill temp rather
-                    // than its erased CLR type (`ValueTask<object>`). The symbolic
-                    // type argument is erased to `object` for a same-compilation
-                    // user type or an open type parameter; typing the temp with the
-                    // erased shape produced unverifiable IL (a `ValueTask<Box>`
-                    // value stored into a `ValueTask<object>` slot) that also failed
-                    // to load (`BadImageFormatException`) inside a generic async
-                    // lambda closure. The reference-type awaitable path below
-                    // already threads the symbolic operand type through unchanged.
-                    let awaitableTypeSymbol = awaitExpr.Expression?.Type ?? TypeSymbol.FromClrTypeWithoutNullability(
-                        awaitableClrType,
-                        NullabilityFreeReason.EmitShape
-                    )
+                    // than its erased CLR type (`ValueTask<object>`).
                     let tempLocal = LocalVariableSymbol(
                         "<>awaitable_" + resumePoint.State.ToString(),
                         isReadOnly: false,
-                        awaitableTypeSymbol
+                        awaitableType
                     )
                     ctx.allLocals.Add(tempLocal)
                     // ADR-0174 P3-8: the first statement of the await sequence
@@ -873,7 +943,7 @@ shared class MoveNextBodyRewriter {
                     resultType,
                     ImmutableArray[BoundExpression].Empty
                 )
-                let hasResult = resultType != TypeSymbol.Void && !resultType.ClrType.IsSameAs(typeof(Void))
+                let hasResult = !MetadataTypeSymbolQueries.IsVoidType(resultType)
                 if resultTarget != nil && hasResult {
                     if TryGetHoistedField(resultTarget, out var targetField) {
                         stmts.Add(RewriteContext.Stmt(ctx.WriteField(targetField, getResultCall)))

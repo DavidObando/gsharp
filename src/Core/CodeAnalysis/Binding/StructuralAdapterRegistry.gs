@@ -23,6 +23,7 @@ internal class StructuralAdapterRegistry {
     internal prop CollectedProtocolCoverage ImmutableDictionary[string, bool]?
     internal prop ProtocolCoverageFailed bool
     internal prop HasNativeProtocolDeclarations bool
+    internal prop HasFixedArrayValidationFailure bool
 
     internal prop Types List[StructSymbol] {
         get;

@@ -90,7 +90,7 @@ func SpanColors(items List[Color]) int32 {
 }
 func SpanTuples(items List[(A int64, B object?)]) int64 {
     var s int64 = 0
-    let view Span[(A int64, B object)] = CollectionsMarshal.AsSpan(items)
+    let view Span[(A int64, B object?)] = CollectionsMarshal.AsSpan(items)
     for t in view {
         s += t.A
         if t.B == nil {
@@ -133,7 +133,7 @@ func ReadOnlyColors(items List[Color]) int32 {
 }
 func ReadOnlyTuples(items List[(A int64, B object?)]) int64 {
     var s int64 = 0
-    let view ReadOnlySpan[(A int64, B object)] = ReadOnlySpan[(A int64, B object)](items.ToArray())
+    let view ReadOnlySpan[(A int64, B object?)] = ReadOnlySpan[(A int64, B object?)](items.ToArray())
     for t in view {
         s += t.A
     }
@@ -207,14 +207,14 @@ func SpanNodesEarlyReturn(items []Node) int32 {
             3,
             GetMethod(program, "SpanGeneric").MakeGenericMethod(typeof(string)).Invoke(
                 nil,
-                []object{[]string{"a", "b", "c"}}
+                []object? {[]string{"a", "b", "c"}}
             )
         )
         Assert.Equal(
             2,
             GetMethod(program, "ReadOnlyGeneric").MakeGenericMethod(typeof(string)).Invoke(
                 nil,
-                []object{[]string{"a", "b"}}
+                []object? {[]string{"a", "b"}}
             )
         )
     }
@@ -236,9 +236,9 @@ func SpanNodesEarlyReturn(items []Node) int32 {
             return method.Invoke(
                 nil,
                 if method.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{argument!!}
+                    []object? {argument}
                 }
             )
         }
@@ -259,7 +259,7 @@ func SpanNodesEarlyReturn(items []Node) int32 {
             let methodArguments = if method.IsGenericMethodDefinition {
                 method.GetGenericArguments()
             } else {
-                default([]Type?)
+                default([]?Type)
             }
             let calls = List[MethodBase]()
             for instruction in IlInstructionReader.Read(il) {

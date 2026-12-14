@@ -5,6 +5,7 @@
 
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.BuildTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.GsgenTask" />
+  <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.ResolveReferencedGsharpRuntimesTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.WriteGsharpAssemblyInfoTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.WriteGsharpHotReloadArtifactsTask" />
 
@@ -15,9 +16,10 @@
     <CompileDependsOn>$(CompileDependsOn);AfterCompile</CompileDependsOn>
 
     <!-- Phase 7.7b: hook into the NuGet Pack infrastructure so dotnet pack
-         includes the reference assembly under ref/<tfm>/. The runtime assembly
-         under lib/<tfm>/ is handled by the standard Microsoft.NET.Sdk pack. -->
-    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_GsharpGetRefAssemblyForPack</TargetsForTfmSpecificContentInPackage>
+         includes the reference assembly under ref/<tfm>/ and any transitively
+         referenced SDK-bundled G# runtime assemblies under lib/<tfm>/ (and
+         ref/<tfm>/ when referenced by the reference assembly, issue #6249). -->
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_GsharpGetRefAssemblyForPack;_GsharpGetBundledRuntimesForPack</TargetsForTfmSpecificContentInPackage>
 
     <!-- Match dotnet-watch's supported runtime floor while keeping Release
          builds and explicitly-disabled projects byte-for-byte unchanged. -->
@@ -32,7 +34,7 @@
     <GsharpHotReloadManifestPath Condition=" '$(GsharpHotReloadManifestPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\$(MSBuildProjectName).manifest</GsharpHotReloadManifestPath>
     <GsharpHotReloadBootstrapPath Condition=" '$(GsharpHotReloadBootstrapPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\Gsharp.HotReload.Bootstrap.g.gs</GsharpHotReloadBootstrapPath>
     <GsharpHotReloadOutputDirectory Condition=" '$(GsharpHotReloadOutputDirectory)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\updates\</GsharpHotReloadOutputDirectory>
-    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
+    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
   </PropertyGroup>
 
   <ItemGroup Condition=" '$(GsharpEnableHotReload)' == 'true' and '$(_GsharpHotReloadSupported)' == 'true' ">
@@ -68,7 +70,7 @@
   </Target>
 
   <Target Name="_GsharpFilterHotReloadWatchItems"
-          Condition=" '$(GsharpEnableHotReload)' == 'true' ">
+          Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">
     <ItemGroup>
       <_GsharpAgentOwnedWatch Include="@(Compile->'%(FullPath)');
                                       @(AdditionalFiles->'%(FullPath)');
@@ -103,14 +105,17 @@
           Command="dotnet &quot;$(GsharpFormatterFullPath)&quot; --check @(_GsharpFormatSource->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
 
-  <!-- dotnet-watch's first ordinary `dotnet build` does not carry its
-       DotNetWatchBuild marker. The following design-time build does. Rebuild
-       this TFM once with the runtime bootstrap before watch launches it. -->
+  <!-- dotnet-watch's first ordinary `dotnet build` does not carry a watch
+       marker. Its design-time build invokes CollectWatchItems (which runs
+       _GsharpFilterHotReloadWatchItems on both .NET 10 and .NET 11). Anchor
+       the baseline rebuild exclusively after _GsharpFilterHotReloadWatchItems
+       so non-watch CompileDesignTime builds never delete or rebuild outputs,
+       and honor an explicit GsharpEnableHotReload=false opt-out (#5765). -->
   <Target Name="_GsharpBuildHotReloadBaseline"
-          BeforeTargets="CompileDesignTime"
-          Condition=" '$(DotNetWatchBuild)' == 'true' and
-                      '$(DesignTimeBuild)' == 'true' and
+          AfterTargets="_GsharpFilterHotReloadWatchItems"
+          Condition=" '$(DesignTimeBuild)' == 'true' and
                       '$(SkipCompilerExecution)' == 'true' and
+                      '$(GsharpEnableHotReload)' != 'false' and
                       '$(_GsharpHotReloadSupported)' == 'true' ">
     <Delete Files="@(IntermediateAssembly);
                    $(IntermediateOutputPath)$(AssemblyName)$(TargetExt);
@@ -290,11 +295,22 @@
       <_GsharpCoreCompileInputsCacheFile>$(IntermediateOutputPath)$(TargetName).CoreCompileInputs.cache</_GsharpCoreCompileInputsCacheFile>
     </PropertyGroup>
 
+    <!-- ADR-0208, #6365: give gsc the Microsoft.NETCore.App targeting pack that the build resolved.
+         gsc takes framework effect trust from this pack, not from the packs of the host .NET install.
+         The pack set goes into the input hash, and each pack manifest is a CoreCompile input, because
+         both change the diagnostics. -->
+    <ItemGroup>
+      <_GsharpTargetingPack Include="@(ResolvedTargetingPack->'%(Path)')"
+                            Condition="'%(ResolvedTargetingPack.Identity)' == 'Microsoft.NETCore.App' and '%(ResolvedTargetingPack.Path)' != ''" />
+      <_GsharpTargetingPackManifest Include="@(_GsharpTargetingPack->'%(FullPath)/data/FrameworkList.xml')" />
+    </ItemGroup>
+
     <ItemGroup>
       <_GsharpCoreCompileInputsToHash Include="$(Version)" />
       <_GsharpCoreCompileInputsToHash Include="$(DebugType)" />
       <_GsharpCoreCompileInputsToHash Include="$(Deterministic)" />
       <_GsharpCoreCompileInputsToHash Include="$(NoWarn)" />
+      <_GsharpCoreCompileInputsToHash Include="DefineConstants=$(DefineConstants)" />
       <_GsharpCoreCompileInputsToHash Include="$(TreatWarningsAsErrors)" />
       <_GsharpCoreCompileInputsToHash Include="$(WarningsAsErrors)" />
       <_GsharpCoreCompileInputsToHash Include="$(WarningsNotAsErrors)" />
@@ -304,12 +320,15 @@
       <_GsharpCoreCompileInputsToHash Include="IsTestProject=$(IsTestProject)" />
       <_GsharpCoreCompileInputsToHash Include="$(TargetFramework)" />
       <_GsharpCoreCompileInputsToHash Include="$(Optimize)" />
+      <_GsharpCoreCompileInputsToHash Include="GSharpRuntimeAsync=$(GSharpRuntimeAsync)" />
+      <_GsharpCoreCompileInputsToHash Include="Features=$(Features)" />
       <_GsharpCoreCompileInputsToHash Include="$(SourceLink)" />
       <_GsharpCoreCompileInputsToHash Include="$(EmbedAllSources)" />
       <_GsharpCoreCompileInputsToHash Include="$(ProduceReferenceAssembly)" />
       <_GsharpCoreCompileInputsToHash Include="$(GenerateDocumentationFile)" />
       <_GsharpCoreCompileInputsToHash Include="@(ReferenceDependencyPaths)" />
       <_GsharpCoreCompileInputsToHash Include="@(RuntimeCopyLocalItems)" />
+      <_GsharpCoreCompileInputsToHash Include="@(_GsharpTargetingPack->'TargetingPack=%(FullPath)')" />
     </ItemGroup>
 
     <Hash ItemsToHash="@(_GsharpCoreCompileInputsToHash)">
@@ -701,6 +720,8 @@ internal shared class AutoGeneratedProgram {
         RootNamespace="$(RootNamespace)"
         UseSharedCompilation="$(GSharpUseSharedCompilation)"
         WorkerGrant="$(GSharpWorkerGrant)"
+        MaxWorkers="$(GSharpMaxWorkers)"
+        WorkerMemoryBudgetMiB="$(GSharpWorkerMemoryBudgetMiB)"
         BasePath="$(MSBuildProjectDirectory)" />
   </Target>
 
@@ -751,6 +772,7 @@ internal shared class AutoGeneratedProgram {
                   @(_CoreCompileResourceInputs);
                   @(CompiledLicenseFile);
                   @(_GsharpGeneratedManifest);
+                  @(_GsharpTargetingPackManifest);
                   $(IntermediateOutputPath)$(TargetName).CoreCompileInputs.cache"
           Outputs="@(IntermediateAssembly);
                    $(DocumentationFile);
@@ -788,6 +810,8 @@ internal shared class AutoGeneratedProgram {
         TargetFramework="$(TargetFramework)"
         BasePath="$(MSBuildProjectDirectory)"
         Optimization="$(Optimize)"
+        RuntimeAsync="$(GSharpRuntimeAsync)"
+        Features="$(Features)"
         DebugType="$(DebugType)"
         PdbFile="@(_DebugSymbolsIntermediatePath)"
         DocumentationFile="$(DocumentationFile)"
@@ -798,12 +822,14 @@ internal shared class AutoGeneratedProgram {
         OutputType="$(OutputType)"
         RefAssembly="$(_GsharpRefAssemblyPath)"
         NoWarn="$(NoWarn)"
+        DefineConstants="$(DefineConstants)"
         TreatWarningsAsErrors="$(TreatWarningsAsErrors)"
         WarningsAsErrors="$(WarningsAsErrors)"
         WarningsNotAsErrors="$(WarningsNotAsErrors)"
         Compile="@(Compile)"
         References="@(ReferencePathWithRefAssemblies);@(ReferenceDependencyPaths);@(RuntimeCopyLocalItems)"
         GsAnalyzers="@(GsharpCodeAnalyzer)"
+        TargetingPacks="@(_GsharpTargetingPack)"
         Resources="@(_GsharpCoreCompileResource)"
         SkipCompilerExecution="$(SkipCompilerExecution)"
         ProvideCommandLineArgs="$(ProvideCommandLineArgs)"
@@ -876,6 +902,51 @@ internal shared class AutoGeneratedProgram {
            or a non-default MSBuildProjectExtensionsPath. -->
       <TfmSpecificPackageFile Include="$(TargetRefPath)"
                               PackagePath="ref/$(_GsharpPackTargetFramework)/" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Issue #6249: ship any SDK-bundled G# runtime assemblies transitively
+       referenced by the packed library under lib/<tfm>/ (and under ref/<tfm>/
+       when referenced by the reference assembly) so NuGet consumers — including
+       plain C#/F# projects without Gsharp.NET.Sdk — can compile and run without
+       FileNotFoundException. Keep implementation candidates separate from
+       compile-time reference assemblies so a Private=false metadata-only ref
+       assembly is never packed into lib/<tfm>/ (a warning is logged instead). -->
+  <Target Name="_GsharpGetBundledRuntimesForPack"
+          DependsOnTargets="ResolveReferences"
+          Condition=" '$(IncludeBuildOutput)' != 'false' and '$(PackAsTool)' != 'true' and '$(GsharpPackBundledRuntimes)' != 'false' ">
+    <GetNuGetShortFolderName TargetFrameworkMoniker="$(TargetFrameworkMoniker)"
+                            TargetPlatformMoniker="$(TargetPlatformMoniker)">
+      <Output TaskParameter="NuGetShortFolderName" PropertyName="_GsharpPackTargetFramework" />
+    </GetNuGetShortFolderName>
+    <ItemGroup>
+      <_GsharpPackLibBundledRuntimeCandidate Remove="@(_GsharpPackLibBundledRuntimeCandidate)" />
+      <_GsharpPackLibBundledRuntimeCandidate Include="@(ReferenceCopyLocalPaths)"
+                                             Condition=" '%(ReferenceCopyLocalPaths.Extension)' == '.dll' " />
+      <_GsharpPackLibBundledRuntimeCandidate Include="@(_ExplicitReference)"
+                                             Condition=" '%(_ExplicitReference.Extension)' == '.dll' " />
+      <_GsharpPackRefBundledRuntimeCandidate Remove="@(_GsharpPackRefBundledRuntimeCandidate)" />
+      <_GsharpPackRefBundledRuntimeCandidate Include="@(ReferencePath)"
+                                             Condition=" '%(ReferencePath.Extension)' == '.dll' and '%(ReferencePath.FrameworkFile)' != 'true' " />
+      <_GsharpPackRefBundledRuntimeCandidate Include="@(_GsharpPackLibBundledRuntimeCandidate)" />
+    </ItemGroup>
+    <ResolveReferencedGsharpRuntimesTask
+        AssemblyPath="$(TargetPath)"
+        BundledRuntimeCandidates="@(_GsharpPackLibBundledRuntimeCandidate)"
+        Condition=" Exists('$(TargetPath)') ">
+      <Output TaskParameter="ReferencedRuntimes" ItemName="_GsharpPackLibBundledRuntime" />
+    </ResolveReferencedGsharpRuntimesTask>
+    <ResolveReferencedGsharpRuntimesTask
+        AssemblyPath="$(TargetRefPath)"
+        BundledRuntimeCandidates="@(_GsharpPackRefBundledRuntimeCandidate)"
+        Condition=" '$(ProduceReferenceAssembly)' == 'true' and Exists('$(TargetRefPath)') ">
+      <Output TaskParameter="ReferencedRuntimes" ItemName="_GsharpPackRefBundledRuntime" />
+    </ResolveReferencedGsharpRuntimesTask>
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_GsharpPackLibBundledRuntime)"
+                              PackagePath="lib/$(_GsharpPackTargetFramework)/%(_GsharpPackLibBundledRuntime.PackageFileName)" />
+      <TfmSpecificPackageFile Include="@(_GsharpPackRefBundledRuntime)"
+                              PackagePath="ref/$(_GsharpPackTargetFramework)/%(_GsharpPackRefBundledRuntime.PackageFileName)" />
     </ItemGroup>
   </Target>
 

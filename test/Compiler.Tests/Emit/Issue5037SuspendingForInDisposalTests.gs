@@ -105,8 +105,8 @@ open class Issue5037SuspendingForInDisposalTests {
             }
             let failures = List[string]()
             for entry in cases {
-                Assert.Equal(entry.Expected, cast[string](run.Invoke(nil, []object{control, entry.Scenario})))
-                let actual = cast[string](run.Invoke(nil, []object{probe, entry.Scenario}))
+                Assert.Equal(entry.Expected, cast[string](run.Invoke(nil, []object? {control, entry.Scenario})))
+                let actual = cast[string](run.Invoke(nil, []object? {probe, entry.Scenario}))
                 if actual != entry.Expected {
                     failures.Add("${entry.Scenario}: expected '${entry.Expected}', actual '$actual'")
                 }

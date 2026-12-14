@@ -168,7 +168,9 @@ internal shared class IlVerifier {
         includedScope string?,
         excludedScope string?,
         report Action[string]? = nil,
-        allowFilterInFinally bool = true
+        allowFilterInFinally bool = true,
+        allowUnmanagedConstraint bool = true,
+        excludedUnmanagedModules HashSet[string]? = nil
     ) {
         let args = List[string](leadingArgs){assemblyPath, "-s", "System.Private.CoreLib"}
         for reference in references {
@@ -210,7 +212,14 @@ internal shared class IlVerifier {
         let upstreamReturn = stdout.Contains("[ReturnPtrToStack]", StringComparison.Ordinal)
         if report != nil || upstreamReturn {
             let policy = if exitCode == 2 && stderr.Length == 0 {
-                IlVerifyFalsePositives.Report(assemblyPath, stdout, allowFilterInFinally: allowFilterInFinally)
+                IlVerifyFalsePositives.Report(
+                    assemblyPath,
+                    stdout,
+                    allowFilterInFinally: allowFilterInFinally,
+                    references: references,
+                    allowUnmanagedConstraint: allowUnmanagedConstraint,
+                    excludedUnmanagedModules: excludedUnmanagedModules
+                )
             } else {
                 "ILVerify policy: no diagnostic exception applies to this raw process outcome."
             }
@@ -230,8 +239,27 @@ internal shared class IlVerifier {
         if exitCode == 2 && stderr.Length == 0 && IlVerifyFalsePositives.OnlyKnown(
             assemblyPath,
             stdout,
-            allowFilterInFinally: allowFilterInFinally
+            allowFilterInFinally: allowFilterInFinally,
+            references: references,
+            allowUnmanagedConstraint: allowUnmanagedConstraint,
+            excludedUnmanagedModules: excludedUnmanagedModules
         ) {
+            if allowUnmanagedConstraint && stdout.Contains("[BadTypeSpec]", StringComparison.Ordinal) {
+                VerifyShadowUnmanagedConstraint(
+                    command,
+                    leadingArgs,
+                    assemblyPath,
+                    references,
+                    stdout,
+                    ignoredErrorCodes,
+                    includedScope,
+                    excludedScope,
+                    report,
+                    allowFilterInFinally,
+                    excludedUnmanagedModules
+                )
+                return
+            }
             if allowFilterInFinally && stdout.Contains("[StackUnderflow]", StringComparison.Ordinal) {
                 VerifyShadowFilterInFinally(
                     command,
@@ -241,7 +269,9 @@ internal shared class IlVerifier {
                     ignoredErrorCodes,
                     includedScope,
                     excludedScope,
-                    report
+                    report,
+                    allowUnmanagedConstraint,
+                    excludedUnmanagedModules
                 )
             }
             return
@@ -269,6 +299,69 @@ internal shared class IlVerifier {
         }
     }
 
+    private func VerifyShadowUnmanagedConstraint(
+        command string,
+        leadingArgs IReadOnlyList[string],
+        assemblyPath string,
+        references IReadOnlyList[string],
+        stdout string,
+        ignoredErrorCodes IEnumerable[string]?,
+        includedScope string?,
+        excludedScope string?,
+        report Action[string]?,
+        allowFilterInFinally bool,
+        excludedUnmanagedModules HashSet[string]?
+    ) {
+        let rule = IlVerifyUnmanagedConstraintRule.Load(assemblyPath, references, excludedUnmanagedModules)
+        for rawLine in stdout.Replace("\r\n", "\n").Split('\n') {
+            let line = rawLine.Trim()
+            if line.StartsWith("[IL]: Error [BadTypeSpec]:", StringComparison.Ordinal) {
+                let _ = rule.Matches(errorCode: "BadTypeSpec", line)
+            }
+        }
+        let nextExcluded = if excludedUnmanagedModules != nil {
+            HashSet[string](excludedUnmanagedModules, StringComparer.Ordinal)
+        } else {
+            HashSet[string](StringComparer.Ordinal)
+        }
+        for moduleName in rule.MatchedModuleNames {
+            nextExcluded.Add(moduleName)
+        }
+        let shadowDir = Directory.CreateTempSubdirectory("gs_ilv_unmanaged_shadow_").FullName
+        try {
+            if !rule.TryWritePatchedAssemblies(
+                assemblyPath,
+                references,
+                shadowDir,
+                out var shadowAssemblyPath,
+                out var shadowReferences
+            ) {
+                throw XunitException(
+                    "ilverify: failed to construct shadow assembly for unmanaged-constraint verification of '$assemblyPath'"
+                )
+            }
+            VerifyCore(
+                command,
+                leadingArgs,
+                shadowAssemblyPath,
+                shadowReferences,
+                ignoredErrorCodes,
+                includedScope,
+                excludedScope,
+                report,
+                allowFilterInFinally: allowFilterInFinally,
+                allowUnmanagedConstraint: true,
+                excludedUnmanagedModules: nextExcluded
+            )
+        } finally {
+            try {
+                if Directory.Exists(shadowDir) {
+                    Directory.Delete(shadowDir, recursive: true)
+                }
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private func VerifyShadowFilterInFinally(
         command string,
         leadingArgs IReadOnlyList[string],
@@ -277,7 +370,9 @@ internal shared class IlVerifier {
         ignoredErrorCodes IEnumerable[string]?,
         includedScope string?,
         excludedScope string?,
-        report Action[string]?
+        report Action[string]?,
+        allowUnmanagedConstraint bool,
+        excludedUnmanagedModules HashSet[string]?
     ) {
         let shadowDir = Directory.CreateTempSubdirectory("gs_ilv_shadow_").FullName
         let shadowPath = Path.Combine(shadowDir, Path.GetFileName(assemblyPath))
@@ -296,7 +391,9 @@ internal shared class IlVerifier {
                 includedScope,
                 excludedScope,
                 report,
-                allowFilterInFinally: false
+                allowFilterInFinally: false,
+                allowUnmanagedConstraint: allowUnmanagedConstraint,
+                excludedUnmanagedModules: excludedUnmanagedModules
             )
         } finally {
             try {
@@ -545,7 +642,8 @@ internal shared class IlVerifier {
             ) ||
                 string.Equals(name, "Microsoft.VisualBasic.Core.dll", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Microsoft.Win32.Primitives.dll", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) {
+                string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("Microsoft.Extensions.", StringComparison.OrdinalIgnoreCase) {
                 refs.Add(path)
             }
         }

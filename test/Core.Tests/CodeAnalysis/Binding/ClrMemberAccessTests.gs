@@ -167,6 +167,38 @@ object.ReferenceEquals(item, item)`)
         Assert.True(bool(result.Value))
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ArrayArguments_IdentityPreservesRefNarrowing_WhileClearInvalidatesIt(mutate bool) {
+        let call = if mutate {
+            "System.Array.Clear(items, 0, 1)"
+        } else {
+            "object.ReferenceEquals(items, items)"
+        }
+        let source = `
+class Item { var Number int32 = 7 }
+func Read(ref item Item?, items []Item?) int32 {
+    if item == nil { return 0 }
+    var total int32 = 0
+    for var i = 0; i < 1; i++ {
+        ` + call + `
+        total = item.Number
+    }
+    return total
+}
+true`
+        let result = Evaluate(source)
+        if mutate {
+            let diagnostic = Assert.Single(result.Diagnostics)
+            Assert.Equal("GS0158", diagnostic.Id)
+            Assert.Equal("Number", source.Substring(diagnostic.Location.Span.Start, diagnostic.Location.Span.Length))
+        } else {
+            Assert.Empty(result.Diagnostics)
+            Assert.True(bool(result.Value))
+        }
+    }
+
     @Fact
     func ShadowedClrAlias_UsesStaticTypeOrInstanceValueByMemberKind() {
         let result = Evaluate(`func Same(object string, left object, right object) bool -> object.ReferenceEquals(left, right)

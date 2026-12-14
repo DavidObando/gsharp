@@ -140,17 +140,17 @@ namespace Consumer
             let metersType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Meters")
             let factoryType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Factory")
             let make = factoryType.GetMethod("Make", BindingFlags.Public | BindingFlags.Static)!!
-            let m5 object? = make.Invoke(nil, []object{5.0})
-            let m5b object? = make.Invoke(nil, []object{5.0})
-            let m3 object? = make.Invoke(nil, []object{3.0})
+            let m5 object? = make.Invoke(nil, []object? {5.0})
+            let m5b object? = make.Invoke(nil, []object? {5.0})
+            let m3 object? = make.Invoke(nil, []object? {3.0})
             let runnerType = consumerAsm.GetType("Consumer.Runner")!!
-            Assert.True(bool(runnerType.GetMethod("RunEquality")!!.Invoke(nil, []object{m5, m5b})!!))
-            Assert.True(bool(runnerType.GetMethod("RunInequality")!!.Invoke(nil, []object{m5, m3})!!))
-            let sum object? = runnerType.GetMethod("RunAdd")!!.Invoke(nil, []object{m5, m3})
+            Assert.True(bool(runnerType.GetMethod("RunEquality")!!.Invoke(nil, []object? {m5, m5b})!!))
+            Assert.True(bool(runnerType.GetMethod("RunInequality")!!.Invoke(nil, []object? {m5, m3})!!))
+            let sum object? = runnerType.GetMethod("RunAdd")!!.Invoke(nil, []object? {m5, m3})
             Assert.Equal(8.0, metersType.GetField("Value")!!.GetValue(sum))
-            let neg object? = runnerType.GetMethod("RunNeg")!!.Invoke(nil, []object{m5})
+            let neg object? = runnerType.GetMethod("RunNeg")!!.Invoke(nil, []object? {m5})
             Assert.Equal(-5.0, metersType.GetField("Value")!!.GetValue(neg))
-            Assert.True(bool(runnerType.GetMethod("RunLess")!!.Invoke(nil, []object{m3, m5})!!))
+            Assert.True(bool(runnerType.GetMethod("RunLess")!!.Invoke(nil, []object? {m3, m5})!!))
         } finally {
             loadContext.Unload()
         }
@@ -214,9 +214,9 @@ func UseAdd(a Meters, b Meters) Meters {
             let consumerAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(consumerPath)))
             let factoryType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Factory")
             let make = factoryType.GetMethod("Make", BindingFlags.Public | BindingFlags.Static)!!
-            let m5 object? = make.Invoke(nil, []object{5.0})
-            let m5b object? = make.Invoke(nil, []object{5.0})
-            let m3 object? = make.Invoke(nil, []object{3.0})
+            let m5 object? = make.Invoke(nil, []object? {5.0})
+            let m5b object? = make.Invoke(nil, []object? {5.0})
+            let m3 object? = make.Invoke(nil, []object? {3.0})
             let programType = consumerAsm.GetTypes().Single((t Type) -> t.Name == "<Program>")
             let useEquality = programType.GetMethod(
                 "UseEquality",
@@ -226,9 +226,9 @@ func UseAdd(a Meters, b Meters) Meters {
                 "UseAdd",
                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
             )!!
-            Assert.True(bool(useEquality.Invoke(nil, []object{m5, m5b})!!))
-            Assert.False(bool(useEquality.Invoke(nil, []object{m5, m3})!!))
-            let sum object? = useAdd.Invoke(nil, []object{m5, m3})
+            Assert.True(bool(useEquality.Invoke(nil, []object? {m5, m5b})!!))
+            Assert.False(bool(useEquality.Invoke(nil, []object? {m5, m3})!!))
+            let sum object? = useAdd.Invoke(nil, []object? {m5, m3})
             let metersType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Meters")
             Assert.Equal(8.0, metersType.GetField("Value")!!.GetValue(sum))
         } finally {
@@ -296,9 +296,9 @@ func Predicate() Expression[Func[Meters, Meters, bool]] {
             let compiled = lambda.Compile()
             let factoryType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Factory")
             let make = factoryType.GetMethod("Make", BindingFlags.Public | BindingFlags.Static)!!
-            let m5 object? = make.Invoke(nil, []object{5.0})
-            let m5b object? = make.Invoke(nil, []object{5.0})
-            let m3 object? = make.Invoke(nil, []object{3.0})
+            let m5 object? = make.Invoke(nil, []object? {5.0})
+            let m5b object? = make.Invoke(nil, []object? {5.0})
+            let m3 object? = make.Invoke(nil, []object? {3.0})
             Assert.True(bool(compiled.DynamicInvoke(m5, m5b)!!))
             Assert.False(bool(compiled.DynamicInvoke(m5, m3)!!))
         } finally {
@@ -371,10 +371,10 @@ namespace Consumer
             let consumerAsm = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(consumerPath)))
             let factoryType = libraryAsm.GetTypes().Single((t Type) -> t.Name == "Factory")
             let makeDerived = factoryType.GetMethod("MakeDerived", BindingFlags.Public | BindingFlags.Static)!!
-            let d5 object? = makeDerived.Invoke(nil, []object{5})
-            let d7 object? = makeDerived.Invoke(nil, []object{7})
+            let d5 object? = makeDerived.Invoke(nil, []object? {5})
+            let d7 object? = makeDerived.Invoke(nil, []object? {7})
             let runnerType = consumerAsm.GetType("Consumer.Runner")!!
-            let sum object? = runnerType.GetMethod("RunAdd")!!.Invoke(nil, []object{d5, d7})
+            let sum object? = runnerType.GetMethod("RunAdd")!!.Invoke(nil, []object? {d5, d7})
             Assert.Equal(12, sum)
         } finally {
             loadContext.Unload()

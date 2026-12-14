@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\Shared\Issue6365TargetingPackFixture.gs" Link="Issue6365TargetingPackFixture.cs" />
   </ItemGroup>
 
 </Project>

@@ -23,6 +23,7 @@ shared class NullableLifting {
     /// @param typeSymbol The type symbol to resolve.
     /// @returns The CLR (cref:Type) to use for overload resolution, or `null` if [`typeSymbol`](paramref)
     /// is `null`.
+    @NullabilityRepresentation("Maps value-type Nullable<T> to CLR Nullable<T> for overload resolution")
     func GetEffectiveClrType(typeSymbol TypeSymbol?) Type? {
         if typeSymbol is NullableTypeSymbol nullable &&
             TryMakeNullableClrType(nullable.UnderlyingType?.ClrType) is {} nullableClr {
@@ -41,12 +42,14 @@ shared class NullableLifting {
     }
 
     internal func TryMakeNullableClrType(underlying Type?) Type? {
-        if underlying is not{IsValueType: true} valueType || ClrTypeUtilities.IsByRefLike(valueType) ||
-            ClrTypeUtilities.AreSame(valueType, typeof(void)) || IsValueTypeNullableClr(valueType) {
+        if underlying == nil || !ClrTypeUtilities.SafeIsValueType(underlying) || ClrTypeUtilities.IsByRefLike(
+            underlying
+        ) ||
+            ClrTypeUtilities.AreSame(underlying, typeof(void)) || IsValueTypeNullableClr(underlying) {
             return nil
         }
         try {
-            return typeof(Nullable[_]).MakeGenericType(valueType)
+            return typeof(Nullable[_]).MakeGenericType(underlying)
         } catch (ArgumentException) {
             return nil
         }
@@ -102,16 +105,27 @@ shared class NullableLifting {
     /// @param typeSymbol The type symbol to resolve.
     /// @returns The CLR type projected onto the reference load context, or `null`
     /// when the symbol has no CLR type.
-    func ResolveClrTypeForGenericArg(references ReferenceResolver, typeSymbol TypeSymbol?) Type? {
+    func ResolveClrTypeForGenericArg(
+        references ReferenceResolver,
+        typeSymbol TypeSymbol?
+    ) Type? -> ResolveClrTypeForGenericArg(references, typeSymbol, references?.CurrentAssemblyName)
+
+    @NullabilityRepresentation("Projects value-type Nullable<T> generic arguments to CLR Nullable<T>")
+    internal func ResolveClrTypeForGenericArg(
+        references ReferenceResolver,
+        typeSymbol TypeSymbol?,
+        consumerAssemblyName string?
+    ) Type? {
         if typeSymbol is NullableTypeSymbol nullable {
             let innerVt = nullable.UnderlyingType?.ClrType
-            if innerVt?.IsValueType == true && TryConstructNullable(references, innerVt, out var nullableClr) {
+            if ClrTypeUtilities.SafeIsValueType(innerVt) &&
+                TryConstructNullable(references, innerVt!!, out var nullableClr) {
                 return nullableClr
             }
         }
         let clr Type? = typeSymbol?.ClrType
         return if clr != nil {
-            references.MapClrTypeToReferences(clr)
+            references.ProjectClrType(clr, consumerAssemblyName)
         } else {
             default(Type?)
         }
@@ -127,13 +141,45 @@ shared class NullableLifting {
     /// `newobj Nullable<T>::.ctor(T)` for the lift, an
     /// `initobj` for the default value, and `box Nullable<T>`
     /// for object widening — none of which the reference-type path handles.
-    /// @param nullable The wrapper to test.
-    /// @returns `true` when the underlying type has a CLR value-type representation.
-    internal func IsValueTypeNullable(nullable NullableTypeSymbol?) bool {
-        if nullable?.UnderlyingType is TupleTypeSymbol {
+    /// @param type The type to test.
+    /// @returns `true` when the type is a `Nullable<T>` whose underlying has a CLR value-type representation.
+    @NullabilityRepresentation("Single value-type Nullable<T> predicate over the wrapper representation")
+    internal func IsValueTypeNullable(type TypeSymbol?) bool {
+        if type is not NullableTypeSymbol nullable {
+            return false
+        }
+        if nullable.UnderlyingType is TupleTypeSymbol {
             return true
         }
-        if nullable?.UnderlyingType?.ClrType is {IsValueType: true} {
+        if nullable.UnderlyingType != nil {
+            var underlying = nullable.UnderlyingType
+            while true {
+                if underlying is MetadataModifiedTypeSymbol modified {
+                    underlying = modified.Unmodified
+                    continue
+                }
+                if underlying.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    underlying = annotatedBase
+                    continue
+                }
+                if underlying.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    underlying = platformUnderlying
+                    continue
+                }
+                break
+            }
+            if underlying is MetadataTypeSymbol metadataDef && metadataDef.Kinds.IsValueType {
+                return true
+            }
+            if underlying is ConstructedMetadataTypeSymbol constructedMetadata &&
+                constructedMetadata.Definition.Kinds.IsValueType {
+                return true
+            }
+            if underlying is MetadataFunctionPointerTypeSymbol {
+                return true
+            }
+        }
+        if ClrTypeUtilities.SafeIsValueType(nullable.UnderlyingType?.ClrType) {
             return true
         }
         // Issue #814 / ADR-0084 §L5: `T?` over an open type parameter
@@ -143,13 +189,13 @@ shared class NullableLifting {
         // reference-type Nullable (slot-based default-init, newobj lift,
         // HasValue branching in `??`) must treat the open struct case
         // the same as a closed value type.
-        if nullable?.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint {
+        if nullable.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint {
             return true
         }
         return false
     }
 
-    /// Issue #1572: returns `true` when [`nullable`](paramref)
+    /// Issue #1572: returns `true` when [`type`](paramref)
     /// wraps a <em>user-declared</em> value type emitted in the current
     /// compilation — a value-kind (cref:StructSymbol) (i.e.
     /// `!IsClass`) or an (cref:EnumSymbol). Such underlyings have a
@@ -160,13 +206,15 @@ shared class NullableLifting {
     /// host `Type`) uses this symbol-aware predicate to detect them. Both
     /// the slot collectors and the corresponding emit arms call it so the two
     /// sides stay in exact agreement.
-    /// @param nullable The wrapper to test.
+    /// @param type The type to test.
     /// @returns `true` for a user value-type `Nullable<T>`.
-    internal func IsUserValueTypeNullable(nullable NullableTypeSymbol?) bool {
-        return nullable?.UnderlyingType is EnumSymbol || (nullable?.UnderlyingType is StructSymbol s && !s.IsClass)
+    @NullabilityRepresentation("Checks whether a nullable wrapper encloses a user-declared value type")
+    internal func IsUserValueTypeNullable(type TypeSymbol?) bool {
+        return type is NullableTypeSymbol nullable &&
+            (nullable.UnderlyingType is EnumSymbol || (nullable.UnderlyingType is StructSymbol s && !s.IsClass))
     }
 
-    /// Issue #2333: returns `true` when [`nullable`](paramref)
+    /// Issue #2333: returns `true` when [`type`](paramref)
     /// wraps an underlying whose `Nullable<T>::get_Value()` MemberRef
     /// cannot be built from a runtime (cref:Type) (the emit-side
     /// `WellKnownReferences.GetNullableGetValueReference` helper) because
@@ -184,21 +232,26 @@ shared class NullableLifting {
     /// (`EmitUnary`'s `!!` arm, the null-conditional receiver
     /// probe, and `NullableValueTypeUnwrapCollector`'s slot-planning
     /// pass) use this single predicate so all three stay in agreement.
-    /// @param nullable The wrapper to test.
+    /// @param type The type to test.
     /// @returns `true` when the symbolic `get_Value` path is required.
-    internal func RequiresSymbolicNullableGetValue(nullable NullableTypeSymbol?) bool {
+    @NullabilityRepresentation("Checks whether a value-type nullable requires symbolic Nullable<T>::get_Value encoding")
+    internal func RequiresSymbolicNullableGetValue(type TypeSymbol?) bool {
+        if type is not NullableTypeSymbol nullable {
+            return false
+        }
         return IsUserValueTypeNullable(nullable) ||
-            (nullable?.UnderlyingType is TupleTypeSymbol and {ClrType: nil}) ||
+            (nullable.UnderlyingType is TupleTypeSymbol and {ClrType: nil}) ||
             (
-            nullable?.UnderlyingType is ImportedTypeSymbol imported &&
-                imported
-                .OpenDefinition
-                ?.IsValueType == true &&
-                !imported
-                .TypeArguments
-                .IsDefaultOrEmpty
+            nullable.UnderlyingType is ImportedTypeSymbol imported && ClrTypeUtilities.SafeIsValueType(
+                imported.OpenDefinition
+            ) &&
+                !imported.TypeArguments.IsDefaultOrEmpty
         ) ||
-            (nullable?.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint)
+            (nullable.UnderlyingType is MetadataTypeSymbol metaDef && metaDef.Kinds.IsValueType) ||
+            (
+            nullable.UnderlyingType is ConstructedMetadataTypeSymbol conMeta && conMeta.Definition.Kinds.IsValueType
+        ) ||
+            (nullable.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint)
     }
 
     /// Issue #1700: unifies (cref:IsValueTypeNullable) (BCL / open
@@ -210,10 +263,10 @@ shared class NullableLifting {
     /// conditional-access receiver probe, which cannot use `brtrue`
     /// directly on a `Nullable<T>` struct value (ilverify
     /// `StackUnexpected`) regardless of which kind of `T` it wraps.
-    /// @param nullable The wrapper to test.
+    /// @param type The type to test.
     /// @returns `true` for any value-type `Nullable<T>`, BCL or user-declared.
-    internal func IsAnyValueTypeNullable(nullable NullableTypeSymbol?) bool {
-        return IsValueTypeNullable(nullable) || IsUserValueTypeNullable(nullable)
+    internal func IsAnyValueTypeNullable(type TypeSymbol?) bool {
+        return IsValueTypeNullable(type) || IsUserValueTypeNullable(type)
     }
 
     /// Returns `true` when [`type`](paramref) is a

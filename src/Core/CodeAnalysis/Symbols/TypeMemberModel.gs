@@ -28,15 +28,16 @@ shared class TypeMemberModel {
     // Storage reads retain the canonical property association through exact
     // backing-field identity in the effective owner, never synthesized names.
     internal func PropertyForBackingField(type StructSymbol?, field FieldSymbol) PropertySymbol? {
-        if type == nil || field.IsStatic || field.IsEventBackingField {
+        if type == nil || field.IsEventBackingField {
             return nil
         }
         var selected PropertySymbol? = nil
         for owner in GetHierarchy(type) {
             let definitionField = owner.GetDefinitionField(field) ?? field
             for property in owner.Properties {
+                // A shared auto-property's backing field is shared too (#6126).
                 if !property.IsAutoProperty ||
-                    property.IsStatic ||
+                    property.IsStatic != field.IsStatic ||
                     property.IsIndexer ||
                     (
                     !object.ReferenceEquals(property.BackingField, field) && !object.ReferenceEquals(
@@ -148,6 +149,15 @@ shared class TypeMemberModel {
         }
         if type is StructSymbol structSymbol {
             var builder ImmutableArray[FunctionSymbol].Builder? = nil
+            if !query.IncludeInherited || structSymbol.BaseClass == nil {
+                if query.IncludeInstance {
+                    AddMethodsDeduped(&builder, structSymbol.GetMethods(name), name)
+                }
+                if query.IncludeStatic {
+                    AddMethodsDeduped(&builder, structSymbol.GetStaticMethods(name), name)
+                }
+                return builder?.ToImmutable() ?? ImmutableArray[FunctionSymbol].Empty
+            }
             for c in GetHierarchy(structSymbol) {
                 if query.IncludeInstance {
                     AddMethodsDeduped(&builder, c.GetMethods(name), name)
@@ -155,13 +165,10 @@ shared class TypeMemberModel {
                 if query.IncludeStatic {
                     AddMethodsDeduped(
                         &builder,
-                        c.StaticMethods,
+                        c.GetStaticMethods(name),
                         name,
                         skipPrivate: !object.ReferenceEquals(c, structSymbol)
                     )
-                }
-                if !query.IncludeInherited {
-                    break
                 }
             }
             return builder?.ToImmutable() ?? ImmutableArray[FunctionSymbol].Empty
@@ -406,8 +413,8 @@ shared class TypeMemberModel {
             // Issue #1006: walk base interfaces too.
             for iface in interfaceSymbol.SelfAndAllBaseInterfaces() {
                 iface.EnsureMembersResolved()
-                let propertyOwner = if iface.Definition != nil && !object.ReferenceEquals(iface.Definition, iface) {
-                    iface.Definition
+                let propertyOwner = if iface.Definition is {} ifaceDef && !object.ReferenceEquals(ifaceDef, iface) {
+                    ifaceDef
                 } else {
                     iface
                 }
@@ -491,9 +498,7 @@ shared class TypeMemberModel {
                         boundProperty.ImportedMember != nil && candidate.ImportedMember == boundProperty.ImportedMember
                     ) {
                         property = candidate
-                        if candidate.ImportedMember is System
-                            .Reflection
-                            .PropertyInfo importedProp &&
+                        if candidate.ImportedMember is System.Reflection.PropertyInfo importedProp &&
                             importedProp.DeclaringType is Type declaringClr &&
                             GetNearestImportedBase(inheritedOwner) is {} importedBase &&
                             importedBase.ClrType is Type baseClr &&
@@ -507,9 +512,7 @@ shared class TypeMemberModel {
                 }
             }
         }
-        if boundProperty.ImportedMember is System
-            .Reflection
-            .PropertyInfo boundClrProp &&
+        if boundProperty.ImportedMember is System.Reflection.PropertyInfo boundClrProp &&
             boundClrProp.DeclaringType is Type boundDeclaringClr {
             if type is StructSymbol typeStruct &&
                 typeStruct.ImportedBaseType is {} typeImportedBase &&
@@ -607,9 +610,7 @@ shared class TypeMemberModel {
         }
         if bareLeft is FunctionTypeSymbol leftFunction &&
             bareRight is FunctionTypeSymbol rightFunction &&
-            !leftFunction
-            .IsVariadic
-            .SequenceEqual(rightFunction.IsVariadic) {
+            !leftFunction.IsVariadic.SequenceEqual(rightFunction.IsVariadic) {
             return false
         }
         let leftElemPositions = left.GetElementPositions()
@@ -619,8 +620,7 @@ shared class TypeMemberModel {
             leftElemPositions.Length > 0 &&
             bareLeft.ClrType != nil &&
             bareRight.ClrType != nil &&
-            ClrTypeUtilities
-            .AreSame(bareLeft.ClrType, bareRight.ClrType) {
+            ClrTypeUtilities.AreSame(bareLeft.ClrType, bareRight.ClrType) {
             for var i = 0; i < leftElemPositions.Length; i++ {
                 if !ArePositionalRuntimeTypesEquivalent(leftElemPositions[i], rightElemPositions[i]) {
                     return false
@@ -770,9 +770,7 @@ shared class TypeMemberModel {
                 return importedStruct
             }
         }
-        if property.ImportedMember is System
-            .Reflection
-            .PropertyInfo importedProp &&
+        if property.ImportedMember is System.Reflection.PropertyInfo importedProp &&
             importedProp.DeclaringType is Type declaringClrType {
             if owner.ClrType != nil && ClrTypeUtilities.AreSame(owner.ClrType, declaringClrType) {
                 return owner
@@ -809,7 +807,9 @@ shared class TypeMemberModel {
         parameter ParameterSymbol,
         references ReferenceResolver?,
         @NotNullWhen(true) out property PropertySymbol?,
-        out declaringType StructSymbol?
+        out declaringType StructSymbol?,
+        consumerAssemblyName string? = nil,
+        hasExplicitConsumerAssemblyName bool = false
     ) bool {
         property = nil
         declaringType = nil
@@ -856,8 +856,16 @@ shared class TypeMemberModel {
                 continue
             }
             var clrCurrent Type? = importedBase.ClrType
+            let effectiveConsumer = if hasExplicitConsumerAssemblyName {
+                consumerAssemblyName
+            } else {
+                consumerAssemblyName ?? references?.CurrentAssemblyName
+            }
             while clrCurrent != nil {
-                let includeInternal = references != nil && references.CanAccessInternalMembers(clrCurrent.Assembly)
+                let includeInternal = references != nil && references.CanAccessInternalMembers(
+                    clrCurrent.Assembly,
+                    effectiveConsumer
+                )
                 let declaredFlags = System.Reflection.BindingFlags.Instance |
                 System.Reflection.BindingFlags.Public |
                 System.Reflection.BindingFlags.NonPublic |
@@ -1312,29 +1320,17 @@ shared class TypeMemberModel {
         }
         if declaration?.SharedBlock is {} sharedBlock {
             return sharedBlock.Fields.Any((field FieldDeclarationSyntax) -> field.Identifier.ValueText == name) ||
-                sharedBlock
-                .Properties
-                .Any(
+                sharedBlock.Properties.Any(
                 (property PropertyDeclarationSyntax) -> !property.HasExplicitInterfaceClause &&
-                    property
-                    .Identifier
-                    .ValueText == name
+                    property.Identifier.ValueText == name
             ) ||
-                sharedBlock
-                .Events
-                .Any(
+                sharedBlock.Events.Any(
                 (event EventDeclarationSyntax) -> !event.HasExplicitInterfaceClause &&
-                    event
-                    .Identifier
-                    .ValueText == name
+                    event.Identifier.ValueText == name
             ) ||
-                sharedBlock
-                .Methods
-                .Any(
+                sharedBlock.Methods.Any(
                 (method FunctionDeclarationSyntax) -> !method.HasExplicitInterfaceClause &&
-                    method
-                    .Identifier
-                    .ValueText == name
+                    method.Identifier.ValueText == name
             )
         }
         return false

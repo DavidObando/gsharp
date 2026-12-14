@@ -134,12 +134,30 @@ class Location {
     prop Range Range
 }
 
-class TextEdit {
+open class TextEdit {
     @JsonPropertyName("range")
     prop Range Range
 
     @JsonPropertyName("newText")
     prop NewText string
+}
+
+/// An LSP 3.18 snippet edit (ADR-0227 D5): the client inserts (cref:Snippet) as a snippet, so
+/// each placeholder is a tab stop. (cref:TextEdit.NewText) holds the same text without snippet
+/// syntax; it is not serialized. A client sees it only in `documentChanges`, and only when it declares
+/// `workspace.workspaceEdit.snippetEditSupport`.
+class SnippetTextEdit : TextEdit {
+    @JsonPropertyName("snippet")
+    prop Snippet StringValue
+}
+
+/// An LSP 3.18 string value of kind `snippet`.
+class StringValue {
+    @JsonPropertyName("kind")
+    prop Kind string -> "snippet"
+
+    @JsonPropertyName("value")
+    prop Value string
 }
 
 struct MarkupKind : IEquatable[MarkupKind] {
@@ -406,7 +424,30 @@ class DocumentHighlight {
 
 class WorkspaceEdit {
     @JsonPropertyName("changes")
-    prop Changes Dictionary[DocumentUri, IEnumerable[TextEdit]]
+    prop Changes Dictionary[DocumentUri, IEnumerable[TextEdit]]?
+
+    @JsonPropertyName("documentChanges")
+    prop DocumentChanges IEnumerable[TextDocumentEdit]?
+}
+
+/// The edits of one document version (ADR-0227 D7). The client rejects the edit when the
+/// document has another version.
+class TextDocumentEdit {
+    @JsonPropertyName("textDocument")
+    prop TextDocument OptionalVersionedTextDocumentIdentifier
+
+    @JsonPropertyName("edits")
+    prop Edits IEnumerable[TextEdit]
+}
+
+class OptionalVersionedTextDocumentIdentifier {
+    @JsonPropertyName("uri")
+    prop Uri DocumentUri
+
+    // LSP: `version` is required, and `null` means "any version".
+    @JsonPropertyName("version")
+    @JsonIgnore(Condition = JsonIgnoreCondition.Never)
+    prop Version int32?
 }
 
 class Command {
@@ -446,6 +487,8 @@ struct CodeActionKind : IEquatable[CodeActionKind] {
         prop Refactor CodeActionKind -> CodeActionKind("refactor")
         prop RefactorRewrite CodeActionKind -> CodeActionKind("refactor.rewrite")
         prop Source CodeActionKind -> CodeActionKind("source")
+        /// The document FixAll of the machine-applicable G# fixes (ADR-0227 D7).
+        prop SourceFixAllGSharp CodeActionKind -> CodeActionKind("source.fixAll.gsharp")
     }
 }
 
@@ -460,8 +503,49 @@ class CodeAction {
     @JsonPropertyName("kind")
     prop Kind CodeActionKind
 
+    @JsonPropertyName("diagnostics")
+    prop Diagnostics IReadOnlyList[Diagnostic]?
+
+    @JsonPropertyName("isPreferred")
+    prop IsPreferred bool?
+
     @JsonPropertyName("edit")
-    prop Edit WorkspaceEdit
+    prop Edit WorkspaceEdit?
+
+    // LSP: the client runs the command after it applies the edit.
+    @JsonPropertyName("command")
+    prop Command Command?
+
+    @JsonPropertyName("data")
+    prop Data CodeActionData?
+}
+
+/// The argument of the command that selects the placeholder of an applied fix (ADR-0227 D5).
+class SelectPlaceholderArguments {
+    @JsonPropertyName("uri")
+    prop Uri string
+
+    // The range of the placeholder in the document after the edit.
+    @JsonPropertyName("range")
+    prop Range Range
+
+    // The text of the placeholder. The server selects the range only when the document holds it there.
+    @JsonPropertyName("text")
+    prop Text string
+}
+
+/// The data that `codeAction/resolve` uses to compute the edit of a fix again (ADR-0227 D7).
+class CodeActionData {
+    @JsonPropertyName("uri")
+    prop Uri string
+
+    // The document version that the list request computed against.
+    @JsonPropertyName("version")
+    prop Version int32?
+
+    // Identifies the fix: provider, equivalence key, and the start of the diagnostic.
+    @JsonPropertyName("key")
+    prop Key string
 }
 
 @JsonConverter(typeof(CommandOrCodeActionConverter))

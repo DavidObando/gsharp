@@ -23,13 +23,17 @@ internal shared class MetadataTypeParameters {
     ) MetadataGenericParameterSet {
         let reader = module.Reader
         let created = ImmutableArray.CreateBuilder[TypeParameterSymbol](handles.Count)
+        let attributesBuilder = ImmutableArray.CreateBuilder[GenericParameterAttributes](handles.Count)
         for handle in handles {
             let row = reader.GetGenericParameter(handle)
             let parameter = Create(reader.GetString(row.Name), row.Index, row.Attributes)
             parameter.IsMethodTypeParameter = isMethod
+            parameter.OwnerImageSet = module.Set
             created.Add(parameter)
+            attributesBuilder.Add(row.Attributes)
         }
         let parameters = created.MoveToImmutable()
+        let attributes = attributesBuilder.MoveToImmutable()
         let own = CastUp(parameters)
         let context = if isMethod {
             MetadataGenericContext(typeParameters, own)
@@ -47,10 +51,11 @@ internal shared class MetadataTypeParameters {
             }
             let decoded = constraints.ToImmutable()
             constraintTypes.Add(decoded)
+            parameters[index].MetadataConstraintTypes = decoded
             Apply(parameters[index], decoded)
             index++
         }
-        return MetadataGenericParameterSet(parameters, constraintTypes.MoveToImmutable())
+        return MetadataGenericParameterSet(parameters, constraintTypes.MoveToImmutable(), attributes)
     }
 
     /// Widens a list of parameters to a list of types.
@@ -70,6 +75,7 @@ internal shared class MetadataTypeParameters {
         parameter.HasDefaultConstructorConstraint = (
             attributes & GenericParameterAttributes.DefaultConstructorConstraint
         ) != 0
+        parameter.AllowsByRefLike = (attributes & GenericParameterAttributes.AllowByRefLike) != 0
         return parameter
     }
 
@@ -128,14 +134,23 @@ internal shared class MetadataTypeParameters {
 internal class MetadataGenericParameterSet {
     internal init(
         parameters ImmutableArray[TypeParameterSymbol],
-        constraints ImmutableArray[ImmutableArray[TypeSymbol]]
+        constraints ImmutableArray[ImmutableArray[TypeSymbol]],
+        attributes ImmutableArray[GenericParameterAttributes] = default(ImmutableArray[GenericParameterAttributes])
     ) {
         Parameters = parameters
         Constraints = constraints
+        Attributes = if attributes.IsDefault {
+            ImmutableArray[GenericParameterAttributes].Empty
+        } else {
+            attributes
+        }
     }
 
     internal prop Parameters ImmutableArray[TypeParameterSymbol]
 
     /// Gets the constraint types of each parameter. A missing type stays in the list.
     internal prop Constraints ImmutableArray[ImmutableArray[TypeSymbol]]
+
+    /// Gets the raw `GenericParameterAttributes` of each parameter, in ordinal order.
+    internal prop Attributes ImmutableArray[GenericParameterAttributes]
 }

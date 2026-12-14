@@ -34,6 +34,7 @@ shared class ClrNullability {
     private const MemberNotNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
     private const MemberNotNullWhenAttributeFullName string = "System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute"
     private const NotNullIfNotNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.NotNullIfNotNullAttribute"
+    private const AllowNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.AllowNullAttribute"
 
     /// Issue #3802: cache of the parameter names carried by
     /// `[return: NotNullIfNotNull(...)]` per method. Reading custom
@@ -363,7 +364,7 @@ shared class ClrNullability {
             } else {
                 parameter.ParameterType
             }
-            if type?.IsValueType != false || !(parameter.HasDefaultValue || parameter.IsOptional) {
+            if ClrTypeUtilities.SafeIsValueType(type) || !(parameter.HasDefaultValue || parameter.IsOptional) {
                 return false
             }
             let rawDefault object? = parameter.RawDefaultValue
@@ -456,6 +457,32 @@ shared class ClrNullability {
         return TryGetBoolAttributeValue(parameter, MaybeNullWhenAttributeFullName, out returnValue)
     }
 
+    /// Checks whether an imported parameter carries `[AllowNull]`, consulting the
+    /// open metadata definition first so constructed generic members keep the attribute.
+    /// @param parameter The imported parameter to inspect.
+    /// @returns `true` when `[AllowNull]` is present.
+    internal func HasAllowNull(parameter ParameterInfo) bool {
+        let openParameter = GetOpenParameterDefinition(parameter)
+        if HasAttributeByFullName(openParameter, AllowNullAttributeFullName) {
+            return true
+        }
+        return !object.ReferenceEquals(openParameter, parameter) &&
+            HasAttributeByFullName(parameter, AllowNullAttributeFullName)
+    }
+
+    private func HasAttributeByFullName(provider ICustomAttributeProvider, fullName string) bool {
+        let attrs IList[CustomAttributeData]? = SafeGetCustomAttributesData(provider)
+        if attrs == nil {
+            return false
+        }
+        for ad in attrs {
+            if string.Equals(ad.AttributeType?.FullName, fullName, StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Collects all member names from every `[MemberNotNull]` attribute
     /// on [`method`](paramref). Issue #208: used to apply unconditional
     /// field post-condition narrowing at call sites.
@@ -529,7 +556,7 @@ shared class ClrNullability {
     /// @returns The annotated base type, or null when there is no base.
     @NullabilityFunnel
     internal func GetBaseTypeSymbol(declaration Type, project Func[Type, TypeSymbol]? = nil) TypeSymbol? {
-        let actual = declaration.BaseType
+        let actual = ClrTypeUtilities.SafeGetBaseType(declaration)
         if actual == nil {
             return nil
         }
@@ -538,7 +565,7 @@ shared class ClrNullability {
         } else {
             declaration
         }
-        let layout = definition.BaseType ?? actual
+        let layout = ClrTypeUtilities.SafeGetBaseType(definition) ?? actual
         let flags = NormalizeRelationshipFlags(layout, ReadNullableFlags(definition, definition))
         let baseSymbol = if project is {} projector {
             NullableFlagsBuilder.MergeDeclarationNullability(projector(layout), layout, flags)
@@ -624,7 +651,7 @@ shared class ClrNullability {
         if !own.IsDefault {
             return ClassifyPosition(own, 0) == ClrNullabilityState.NotAnnotated
         }
-        if parameter.GetGenericParameterConstraints().Length != 0 {
+        if ClrTypeUtilities.SafeGetGenericParameterConstraints(parameter).Length != 0 {
             return false
         }
         if !ReadRawNullableFlags(parameter.Assembly, context: true).IsDefault {
@@ -641,7 +668,7 @@ shared class ClrNullability {
     /// @param flags The raw flags read from the `TypeDef` or `InterfaceImpl` row.
     /// @returns Flags with the root position normalized to `1`.
     internal func NormalizeRelationshipFlags(layout Type, flags ImmutableArray[uint8]) ImmutableArray[uint8] {
-        if layout.IsValueType || layout.IsGenericParameter {
+        if ClrTypeUtilities.SafeIsValueType(layout) || layout.IsGenericParameter {
             return flags
         }
         let expanded = ExpandNullableFlags(layout, flags, absentFill: uint8(0))
@@ -775,7 +802,7 @@ shared class ClrNullability {
             )
         }
         let isClosedGeneric = type.IsGenericType && !type.IsGenericTypeDefinition
-        var count = if !type.IsValueType || isClosedGeneric {
+        var count = if !ClrTypeUtilities.SafeIsValueType(type) || isClosedGeneric {
             1
         } else {
             0
@@ -915,10 +942,11 @@ shared class ClrNullability {
                 return
             }
             let isClosedGeneric = current.IsGenericType && !current.IsGenericTypeDefinition
-            if isClosedGeneric && current.IsValueType {
+            let isValueType = ClrTypeUtilities.SafeIsValueType(current)
+            if isClosedGeneric && isValueType {
                 builder.Add(uint8(0))
                 index++
-            } else if !current.IsValueType {
+            } else if !isValueType {
                 builder.Add(GetFlag(index))
                 index++
             }
@@ -1167,7 +1195,7 @@ shared class ClrNullability {
             }
             return SymbolForState(array, ClassifyPosition(flags, offset))
         }
-        if clrType.IsValueType {
+        if ClrTypeUtilities.SafeIsValueType(clrType) {
             if baseSymbol is TupleTypeSymbol && CountNullabilityBytes(clrType) > 1 {
                 return BuildTupleTypeSymbol(clrType, flags, offset)
             }
@@ -1408,7 +1436,7 @@ shared class ClrNullability {
                 layout.UnderlyingSystemType.GetGenericTypeDefinition()
             ) {
                 builder.Add(
-                    if actual.IsValueType {
+                    if ClrTypeUtilities.SafeIsValueType(actual) {
                         uint8(0)
                     } else {
                         layoutFlags[layoutOffset]
@@ -1616,15 +1644,9 @@ shared class ClrNullability {
         let attrs IList[CustomAttributeData]? = SafeGetCustomAttributesData(parameter)
         if attrs != nil {
             for ad in attrs {
-                if ad
-                    .AttributeType
-                    ?.FullName == attributeFullName &&
-                    ad
-                    .ConstructorArguments
-                    .Count == 1 &&
-                    ad
-                    .ConstructorArguments[0]
-                    .Value is bool boolValue {
+                if ad.AttributeType?.FullName == attributeFullName &&
+                    ad.ConstructorArguments.Count == 1 &&
+                    ad.ConstructorArguments[0].Value is bool boolValue {
                     value = boolValue
                     return true
                 }

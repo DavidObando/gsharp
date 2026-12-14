@@ -334,6 +334,120 @@ func Use() string {
         Assert.Equal("System.ReadOnlySpan`1[Code]", selected!!.Parameters[0].Type.Name)
     }
 
+    @Fact
+    func Issue6466_OmittedInWithDefaultAndGeneric_IncomparableConversions_ReportsGS0266AtCallSpan() {
+        const source = `package p
+func F(a string, in b object, c int32 = 0) int32 -> 1
+func F[T](a object, b T) int32 -> 2
+func Use() int32 -> F("a", "b")
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Equal(3, ambiguous.Location.StartLine)
+        Assert.Equal(20, ambiguous.Location.StartCharacter)
+        Assert.Equal(3, ambiguous.Location.EndLine)
+        Assert.Equal(21, ambiguous.Location.EndCharacter)
+    }
+
+    @Fact
+    func Issue6466_OmittedInWithoutDefaultsOrGenerics_IncomparableConversions_ReportsGS0266AtCallSpan() {
+        const source = `package p
+func G(a string, in b object) int32 -> 1
+func G(a object, b string) int32 -> 2
+func Use() int32 -> G("a", "b")
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Equal(3, ambiguous.Location.StartLine)
+        Assert.Equal(20, ambiguous.Location.StartCharacter)
+        Assert.Equal(3, ambiguous.Location.EndLine)
+        Assert.Equal(21, ambiguous.Location.EndCharacter)
+    }
+
+    @Fact
+    func Issue6466_OmittedInThreeWayPool_TiedPairEliminatesInButRemainsAmbiguousWithIncomparable() {
+        // A and B tie on conversions (B beats A via omitted-in), while C is
+        // incomparable with both; B must not dominate C, leaving B and C
+        // ambiguous (GS0266).
+        const source = `package p
+func M(a string, in b object) int32 -> 1
+func M(a string, b object) int32 -> 2
+func M(a object, in b string) int32 -> 3
+func Use() int32 -> M("a", "b")
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Equal(4, ambiguous.Location.StartLine)
+        Assert.Equal(20, ambiguous.Location.StartCharacter)
+        Assert.Equal(4, ambiguous.Location.EndLine)
+        Assert.Equal(21, ambiguous.Location.EndCharacter)
+    }
+
+    @Fact
+    func Issue6466_OmittedInPositiveControl_TiedConversionsStillPreferByValueAndExplicitInSelectsIn() {
+        const source = `package p
+func H(a string, in b string) int32 -> 1
+func H(a string, b string) int32 -> 2
+func UseOmitted() int32 -> H("a", "b")
+func UseExplicit(s string) int32 -> H("a", in s)
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
+        let omitted = FindCallInFunction(compilation, "UseOmitted", "H")
+        Assert.NotNull(omitted)
+        Assert.Equal(RefKind.None, omitted!!.Parameters[1].RefKind)
+        let explicitIn = FindCallInFunction(compilation, "UseExplicit", "H")
+        Assert.NotNull(explicitIn)
+        Assert.Equal(RefKind.In, explicitIn!!.Parameters[1].RefKind)
+    }
+
+    @Fact
+    func Issue6466_TaskLambdaTieBreak_IncomparableConversions_ReportsGS0266AtCallSpan() {
+        const source = `package p
+import System.Threading.Tasks
+func Run[T](f () -> T, a string, b object) int32 -> 1
+func Run[T](f () -> Task[T], a object, b string) int32 -> 2
+func Use() int32 -> Run(async () -> 1, "a", "b")
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        let ambiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        Assert.Equal(4, ambiguous.Location.StartLine)
+        Assert.Equal(20, ambiguous.Location.StartCharacter)
+        Assert.Equal(4, ambiguous.Location.EndLine)
+        Assert.Equal(23, ambiguous.Location.EndCharacter)
+    }
+
+    @Fact
+    func Issue6466_ConstructorAndIndexerOmittedIn_IncomparableConversions_ReportGS0266() {
+        const source = `package p
+class CtorBox {
+    init(a string, in b object) { }
+    init(a object, b string) { }
+}
+class IdxBox {
+    prop this[a string, in b object] int32 { get { return 1 } }
+    prop this[a object, b string] int32 { get { return 2 } }
+}
+func UseCtor() CtorBox -> CtorBox("a", "b")
+func UseIdx(box IdxBox) int32 -> box["a", "b"]
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        let ctorAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266" && d.Location.StartLine == 9)
+        Assert.Equal(26, ctorAmbiguous.Location.StartCharacter)
+        Assert.Equal(9, ctorAmbiguous.Location.EndLine)
+        Assert.Equal(33, ctorAmbiguous.Location.EndCharacter)
+        let idxAmbiguous = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0266" && d.Location.StartLine == 10)
+        Assert.Equal(33, idxAmbiguous.Location.StartCharacter)
+        Assert.Equal(10, idxAmbiguous.Location.EndLine)
+        Assert.Equal(36, idxAmbiguous.Location.EndCharacter)
+    }
+
     private class CallCollector : BoundTreeWalker {
         private let callName string
 
@@ -369,6 +483,20 @@ func Use() string {
             let collector = Issue1631UserOverloadBetterMemberTests.CallCollector(callName)
             for body in compilation.BoundProgram.Functions.Values {
                 collector.Visit(body)
+            }
+            return collector.Collected.FirstOrDefault()
+        }
+
+        private func FindCallInFunction(
+            compilation Compilation,
+            enclosingFunctionName string,
+            callName string
+        ) FunctionSymbol? {
+            let collector = Issue1631UserOverloadBetterMemberTests.CallCollector(callName)
+            for kv in compilation.BoundProgram.Functions {
+                if kv.Key.Name == enclosingFunctionName {
+                    collector.Visit(kv.Value)
+                }
             }
             return collector.Collected.FirstOrDefault()
         }

@@ -271,11 +271,31 @@ open partial class Parser {
         }
     }
 
-    private func ParsePatternOperandExpression() ExpressionSyntax -> ParseExpression(
-        stopAtTopLevelConditional: patternNestingDepth == 0 &&
-            (patternParseContext is PatternParseContext.IsExpression or PatternParseContext.IsExpressionBodyHeader),
-        colonTerminatedDepth: this.colonTerminatedDepth
-    )
+    private func ParsePatternOperandExpression() ExpressionSyntax {
+        let stopAtTopLevelConditional = patternNestingDepth == 0 &&
+            (patternParseContext is PatternParseContext.IsExpression or PatternParseContext.IsExpressionBodyHeader)
+        let suppressBodyBraceLiterals = patternParseContext is PatternParseContext.SwitchStatement or
+            PatternParseContext.IsExpressionBodyHeader
+        if !suppressBodyBraceLiterals {
+            return ParseExpression(
+                stopAtTopLevelConditional: stopAtTopLevelConditional,
+                colonTerminatedDepth: this.colonTerminatedDepth
+            )
+        }
+        let savedStructLiteral = suppressStructLiteral
+        let savedObjectInitializer = suppressTrailingObjectInitializer
+        suppressStructLiteral++
+        suppressTrailingObjectInitializer++
+        try {
+            return ParseExpression(
+                stopAtTopLevelConditional: stopAtTopLevelConditional,
+                colonTerminatedDepth: this.colonTerminatedDepth
+            )
+        } finally {
+            suppressStructLiteral = savedStructLiteral
+            suppressTrailingObjectInitializer = savedObjectInitializer
+        }
+    }
 
     private func GetConditionalTailCacheKey()(int32, int32, bool, int32, int32, int32, int32) -> (
         Current.Position,
@@ -703,9 +723,7 @@ open partial class Parser {
             case PatternParseContext.General or PatternParseContext.IsExpression: true
             case PatternParseContext.IsExpressionBodyHeader: next.Kind == SyntaxKind.OpenBraceToken ||
                 next.Kind == SyntaxKind.CloseParenthesisToken ||
-                next
-                .Kind
-                .GetBinaryOperatorPrecedence() != 0
+                next.Kind.GetBinaryOperatorPrecedence() != 0
             // Issue #4963: a comma separates the patterns of a comma-arm list
             // (`case string { Length: 1 }, string { Length: 2 }`) in both forms.
             case PatternParseContext.SwitchStatement: next.Kind == SyntaxKind.OpenBraceToken ||

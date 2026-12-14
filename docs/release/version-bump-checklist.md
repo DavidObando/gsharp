@@ -81,6 +81,8 @@ entry that no longer matches anything fails the check, so the list cannot rot.
 | Path | Version | Why it stays |
 |---|---|---|
 | `website/versioned_docs/*` | any | Released snapshots keep their own release's commands. The default snapshot's release-facing references are checked separately (above). |
+| `docs/adr/0208-narrowing-probe-corpus.md`, `docs/compiler-architecture-and-performance-study.md` | 0.5.212 | Historical probe and profiling evidence retains the compiler used for those measurements. |
+| `src/vscode-gsharp/src/test/projectLayout.test.ts` | 0.5.212 | Synthetic XML fixtures test project metadata without restoring the SDK. |
 | `src/vs-gsharp/templates/Project/*` | 0.3.159 | Placeholder. `BuildGSharpTemplates` in `src/vs-gsharp/src/VsGsharp/VsGsharp.csproj` overwrites the `Sdk` attribute with `Gsharp.NET.Sdk/$(NuGetPackageVersion)` when it builds the VSIX. |
 | `src/vs-gsharp/test/ProjectDebugFixtures/*` | 0.3.159 | Visual Studio debug fixtures pinned to a published SDK on purpose. |
 | `src/vs-gsharp/test/TestExplorerFixtures/*` | 0.3.159 | Test Explorer fixtures; `TestExplorerFixtureContractTests` asserts the pin. |
@@ -98,11 +100,39 @@ ADRs, and `docs/vs-gsharp-compatibility.md` (a dated compatibility record).
 
 | Where | Value | Source |
 |---|---|---|
-| NuGet packages `Gsharp.NET.Sdk`, `Gsharp.Templates`, `Gsharp.Repl`, `Gsharp.Gsfmt`, `Gsharp.Cs2Gs`, `GSharp.CodeAnalysis.Analyzers.Testing` | `NuGetPackageVersion` | Nerdbank.GitVersioning. Packed into `out/bin/Release/nupkgs` by `build/gsharp.build.props` `PackageOutputPath`. |
+| NuGet packages `Gsharp.NET.Sdk`, `Gsharp.Templates`, `Gsharp.Repl`, `Gsharp.Gsfmt`, `Gsharp.Cs2Gs`, `GSharp.CodeAnalysis.Analyzers.Testing`, `GSharp.CodeAnalysis.Transformations` | `NuGetPackageVersion` | Nerdbank.GitVersioning. Packed into `out/bin/Release/nupkgs` by `build/gsharp.build.props` `PackageOutputPath`. |
 | Assembly versions | `AssemblyVersion` = `<major>.<minor>.0.0` | Nerdbank.GitVersioning. A minor bump changes it, so `GS9303` (analyzer built against another `GSharp.Core` AssemblyVersion) warns once for analyzers built against the old line. |
 | VS Code extension (`src/vscode-gsharp/package.json` stays `0.1.0` in source) | `SimpleVersion` | `build.yml` `vsix` job, "Stamp version" step; the change is never committed. |
 | Visual Studio VSIX | `FileVersion` | `GetVsixVersion` in `VsGsharp.csproj`. |
 | Visual Studio project templates | `Gsharp.NET.Sdk/$(NuGetPackageVersion)` | `BuildGSharpTemplates` in `VsGsharp.csproj`. |
+
+## Automated post-release website sync
+
+Stable `v*` tag pushes run `publish-finalize` inside `build.yml`; once `build`
+completes, [`.github/workflows/release-website-sync.yml`](../../.github/workflows/release-website-sync.yml)
+runs automatically via `workflow_run`:
+
+1. [`build/generate-release-highlights.py`](../../build/generate-release-highlights.py)
+   reads GitHub's categorized release notes (configured by `.github/release.yml`),
+   generates human-readable editorial highlights via GitHub Models (falling back
+   to categorized notes if the API is unavailable), and prepends them to the
+   GitHub Release body.
+2. [`build/bump-website-release.py`](../../build/bump-website-release.py)
+   updates `website/src/data/release.json`, tracked version references,
+   historical archive hashes, docs snapshots (including cutting a new
+   `docsVersion` snapshot on minor bumps), editorial `release-notes.md`
+   entries, downloadable ZIPs (`prepare-showcase.py`), and concurrency
+   verification evidence (`verify-concurrency-patterns.py --race`).
+3. The workflow opens or updates a rolling PR (`chore/website-release`) and enables
+   squash auto-merge (`gh pr merge --auto --squash`).
+
+Set a repository secret `WEBSITE_SYNC_TOKEN` (fine-grained PAT or GitHub App
+token with `Contents: write` and `Pull requests: write`) so PRs opened by the
+workflow trigger required `ci`/`docs-ci` checks and complete auto-merge
+automatically. Without that secret, the workflow falls back to `GITHUB_TOKEN`
+and opens the PR for manual check trigger or merge. You can also run the
+workflow manually via **Actions → Sync website for release** (`workflow_dispatch`)
+for any already-published tag.
 
 ## Patch release in the same line (0.4.N to 0.4.M)
 

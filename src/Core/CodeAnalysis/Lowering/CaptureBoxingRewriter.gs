@@ -45,6 +45,91 @@ import System.Linq
 /// This preserves foreach-style fresh-variable semantics when closures
 /// escape while still sharing one cell among closures from the same iteration.
 internal shared class CaptureBoxingRewriter {
+    private class LocalFunctionValueRewriter : NestedFunctionBodyRewriter {
+        func RewriteArgument(argument BoundExpression) BoundExpression -> this.RewriteExpression(argument)
+
+        protected override func RewriteMethodGroupExpression(node BoundMethodGroupExpression) BoundExpression ->
+        if node.Function is {HasCaptures: true, LocalFunctionValue: {} value} {
+            BoundVariableExpression(node.Syntax, value)
+        } else {
+            base.RewriteMethodGroupExpression(node)
+        }
+
+        protected override func RewriteBlockStatement(node BoundBlockStatement) BoundStatement {
+            let rewritten = cast[BoundBlockStatement](base.RewriteBlockStatement(node))
+            let statements = RewriteDeclarations(rewritten.Statements)
+            return if statements.Equals(rewritten.Statements) {
+                rewritten
+            } else {
+                BoundBlockStatement(rewritten.Syntax, statements)
+            }
+        }
+
+        protected override func RewriteBlockExpression(node BoundBlockExpression) BoundExpression {
+            let rewritten = cast[BoundBlockExpression](base.RewriteBlockExpression(node))
+            let statements = RewriteDeclarations(rewritten.Statements)
+            return if statements.Equals(rewritten.Statements) {
+                rewritten
+            } else {
+                BoundBlockExpression(rewritten.Syntax, statements, rewritten.Expression)
+            }
+        }
+
+        private func RewriteDeclarations(source ImmutableArray[BoundStatement]) ImmutableArray[BoundStatement] {
+            var statements ImmutableArray[BoundStatement].Builder? = nil
+            for var index = 0; index < source.Length; index++ {
+                if source[index] is not BoundLocalFunctionDeclaration {
+                    statements?.Add(source[index])
+                    continue
+                }
+                var end = index
+                while end < source.Length && source[end] is BoundLocalFunctionDeclaration {
+                    end++
+                }
+                for var member = index; member < end; member++ {
+                    let declaration = cast[BoundLocalFunctionDeclaration](source[member])
+                    if declaration.Literal.Function is {HasCaptures: true, LocalFunctionValue: {} value} {
+                        if statements == nil {
+                            statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                            statements.AddRange(source.Take(index))
+                        }
+                        // Allocate every forward-referenced delegate cell before initializing any closure.
+                        statements.Add(BoundVariableDeclaration(nil, value, BoundDefaultExpression(nil, value.Type)))
+                    }
+                }
+                if statements != nil {
+                    for var member = index; member < end; member++ {
+                        let declaration = cast[BoundLocalFunctionDeclaration](source[member])
+                        statements.Add(
+                            if declaration.Literal.Function is {HasCaptures: true, LocalFunctionValue: {} value} {
+                                cast[BoundStatement](
+                                    BoundExpressionStatement(
+                                        declaration.Syntax,
+                                        BoundAssignmentExpression(
+                                            nil,
+                                            value,
+                                            if value.Type is DelegateTypeSymbol {
+                                                cast[BoundExpression](
+                                                    BoundConversionExpression(nil, value.Type, declaration.Literal)
+                                                )
+                                            } else {
+                                                cast[BoundExpression](declaration.Literal)
+                                            }
+                                        )
+                                    )
+                                )
+                            } else {
+                                cast[BoundStatement](declaration)
+                            }
+                        )
+                    }
+                }
+                index = end - 1
+            }
+            return statements?.ToImmutable() ?? source
+        }
+    }
+
     private class BoxedVariable {
         init(
             original VariableSymbol,
@@ -115,9 +200,7 @@ internal shared class CaptureBoxingRewriter {
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression bve && this.boxInfo.TryGetValue(bve.Variable, out var bi) &&
                 !(bi.Original is ParameterSymbol) &&
-                !this
-                .allocated
-                .Contains(bve.Variable) && this.foundSet.Add(bve.Variable) {
+                !this.allocated.Contains(bve.Variable) && this.foundSet.Add(bve.Variable) {
                 this.found.Add(bi)
             }
             base.VisitAddressOfExpression(node)
@@ -136,7 +219,7 @@ internal shared class CaptureBoxingRewriter {
         }
     }
 
-    private class CaptureWalker : BoundTreeRewriter {
+    private class CaptureWalker : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol]
         private let nestedParameters HashSet[ParameterSymbol]?
         private let persistentRoots HashSet[VariableSymbol]?
@@ -154,9 +237,7 @@ internal shared class CaptureBoxingRewriter {
             this.retainedCaptureTypes = retainedCaptureTypes
         }
 
-        protected override func RewriteManagedReferenceExpression(
-            node BoundManagedReferenceExpression
-        ) BoundExpression {
+        protected override func VisitManagedReferenceExpression(node BoundManagedReferenceExpression) {
             ManagedReferenceOrigins.CollectRoots(node.Location, this.sink)
             if this.persistentRoots != nil {
                 ManagedReferenceOrigins.CollectRoots(node.Location, this.persistentRoots)
@@ -168,31 +249,30 @@ internal shared class CaptureBoxingRewriter {
                     this.retainedCaptureTypes!!.TryAdd(root, node.Type)
                 }
             }
-            return base.RewriteManagedReferenceExpression(node)
+            base.VisitManagedReferenceExpression(node)
         }
 
-        /// ```xmldoc
-        /// <inheritdoc />
-        /// ```
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            this.nestedParameters?.UnionWith(node.Function.Parameters)
-            for captured in node.CapturedVariables {
-                this.sink.Add(captured)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    this.VisitExpression(closedArg)
+                }
+                this.nestedParameters?.UnionWith(literal.Function.Parameters)
+                for captured in literal.CapturedVariables {
+                    this.sink.Add(captured)
+                }
+                // BoundTreeWalker treats a function literal as opaque. Recurse
+                // explicitly so nested lambdas-in-lambdas also contribute.
+                this.VisitStatement(literal.Body)
+                return
             }
-            // BoundTreeRewriter intentionally treats a function literal as a
-            // leaf (the body is a separate lexical scope). Recurse explicitly
-            // so nested lambdas-in-lambdas also contribute — defensive: the
-            // binder already propagates captures transitively, but this keeps
-            // the pass robust against future BoundTree changes.
-            this.RewriteStatement(node.Body)
-            return node
+            base.VisitExpression(node)
         }
 
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
             this.nestedParameters?.UnionWith(node.Literal.Function.Parameters)
             this.sink.UnionWith(node.Literal.CapturedVariables)
-            this.RewriteStatement(node.Literal.Body)
-            return node
+            this.VisitStatement(node.Literal.Body)
         }
 
         shared {
@@ -203,7 +283,7 @@ internal shared class CaptureBoxingRewriter {
                 persistentRoots HashSet[VariableSymbol]? = nil,
                 retainedCaptureTypes Dictionary[VariableSymbol, TypeSymbol]? = nil
             ) {
-                CaptureWalker(sink, nestedParameters, persistentRoots, retainedCaptureTypes).RewriteStatement(root)
+                CaptureWalker(sink, nestedParameters, persistentRoots, retainedCaptureTypes).VisitStatement(root)
             }
         }
     }
@@ -528,7 +608,9 @@ internal shared class CaptureBoxingRewriter {
             ) {
                 return node
             }
-            return BoundTryStatement(nil, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock)
+            return BoundTryStatement(nil, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock){
+                FailedCatchFilters = node.FailedCatchFilters
+            }
         }
 
         /// ```xmldoc
@@ -713,10 +795,17 @@ internal shared class CaptureBoxingRewriter {
         /// <inheritdoc />
         /// ```
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let capturesEnclosingParameter = node.CapturedVariables.Any(
                 (cv VariableSymbol) -> cv is ParameterSymbol && this.boxInfo.ContainsKey(cv)
             )
-            if !capturesEnclosingParameter && this.sharedRewrittenLiterals.TryGetValue(node, out var cachedLiteral) {
+            if !capturesEnclosingParameter &&
+                node.ClosedFirstArgument == nil &&
+                this.sharedRewrittenLiterals.TryGetValue(node, out var cachedLiteral) {
                 if !object.ReferenceEquals(cachedLiteral.Body, node.Body) {
                     this.RewrittenLambdaBodies[node.Function] = cachedLiteral.Body
                 }
@@ -758,7 +847,10 @@ internal shared class CaptureBoxingRewriter {
                     newCaptured.Add(cv)
                 }
             }
-            if object.ReferenceEquals(newBody, node.Body) && !anyCaptureChange {
+            if object.ReferenceEquals(newBody, node.Body) && !anyCaptureChange && object.ReferenceEquals(
+                closedArg,
+                node.ClosedFirstArgument
+            ) {
                 return node
             }
             // Track the rewritten body so Lower can propagate it to
@@ -766,14 +858,8 @@ internal shared class CaptureBoxingRewriter {
             if !object.ReferenceEquals(newBody, node.Body) {
                 this.RewrittenLambdaBodies[node.Function] = newBody
             }
-            let rewrittenLiteral = BoundFunctionLiteralExpression(
-                node.Syntax,
-                node.Function,
-                node.FunctionType,
-                newBody,
-                newCaptured.ToImmutable()
-            )
-            if !capturesEnclosingParameter {
+            let rewrittenLiteral = node.WithRewritten(newBody, newCaptured.ToImmutable(), closedArg)
+            if !capturesEnclosingParameter && node.ClosedFirstArgument == nil {
                 this.sharedRewrittenLiterals[node] = rewrittenLiteral
             }
             return rewrittenLiteral
@@ -999,6 +1085,8 @@ internal shared class CaptureBoxingRewriter {
             FriendAssemblies = program.FriendAssemblies,
             AssemblyAttributes = program.AssemblyAttributes,
             ModuleAttributes = program.ModuleAttributes,
+            ConsumerAssemblyName = program.ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
             NativeProtocols = program.NativeProtocols
         }
         return result
@@ -1024,6 +1112,10 @@ internal shared class CaptureBoxingRewriter {
         out rewrittenArguments ImmutableArray[BoundExpression],
         out parameterPrologue ImmutableArray[BoundStatement]
     )(Body BoundBlockStatement, LambdaUpdates Dictionary[FunctionSymbol, BoundBlockStatement]) {
+        let values = LocalFunctionValueRewriter()
+        let body = cast[BoundBlockStatement](values.RewriteStatement(body))
+        let arguments = arguments.Select((argument BoundExpression) -> values.RewriteArgument(argument))
+            .ToImmutableArray()
         rewrittenArguments = arguments
         parameterPrologue = ImmutableArray[BoundStatement].Empty
         let emptyUpdates = Dictionary[FunctionSymbol, BoundBlockStatement]()

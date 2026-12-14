@@ -40,6 +40,7 @@ env:
   # GitBuildVersion* emission; nothing consumes those variables, so disable
   # it (see build.yml for the full rationale).
   NBGV_SetCloudBuildVersionVars: false
+  DOTNET_ROLL_FORWARD: Major
 
 jobs:
   windows:
@@ -74,6 +75,7 @@ jobs:
         shell: bash
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Core.Tests/Core.Tests.gsproj \
@@ -98,6 +100,7 @@ jobs:
         shell: bash
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Compiler.Tests/Compiler.Tests.gsproj \
@@ -121,6 +124,7 @@ jobs:
         shell: bash
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Sdk.Tests/Sdk.Tests.gsproj \

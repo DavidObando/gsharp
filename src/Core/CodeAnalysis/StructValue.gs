@@ -216,14 +216,17 @@ class StructValue {
                 return false
             }
             let field = symbol.Fields.First((f FieldSymbol) -> f.Name == name)
-            runtimeField.SetValue(target, ToRuntimeValue(field.Type, value))
+            runtimeField.SetValue(target, ToRuntimeValue(field.Type, runtimeField.FieldType, value))
             return true
         }
 
         func ReadFields(source object?, destination FieldCollection) {
             for field in symbol.Fields {
                 if fields.TryGetValue(field.Name, out var runtimeField) {
-                    destination.SetRaw(field.Name, ToInterpreterValue(field.Type, runtimeField.GetValue(source)))
+                    destination.SetRaw(
+                        field.Name,
+                        ToInterpreterValue(field.Type, runtimeField.FieldType, runtimeField.GetValue(source))
+                    )
                 }
             }
         }
@@ -231,7 +234,11 @@ class StructValue {
         func ReadFields(source object?, destination ConcurrentDictionary[string, object?]) {
             for field in symbol.Fields {
                 if fields.TryGetValue(field.Name, out var runtimeField) {
-                    destination[field.Name] = ToInterpreterValue(field.Type, runtimeField.GetValue(source))
+                    destination[field.Name] = ToInterpreterValue(
+                        field.Type,
+                        runtimeField.FieldType,
+                        runtimeField.GetValue(source)
+                    )
                 }
             }
         }
@@ -246,7 +253,7 @@ class StructValue {
                     field.Name,
                     out var fieldValue
                 ) {
-                    runtimeField.SetValue(result, ToRuntimeValue(field.Type, fieldValue))
+                    runtimeField.SetValue(result, ToRuntimeValue(field.Type, runtimeField.FieldType, fieldValue))
                 }
             }
             return result
@@ -254,7 +261,10 @@ class StructValue {
 
         shared {
             private let Gate object = SystemObject()
-            private let Cache Dictionary[StructSymbol, LayoutRuntime] = Dictionary[StructSymbol, LayoutRuntime]()
+            private let Cache ConditionalWeakTable[StructSymbol, LayoutRuntime] = ConditionalWeakTable[
+                StructSymbol,
+                LayoutRuntime
+            ]()
             private let Module ModuleBuilder = AssemblyBuilder.DefineDynamicAssembly(
                 AssemblyName("GSharp.Interpreter.Layouts"),
                 AssemblyBuilderAccess.Run
@@ -267,12 +277,15 @@ class StructValue {
             private var nextId int32
 
             func Get(symbol StructSymbol) LayoutRuntime {
+                if Cache.TryGetValue(symbol, out var runtime) {
+                    return runtime
+                }
                 lock Gate {
-                    if Cache.TryGetValue(symbol, out var runtime) {
+                    if Cache.TryGetValue(symbol, out runtime) {
                         return runtime
                     }
                     runtime = Create(symbol)
-                    Cache[symbol] = runtime
+                    Cache.AddOrUpdate(symbol, runtime)
                     return runtime
                 }
             }
@@ -286,8 +299,30 @@ class StructValue {
                         TypeAttributes.SequentialLayout
                     }
                 )
-                let builder = LayoutRuntime.Module.DefineType(
-                    "GSharpLayout_${Interlocked.Increment(&nextId)}",
+                let resolvedFields = List[(Field FieldSymbol, HostType Type)]()
+                var needsCollectible = false
+                for field in symbol.Fields {
+                    if field.IsStatic || field.IsConst {
+                        continue
+                    }
+                    let hostType = ResolveRuntimeType(field.Type)
+                    if NeedsCollectibleModule(hostType) {
+                        needsCollectible = true
+                    }
+                    resolvedFields.Add((field, hostType))
+                }
+                let typeId = Interlocked.Increment(&nextId)
+                let targetModule = if needsCollectible {
+                    AssemblyBuilder.DefineDynamicAssembly(
+                        AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
+                        AssemblyBuilderAccess.RunAndCollect
+                    )
+                        .DefineDynamicModule("Layouts")
+                } else {
+                    LayoutRuntime.Module
+                }
+                let builder = targetModule.DefineType(
+                    "GSharpLayout_${typeId}",
                     attributes,
                     if symbol.IsClass {
                         typeof(object)
@@ -297,15 +332,8 @@ class StructValue {
                     ToPackingSize(metadata?.Pack),
                     metadata?.Size ?? 0
                 )
-                for field in symbol.Fields {
-                    if field.IsStatic || field.IsConst {
-                        continue
-                    }
-                    let runtimeField = builder.DefineField(
-                        field.Name,
-                        ResolveRuntimeType(field.Type),
-                        FieldAttributes.Public
-                    )
+                for (field, hostType) in resolvedFields {
+                    let runtimeField = builder.DefineField(field.Name, hostType, FieldAttributes.Public)
                     if field.ExplicitOffset is int32 offset {
                         runtimeField.SetOffset(offset)
                     }
@@ -323,6 +351,24 @@ class StructValue {
                 return LayoutRuntime(symbol, type, fields, size)
             }
 
+            private func NeedsCollectibleModule(type Type) bool {
+                if type.Assembly.IsCollectible {
+                    return true
+                }
+                if type.HasElementType && type.GetElementType() is {} elementType &&
+                    NeedsCollectibleModule(elementType) {
+                    return true
+                }
+                if type.IsGenericType {
+                    for arg in type.GetGenericArguments() {
+                        if NeedsCollectibleModule(arg) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+
             private func ManagedSizeOf[T]() int32 -> Unsafe.SizeOf[T]()
 
             private func ResolveRuntimeType(type TypeSymbol) Type {
@@ -333,27 +379,30 @@ class StructValue {
                         Get(nested).Type
                     }
                 }
-                if type is EnumSymbol enumType {
-                    return enumType.ClrType ?? Invariant.Required(
-                        enumType.UnderlyingType.ClrType,
-                        "an enum has a CLR underlying type",
-                        expression: "enumType.UnderlyingType.ClrType"
-                    )
-                }
-                return NullableTypeSymbol.GetEffectiveClrType(type) ?? typeof(object)
+                return LayoutHostTypes.ResolveFieldHostType(type)
             }
 
-            private func ToRuntimeValue(type TypeSymbol, value object?) object? {
+            private func ToRuntimeValue(type TypeSymbol, runtimeFieldType Type, value object?) object? {
                 if type is StructSymbol nested && !nested.IsClass && value is StructValue structValue {
                     return Get(nested).CreateValue(structValue)
                 }
-                if type is EnumSymbol enumType && enumType.ClrType != nil && value != nil {
-                    return Enum.ToObject(enumType.ClrType, value)
+                if value != nil {
+                    if runtimeFieldType.IsEnum {
+                        return if ClrTypeUtilities.AreSame(value.GetType(), runtimeFieldType) {
+                            value
+                        } else {
+                            Enum.ToObject(runtimeFieldType, value)
+                        }
+                    }
+                    if value is Enum &&
+                        (type is EnumSymbol || (type is MetadataTypeSymbol metadataEnum && metadataEnum.Kinds.IsEnum)) {
+                        return Convert.ChangeType(value, runtimeFieldType, CultureInfo.InvariantCulture)
+                    }
                 }
                 return value
             }
 
-            private func ToInterpreterValue(type TypeSymbol, value object?) object? {
+            private func ToInterpreterValue(type TypeSymbol, runtimeFieldType Type, value object?) object? {
                 if type is StructSymbol nested && !nested.IsClass && value != nil {
                     let runtime = Get(nested)
                     let fields = ConcurrentDictionary[string, object?]()
@@ -374,16 +423,24 @@ class StructValue {
                         }
                     )
                 }
-                if type is EnumSymbol enumType && enumType.ClrType != nil && value != nil {
-                    return Convert.ChangeType(
-                        value,
-                        Invariant.Required(
-                            enumType.UnderlyingType.ClrType,
-                            "an enum has a CLR underlying type",
-                            expression: "enumType.UnderlyingType.ClrType"
-                        ),
-                        CultureInfo.InvariantCulture
-                    )
+                if value != nil && value is Enum {
+                    if type is EnumSymbol enumType {
+                        return Convert.ChangeType(
+                            value,
+                            LayoutHostTypes.ResolveFieldHostType(enumType.UnderlyingType),
+                            CultureInfo.InvariantCulture
+                        )
+                    }
+                    if type is MetadataTypeSymbol metadataEnum &&
+                        metadataEnum.Kinds.IsEnum &&
+                        LayoutHostTypes.TryGetEnumUnderlyingType(metadataEnum, out var underlying) &&
+                        underlying != nil {
+                        return Convert.ChangeType(
+                            value,
+                            LayoutHostTypes.ResolveFieldHostType(underlying),
+                            CultureInfo.InvariantCulture
+                        )
+                    }
                 }
                 return value
             }

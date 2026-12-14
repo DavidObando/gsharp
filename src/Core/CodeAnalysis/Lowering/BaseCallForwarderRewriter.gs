@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Lowering
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -39,7 +40,7 @@ shared class BaseCallForwarderRewriter {
         private let classDef StructSymbol
         private let containingFunction FunctionSymbol
         private let forwarders Dictionary[
-            (Class StructSymbol, Method FunctionSymbol, ReturnType TypeSymbol),
+            (Class StructSymbol, TargetInterface InterfaceSymbol?, Method FunctionSymbol, ReturnType TypeSymbol),
             FunctionSymbol
         ]
         private let forwarderBodies Dictionary[FunctionSymbol, BoundBlockStatement]
@@ -50,7 +51,10 @@ shared class BaseCallForwarderRewriter {
         init(
             classDef StructSymbol,
             containingFunction FunctionSymbol,
-            forwarders Dictionary[(Class StructSymbol, Method FunctionSymbol, ReturnType TypeSymbol), FunctionSymbol],
+            forwarders Dictionary[
+                (Class StructSymbol, TargetInterface InterfaceSymbol?, Method FunctionSymbol, ReturnType TypeSymbol),
+                FunctionSymbol
+            ],
             forwarderBodies Dictionary[FunctionSymbol, BoundBlockStatement],
             ordinalByClass Dictionary[StructSymbol, int32],
             isStateMachine bool
@@ -128,6 +132,33 @@ shared class BaseCallForwarderRewriter {
             ){MethodTypeArguments = rewritten.MethodTypeArguments}
         }
 
+        protected override func RewriteBaseInterfaceCallExpression(
+            node BoundBaseInterfaceCallExpression
+        ) BoundExpression {
+            let rewritten = cast[BoundBaseInterfaceCallExpression](base.RewriteBaseInterfaceCallExpression(node))
+            if !this.ForwardsBaseCalls {
+                return rewritten
+            }
+            if rewritten.Property != nil {
+                let accessorForwarder = this.CreateAccessorForwarder(rewritten)
+                return BoundUserInstanceCallExpression(
+                    rewritten.Syntax,
+                    rewritten.Receiver,
+                    accessorForwarder,
+                    rewritten.Arguments,
+                    rewritten.Type
+                )
+            }
+            let forwarder = this.GetOrCreateInterfaceForwarder(rewritten.Interface, rewritten.Method, rewritten.Type)
+            return BoundUserInstanceCallExpression(
+                rewritten.Syntax,
+                rewritten.Receiver,
+                forwarder,
+                rewritten.Arguments,
+                rewritten.Type
+            ){MethodTypeArguments = rewritten.MethodTypeArguments}
+        }
+
         protected override func RewriteMethodGroupExpression(node BoundMethodGroupExpression) BoundExpression {
             // `base.M` converted to a delegate loads the base method with a
             // non-virtual `ldftn`, which the verifier accepts only on the
@@ -169,7 +200,7 @@ shared class BaseCallForwarderRewriter {
             node BoundImportedInstanceCallExpression
         ) BoundExpression {
             let rewritten = cast[BoundImportedInstanceCallExpression](base.RewriteImportedInstanceCallExpression(node))
-            if !rewritten.IsNonVirtualBaseCall || !this.ForwardsBaseCalls {
+            if rewritten.IsElidedConditionalCall || !rewritten.IsNonVirtualBaseCall || !this.ForwardsBaseCalls {
                 return rewritten
             }
             let forwarder = this.CreateImportedForwarder(rewritten, out var enclosingMethodTypeParameters)
@@ -234,7 +265,7 @@ shared class BaseCallForwarderRewriter {
             // Everything else in the signature (type parameters, by-ref
             // kinds, the base class's type arguments for this derived class)
             // is fixed by the method and the forwarder's class.
-            let key = (this.classDef, method, returnType)
+            let key = (this.classDef, default(InterfaceSymbol?), method, returnType)
             if this.forwarders.TryGetValue(key, out var existing) {
                 return existing
             }
@@ -323,6 +354,92 @@ shared class BaseCallForwarderRewriter {
             return forwarder
         }
 
+        private func GetOrCreateInterfaceForwarder(
+            targetInterface InterfaceSymbol,
+            method FunctionSymbol,
+            returnType TypeSymbol
+        ) FunctionSymbol {
+            var returnType = returnType
+            let key = (this.classDef, targetInterface, method, returnType)
+            if this.forwarders.TryGetValue(key, out var existing) {
+                return existing
+            }
+            this.ordinalByClass.TryGetValue(this.classDef, out var ordinal)
+            this.ordinalByClass[this.classDef] = ordinal + 1
+            let substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .OverloadResolution
+                .OverloadResolver
+                .SeedFixedOwnerTypeParameters(
+                (method.ContainingType as InterfaceSymbol) ?? targetInterface,
+                substitution
+            )
+            let typeParameters = CloneMethodTypeParameters(method.TypeParameters, substitution)
+            let Substitute = func (type TypeSymbol) TypeSymbol {
+                return if substitution.Count == 0 {
+                    type
+                } else {
+                    GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(type, substitution)
+                }
+            }
+            let forwarderReturnType = GetForwarderReturnType(method, returnType, Substitute)
+            let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](method.EmittedParameters.Length)
+            for p in method.EmittedParameters {
+                paramBuilder.Add(ParameterSymbol(p, Substitute(p.Type), p.DeclaringSyntax))
+            }
+            let parameters = paramBuilder.ToImmutable()
+            let forwarder = FunctionSymbol(
+                "<>n__" + ordinal.ToString(),
+                parameters,
+                forwarderReturnType,
+                declaration: nil,
+                this.containingFunction.Package,
+                Accessibility.Private,
+                receiverType: this.classDef,
+                explicitReceiverParameter: nil
+            ){ReturnRefKind = method.ReturnRefKind}
+            if !typeParameters.IsDefaultOrEmpty {
+                forwarder.TypeParameters = typeParameters
+            }
+            let thisExpr = BoundVariableExpression(
+                nil,
+                Invariant.Required(
+                    forwarder.ThisParameter,
+                    "a synthesized forwarder has an instance receiver",
+                    expression: "forwarder.ThisParameter"
+                )
+            )
+            let argBuilder = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
+            for p in parameters {
+                var argument BoundExpression = BoundVariableExpression(nil, p)
+                if p.RefKind != RefKind.None {
+                    argument = BoundAddressOfExpression(nil, argument)
+                }
+                argBuilder.Add(argument)
+            }
+            let innerCall = BoundBaseInterfaceCallExpression(
+                nil,
+                thisExpr,
+                targetInterface,
+                method,
+                argBuilder.ToImmutable(),
+                forwarderReturnType
+            ){
+                MethodTypeArguments = if typeParameters.IsDefaultOrEmpty {
+                    default(ImmutableArray[TypeSymbol])
+                } else {
+                    typeParameters.CastArray[TypeSymbol]()
+                }
+            }
+            returnType = forwarderReturnType
+            this.forwarders[key] = forwarder
+            this.forwarderBodies[forwarder] = CreateForwarderBody(forwarder, innerCall, returnType)
+            return forwarder
+        }
+
         private func CreateAccessorForwarder(node BoundExpression) FunctionSymbol {
             this.ordinalByClass.TryGetValue(this.classDef, out var ordinal)
             this.ordinalByClass[this.classDef] = ordinal + 1
@@ -331,12 +448,19 @@ shared class BaseCallForwarderRewriter {
             let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](
                 if node is BoundBaseClassCallExpression baseCall {
                     baseCall.Arguments.Length
+                } else if node is BoundBaseInterfaceCallExpression baseIface {
+                    baseIface.Arguments.Length
                 } else {
                     1
                 }
             )
             switch node {
                 case call is BoundBaseClassCallExpression {
+                    for argument in call.Arguments {
+                        parameters.Add(ParameterSymbol("value", argument.Type))
+                    }
+                }
+                case call is BoundBaseInterfaceCallExpression {
                     for argument in call.Arguments {
                         parameters.Add(ParameterSymbol("value", argument.Type))
                     }
@@ -393,6 +517,17 @@ shared class BaseCallForwarderRewriter {
                     nil,
                     receiver,
                     call.BaseClass,
+                    call.Method,
+                    argumentArray,
+                    call.Type,
+                    call.Property,
+                    call.IsSetterAccessor
+                )
+                case call is BoundBaseInterfaceCallExpression:
+                BoundBaseInterfaceCallExpression(
+                    nil,
+                    receiver,
+                    call.Interface,
                     call.Method,
                     argumentArray,
                     call.Type,
@@ -564,7 +699,7 @@ shared class BaseCallForwarderRewriter {
                 node.ArgumentRefKinds,
                 typeArgumentSymbols,
                 isNonVirtualBaseCall: true
-            )
+            ){NonVirtualBaseTargetType = node.NonVirtualBaseTargetType, AssociatedProperty = node.AssociatedProperty}
             this.forwarderBodies[forwarder] = CreateForwarderBody(forwarder, innerCall, returnType)
             return forwarder
         }
@@ -592,24 +727,15 @@ shared class BaseCallForwarderRewriter {
                 return
             }
             if !enclosingParams.IsDefaultOrEmpty &&
-                !constructed
-                .EnclosingTypeArguments
-                .IsDefaultOrEmpty &&
-                constructed
-                .EnclosingTypeArguments
-                .Length == enclosingParams
-                .Length {
+                !constructed.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                constructed.EnclosingTypeArguments.Length == enclosingParams.Length {
                 for var i = 0; i < enclosingParams.Length; i++ {
                     substitution[enclosingParams[i]] = constructed.EnclosingTypeArguments[i]
                 }
             }
             if !ownParams.IsDefaultOrEmpty &&
-                !constructed
-                .TypeArguments
-                .IsDefaultOrEmpty &&
-                constructed
-                .TypeArguments
-                .Length == ownParams.Length {
+                !constructed.TypeArguments.IsDefaultOrEmpty &&
+                constructed.TypeArguments.Length == ownParams.Length {
                 for var i = 0; i < ownParams.Length; i++ {
                     substitution[ownParams[i]] = constructed.TypeArguments[i]
                 }
@@ -638,11 +764,9 @@ shared class BaseCallForwarderRewriter {
                     return callType
                 }
                 let declared = substitute(method.Type)
-                if !method.IsAsyncOrSuspending ||
-                    (
-                    declared.ClrType is {IsGenericType: true} declaredClr &&
-                        callType.ClrType is {IsGenericType: true} callClr &&
-                        declaredClr.GetGenericTypeDefinition() == callClr.GetGenericTypeDefinition()
+                if !method.IsAsyncOrSuspending || MetadataTypeSymbolQueries.HaveSameGenericDefinition(
+                    declared,
+                    callType
                 ) {
                     // Not async, or the declared type already is the emitted one
                     // (an async iterator declared as the async sequence).
@@ -651,12 +775,8 @@ shared class BaseCallForwarderRewriter {
                 if method.Type == TypeSymbol.Void {
                     return callType
                 }
-                if callType.ClrType is {IsGenericType: true} taskClr && taskClr.GetGenericArguments().Length == 1 {
-                    return ImportedTypeSymbol.GetConstructed(
-                        taskClr,
-                        taskClr.GetGenericTypeDefinition(),
-                        ImmutableArray.Create(declared)
-                    )
+                if MetadataTypeSymbolQueries.TryReconstructSingleArgGeneric(callType, declared, out var reconstructed) {
+                    return reconstructed
                 }
                 return callType
             }
@@ -733,12 +853,14 @@ shared class BaseCallForwarderRewriter {
                     // forwarder class does not have.
                     clone.TypeParameterBound = tp.TypeParameterBound
                     if tp.TypeParameterBound is {} bound && substitution.TryGetValue(bound, out var mappedBound) {
-                        let unwrappedMappedBound = if mappedBound is NullableTypeSymbol nullableMapped {
-                            nullableMapped.UnderlyingType
+                        let unwrappedMappedBound = if mappedBound.TryGetStatedNullableUnderlying(
+                            out var nullableMapped
+                        ) {
+                            nullableMapped
                         } else {
                             mappedBound
                         }
-                        let isNullableBound = clone.HasNullableClassBound || mappedBound is NullableTypeSymbol
+                        let isNullableBound = clone.HasNullableClassBound || mappedBound.IsStatedNullable
                         if unwrappedMappedBound is TypeParameterSymbol mappedTp {
                             clone.TypeParameterBound = mappedTp
                             clone.HasNullableClassBound = isNullableBound
@@ -750,10 +872,9 @@ shared class BaseCallForwarderRewriter {
                                     clone.HasNullableInterfaceConstraint = isNullableBound
                                     clone.HasNullableClassBound = false
                                 }
-                            } else if unwrappedMappedBound.ClrType is {IsInterface: true} {
+                            } else if MetadataTypeSymbolQueries.IsImportedInterface(unwrappedMappedBound) {
                                 if clone.ClrInterfaceConstraint == nil {
-                                    clone.ClrInterfaceConstraint = if isNullableBound &&
-                                        !(mappedBound is NullableTypeSymbol) {
+                                    clone.ClrInterfaceConstraint = if isNullableBound && !mappedBound.IsStatedNullable {
                                         NullableTypeSymbol.Get(mappedBound)
                                     } else {
                                         mappedBound
@@ -763,7 +884,7 @@ shared class BaseCallForwarderRewriter {
                             } else if clone.ClassConstraint == nil {
                                 clone.ClassConstraint = if unwrappedMappedBound is StructSymbol {
                                     unwrappedMappedBound
-                                } else if isNullableBound && !(mappedBound is NullableTypeSymbol) {
+                                } else if isNullableBound && !mappedBound.IsStatedNullable {
                                     NullableTypeSymbol.Get(mappedBound)
                                 } else {
                                     mappedBound
@@ -823,11 +944,18 @@ shared class BaseCallForwarderRewriter {
     /// synthesized forwarders, returning the updated program.
     /// @param program The bound program to transform.
     /// @returns The updated program, or the original when no base call required forwarding.
-    func Rewrite(program BoundProgram) BoundProgram {
+    func Rewrite(program BoundProgram) BoundProgram -> Rewrite(program, runtimeAsyncCapabilities: nil)
+
+    /// Rewrites state-machine and nested-closure `base.M(...)` calls in [`program`](paramref)
+    /// through synthesized forwarders, bypassing direct base calls in Runtime Async class methods (ADR-0232 D3).
+    /// @param program The bound program to transform.
+    /// @param runtimeAsyncCapabilities The probed corlib capabilities when Runtime Async is enabled, or `null`.
+    /// @returns The updated program, or the original when no base call required forwarding.
+    internal func Rewrite(program BoundProgram, runtimeAsyncCapabilities RuntimeAsyncCapabilities?) BoundProgram {
         // Forwarders shared across the whole program, keyed by (containing class
         // definition, base method) so repeated base calls reuse one forwarder.
         let forwarders = Dictionary[
-            (Class StructSymbol, Method FunctionSymbol, ReturnType TypeSymbol),
+            (Class StructSymbol, TargetInterface InterfaceSymbol?, Method FunctionSymbol, ReturnType TypeSymbol),
             FunctionSymbol
         ]()
         let forwarderBodies = Dictionary[FunctionSymbol, BoundBlockStatement]()
@@ -843,10 +971,17 @@ shared class BaseCallForwarderRewriter {
             if function.ReceiverType is not StructSymbol containingType {
                 continue
             }
-            // A state-machine body forwards every base call; any other
-            // instance member forwards only the base calls nested in its
-            // function literals, whose `this` is a captured field.
-            let isStateMachine = function.IsAsyncOrSuspending || IteratorDetection.ContainsYield(body)
+            // Runtime Async class methods keep `this` in arg 0, so direct base calls do not need forwarders
+            // while nested lambdas and `go` bodies still forward (ADR-0232 D3). Struct methods copy `*this`
+            // into a local slot and keep base-call forwarding so non-virtual calls stay verifiable.
+            let isRuntimeAsyncClassBody = containingType.IsClass && RuntimeAsyncEligibility.IsEligible(
+                program,
+                function,
+                body,
+                runtimeAsyncCapabilities
+            )
+            let isStateMachine = (!isRuntimeAsyncClassBody && function.IsAsyncOrSuspending) ||
+                IteratorDetection.ContainsYield(body)
             let classDef = containingType.Definition ?? containingType
             let rewriter = BaseCallForwarderRewriter.Rewriter(
                 classDef,
@@ -948,6 +1083,8 @@ shared class BaseCallForwarderRewriter {
             FriendAssemblies = program.FriendAssemblies,
             AssemblyAttributes = program.AssemblyAttributes,
             ModuleAttributes = program.ModuleAttributes,
+            ConsumerAssemblyName = program.ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
             NativeProtocols = program.NativeProtocols
         }
     }

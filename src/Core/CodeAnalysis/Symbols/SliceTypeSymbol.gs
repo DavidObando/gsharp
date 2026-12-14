@@ -5,7 +5,8 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
-import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Represents a variable-length slice type `[]T`.
 /// @remarks Phase 3.A.2 / ADR-0016 — backing representation is the CLR
@@ -30,10 +31,12 @@ class SliceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[TypeSymbol, SliceTypeSymbol] = ConcurrentDictionary[
+        private var cache ConditionalWeakTable[TypeSymbol, SliceTypeSymbol] = ConditionalWeakTable[
             TypeSymbol,
             SliceTypeSymbol
         ]()
+        private let CreateCallback ConditionalWeakTable[TypeSymbol, SliceTypeSymbol].CreateValueCallback =
+        (e TypeSymbol) -> SliceTypeSymbol(e)
 
         /// Gets or creates the slice type symbol for the given element type.
         /// @param elementType The element type.
@@ -42,13 +45,13 @@ class SliceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Cache.GetOrAdd(elementType, (e TypeSymbol) -> SliceTypeSymbol(e))
+            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
         }
 
         /// Removes all entries from the static type cache. Called by
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SliceTypeSymbol]())
     }
 }

@@ -44,6 +44,7 @@ on:
 
 env:
   NBGV_SetCloudBuildVersionVars: false
+  DOTNET_ROLL_FORWARD: Major
 
 jobs:
   bench:

@@ -46,6 +46,33 @@ internal class VisibleImportIndex {
         CompilationMeasurements.Count("imports.indexed", imports.Length)
     }
 
+    private init(
+        parent VisibleImportIndex?,
+        ownCount int32,
+        ownByTree ImmutableDictionary[SyntaxTree, ImmutableArray[ImportSymbol]],
+        implicitImports ImmutableArray[ImportSymbol]
+    ) {
+        Parent = parent
+        OwnCount = ownCount
+        this.ownByTree = ownByTree
+        this.implicitImports = implicitImports
+    }
+
+    internal func WithRepointedTree(oldTree SyntaxTree, newTree SyntaxTree) VisibleImportIndex {
+        if object.ReferenceEquals(oldTree, newTree) {
+            return this
+        }
+        let nextParent = Parent?.WithRepointedTree(oldTree, newTree)
+        if !ownByTree.TryGetValue(oldTree, out var moved) {
+            if object.ReferenceEquals(nextParent, Parent) {
+                return this
+            }
+            return VisibleImportIndex(nextParent, OwnCount, ownByTree, implicitImports)
+        }
+        let nextByTree = ownByTree.Remove(oldTree).SetItem(newTree, moved)
+        return VisibleImportIndex(nextParent, OwnCount, nextByTree, implicitImports)
+    }
+
     internal prop Parent VisibleImportIndex? {
         get;
     }

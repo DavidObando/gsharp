@@ -117,6 +117,23 @@ shared class ProcessRunner {
         // host. Nested compiler/test/program launches must opt in explicitly;
         // otherwise they could consume original fixtures as build inputs.
         psi.Environment.Remove(GsharpTestProjectRunner.SourceRootEnvironmentVariable)
+        // Issue #5765: `dotnet test` sets MSBuild SDK-path variables pointing at
+        // the outer SDK (e.g. .NET 11). Strip them so nested `dotnet` launches
+        // in another global.json scope (e.g. csharp-source on .NET 10) resolve
+        // their own MSBuild targets instead of mixing NuGet/SDK assemblies.
+        for variable in[]string{
+            "MSBuildSDKsPath",
+            "MSBUILD_EXE_PATH",
+            "MSBuildExtensionsPath",
+            "MSBuildExtensionsPath32",
+            "MSBuildExtensionsPath64",
+            "MSBuildUserExtensionsPath",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER",
+            "DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR"
+        } {
+            psi.Environment.Remove(variable)
+        }
         if environment != nil {
             for (name, value) in environment {
                 psi.Environment[name] = value

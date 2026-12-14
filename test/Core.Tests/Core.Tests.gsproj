@@ -34,6 +34,7 @@
   <ItemGroup>
     <ProjectReference Include="@(GsharpCore-&gt;'%(RootDir)%(Directory)%(Filename).gsproj')" />
     <ProjectReference Include="../../src/Analyzers/GSharp.CodeAnalysis.Analyzers.Testing/GSharp.CodeAnalysis.Analyzers.Testing.gsproj" />
+    <ProjectReference Include="../../src/Analyzers/GSharp.CodeAnalysis.Transformations/GSharp.CodeAnalysis.Transformations.gsproj" />
     <!-- ADR-0174: EmittedOracle-driven channel tests need the runtime beside the host. -->
     <ProjectReference Include="../../src/Sdk/Gsharp.Runtime.Channels/Gsharp.Runtime.Channels.gsproj" />
     <!-- Emitted native-slice tests need the runtime beside the host. -->
@@ -44,6 +45,7 @@
     <EmbeddedResource Include="TestData/NativeMetadataContracts.cs.txt" LogicalName="GSharp.Core.Tests.NativeMetadataContracts.cs.txt" WithCulture="false" />
     <Compile Include="..\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
     <Compile Include="..\Shared\EmittedOracle.gs" Link="EmittedOracle.cs" />
+    <Compile Include="..\Shared\Issue6365TargetingPackFixture.gs" Link="Issue6365TargetingPackFixture.cs" />
     <Compile Include="..\Shared\EmittedOracleOptions.gs" Link="EmittedOracleOptions.cs" />
     <Compile Include="..\Shared\EmittedOracleResult.gs" Link="EmittedOracleResult.cs" />
     <Compile Include="..\Shared\GoldenFile.gs" Link="GoldenFile.cs" />

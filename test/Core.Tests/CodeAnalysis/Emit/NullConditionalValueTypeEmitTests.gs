@@ -90,9 +90,9 @@ var n int32? = s?.Length
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             // GetValue on a Nullable<T> field unboxes to T or returns null.
@@ -150,9 +150,9 @@ var n int32? = s?.Length
                 entry!!.Invoke(
                     nil,
                     if entry!!.GetParameters().Length == 0 {
-                        default([]?object)
+                        default([]?object?)
                     } else {
-                        []object{Array.Empty[string]()}
+                        []object? {Array.Empty[string]()}
                     }
                 )
                 let field FieldInfo? = programType!!.GetField(

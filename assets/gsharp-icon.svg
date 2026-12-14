@@ -1,15 +1,19 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="285" height="285" viewBox="0 0 285 285">
-<desc>G# Programming Language Logo</desc>
-<defs>
-</defs>
-<g transform="matrix(1 0 0 1 142.5 142.64542)">
-<linearGradient id="SVGID_5" gradientUnits="objectBoundingBox" gradientTransform="matrix(1 0 0 1 0 0)" x1="0.17420000000000002" y1="0.2186" x2="0.56516" y2="0.97437">
-<stop offset="0%" style="stop-color:rgba(255,179,71,1);"/>
-<stop offset="100%" style="stop-color:rgba(192,57,43,1);"/>
-</linearGradient>
-<path transform=" translate(-128, -142.14687)" style="stroke: rgb(255,255,255); stroke-opacity: 0; fill: url(#SVGID_5)" stroke-linecap="round" d="M 0 89.355 L 0 194.931 C 0 207.991 6.967 220.071 18.286 226.597 L 109.715 279.391 C 121.0295 285.92605 134.9715 285.92605 146.286 279.391 L 237.715 226.597 C 249.03021 220.06654 256.0008 207.99449 256 194.93 L 256 89.356 C 256.00258 76.28973 249.03176 64.21535 237.715 57.684 L 146.285 4.904 C 134.97131 -1.63273 121.02869 -1.63273 109.715 4.904 L 18.285 57.684 C 6.96975 64.21686 -0.00052 76.29028 0 89.356"/>
-</g>
-<text transform="matrix(4.1452 0 0 4.1452 139.8422 149.0448)" style="fill: rgb(255,255,255); fill-opacity: 0.5; text-decoration-thickness: 27.63509%; white-space: pre" x="-23.34473" y="10.9949" font-family="Arial, Helvetica, sans-serif" font-size="35" font-style="normal" font-weight="normal"><tspan x="-23.34473" y="10.9949">G#</tspan></text>
+<svg xmlns="http://www.w3.org/2000/svg" width="285" height="285" viewBox="0 0 285 285" fill="none">
+  <title>G# Programming Language Logo</title>
+  <defs>
+    <linearGradient id="gs-spark-linear" x1="42" y1="36" x2="244" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFBE1A"/>
+      <stop offset="25%" stop-color="#FF7A24"/>
+      <stop offset="47%" stop-color="#FF4C45"/>
+      <stop offset="65%" stop-color="#EB3882"/>
+      <stop offset="80%" stop-color="#4A95F0"/>
+      <stop offset="93%" stop-color="#0AC2E8"/>
+      <stop offset="100%" stop-color="#06D6E0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#gs-spark-linear)" d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
+  <g fill="#FFFFFF">
+    <path d="M94.38 185.56Q85.42 185.56 77.70 182.32Q69.97 179.07 64.14 173.24Q58.32 167.42 55.07 159.58Q51.82 151.74 51.82 142.44Q51.82 133.15 54.96 125.25Q58.10 117.36 63.81 111.59Q69.52 105.82 77.19 102.63Q84.86 99.44 93.94 99.44Q103.01 99.44 110.23 102.46Q117.46 105.48 122.50 110.52Q127.54 115.56 129.66 121.72L114.32 129.12Q112.19 123.07 106.87 119.09Q101.55 115.12 93.94 115.12Q86.54 115.12 80.94 118.59Q75.34 122.06 72.26 128.16Q69.18 134.27 69.18 142.44Q69.18 150.62 72.43 156.78Q75.68 162.94 81.34 166.41Q86.99 169.88 94.38 169.88Q100.10 169.88 105.08 167.70Q110.06 165.52 113.14 161.37Q116.22 157.23 116.22 151.40L116.22 144.46L124.18 151.18L93.94 151.18L93.94 136.62L133.58 136.62L133.58 145.47Q133.58 155.66 130.22 163.22Q126.86 170.78 121.21 175.76Q115.55 180.75 108.55 183.16Q101.55 185.56 94.38 185.56Z"/>
+    <path fill-rule="evenodd" d="M167.10 184.22L150.30 184.22L155.22 167.08L141.78 167.08L141.78 152.52L159.37 152.52L165.19 132.36L151.75 132.36L151.75 117.80L169.34 117.80L174.26 100.78L191.06 100.78L186.14 117.80L202.94 117.80L207.75 100.78L224.55 100.78L219.74 117.80L233.18 117.80L233.18 132.36L215.48 132.36L209.77 152.52L223.21 152.52L223.21 167.08L205.51 167.08L200.70 184.22L183.90 184.22L188.71 167.08L172.02 167.08L167.10 184.22ZM181.99 132.36L176.17 152.52L192.97 152.52L198.68 132.36Z"/>
+  </g>
 </svg>

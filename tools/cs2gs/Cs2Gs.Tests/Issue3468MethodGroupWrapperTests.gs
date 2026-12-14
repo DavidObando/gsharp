@@ -233,7 +233,7 @@ public static class W
                 visitor.GetMethod("MethodGroupWrapperParameterName", BindingFlags.NonPublic | BindingFlags.Static)
             )
             return Assert.IsType[string](
-                method.Invoke(nil, []object{EmittedNameAllocator.For(compilation), parameters, index, usedNames})
+                method.Invoke(nil, []object? {EmittedNameAllocator.For(compilation), parameters, index, usedNames})
             )
         }
 

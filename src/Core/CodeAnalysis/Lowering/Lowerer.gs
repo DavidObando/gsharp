@@ -25,6 +25,7 @@ class Lowerer : BoundTreeRewriter {
     // top-level statements), auto-property access remains as property access so
     // the emitter generates callvirt get_/set_ — avoiding FieldAccessException.
     private let declaringType StructSymbol?
+    private let references ReferenceResolver?
 
     private var labelCount int32
 
@@ -43,8 +44,9 @@ class Lowerer : BoundTreeRewriter {
     private var methodExitLabel BoundLabel?
     private var hasRewrittenReturnsInProtectedRegions bool
 
-    private init(declaringType StructSymbol? = nil) {
+    private init(declaringType StructSymbol? = nil, references ReferenceResolver? = nil) {
         this.declaringType = declaringType
+        this.references = references
     }
 
     /// @remarks Issue #419 (P0-2): tracks try / catch / finally nesting depth so
@@ -74,9 +76,7 @@ class Lowerer : BoundTreeRewriter {
         if discriminant is not BoundLiteralExpression literal || node.Arms.Any(
             (arm BoundPatternSwitchArm) -> arm.Guard != nil
         ) ||
-            node
-            .Arms
-            .Any(HasFallthroughEntryLabel) {
+            node.Arms.Any(HasFallthroughEntryLabel) {
             // Issue #3501 A3: an arm carrying a fallthrough entry label is a
             // goto target from the PREVIOUS arm — the constant fast path
             // keeps only one arm's body, so the label (and the fallthrough
@@ -541,13 +541,15 @@ class Lowerer : BoundTreeRewriter {
         // ADR-0051: an auto-property read lowers to a backing-field read only
         // when UsesBackingField permits it. Otherwise it stays an accessor call.
         if UsesBackingField(node.Property, isWrite: false) {
-            return BoundFieldAccessExpression(
-                node.Syntax,
-                node.Receiver,
-                node.StructType,
-                node.Property.BackingField!!,
-                node.SubstitutedType ?? node.Property.Type,
-                node.NarrowedType
+            return node.CopyCalleeIdentifierTo(
+                BoundFieldAccessExpression(
+                    node.Syntax,
+                    node.Receiver,
+                    node.StructType,
+                    node.Property.BackingField!!,
+                    node.SubstitutedType ?? node.Property.Type,
+                    node.NarrowedType
+                )
             )
         }
         // Computed properties (or external access) remain as BoundPropertyAccessExpression —
@@ -564,11 +566,13 @@ class Lowerer : BoundTreeRewriter {
         // ADR-0051: an auto-property write lowers to a backing-field store only
         // when UsesBackingField permits it. Otherwise it stays an accessor call.
         if UsesBackingField(node.Property, isWrite: true) {
+            // The store keeps the assignment's anchor, as the read above does, so the semantic
+            // model answers the property for `P = 1` (#6126).
             let value = RewriteExpression(node.Value)
             // Issue #263: static auto-property assignment — lower to static field assignment.
             if node.Receiver == nil {
                 return BoundFieldAssignmentExpression(
-                    nil,
+                    node.Syntax,
                     receiver: nil,
                     Invariant.Required(
                         node.StructType,
@@ -576,12 +580,13 @@ class Lowerer : BoundTreeRewriter {
                         expression: "node.StructType"
                     ),
                     node.Property.BackingField!!,
-                    value
+                    value,
+                    node.Type
                 )
             }
             if node.Receiver is BoundVariableExpression varExpr {
                 return BoundFieldAssignmentExpression(
-                    nil,
+                    node.Syntax,
                     varExpr.Variable,
                     Invariant.Required(
                         node.StructType,
@@ -589,7 +594,8 @@ class Lowerer : BoundTreeRewriter {
                         expression: "node.StructType"
                     ),
                     node.Property.BackingField!!,
-                    value
+                    value,
+                    node.Type
                 )
             }
         }
@@ -629,115 +635,17 @@ class Lowerer : BoundTreeRewriter {
         breakLabel BoundLabel,
         continueLabel BoundLabel
     ) BoundStatement {
-        var streamClr Type? = stream.Type?.ClrType
-        // Issue #4020: an `async sequence[T]` IS `IAsyncEnumerable[T]`
-        // (ADR-0041), but its `ClrType` cannot be trusted to answer reflection
-        // for it, in EITHER of the two ways
-        // `AsyncSequenceTypeSymbol.MakeClrType` can fail. It is null when the
-        // element has no CLR backing at all (an in-scope type parameter, a
-        // same-compilation class), which left `await for v in s` over an OPEN
-        // `async sequence[T]` parameter dead-ending while the closed
-        // `async sequence[int32]` spelling iterated. And — the trap #4023
-        // documents, and the reason this is NOT a `ClrType == null` test — it
-        // is NON-null but useless when the element is merely IMPORTED
-        // (`async sequence[DateTime]`, `async sequence[List[int32]]`,
-        // `async sequence[ImportedBase]`): closing the host
-        // `IAsyncEnumerable<>` over a MetadataLoadContext argument answers a
-        // `TypeBuilderInstantiation` whose `GetMethod("GetAsyncEnumerator")`
-        // throws `NotSupportedException`, which surfaced as GS9998.
-        //
-        // So every `AsyncSequenceTypeSymbol` takes the symbolic path, exactly
-        // as every `SequenceTypeSymbol` already does in
-        // `TryBuildSymbolicOpenGetEnumeratorCall` — whose own comment gives
-        // this same reason, and which is why the SYNCHRONOUS
-        // `for v in sequence[DateTime]` never had either half of this bug. The
-        // type-ERASED `IAsyncEnumerable<object>` drives reflection while the
-        // element stays symbolic, which is the #1002 shape the arms below
-        // already handle.
-        var asyncSequenceElement TypeSymbol? = nil
-        if stream.Type is AsyncSequenceTypeSymbol asyncSequenceStream {
-            asyncSequenceElement = asyncSequenceStream.ElementType
-            streamClr = typeof(IAsyncEnumerable[object])
-        }
-        if streamClr == nil {
+        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol, this.references) {
             return BoundExpressionStatement(nil, BoundErrorExpression(nil))
         }
-        var asyncEnumerableInterface Type? = nil
-        if streamClr.IsGenericType && !streamClr.IsGenericTypeDefinition && streamClr.GetGenericTypeDefinition()
-            .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-            asyncEnumerableInterface = streamClr
-        } else {
-            for iface in streamClr.GetInterfaces() {
-                if iface.IsGenericType && !iface.IsGenericTypeDefinition && iface.GetGenericTypeDefinition()
-                    .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-                    asyncEnumerableInterface = iface
-                    break
-                }
-            }
-        }
-        // Issue #652: resolve all helper types from the same MetadataLoadContext
-        // as the stream type. Using typeof(...) here would yield host-runtime types
-        // that cannot be mixed with MLC-loaded types in MakeGenericType/GetMethod
-        // calls, causing ArgumentException ("Type must be a type provided by the
-        // MetadataLoadContext").  Instead, derive everything from the interface and
-        // method signatures that are already in the correct context.
-        var getAsyncEnumerator MethodInfo?
-        var moveNextAsync MethodInfo?
-        var currentMember MemberInfo?
-        if asyncEnumerableInterface != nil {
-            // Fast path: GetAsyncEnumerator is the sole method on IAsyncEnumerable<T>.
-            getAsyncEnumerator = asyncEnumerableInterface.GetMethod("GetAsyncEnumerator")
-            if getAsyncEnumerator == nil {
-                return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-            }
-            let ifaceEnumeratorClr = getAsyncEnumerator.ReturnType
-            moveNextAsync = ifaceEnumeratorClr.GetMethod("MoveNextAsync")
-            currentMember = ifaceEnumeratorClr.GetProperty("Current")
-        } else if !MemberLookup.TryResolveClrPatternAsyncEnumerator(
-            streamClr,
-            out getAsyncEnumerator,
-            out moveNextAsync,
-            out currentMember
-        ) {
-            // Issue #2280: neither the `IAsyncEnumerable[T]` interface nor
-            // the duck-typed `await foreach` pattern (a public instance
-            // `GetAsyncEnumerator(...)` whose enumerator exposes
-            // `MoveNextAsync()`/`Current`) is present — e.g.
-            // `System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable[T]`
-            // (from `IAsyncEnumerable[T].ConfigureAwait(false)`) qualifies
-            // via this fallback since it implements no interfaces at all.
-            // The binder already validated one of the two shapes exists, so
-            // this branch should not be reachable for well-typed programs.
-            return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-        }
-        if moveNextAsync == nil || currentMember == nil {
-            return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-        }
-        // Issue #2280: `DisposeAsync` may be reached through the
-        // `IAsyncDisposable` interface (the common case for compiler-
-        // generated iterators), or — for a fully duck-typed enumerator such
-        // as `ConfiguredCancelableAsyncEnumerable[T].Enumerator`, which
-        // implements no interfaces — as a plain public instance method found
-        // directly on the enumerator type. Per the C# spec, when neither
-        // shape is present the loop performs no disposal at all (rather than
-        // failing to bind), so `disposeAsync` is allowed to stay null here.
+        let streamClr = protocol.StreamClr
+        let asyncSequenceElement = protocol.AsyncSequenceElement
+        let asyncEnumerableInterface = protocol.AsyncEnumerableInterface
+        let getAsyncEnumerator = protocol.GetAsyncEnumerator
+        let moveNextAsync = protocol.MoveNextAsync
+        let currentMember = protocol.CurrentMember
         let enumeratorClr = getAsyncEnumerator.ReturnType
-        var disposeAsync MethodInfo? = nil
-        for iface in enumeratorClr.GetInterfaces() {
-            if iface.FullName == "System.IAsyncDisposable" {
-                disposeAsync = iface.GetMethod("DisposeAsync")
-                break
-            }
-        }
-        if disposeAsync == nil {
-            disposeAsync = enumeratorClr.GetMethod(
-                "DisposeAsync",
-                BindingFlags.Instance | BindingFlags.Public,
-                binder: nil,
-                types: Type.EmptyTypes,
-                modifiers: nil
-            )
-        }
+        let disposeAsync = protocol.DisposeAsync
         // The awaited result type of MoveNextAsync()/DisposeAsync() — from
         // their actual return types (MLC context). These may be
         // `ValueTask<bool>`/`ValueTask` (the interface shape) or a
@@ -790,12 +698,8 @@ class Lowerer : BoundTreeRewriter {
         } else if stream.Type is ImportedTypeSymbol streamImp &&
             streamImp.HasSubstitutableTypeArgument &&
             streamImp.OpenDefinition != nil &&
-            streamImp
-            .OpenDefinition
-            .FullName == "System.Collections.Generic.IAsyncEnumerable`1" &&
-            streamImp
-            .TypeArguments
-            .Length == 1 {
+            streamImp.OpenDefinition.FullName == "System.Collections.Generic.IAsyncEnumerable`1" &&
+            streamImp.TypeArguments.Length == 1 {
             let elementSym = streamImp.TypeArguments[0]
             enumeratorType = ImportedTypeSymbol.GetConstructed(
                 enumeratorClr,
@@ -805,11 +709,8 @@ class Lowerer : BoundTreeRewriter {
             currentType = elementSym
         } else if stream.Type is ImportedTypeSymbol patternImp &&
             patternImp.OpenDefinition != nil &&
-            !patternImp
-            .TypeArguments
-            .IsDefaultOrEmpty &&
-            MemberLookup
-            .TryResolveClrPatternAsyncEnumerator(
+            !patternImp.TypeArguments.IsDefaultOrEmpty &&
+            MemberLookup.TryResolveClrPatternAsyncEnumerator(
             patternImp.OpenDefinition,
             out var openGetAsyncEnumerator,
             out _,
@@ -832,6 +733,14 @@ class Lowerer : BoundTreeRewriter {
                 )
             } else {
                 valueVariable.Type
+            }
+        } else if ConversionMetadataHelpers.IsHandleBackedType(stream.Type) {
+            enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
+                .StripToBareShape()
+            currentType = switch currentMember {
+                case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
+                case field is FieldInfo: MemberLookup.GetClrFieldTypeSymbol(enumeratorType, field)
+                default: GetClrMemberType(currentMember)
             }
         } else {
             enumeratorType = ClrNullability.GetReturnTypeSymbol(getAsyncEnumerator).StripToBareShape()
@@ -992,12 +901,17 @@ class Lowerer : BoundTreeRewriter {
         //   gotoTrue __enum.MoveNext() body
         //   break:
         // }
-        if !TryBuildGetEnumeratorCall(node.Collection, out var getEnumCall, out var enumeratorType) {
+        if !TryBuildGetEnumeratorCall(node.Collection, out var getEnumCall, out var enumeratorType, this.references) {
             // Defensive: bail out unchanged if we can't resolve. The
             // binder already validated this case, so this shouldn't fire.
             return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
         }
-        if !TryBuildMoveNextAndCurrent(enumeratorType, out var moveNextCallFactory, out var currentAccessFactory) {
+        if !TryBuildMoveNextAndCurrent(
+            enumeratorType,
+            out var moveNextCallFactory,
+            out var currentAccessFactory,
+            this.references
+        ) {
             return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
         }
         let enumeratorSymbol = LocalVariableSymbol("$$enum", isReadOnly: true, type: enumeratorType)
@@ -1036,31 +950,13 @@ class Lowerer : BoundTreeRewriter {
                 // both report `object`. Honour the symbolic arguments so the
                 // synthesised key/value declarations carry the user's `K`/`V`.
                 let kvpType = currentAccess.Type
-                let kvpClr = Invariant.Required(
-                    kvpType.ClrType,
-                    "a KeyValuePair has a CLR representation",
-                    expression: "kvpType.ClrType"
+                MetadataTypeSymbolQueries.ResolveKeyValuePairProperties(
+                    kvpType,
+                    out var keyProp,
+                    out var valueProp,
+                    out var keyAccessType,
+                    out var valueAccessType
                 )
-                let keyProp = Invariant.Required(
-                    kvpClr.GetProperty("Key"),
-                    "KeyValuePair<K, V> declares a public Key property",
-                    expression: "kvpClr.GetProperty(\"Key\")"
-                )
-                let valueProp = Invariant.Required(
-                    kvpClr.GetProperty("Value"),
-                    "KeyValuePair<K, V> declares a public Value property",
-                    expression: "kvpClr.GetProperty(\"Value\")"
-                )
-                var keyAccessType = ClrNullability.GetPropertyTypeSymbol(keyProp)
-                var valueAccessType = ClrNullability.GetPropertyTypeSymbol(valueProp)
-                if kvpType is ImportedTypeSymbol kvpImp &&
-                    kvpImp.HasSubstitutableTypeArgument &&
-                    kvpImp
-                    .TypeArguments
-                    .Length == 2 {
-                    keyAccessType = kvpImp.TypeArguments[0]
-                    valueAccessType = kvpImp.TypeArguments[1]
-                }
                 let kvpSymbol = LocalVariableSymbol("$$kvp", isReadOnly: true, type: kvpType)
                 statements.Add(BoundVariableDeclaration(node.Syntax, kvpSymbol, currentAccess))
                 let kvpExpr = BoundVariableExpression(node.Syntax, kvpSymbol)
@@ -1136,7 +1032,7 @@ class Lowerer : BoundTreeRewriter {
         // The state-machine planners must see this region before allocating
         // suspension states. Their resume dispatch and finally guards keep
         // the enumerator alive across yield/await and dispose it on exit.
-        let disposeCall BoundExpression? = TryBuildEnumeratorDisposeCall(enumeratorSymbol)
+        let disposeCall BoundExpression? = TryBuildEnumeratorDisposeCall(enumeratorSymbol, this.references)
         if disposeCall != nil {
             // Outer block:
             //   var $enum = coll.GetEnumerator();
@@ -1253,18 +1149,17 @@ class Lowerer : BoundTreeRewriter {
         /// Produces a lowered version of the supplied bound statement.
         /// @param statement The bound statement.
         /// @returns A lowered version of the bound statement.
-        func Lower(statement BoundStatement) BoundBlockStatement {
-            let hadYield = BodyFacts.ContainsYield(statement)
-            let lowerer = Lowerer()
-            var result = lowerer.RewriteStatement(statement)
-            result = lowerer.WrapWithMethodExitEpilogue(result)
-            let protectedResult = lowerer.RewriteProtectedRegionEntries(result)
-            let lowered = SpillSequenceSpiller.RewriteControlFlowBlocks(protectedResult)
-            if hadYield {
-                BodyFacts.PreserveContainsYield(statement, lowered)
-            }
-            return lowered
-        }
+        func Lower(statement BoundStatement) BoundBlockStatement -> Lower(
+            statement,
+            declaringType: nil,
+            references: nil
+        )
+
+        internal func Lower(statement BoundStatement, references ReferenceResolver?) BoundBlockStatement -> Lower(
+            statement,
+            declaringType: nil,
+            references
+        )
 
         /// Produces a lowered version of the supplied bound statement within the
         /// context of a declaring type. Auto-property access on the declaring type
@@ -1273,9 +1168,19 @@ class Lowerer : BoundTreeRewriter {
         /// @param statement The bound statement.
         /// @param declaringType The type whose member body is being lowered.
         /// @returns A lowered version of the bound statement.
-        func Lower(statement BoundStatement, declaringType StructSymbol) BoundBlockStatement {
+        func Lower(statement BoundStatement, declaringType StructSymbol) BoundBlockStatement -> Lower(
+            statement,
+            declaringType,
+            references: nil
+        )
+
+        internal func Lower(
+            statement BoundStatement,
+            declaringType StructSymbol?,
+            references ReferenceResolver?
+        ) BoundBlockStatement {
             let hadYield = BodyFacts.ContainsYield(statement)
-            let lowerer = Lowerer(declaringType)
+            let lowerer = Lowerer(declaringType, references)
             var result = lowerer.RewriteStatement(statement)
             result = lowerer.WrapWithMethodExitEpilogue(result)
             let protectedResult = lowerer.RewriteProtectedRegionEntries(result)
@@ -1328,65 +1233,21 @@ class Lowerer : BoundTreeRewriter {
         }
 
         private func ConvertEnumeratorCurrent(current BoundExpression, elementType TypeSymbol) BoundExpression {
-            return if current.Type == TypeSymbol.Object || current.Type?.ClrType.IsSameAs(typeof(object)) == true {
+            return if MetadataTypeSymbolQueries.IsObjectType(current.Type) {
                 cast[BoundExpression](BoundConversionExpression(current.Syntax, elementType, current))
             } else {
                 current
             }
         }
 
-        private func TryBuildEnumeratorDisposeCall(enumeratorSymbol LocalVariableSymbol) BoundExpression? {
-            let clrType Type? = enumeratorSymbol.Type?.ClrType
-            if clrType == nil {
-                return nil
-            }
-            var disposeMethod MethodInfo? = nil
-            // Pattern-based dispose for struct enumerators: prefer the type's
-            // own public parameterless Dispose() so we get a direct `call` on
-            // a managed pointer to the struct (no boxing). This matches how
-            // Roslyn lowers `foreach` over List<T>/Dictionary<K,V> etc., and
-            // is important because the IDisposable-typed call would box the
-            // enumerator on every iteration of an enclosing loop nest.
-            if clrType.IsValueType {
-                let ownDispose MethodInfo? = clrType.GetMethod(
-                    "Dispose",
-                    BindingFlags.Instance | BindingFlags.Public,
-                    binder: nil,
-                    types: Type.EmptyTypes,
-                    modifiers: nil
-                )
-                if ownDispose != nil && ownDispose.ReturnType.IsSameAs(typeof(Void)) {
-                    disposeMethod = ownDispose
-                }
-            }
-            // Fall back to the IDisposable interface dispatch when the
-            // enumerator is a reference type, or when it is a value type that
-            // implements IDisposable only via explicit interface. (The latter
-            // boxes — but pattern-based dispose simply isn't available for
-            // those.)
-            if disposeMethod == nil {
-                // Issue #3501: a byref-like enumerator (Span<T>.Enumerator) can
-                // report IDisposable on modern runtimes (ref structs implement
-                // interfaces since .NET 9), but the interface dispatch below
-                // boxes — invalid IL for a byref-like type. Roslyn likewise
-                // emits no disposal for the span pattern enumerator.
-                if ClrTypeUtilities.IsByRefLike(clrType) {
-                    return nil
-                }
-                // Issue #3708: `typeof(IDisposable).IsAssignableFrom(clrType)` is
-                // unconditionally false when `clrType` comes from a
-                // MetadataLoadContext — i.e. for every imported enumerator in a
-                // `/reference:`-based compile — so this guard used to suppress the
-                // `finally` for `File.ReadLines(...)`, `Directory.EnumerateFiles(...)`,
-                // `xs.Where(...)` and friends, leaking the handle. Resolve
-                // `IDisposable` (and its `Dispose`) out of the receiver's own
-                // reflection context instead, matching the MLC-safe sibling arm above.
-                let disposableInterface Type? = FindDisposableInterface(clrType)
-                if disposableInterface == nil {
-                    return nil
-                }
-                disposeMethod = disposableInterface.GetMethodSafe("Dispose", Type.EmptyTypes)
-            }
+        private func TryBuildEnumeratorDisposeCall(
+            enumeratorSymbol LocalVariableSymbol,
+            references ReferenceResolver? = nil
+        ) BoundExpression? {
+            let disposeMethod MethodInfo? = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(
+                enumeratorSymbol.Type,
+                references
+            )
             if disposeMethod == nil {
                 return nil
             }
@@ -1400,33 +1261,11 @@ class Lowerer : BoundTreeRewriter {
             )
         }
 
-        /// Issue #3708: returns the `System.IDisposable` interface as seen from
-        /// [`clrType`](paramref)'s own reflection context, or `null`
-        /// when the type does not implement it. Walking the receiver's transitive
-        /// interface set by name is safe across the live-runtime /
-        /// (cref:System.Reflection.MetadataLoadContext) boundary, where
-        /// `typeof(IDisposable).IsAssignableFrom(...)` always answers
-        /// `false`, and it yields the interface handle that the
-        /// `Dispose` lookup must be rooted in so the emitted member reference
-        /// resolves in the same context as the receiver.
-        /// @param clrType The enumerator's CLR type (live or MLC).
-        /// @returns The context-matched `System.IDisposable`, or `null`.
-        private func FindDisposableInterface(clrType Type) Type? {
-            if clrType.IsInterface && clrType.FullName == "System.IDisposable" {
-                return clrType
-            }
-            for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                if iface.FullName == "System.IDisposable" {
-                    return iface
-                }
-            }
-            return nil
-        }
-
         private func TryBuildGetEnumeratorCall(
             collection BoundExpression,
             @NotNullWhen(true) out getEnumeratorCall BoundExpression?,
-            @NotNullWhen(true) out enumeratorType TypeSymbol?
+            @NotNullWhen(true) out enumeratorType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             // Issue #774: when the receiver is an open generic shape carrying an
             // in-scope type parameter (e.g. `IEnumerable[T]`, `sequence[T]`,
@@ -1437,7 +1276,12 @@ class Lowerer : BoundTreeRewriter {
             // every `Current` read. Synthesize a symbolic
             // `IEnumerator[ElementSym]` enumerator instead so the rest of the
             // loop lowers with the user's `T` (or `KeyValuePair[K, V]`) intact.
-            if TryBuildSymbolicOpenGetEnumeratorCall(collection, out getEnumeratorCall, out enumeratorType) {
+            if TryBuildSymbolicOpenGetEnumeratorCall(
+                collection,
+                out getEnumeratorCall,
+                out enumeratorType,
+                references
+            ) {
                 return true
             }
             if collection.Type is RectangularArrayTypeSymbol {
@@ -1460,8 +1304,12 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            let clrType Type? = collection.Type.ClrType
-            if clrType != nil {
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                collection.Type,
+                references,
+                out var clrType,
+                allowSymbolicErasure: true
+            ) {
                 let getEnumerator MethodInfo? = MemberLookup.ResolveGetEnumerator(clrType, out _)
                 if getEnumerator != nil {
                     enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
@@ -1480,9 +1328,7 @@ class Lowerer : BoundTreeRewriter {
                 "GetEnumerator",
                 out var userGetEnumerator
             ) &&
-                userGetEnumerator
-                .Parameters
-                .Length == 0 {
+                userGetEnumerator.Parameters.Length == 0 {
                 enumeratorType = userType.SubstituteMemberType(userGetEnumerator.Type)
                 getEnumeratorCall = BoundUserInstanceCallExpression(
                     nil,
@@ -1498,8 +1344,10 @@ class Lowerer : BoundTreeRewriter {
                 // GetEnumerator may legally return nil, and the loop dereferences
                 // the enumerator at once, so this is an ADR-0186 §4 coercion:
                 // checked and unwrapped in one step.
-                if enumeratorType is PlatformTypeSymbol platformEnumerator {
-                    enumeratorType = platformEnumerator.UnderlyingType
+                if enumeratorType is {} nonNullEnumerator && nonNullEnumerator.TryGetPlatformUnderlying(
+                    out var platformEnumerator
+                ) {
+                    enumeratorType = platformEnumerator
                     getEnumeratorCall = PlatformCoercion.InsertCheck(
                         getEnumeratorCall!!,
                         collection.Syntax?.Location,
@@ -1525,7 +1373,8 @@ class Lowerer : BoundTreeRewriter {
         private func TryBuildSymbolicOpenGetEnumeratorCall(
             collection BoundExpression,
             @NotNullWhen(true) out getEnumeratorCall BoundExpression?,
-            @NotNullWhen(true) out enumeratorType TypeSymbol?
+            @NotNullWhen(true) out enumeratorType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             getEnumeratorCall = nil
             enumeratorType = nil
@@ -1541,11 +1390,10 @@ class Lowerer : BoundTreeRewriter {
                     openDef = imp.OpenDefinition
                     typeArguments = imp.TypeArguments
                 }
-                case openMap is MapTypeSymbol when openMap.ClrType == nil &&
-                    MemberLookup
-                    .TryGetSymbolicOpenMapReceiverView(openMap, out var mapView) {
-                    openDef = mapView!!.OpenDefinition
-                    typeArguments = mapView!!.TypeArguments
+                case openMap is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(openMap) &&
+                    MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, references, out var mapView) {
+                    openDef = mapView.OpenDefinition
+                    typeArguments = mapView.TypeArguments
                 }
                 default {
                     return false
@@ -1700,8 +1548,7 @@ class Lowerer : BoundTreeRewriter {
         ) bool {
             getEnumeratorCall = nil
             enumeratorType = nil
-            let erasedCollection Type? = receiver.ClrType
-            if erasedCollection == nil ||
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(receiver, out var erasedCollection) ||
                 !(IsStructEnumeratorCollection(openDef) || ClrTypeUtilities.IsByRefLike(openDef)) {
                 return false
             }
@@ -1731,33 +1578,33 @@ class Lowerer : BoundTreeRewriter {
         private func TryBuildMoveNextAndCurrent(
             enumeratorType TypeSymbol,
             @NotNullWhen(true) out moveNextCallFactory((BoundExpression) -> BoundExpression)?,
-            @NotNullWhen(true) out currentAccessFactory((BoundExpression) -> BoundExpression)?
+            @NotNullWhen(true) out currentAccessFactory((BoundExpression) -> BoundExpression)?,
+            references ReferenceResolver? = nil
         ) bool {
-            let enumeratorClr Type? = enumeratorType.ClrType
-            if enumeratorClr != nil {
-                let moveNext MethodInfo? = MemberLookup.SafeGetMethodIncludingSelfAndInterfaces(
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                enumeratorType,
+                references,
+                out var enumeratorClr,
+                allowSymbolicErasure: true
+            ) {
+                if MemberLookup.TryResolveClrSyncEnumeratorMembers(
                     enumeratorClr,
-                    "MoveNext",
-                    Type.EmptyTypes
-                ) ??
-                    typeof(IEnumerator).GetMethod("MoveNext", Type.EmptyTypes)
-                let currentMember MemberInfo? = cast[MemberInfo?](
-                    MemberLookup.SafeGetPropertyIncludingSelfAndInterfaces(enumeratorClr, "Current")
-                ) ??
-                    cast[MemberInfo?](enumeratorClr.GetField("Current", BindingFlags.Instance | BindingFlags.Public)) ??
-                    typeof(IEnumerator).GetProperty("Current")
-                if moveNext != nil && currentMember != nil {
+                    out var moveNext,
+                    out var currentMember
+                ) &&
+                    moveNext is {} resolvedMoveNext &&
+                    currentMember is {} resolvedCurrentMember {
                     // Project the declared Current member; generic argument order does not identify the element type.
-                    let currentType = switch currentMember {
+                    let currentType = switch resolvedCurrentMember {
                         case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
                         case field is FieldInfo: MemberLookup.GetClrFieldTypeSymbol(enumeratorType, field)
-                        default: GetClrMemberType(currentMember)
+                        default: GetClrMemberType(resolvedCurrentMember)
                     }
                     let createMoveNextCall(BoundExpression) -> BoundExpression = (receiver BoundExpression) -> {
                         return BoundImportedInstanceCallExpression(
                             nil,
                             receiver,
-                            moveNext,
+                            resolvedMoveNext,
                             TypeSymbol.Bool,
                             ImmutableArray[BoundExpression].Empty
                         )
@@ -1770,7 +1617,7 @@ class Lowerer : BoundTreeRewriter {
                         // dereferences (the emitter's ldind), matching the
                         // binder-side element typing.
                         return ConversionClassifier.AutoDereferenceRefReturn(
-                            BoundClrPropertyAccessExpression(nil, receiver, currentMember, currentType)
+                            BoundClrPropertyAccessExpression(nil, receiver, resolvedCurrentMember, currentType)
                         )
                     }
                     return true
@@ -1780,12 +1627,9 @@ class Lowerer : BoundTreeRewriter {
                 "MoveNext",
                 out var userMoveNext
             ) &&
-                userMoveNext
-                .Parameters
-                .Length == 0 &&
+                userMoveNext.Parameters.Length == 0 &&
                 userMoveNext.Type == TypeSymbol.Bool &&
-                MemberLookup
-                .TryGetUserEnumeratorCurrent(userEnumerator, out var currentMember, out var currentType) {
+                MemberLookup.TryGetUserEnumeratorCurrent(userEnumerator, out var currentMember, out var currentType) {
                 moveNextCallFactory = (receiver BoundExpression) -> {
                     return BoundUserInstanceCallExpression(
                         nil,
@@ -1851,9 +1695,7 @@ class Lowerer : BoundTreeRewriter {
                     // the statement preceding that label is a throw/goto. Keeping
                     // that continuation preserves the branch around a later else
                     // arm when async catch awaits resume (#2781).
-                    return block
-                        .Statements
-                        .Length > 0 &&
+                    return block.Statements.Length > 0 &&
                         !(block.Statements[block.Statements.Length - 1] is BoundLabelStatement) &&
                         EndsInUnconditionalTransfer(block.Statements[block.Statements.Length - 1])
                 }
@@ -1884,7 +1726,11 @@ class Lowerer : BoundTreeRewriter {
                     } else {
                         cast[BoundStatement](Flatten(t.FinallyBlock))
                     }
-                    builder.Add(BoundTryStatement(nil, flatTry, flatCatches.ToImmutable(), flatFinally))
+                    builder.Add(
+                        BoundTryStatement(nil, flatTry, flatCatches.ToImmutable(), flatFinally){
+                            FailedCatchFilters = t.FailedCatchFilters
+                        }
+                    )
                 } else if current is BoundFixedStatement fixedStmt {
                     // ADR-0125 / issue #1026: flatten the fixed body so the emitter
                     // sees a flat statement list (lowered gotos/conditionals) inside

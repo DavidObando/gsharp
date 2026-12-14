@@ -358,18 +358,12 @@ Issue2896.DefaultValue`.ReplaceLineEndings(Environment.NewLine) + Environment.Ne
             Assert.Contains(
                 callSiteInstructions,
                 (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call &&
-                    callSiteProbe
-                    .Module
-                    .ResolveMethod(instruction.MetadataToken!!)
-                    ?.DeclaringType == allType
+                    callSiteProbe.Module.ResolveMethod(instruction.MetadataToken!!)?.DeclaringType == allType
             )
             Assert.Contains(
                 callSiteInstructions,
                 (instruction IlInstruction) -> instruction.OpCode == OpCodes.Callvirt &&
-                    callSiteProbe
-                    .Module
-                    .ResolveMethod(instruction.MetadataToken!!)
-                    ?.DeclaringType == typeof(object)
+                    callSiteProbe.Module.ResolveMethod(instruction.MetadataToken!!)?.DeclaringType == typeof(object)
             )
             let printGeneric = programType.GetMethod("PrintGeneric", BindingFlags.Static | BindingFlags.Public)!!
             let genericInstructions = IlInstructionReader.Read(printGeneric.GetMethodBody()!!.GetILAsByteArray()!!)
@@ -514,7 +508,15 @@ open class GenericDerived[T] : ExternalBase[T] {
             let closedBase = baseAssembly.GetType("Issue2443Base.ExternalBase`1")!!.MakeGenericType(typeof(int32))
             AssertOverrideSlot(derived.GetMethod("Echo")!!, closedBase.GetMethod("Echo")!!)
             AssertOverrideSlot(derived.GetMethod("Identity")!!, closedBase.GetMethod("Identity")!!)
-            AssertVirtualReuseSlot(derived.GetMethod("Covariant")!!)
+            let covariant = derived.GetMethod("Covariant")!!
+            Assert.True(covariant.IsVirtual)
+            Assert.True((covariant.Attributes & MethodAttributes.NewSlot) != 0)
+            Assert.Contains(
+                covariant.GetCustomAttributesData(),
+                (a CustomAttributeData) -> a
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute"
+            )
             AssertOverrideSlot(
                 derived.GetProperty("Value")!!.GetMethod!!,
                 closedBase.GetProperty("Value")!!.GetMethod!!
@@ -567,8 +569,8 @@ class ShadowingDerived : ExternalBase[int32] {
             Assert.False(shadow.IsVirtual)
             Assert.False(shadow.IsFinal)
             Assert.False((shadow.Attributes & MethodAttributes.NewSlot) != 0)
-            Assert.Equal("shadow", shadow.Invoke(instance, []object{1}))
-            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object{1}))
+            Assert.Equal("shadow", shadow.Invoke(instance, []object? {1}))
+            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object? {1}))
         } finally {
             result.Dispose()
         }

@@ -779,7 +779,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             }
             case fieldLink is BoundFieldAccessExpression when fieldLink.Receiver != nil {
                 {
-                    let owner = fieldLink.Receiver!!
+                    let owner = fieldLink.Receiver
                     let inner = if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(owner.Type) {
                         this.MaybeSpill(owner, !IsStableLocalRead(owner), "owner", statements)
                     } else {
@@ -800,7 +800,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             }
             case clrLink is BoundClrPropertyAccessExpression when clrLink.Receiver != nil {
                 {
-                    let owner = clrLink.Receiver!!
+                    let owner = clrLink.Receiver
                     let inner = if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(owner.Type) {
                         this.MaybeSpill(owner, !IsStableLocalRead(owner), "owner", statements)
                     } else {
@@ -980,15 +980,11 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 "<ncaGeneric",
                 StringComparison.Ordinal
             ) ||
-                snapshot
-                .Name
-                .StartsWith("$$go$$Generic$$", StringComparison.Ordinal) || snapshot.Name.StartsWith(
+                snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) || snapshot.Name.StartsWith(
                 "$$defer$$Generic$$",
                 StringComparison.Ordinal
             ) ||
-                snapshot
-                .Name
-                .StartsWith("$$postfix$$Generic$$", StringComparison.Ordinal)
+                snapshot.Name.StartsWith("$$postfix$$Generic$$", StringComparison.Ordinal)
         )
 
         internal func CaptureRuntimeGenericStorageReceiver(
@@ -1092,14 +1088,16 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,
                 ModuleAttributes = program.ModuleAttributes,
+                ConsumerAssemblyName = program.ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
                 NativeProtocols = program.NativeProtocols
             }
         }
 
-        // A readonly ref alias can still observe writes through another alias.
-        private func IsStableLocalRead(expression BoundExpression) bool -> expression is BoundVariableExpression{
-            Variable: LocalVariableSymbol{IsReadOnly: true, RefKind: RefKind.None}
-        }
+        private func IsStableLocalRead(expression BoundExpression) bool -> SideEffectAnalyzer.IsPure(
+            expression,
+            ExpressionPurityMode.StableLocalRead
+        )
 
         internal func IsNativeSliceElementOperand(expression BoundExpression?) bool -> switch expression {
             case block is BoundBlockExpression: IsNativeSliceElementOperand(block.Expression)
@@ -1130,12 +1128,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             var receiver = receiver
             while true {
                 if receiver == nil ||
-                    GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .Binder
-                    .IsReferenceTypeForConstraint(receiver.Type) {
+                    GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(receiver.Type) {
                     return false
                 }
                 switch receiver {
@@ -1159,9 +1152,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                         dereference.Operand
                     ) ||
                         TypeSymbol.IsUnmanagedPointer(dereference.Operand.Type) ||
-                        dereference
-                        .Operand
-                        .Type is ByRefTypeSymbol {
+                        dereference.Operand.Type is ByRefTypeSymbol {
                         return true
                     }
                     case block is BoundBlockExpression {

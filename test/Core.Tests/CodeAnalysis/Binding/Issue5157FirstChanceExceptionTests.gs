@@ -120,6 +120,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
             let core = mlc.CoreAssembly!!
             let introduced = core.GetType("System.Object", true)!!.GetMethod("ToString", Type.EmptyTypes)!!
             let overridden = core.GetType("System.Int32", true)!!.GetMethod("ToString", Type.EmptyTypes)!!
+            let distinct = core.GetType("System.Object", true)!!.GetMethod("GetHashCode", Type.EmptyTypes)!!
             // The context cannot expose override chains: the call this probe replaces throws.
             Assert.Throws[NotSupportedException](
                 func () {
@@ -127,12 +128,14 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
                 }
             )
             var same = false
-            var different = true
+            var overriddenSlot = false
+            var differentSlot = true
             var host = false
             let thrown = CountFirstChanceExceptions(
                 func () {
                     same = ExpressionBinder.SameClrMethodSlot(introduced, introduced)
-                    different = ExpressionBinder.SameClrMethodSlot(introduced, overridden)
+                    overriddenSlot = ExpressionBinder.SameClrMethodSlot(introduced, overridden)
+                    differentSlot = ExpressionBinder.SameClrMethodSlot(introduced, distinct)
                     host = ExpressionBinder.SameClrMethodSlot(
                         typeof(int32).GetMethod("ToString", Type.EmptyTypes)!!,
                         typeof(object).GetMethod("ToString", Type.EmptyTypes)!!
@@ -140,8 +143,10 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
                 }
             )
             Assert.True(same)
-            Assert.False(different)
-            // Host methods still collapse an override onto its base definition.
+            // Issue #5174: MLC methods now resolve virtual slots via PE MethodImpl and base chains
+            // without throwing NotSupportedException, matching host override collapse.
+            Assert.True(overriddenSlot)
+            Assert.False(differentSlot)
             Assert.True(host)
             Assert.Empty(thrown)
         } finally {

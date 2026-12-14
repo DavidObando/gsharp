@@ -88,9 +88,7 @@ internal shared class ProtectedRegionBranchRewriter {
                     continue
                 }
                 var commonDepth = 0
-                while commonDepth < branch
-                    .Regions
-                    .Length &&
+                while commonDepth < branch.Regions.Length &&
                     commonDepth < targetRegions.Length &&
                     object.ReferenceEquals(branch.Regions[commonDepth], targetRegions[commonDepth]) {
                     commonDepth++
@@ -235,7 +233,7 @@ internal shared class ProtectedRegionBranchRewriter {
                     BoundBlockStatement(nil, statements.ToImmutable()),
                     result.CatchClauses,
                     result.FinallyBlock
-                )
+                ){FailedCatchFilters = result.FailedCatchFilters}
             }
             if !plan.EntryLabels.TryGetValue(node, out var entryLabel) {
                 return result

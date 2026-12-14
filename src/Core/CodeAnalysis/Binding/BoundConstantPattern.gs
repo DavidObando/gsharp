@@ -40,6 +40,12 @@ class BoundConstantPattern : BoundPattern {
         get;
     }
 
+    /// Gets or sets the imported C# 15 union unwrap plan when this pattern matches a union scrutinee (#6366).
+    internal prop UnionUnwrap UnionPatternUnwrapPlan? {
+        get;
+        set;
+    }
+
     shared {
         /// ADR-0208 (#5593): the one decision of which test a constant pattern emits. The emitter emits it, and the
         /// narrowing effect collector counts an `ObjectEquals` test as a call when the input's `Equals` can be user
@@ -69,18 +75,16 @@ class BoundConstantPattern : BoundPattern {
             }
             if valueType == TypeSymbol.String ||
                 (
-                valueType is NullableTypeSymbol nullableString && nullableString.UnderlyingType == TypeSymbol.String
+                valueType.TryGetStatedNullableUnderlying(out var nullableString) && nullableString == TypeSymbol.String
             ) ||
-                (valueType is PlatformTypeSymbol platformString && platformString.UnderlyingType == TypeSymbol.String) {
+                (valueType.TryGetPlatformUnderlying(out var platformString) && platformString == TypeSymbol.String) {
                 return ConstantPatternTestKind.StringEquals
             }
             if valueType == TypeSymbol.Decimal {
                 return ConstantPatternTestKind.DecimalEquals
             }
             let isObject = valueType.ClrType is {} clrType && ClrTypeInspector.IsSameAs(clrType, typeof(object))
-            let isValueNullable = valueType is NullableTypeSymbol nullable && NullableLifting.IsValueTypeNullable(
-                nullable
-            )
+            let isValueNullable = NullableLifting.IsValueTypeNullable(valueType)
             if !isObject && !isValueNullable {
                 return ConstantPatternTestKind.PrimitiveEquals
             }
@@ -100,8 +104,13 @@ class BoundConstantPattern : BoundPattern {
             valueType TypeSymbol,
             value BoundExpression
         ) BoundExpression -> if value is BoundConversionExpression conversion &&
-            conversion.Type == valueType &&
-            conversion.IsPatternInputConversion {
+            conversion.IsPatternInputConversion &&
+            (
+            conversion.Type == valueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                conversion.Type,
+                valueType
+            )
+        ) {
             conversion.Expression
         } else {
             value

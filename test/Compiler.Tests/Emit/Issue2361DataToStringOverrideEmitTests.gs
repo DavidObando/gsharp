@@ -318,7 +318,7 @@ data struct Point {
         point.GetField("Y")!!.SetValue(a, 2)
         point.GetField("X")!!.SetValue(b, 1)
         point.GetField("Y")!!.SetValue(b, 2)
-        Assert.Equal(true, equalsTyped!!.Invoke(a, []object{b}))
+        Assert.Equal(true, equalsTyped!!.Invoke(a, []object? {b}))
     }
 
     shared {

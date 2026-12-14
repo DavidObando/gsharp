@@ -69,15 +69,31 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             case BoundLiteralExpression{Value: BoundClrConversionCallExpression conversion} {
                 this.VisitExpression(conversion)
             }
+            case BoundLiteralExpression{Value: BoundImportedCallExpression importedCall} {
+                this.VisitExpression(importedCall)
+            }
             case literal is BoundFunctionLiteralExpression {
                 if this.getPromotedExtras != nil && literal.Function != nil {
                     for extra in this.getPromotedExtras(literal.Function) {
                         this.sink.Add(extra)
                     }
                 }
+                if !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
+                    for tp in literal.CanonicalAdapterMethodTypeArguments {
+                        this.sink.Add(tp)
+                    }
+                }
+                if literal.RuntimeInternStaticOwner is {} internStaticOwner {
+                    TypeSymbol.CollectReferencedTypeParameters(internStaticOwner, this.sink)
+                }
+                this.CheckNullableTypeArguments(literal.RuntimeInternStaticMethodTypeArguments)
                 if literal.Function?.IsGeneric != true {
                     this.VisitStatement(literal.Body)
                 }
+            }
+            case clrMethodGroup is BoundClrMethodGroupExpression {
+                TypeSymbol.CollectReferencedTypeParameters(clrMethodGroup.DeclaringTypeSymbol, this.sink)
+                this.CheckNullableTypeArguments(clrMethodGroup.SymbolicMethodTypeArguments)
             }
             case call is BoundCallExpression {
                 // Issue #4223: an implicit-receiver call to a `shared` member
@@ -96,9 +112,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                     TypeSymbol.CollectReferencedTypeParameters(
                         cast[TypeSymbol?](call.StaticGenericOwnerType) ??
                             call.StaticGenericInterfaceOwnerType ??
-                            call
-                            .Function
-                            .StaticOwnerType,
+                            call.Function.StaticOwnerType,
                         this.sink
                     )
                 }
@@ -173,6 +187,9 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             }
             case importedCall is BoundImportedCallExpression {
                 this.CheckNullableTypeArguments(importedCall.TypeArgumentSymbols)
+                if importedCall.StaticContainerType is {} staticContainerType {
+                    TypeSymbol.CollectReferencedTypeParameters(staticContainerType, this.sink)
+                }
             }
             case importedInstanceCall is BoundImportedInstanceCallExpression {
                 this.CheckNullableTypeArguments(importedInstanceCall.TypeArgumentSymbols)

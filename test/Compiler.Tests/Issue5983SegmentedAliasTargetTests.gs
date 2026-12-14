@@ -16,14 +16,14 @@ class Issue5983SegmentedAliasTargetTests {
     @InlineData(
         "class Outer[T] { public open class Base[U] {} }",
         "Outer[int32, string].Base[bool]",
-        "GS0149",
+        "GS0148",
         "(3,15,3,20)"
     )
     @InlineData(
         "class Outer[T] { public open class Base[U] {} }",
         "Outer[int32].Base[string, bool]",
-        "GS0113",
-        "(3,15,3,20)"
+        "GS0148",
+        "(3,28,3,32)"
     )
     @InlineData("class Outer[T] { public open class Base {} }", "Outer[int32].Missing", "GS0113", "(3,15,3,20)")
     @InlineData("class Outer[T struct] { public open class Base {} }", "Outer[string].Base", "GS0152", "(3,15,3,20)")

@@ -100,6 +100,32 @@ shared class TupleElementNamesReader {
             TryFlattenValueTuple(importedValueTuple, out var flattened) {
             type = flattened!!
         }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let applied = Apply(nullableUnderlying, names, &position, layoutType)
+            return if object.ReferenceEquals(applied, nullableUnderlying) {
+                type
+            } else {
+                cast[TypeSymbol](NullableTypeSymbol.Get(applied))
+            }
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let applied = Apply(platformUnderlying, names, &position, layoutType)
+            return if object.ReferenceEquals(applied, platformUnderlying) {
+                type
+            } else {
+                PlatformTypeSymbol.Get(applied)
+            }
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+            out var annotatedFlags
+        ) {
+            let applied = Apply(annotatedBase, names, &position, layoutType)
+            return if object.ReferenceEquals(applied, annotatedBase) {
+                type
+            } else {
+                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(applied, annotatedFlags))
+            }
+        }
         switch type {
             case tuple is TupleTypeSymbol {
                 {
@@ -128,24 +154,6 @@ shared class TupleElementNamesReader {
                         elements.Add(Apply(tuple.ElementTypes[i], names, &position, elementLayout))
                     }
                     return TupleTypeSymbol.Get(elements.MoveToImmutable(), elementNames.MoveToImmutable())
-                }
-            }
-            case nullable is NullableTypeSymbol {
-                {
-                    let applied = Apply(nullable.UnderlyingType, names, &position, layoutType)
-                    return if object.ReferenceEquals(applied, nullable.UnderlyingType) {
-                        type
-                    } else {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(applied))
-                    }
-                }
-            }
-            case platform is PlatformTypeSymbol {
-                let applied = Apply(platform.UnderlyingType, names, &position, layoutType)
-                return if object.ReferenceEquals(applied, platform.UnderlyingType) {
-                    type
-                } else {
-                    PlatformTypeSymbol.Get(applied)
                 }
             }
             case pointer is PointerTypeSymbol {
@@ -332,16 +340,6 @@ shared class TupleElementNamesReader {
                         )
                     } else {
                         type
-                    }
-                }
-            }
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                {
-                    let applied = Apply(annotated.BaseType, names, &position, layoutType)
-                    return if object.ReferenceEquals(applied, annotated.BaseType) {
-                        type
-                    } else {
-                        cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(applied, annotated.NullableFlags))
                     }
                 }
             }

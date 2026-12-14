@@ -297,13 +297,15 @@ internal sealed class RegionPatternTest {
         value RegionReceiverPath?,
         valueIsNull bool,
         candidate RegionTypeTest?,
-        constantValue RegionConstantValue? = nil
+        constantValue RegionConstantValue? = nil,
+        isTypeOrRelationalUnionProbe bool = false
     ) {
         Subject = subject
         Value = value
         ValueIsNull = valueIsNull
         Candidate = candidate
         ConstantValue = constantValue
+        IsTypeOrRelationalUnionProbe = isTypeOrRelationalUnionProbe
     }
 
     /// Gets the path of the tested value, or `nil` when the walker cannot follow it.
@@ -323,6 +325,11 @@ internal sealed class RegionPatternTest {
 
     /// Whether the pattern value is the `nil` literal.
     prop ValueIsNull bool {
+        get;
+    }
+
+    /// Whether this entry exists solely to detect imported C# 15 union pattern unwraps (#6366).
+    prop IsTypeOrRelationalUnionProbe bool {
         get;
     }
 

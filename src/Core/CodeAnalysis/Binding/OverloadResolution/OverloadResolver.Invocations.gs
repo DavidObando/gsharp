@@ -100,7 +100,7 @@ internal partial class OverloadResolver {
         // (`f(x)` where `f` is declared in an ADR-0186 §9 oblivious scope) is
         // a coercion to non-null like every other delegate invocation target.
         receiverLoad = PlatformCoercion.CheckDelegateInvocationTarget(receiverLoad, syntax.Identifier.Location)
-        return BoundIndirectCallExpression(nil, receiverLoad, fnType, args, argumentRefKinds)
+        return BoundIndirectCallExpression(syntax, receiverLoad, fnType, args, argumentRefKinds)
     }
 
     /// Wraps a null-conditional delegate/event invocation in a
@@ -142,9 +142,8 @@ internal partial class OverloadResolver {
             return BoundErrorExpression(syntax)
         }
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )
@@ -161,9 +160,10 @@ internal partial class OverloadResolver {
         out result BoundExpression
     ) bool {
         result = BoundErrorExpression(nil)
-        if syntax.NullableQuestionToken == nil ||
-            variable.Type is not NullableTypeSymbol nullable ||
-            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nullable.UnderlyingType, out var functionType) {
+        if syntax.NullableQuestionToken == nil || !variable.Type.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nullableUnderlying, out var functionType) {
             return false
         }
         let delegateLoad = BuildCalleeLoad(variable, syntax.Identifier, narrowedType: nil)
@@ -174,16 +174,13 @@ internal partial class OverloadResolver {
         let captureName = "$$ncap_" + (binderCtx.NullConditionalCaptureCounter += 1).ToString(
             CultureInfo.InvariantCulture
         )
-        let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: nullable.UnderlyingType)
+        let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: nullableUnderlying)
         let captureRef = BoundVariableExpression(nil, capture)
         var whenNotNull BoundExpression?
-        if !(nullable.UnderlyingType is FunctionTypeSymbol) &&
-            !(nullable.UnderlyingType is DelegateTypeSymbol) &&
-            nullable
-            .UnderlyingType
-            .ClrType is Type delegateClr &&
-            ClrTypeUtilities
-            .IsDelegateType(delegateClr) {
+        if !(nullableUnderlying is FunctionTypeSymbol) &&
+            !(nullableUnderlying is DelegateTypeSymbol) &&
+            nullableUnderlying.ClrType is Type delegateClr &&
+            ClrTypeUtilities.IsDelegateType(delegateClr) {
             // The callback uses null to mean that no explicit type arguments were supplied.
             if !tryBindInheritedClrInstanceCall(
                 captureRef,
@@ -201,7 +198,7 @@ internal partial class OverloadResolver {
                 return true
             }
         } else {
-            if nullable.UnderlyingType is DelegateTypeSymbol namedDelegate {
+            if nullableUnderlying is DelegateTypeSymbol namedDelegate {
                 if !TryBindNamedDelegateArguments(
                     variable.Name,
                     namedDelegate,
@@ -209,7 +206,8 @@ internal partial class OverloadResolver {
                     boundArguments,
                     out var namedArgs,
                     out var namedRefKinds,
-                    variable.CallableParameterNames
+                    variable.CallableParameterNames,
+                    variable.LocalFunctionCallerInfo
                 ) {
                     result = BoundErrorExpression(nil)
                     return true
@@ -221,7 +219,8 @@ internal partial class OverloadResolver {
                 syntax,
                 boundArguments,
                 variable.CallableParameterNames,
-                out var convertedArgs
+                out var convertedArgs,
+                variable.LocalFunctionCallerInfo
             ) {
                 result = BoundErrorExpression(nil)
                 return true
@@ -250,9 +249,8 @@ internal partial class OverloadResolver {
             return true
         }
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )
@@ -316,7 +314,7 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -328,8 +326,18 @@ internal partial class OverloadResolver {
             } else {
                 calleeLocation
             }
+            let finalizedArg = FinalizeBranchyArgument(
+                arguments[i],
+                if i < parameterSyntax.Length {
+                    parameterSyntax[i]
+                } else {
+                    default(ExpressionSyntax?)
+                },
+                functionPointerType.ParameterTypes[i],
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArguments.Add(
-                conversions.BindConversion(argumentLocation, arguments[i], functionPointerType.ParameterTypes[i])
+                conversions.BindConversion(argumentLocation, finalizedArg, functionPointerType.ParameterTypes[i])
             )
         }
         let finalArguments = PreserveNamedArgumentEvaluationOrder(
@@ -346,7 +354,8 @@ internal partial class OverloadResolver {
         syntax CallExpressionSyntax,
         boundArguments ImmutableArray[BoundExpression],
         parameterNames ImmutableArray[string],
-        out convertedArgs ImmutableArray[BoundExpression]
+        out convertedArgs ImmutableArray[BoundExpression],
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) bool {
         convertedArgs = default(ImmutableArray[BoundExpression])
         let isVariadic = functionType.HasVariadic
@@ -420,7 +429,10 @@ internal partial class OverloadResolver {
                 ) {
                     return false
                 }
-                parameterSyntax = syntax.Arguments.ToArray()
+                parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
+                for var i = 0; i < syntax.Arguments.Count; i++ {
+                    parameterSyntax[i] = syntax.Arguments[i]
+                }
             } else {
                 let diagnosticMark = Diagnostics.Count
                 if !TryReorderUserCallArguments(
@@ -445,7 +457,7 @@ internal partial class OverloadResolver {
                 }
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -465,6 +477,12 @@ internal partial class OverloadResolver {
             }
         }
         if !parameters.IsDefaultOrEmpty {
+            let localCallerInfo = if !localFunctionCallerInfo.IsDefaultOrEmpty &&
+                localFunctionCallerInfo.Length == parameters.Length {
+                CallerInfo.ForUserCall(syntax.Location, getCurrentFunction(), parameters, parameterSyntax)
+            } else {
+                default(CallerInfoContext)
+            }
             let filled = permutedArgs.ToBuilder()
             if isVariadic && filled.Count == functionType.Arity && filled[fixedCount] == nil {
                 filled.RemoveAt(fixedCount)
@@ -482,7 +500,7 @@ internal partial class OverloadResolver {
                     )
                     return false
                 }
-                let argument = CreateOptionalUserDefaultArgument(parameters[i])
+                let argument = CreateOptionalUserDefaultArgument(parameters[i], callerInfo: localCallerInfo)
                 if i < filled.Count {
                     filled[i] = argument
                 } else {
@@ -534,8 +552,10 @@ internal partial class OverloadResolver {
             if GetLambdaArgumentSyntax(argSyntax) is {} lambdaSyntax &&
                 bindLambdaWithTarget != nil &&
                 (IsUntypedArrowLambda(lambdaSyntax) || argument is BoundErrorExpression) &&
-                MemberLookup
-                .TryGetLambdaTargetFunctionTypeFromSymbol(functionType.ParameterTypes[i], out var lambdaTarget) {
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                functionType.ParameterTypes[i],
+                out var lambdaTarget
+            ) {
                 argument = if argSyntax != nil &&
                     (
                     !(argSyntax is LambdaExpressionSyntax) || MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
@@ -548,6 +568,12 @@ internal partial class OverloadResolver {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
                 }
             }
+            argument = FinalizeBranchyArgument(
+                argument,
+                argSyntax,
+                functionType.ParameterTypes[i],
+                requireConvertibleUnifiedRebind: true
+            )
             convertedBuilder.Add(conversions.BindConversion(argLoc, argument, functionType.ParameterTypes[i]))
         }
         convertedArgs = PreserveNamedArgumentEvaluationOrder(
@@ -565,15 +591,36 @@ internal partial class OverloadResolver {
         boundArguments ImmutableArray[BoundExpression],
         out convertedArgs ImmutableArray[BoundExpression],
         out argumentRefKinds ImmutableArray[RefKind],
-        callableParameterNames ImmutableArray[string] = default(ImmutableArray[string])
+        callableParameterNames ImmutableArray[string] = default(ImmutableArray[string]),
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) bool {
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: calleeName,
+                calleeType: delegateType
+            )
+        )
         convertedArgs = default(ImmutableArray[BoundExpression])
         argumentRefKinds = default(ImmutableArray[RefKind])
         let rawParameters = delegateType.Parameters
         let useCallableParameterNames = delegateType.Declaration == nil &&
             !callableParameterNames.IsDefaultOrEmpty &&
             callableParameterNames.Length == rawParameters.Length
-        let parameters = WithCallableParameterNames(rawParameters, callableParameterNames, useCallableParameterNames)
+        let useLocalCallerInfo = delegateType.Declaration == nil &&
+            !localFunctionCallerInfo.IsDefaultOrEmpty &&
+            localFunctionCallerInfo.Length == rawParameters.Length
+        let parameters = WithCallableParameterNames(
+            rawParameters,
+            callableParameterNames,
+            useCallableParameterNames,
+            if useLocalCallerInfo {
+                localFunctionCallerInfo
+            } else {
+                default(ImmutableArray[CallerInfoAttributes])
+            }
+        )
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if useCallableParameterNames {
             callableParameterNames[parameterIndex]
         } else if delegateType.Declaration == nil {
@@ -634,8 +681,14 @@ internal partial class OverloadResolver {
                 return false
             }
             let filled = arguments.ToBuilder()
+            let namedDelegateCallerInfo = CallerInfo.ForUserCall(
+                syntax.Location,
+                getCurrentFunction(),
+                parameters,
+                parameterSyntax
+            )
             for var i = 0; i < filled.Count; i++ {
-                filled[i] ??= CreateOptionalUserDefaultArgument(parameters[i])
+                filled[i] ??= CreateOptionalUserDefaultArgument(parameters[i], callerInfo: namedDelegateCallerInfo)
             }
             arguments = filled.MoveToImmutable()
         } else {
@@ -649,7 +702,7 @@ internal partial class OverloadResolver {
             ) {
                 return false
             }
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -678,10 +731,16 @@ internal partial class OverloadResolver {
                 return false
             }
         } else if arguments.Length < parameters.Length {
+            let paddedCallerInfo = CallerInfo.ForUserCall(
+                syntax.Location,
+                getCurrentFunction(),
+                parameters,
+                parameterSyntax
+            )
             let padded = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
             padded.AddRange(arguments)
             for var i = arguments.Length; i < parameters.Length; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(parameters[i]))
+                padded.Add(CreateOptionalUserDefaultArgument(parameters[i], callerInfo: paddedCallerInfo))
             }
             arguments = padded.MoveToImmutable()
         }
@@ -722,8 +781,10 @@ internal partial class OverloadResolver {
                         if GetLambdaArgumentSyntax(argumentSyntax) is {} inLambdaSyntax &&
                             bindLambdaWithTarget != nil &&
                             IsUntypedArrowLambda(inLambdaSyntax) &&
-                            MemberLookup
-                            .TryGetLambdaTargetFunctionTypeFromSymbol(parameter.Type, out var inLambdaTarget) {
+                            MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                            parameter.Type,
+                            out var inLambdaTarget
+                        ) {
                             argument = if argumentSyntax != nil &&
                                 (
                                 !(argumentSyntax is LambdaExpressionSyntax) ||
@@ -756,9 +817,7 @@ internal partial class OverloadResolver {
                     continue
                 }
                 if argument is BoundAddressOfExpression address {
-                    if address
-                        .Operand
-                        .Type == TypeSymbol.Error &&
+                    if address.Operand.Type == TypeSymbol.Error &&
                         argumentSyntax is RefArgumentExpressionSyntax inlineOut &&
                         inlineOut.IsInlineDeclaration &&
                         inlineOut.DeclaredType == nil {
@@ -804,8 +863,7 @@ internal partial class OverloadResolver {
             if GetLambdaArgumentSyntax(argumentSyntax) is {} lambdaSyntax &&
                 bindLambdaWithTarget != nil &&
                 IsUntypedArrowLambda(lambdaSyntax) &&
-                MemberLookup
-                .TryGetLambdaTargetFunctionTypeFromSymbol(parameter.Type, out var lambdaTarget) {
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameter.Type, out var lambdaTarget) {
                 argument = if argumentSyntax != nil &&
                     (
                     !(argumentSyntax is LambdaExpressionSyntax) ||
@@ -816,6 +874,12 @@ internal partial class OverloadResolver {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
                 }
             }
+            argument = FinalizeBranchyArgument(
+                argument,
+                argumentSyntax,
+                parameter.Type,
+                requireConvertibleUnifiedRebind: true
+            )
             converted.Add(conversions.BindConversion(argumentLocation, argument, parameter.Type))
         }
         if hasErrors {
@@ -837,21 +901,38 @@ internal partial class OverloadResolver {
     private func WithCallableParameterNames(
         rawParameters ImmutableArray[ParameterSymbol],
         callableParameterNames ImmutableArray[string],
-        useCallableParameterNames bool
+        useCallableParameterNames bool,
+        localFunctionCallerInfo ImmutableArray[CallerInfoAttributes] = default(ImmutableArray[CallerInfoAttributes])
     ) ImmutableArray[ParameterSymbol] {
-        if !useCallableParameterNames {
+        let applyLocalCallerInfo = !localFunctionCallerInfo.IsDefaultOrEmpty &&
+            localFunctionCallerInfo.Length == rawParameters.Length
+        if !useCallableParameterNames && !applyLocalCallerInfo {
             return rawParameters
         }
         let renamed = ImmutableArray.CreateBuilder[ParameterSymbol](rawParameters.Length)
         for var i = 0; i < rawParameters.Length; i++ {
             let raw = rawParameters[i]
-            let customName = callableParameterNames[i]
-            if !string.IsNullOrEmpty(customName) && !string.Equals(customName, raw.Name, StringComparison.Ordinal) {
-                let cloned = ParameterSymbol(raw, raw.Type, raw.DeclaringSyntax, customName)
+            let customName = if useCallableParameterNames {
+                callableParameterNames[i]
+            } else {
+                raw.Name
+            }
+            let hasCallerInfo = applyLocalCallerInfo && localFunctionCallerInfo[i].HasAny
+            if (!string.IsNullOrEmpty(customName) && !string.Equals(customName, raw.Name, StringComparison.Ordinal)) ||
+                hasCallerInfo {
+                let effectiveName = if string.IsNullOrEmpty(customName) {
+                    raw.Name
+                } else {
+                    customName
+                }
+                let cloned = ParameterSymbol(raw, raw.Type, raw.DeclaringSyntax, effectiveName)
                 if raw.HasExplicitDefaultValue {
                     cloned.SetExplicitDefaultValue(raw.ExplicitDefaultValue)
                 }
                 cloned.SetAttributes(raw.Attributes)
+                if hasCallerInfo {
+                    cloned.SetCallerInfo(localFunctionCallerInfo[i])
+                }
                 renamed.Add(cloned)
             } else {
                 renamed.Add(raw)
@@ -893,6 +974,41 @@ internal partial class OverloadResolver {
                 locationAt(i),
                 i + argumentNumberOffset
             )
+        }
+    }
+
+    /// Builds the load of the callee of a call through a function value that failed, for the
+    /// semantic model only (#6189), as a call that binds builds it: a nullable value called with
+    /// `?(...)` is read without its narrowing, and any other is checked as a delegate invocation
+    /// target. The call has reported its error, so the diagnostics of the load are dropped.
+    /// @param variable The callee variable.
+    /// @param syntax The call.
+    /// @param narrowedType The active narrowed type, or `null`.
+    /// @returns The callee load, or null when the load fails.
+    private func BuildFailedCalleeLoad(
+        variable VariableSymbol,
+        syntax CallExpressionSyntax,
+        narrowedType TypeSymbol?
+    ) BoundExpression? {
+        let nullSafe = syntax.NullableQuestionToken != nil
+        let mark = Diagnostics.Count
+        var load = BuildCalleeLoad(
+            variable,
+            syntax.Identifier,
+            if nullSafe && variable.Type.IsStatedNullable {
+                default(TypeSymbol?)
+            } else {
+                narrowedType
+            }
+        )
+        if !nullSafe && !(load is BoundErrorExpression) {
+            load = PlatformCoercion.CheckDelegateInvocationTarget(load, syntax.Identifier.Location)
+        }
+        Diagnostics.TruncateTo(mark)
+        return if load is BoundErrorExpression {
+            default(BoundExpression?)
+        } else {
+            load
         }
     }
 
@@ -1074,7 +1190,7 @@ internal partial class OverloadResolver {
         // nullable-typed implicit members can carry such a narrowing, and the
         // guard avoids invoking the diagnostic-emitting member-load path for any
         // other symbol shape.
-        let isNarrowableImplicitMember = variable.Type is NullableTypeSymbol &&
+        let isNarrowableImplicitMember = variable.Type.IsStatedNullable &&
             (
             variable is ImplicitFieldVariableSymbol ||
                 (variable is ImplicitPropertyVariableSymbol prop && prop.Property.HasGetter)
@@ -1124,7 +1240,27 @@ internal partial class OverloadResolver {
         syntax CallExpressionSyntax,
         callee BoundExpression,
         calleeName string,
-        calleeLocation TextLocation
+        calleeLocation TextLocation,
+        bracketIsIndex bool = false
+    ) BoundExpression {
+        let bound = BindNullConditionalIndirectCallExpressionCore(
+            syntax,
+            callee,
+            calleeName,
+            calleeLocation,
+            bracketIsIndex
+        )
+        // A failed call keeps its callee and arguments for the semantic model (#6150, #6151).
+        binderCtx.CompleteCall(bound, syntax.Arguments, IndirectCallee(callee))
+        return bound
+    }
+
+    private func BindNullConditionalIndirectCallExpressionCore(
+        syntax CallExpressionSyntax,
+        callee BoundExpression,
+        calleeName string,
+        calleeLocation TextLocation,
+        bracketIsIndex bool = false
     ) BoundExpression {
         var callee = callee
         if callee is BoundErrorExpression {
@@ -1138,8 +1274,8 @@ internal partial class OverloadResolver {
             Diagnostics.ReportExpressionMustHaveValue(calleeLocation)
             return BoundErrorExpression(nil)
         }
-        let callableType = if callee.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let callableType = if callee.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             callee.Type
         }
@@ -1154,13 +1290,15 @@ internal partial class OverloadResolver {
             CultureInfo.InvariantCulture
         )
         let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: callableType)
+        StatementBinder.CopyCallableMetadata(callee, capture)
         let captureRef = BoundVariableExpression(nil, capture)
         let invocation = BindIndirectCallExpression(
             syntax,
             captureRef,
             calleeName,
             calleeLocation,
-            nullSafeInvocation: nil
+            nullSafeInvocation: nil,
+            bracketIsIndex: bracketIsIndex
         )
         if invocation is BoundErrorExpression {
             return invocation
@@ -1173,19 +1311,55 @@ internal partial class OverloadResolver {
         callee BoundExpression,
         calleeName string,
         calleeLocation TextLocation,
-        nullSafeInvocation string?
+        nullSafeInvocation string?,
+        bracketIsIndex bool = false
+    ) BoundExpression {
+        let bound = BindIndirectCallExpressionCore(
+            syntax,
+            callee,
+            calleeName,
+            calleeLocation,
+            nullSafeInvocation,
+            bracketIsIndex
+        )
+        // A failed call keeps its callee and arguments for the semantic model (#6150, #6151).
+        binderCtx.CompleteCall(bound, syntax.Arguments, IndirectCallee(callee))
+        return bound
+    }
+
+    /// The callee of an indirect call as the semantic model should answer it, or null for a callee
+    /// the binder synthesized (a null-conditional capture, a tuple element read), whose caller
+    /// completes the call with the source receiver.
+    private func IndirectCallee(callee BoundExpression) BoundExpression? -> if callee.Syntax == nil {
+        default(BoundExpression?)
+    } else {
+        callee
+    }
+
+    private func BindIndirectCallExpressionCore(
+        syntax CallExpressionSyntax,
+        callee BoundExpression,
+        calleeName string,
+        calleeLocation TextLocation,
+        nullSafeInvocation string?,
+        bracketIsIndex bool = false
     ) BoundExpression {
         var callee = callee
         if callee is BoundErrorExpression {
             return callee
         }
+        // A function value has no type parameters (#6186).
+        if !bracketIsIndex &&
+            syntax.TypeArgumentList is {} unexpectedTypeArguments &&
+            IsCallableValueType(callee.Type) {
+            ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, calleeName)
+            return BoundErrorExpression(nil)
+        }
         var nullConditionalCallee BoundNullConditionalAccessExpression? = nil
         let assertions = Stack[BoundUnaryExpression]()
         var assertedCallee = callee
         while assertedCallee is BoundUnaryExpression assertion &&
-            assertion
-            .Op
-            .Kind == BoundUnaryOperatorKind.NullAssertion {
+            assertion.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
             assertions.Push(assertion)
             assertedCallee = assertion.Operand
         }
@@ -1203,6 +1377,7 @@ internal partial class OverloadResolver {
         }
         ApplySubExpressionNarrowingEffects(callee.Syntax, callee)
         if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
+            BindCallArgumentsForLayoutRecovery(syntax.Arguments)
             return BoundErrorExpression(nil)
         }
         // ADR-0186 §4/§5, issue #4325: invoking a delegate VALUE is a
@@ -1277,9 +1452,7 @@ internal partial class OverloadResolver {
                     return BoundErrorExpression(nil)
                 }
                 if dispatchCallee is BoundFunctionLiteralExpression refCalleeLiteral &&
-                    binderCtx
-                    .RootScope
-                    .TryGetSynthesizedRefDelegateForLiteral(
+                    binderCtx.RootScope.TryGetSynthesizedRefDelegateForLiteral(
                     refCalleeLiteral.Function,
                     resolvedFnType.ReturnType
                 ) is {} refDelegateType {
@@ -1294,7 +1467,8 @@ internal partial class OverloadResolver {
                         syntax,
                         boundArguments.ToImmutable(),
                         GetIndirectCallableParameterNames(dispatchCallee),
-                        out var convertedArgs
+                        out var convertedArgs,
+                        StatementBinder.GetLocalFunctionCallerInfo(dispatchCallee)
                     ) {
                         return BoundErrorExpression(nil)
                     }
@@ -1309,7 +1483,8 @@ internal partial class OverloadResolver {
                     boundArguments.ToImmutable(),
                     out var convertedDelegateArgs,
                     out var delegateRefKinds,
-                    GetIndirectCallableParameterNames(dispatchCallee)
+                    GetIndirectCallableParameterNames(dispatchCallee),
+                    StatementBinder.GetLocalFunctionCallerInfo(dispatchCallee)
                 ) {
                     return BoundErrorExpression(nil)
                 }
@@ -1372,8 +1547,18 @@ internal partial class OverloadResolver {
         extension FunctionSymbol,
         arguments ImmutableArray[BoundExpression],
         ce CallExpressionSyntax,
-        argumentNames ImmutableArray[string] = default(ImmutableArray[string])
+        argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
+        typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
+        // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
+        if !extension.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
+            ReportTypeArgumentsOnNonGenericFunction(
+                unexpectedTypeArguments,
+                extension.Name,
+                typeArgumentsBound: typeArgumentsAlreadyBound
+            )
+            return BoundErrorExpression(nil)
+        }
         // The extension's first parameter is the receiver; user arguments line
         // up against parameters[1..].
         let userParamCount = extension.Parameters.Length - 1
@@ -1453,23 +1638,44 @@ internal partial class OverloadResolver {
             if isVariadic && filledArguments[fixedUserParamCount] == nil {
                 filledArguments.RemoveAt(fixedUserParamCount)
             }
+            let reorderedExtensionCallerInfo = CallerInfo.ForUserCall(
+                ce.Location,
+                getCurrentFunction(),
+                extension.Parameters,
+                permutedSyntax,
+                parameterOffset: 1,
+                receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+            )
             for var i = 0; i < filledArguments.Count; i++ {
-                filledArguments[i] ??= CreateOptionalUserDefaultArgument(extension.Parameters[i + 1])
+                filledArguments[i] ??= CreateOptionalUserDefaultArgument(
+                    extension.Parameters[i + 1],
+                    callerInfo: reorderedExtensionCallerInfo
+                )
             }
             permutedArguments = filledArguments.ToImmutable()
         } else {
-            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax
+            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < ce.Arguments.Count; i++ {
                 permutedSyntax[i] = ce.Arguments[i]
             }
             permutedArguments = arguments
         }
+        let extensionCallerInfo = CallerInfo.ForUserCall(
+            ce.Location,
+            getCurrentFunction(),
+            extension.Parameters,
+            permutedSyntax,
+            parameterOffset: 1,
+            receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+        )
         // Pad only fixed optional parameters; the carrier is synthesized below.
         if (argumentNames.IsDefault || isVariadic) && permutedArguments.Length < fixedUserParamCount {
             let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedUserParamCount)
             padded.AddRange(permutedArguments)
             for var i = permutedArguments.Length; i < fixedUserParamCount; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(extension.Parameters[i + 1]))
+                padded.Add(
+                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], callerInfo: extensionCallerInfo)
+                )
             }
             permutedArguments = padded.MoveToImmutable()
             Array.Resize(&permutedSyntax, fixedUserParamCount)
@@ -1486,12 +1692,20 @@ internal partial class OverloadResolver {
             if ce.TypeArgumentList is {} typeArgumentList {
                 let explicitArgs = typeArgumentList.Arguments
                 if explicitArgs.Count != extension.TypeParameters.Length {
+                    if !typeArgumentsAlreadyBound {
+                        for explicitArg in explicitArgs {
+                            let _ = bindTypeClause(explicitArg)
+                        }
+                    }
                     Diagnostics.ReportWrongTypeArgumentCount(
                         typeArgumentList.Location,
                         extension.Name,
                         extension.TypeParameters.Length,
                         explicitArgs.Count
                     )
+                    return BoundErrorExpression(nil)
+                }
+                if typeArgumentsAlreadyBound {
                     return BoundErrorExpression(nil)
                 }
                 for var i = 0; i < explicitArgs.Count; i++ {
@@ -1558,6 +1772,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: extension.Name,
+                calleeFunction: extension,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // Match ordinary calls before converting physical parameter slots. The receiver stays outside the packed argument vector.
         if isVariadic {
             let variadicParameter = extension.Parameters[extension.Parameters.Length - 1]
@@ -1604,14 +1829,12 @@ internal partial class OverloadResolver {
                 paramType
             }
             if (i >= permutedSyntax.Length || permutedSyntax[i] == nil) &&
-                !extension
-                .Parameters[i + 1]
-                .IsVariadic &&
+                !extension.Parameters[i + 1].IsVariadic &&
                 expectedType != nil &&
                 expectedType != paramType {
                 permutedArguments = permutedArguments.SetItem(
                     i,
-                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], expectedType)
+                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], expectedType, extensionCallerInfo)
                 )
             }
             let permutedArgument = conversions.ResolveReboundSibling(permutedArguments[i])
@@ -1652,8 +1875,7 @@ internal partial class OverloadResolver {
                     if permutedArgument.Type is {} openArgumentType &&
                         openArgumentType != TypeSymbol.Error &&
                         openArgumentType != expectedType &&
-                        conversions
-                        .TryApplyUserDefinedImplicitArgumentConversion(
+                        conversions.TryApplyUserDefinedImplicitArgumentConversion(
                         permutedArgument,
                         expectedType,
                         out var openTargetConverted
@@ -1696,10 +1918,20 @@ internal partial class OverloadResolver {
                 )
                 continue
             }
+            let finalizedExtensionArg = FinalizeBranchyArgument(
+                permutedArgument,
+                if i < permutedSyntax.Length && permutedSyntax[i] is {} extSourceSyntax {
+                    UnwrapNamedArgumentValue(extSourceSyntax)
+                } else {
+                    default(ExpressionSyntax?)
+                },
+                expectedType,
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArgs.Add(
                 conversions.BindCallArgumentWithRefKind(
                     argLoc,
-                    permutedArgument,
+                    finalizedExtensionArg,
                     expectedType,
                     extension.Parameters[i + 1],
                     i + 1
@@ -1741,9 +1973,7 @@ internal partial class OverloadResolver {
             parameterOffset: 1
         )
         let MakeExtensionCall = func (returnType TypeSymbol?) BoundCallExpression {
-            return BoundCallExpression(ce, extension, finalArguments, returnType){
-                MethodTypeArguments = extensionMethodTypeArguments
-            }
+            return CreatePossiblyElidedCall(ce, extension, finalArguments, returnType, extensionMethodTypeArguments)
         }
         if substitution != nil {
             var returnType = substituteType(extension.Type, substitution)
@@ -1810,7 +2040,9 @@ internal partial class OverloadResolver {
         arguments ImmutableArray[BoundExpression],
         ce CallExpressionSyntax,
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
-        constrainedReceiverTypeParameter TypeParameterSymbol? = nil
+        constrainedReceiverTypeParameter TypeParameterSymbol? = nil,
+        explicitOwnerType TypeSymbol? = nil,
+        typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
         // Issue #950 / #2044 / #2058: enforce `protected`/`private` method
         // access — a `protected` method is only callable from the declaring
@@ -1829,6 +2061,15 @@ internal partial class OverloadResolver {
                 methodDeclaringType.Name,
                 method.Accessibility
             )
+        }
+        // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
+        if !method.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
+            ReportTypeArgumentsOnNonGenericFunction(
+                unexpectedTypeArguments,
+                method.Name,
+                typeArgumentsBound: typeArgumentsAlreadyBound
+            )
+            return BoundErrorExpression(nil)
         }
         let parameterOffset = if method.ExplicitReceiverParameter == nil {
             0
@@ -1849,9 +2090,7 @@ internal partial class OverloadResolver {
         }
         var requiredFixedCallableParamCount = fixedCallableParamCount
         while requiredFixedCallableParamCount > 0 &&
-            method
-            .Parameters[requiredFixedCallableParamCount - 1 + parameterOffset]
-            .HasExplicitDefaultValue {
+            method.Parameters[requiredFixedCallableParamCount - 1 + parameterOffset].HasExplicitDefaultValue {
             requiredFixedCallableParamCount--
         }
         let callableParameterNameAt(int32) -> string = (parameterIndex int32) -> method
@@ -1918,17 +2157,36 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
             let filledArguments = permutedArguments.ToBuilder()
+            let reorderedMethodCallerInfo = CallerInfo.ForUserCall(
+                ce.Location,
+                getCurrentFunction(),
+                method.Parameters,
+                permutedSyntax,
+                parameterOffset,
+                CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+            )
             for var i = 0; i < filledArguments.Count; i++ {
-                filledArguments[i] ??= CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset])
+                filledArguments[i] ??= CreateOptionalUserDefaultArgument(
+                    method.Parameters[i + parameterOffset],
+                    callerInfo: reorderedMethodCallerInfo
+                )
             }
             permutedArguments = filledArguments.MoveToImmutable()
         } else {
-            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax
+            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < ce.Arguments.Count; i++ {
                 permutedSyntax[i] = ce.Arguments[i]
             }
             permutedArguments = arguments
         }
+        let methodCallerInfo = CallerInfo.ForUserCall(
+            ce.Location,
+            getCurrentFunction(),
+            method.Parameters,
+            permutedSyntax,
+            parameterOffset,
+            CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+        )
         // ADR-0063 / issue #1319: pad any omitted trailing optional parameters
         // with their captured default values so the per-position conversion loop
         // binds the full callable parameter list (matching the top-level and
@@ -1939,7 +2197,12 @@ internal partial class OverloadResolver {
             let padded = ImmutableArray.CreateBuilder[BoundExpression](callableParameterCount)
             padded.AddRange(permutedArguments)
             for var i = permutedArguments.Length; i < callableParameterCount; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset]))
+                padded.Add(
+                    CreateOptionalUserDefaultArgument(
+                        method.Parameters[i + parameterOffset],
+                        callerInfo: methodCallerInfo
+                    )
+                )
             }
             permutedArguments = padded.MoveToImmutable()
         }
@@ -1958,16 +2221,27 @@ internal partial class OverloadResolver {
             if substitution == nil {
                 substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
             }
+            if explicitOwnerType != nil {
+                SeedFixedOwnerTypeParameters(explicitOwnerType, substitution)
+            }
             SeedFixedOwnerTypeParameters(receiver.Type ?? method.ReceiverType, substitution)
             if ce.TypeArgumentList is {} typeArgumentList {
                 let explicitArgs = typeArgumentList.Arguments
                 if explicitArgs.Count != method.TypeParameters.Length {
+                    if !typeArgumentsAlreadyBound {
+                        for explicitArg in explicitArgs {
+                            let _ = bindTypeClause(explicitArg)
+                        }
+                    }
                     Diagnostics.ReportWrongTypeArgumentCount(
                         typeArgumentList.Location,
                         method.Name,
                         method.TypeParameters.Length,
                         explicitArgs.Count
                     )
+                    return BoundErrorExpression(nil)
+                }
+                if typeArgumentsAlreadyBound {
                     return BoundErrorExpression(nil)
                 }
                 for var i = 0; i < explicitArgs.Count; i++ {
@@ -1991,9 +2265,7 @@ internal partial class OverloadResolver {
                     let paramType = method.Parameters[i + parameterOffset].Type
                     if isVariadic &&
                         i +
-                        parameterOffset == method
-                        .Parameters
-                        .Length - 1 &&
+                        parameterOffset == method.Parameters.Length - 1 &&
                         VariadicCarriers.GetElementType(paramType) is {} variadicInferElement &&
                         variadicInferElement != TypeSymbol.Error {
                         InferVariadicArguments(paramType, permutedArguments, i, substitution)
@@ -2051,6 +2323,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: method.Name,
+                calleeFunction: method,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // ADR-0101 follow-up / issue #812: pack or pass-through trailing
         // variadic arguments before per-position conversion. Mirrors the
         // top-level call path: a single trailing argument whose substituted
@@ -2062,7 +2345,12 @@ internal partial class OverloadResolver {
                 let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedCallableParamCount)
                 padded.AddRange(permutedArguments)
                 for var i = permutedArguments.Length; i < fixedCallableParamCount; i++ {
-                    padded.Add(CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset]))
+                    padded.Add(
+                        CreateOptionalUserDefaultArgument(
+                            method.Parameters[i + parameterOffset],
+                            callerInfo: methodCallerInfo
+                        )
+                    )
                 }
                 permutedArguments = padded.MoveToImmutable()
                 Array.Resize(&permutedSyntax, fixedCallableParamCount)
@@ -2128,7 +2416,7 @@ internal partial class OverloadResolver {
                 expectedType != paramType {
                 permutedArguments = permutedArguments.SetItem(
                     i,
-                    CreateOptionalUserDefaultArgument(parameter, expectedType)
+                    CreateOptionalUserDefaultArgument(parameter, expectedType, methodCallerInfo)
                 )
             }
             // ADR-0060 / issue #1133: an inline-decl `out var n` / `out let n` /
@@ -2143,10 +2431,7 @@ internal partial class OverloadResolver {
             // must run BEFORE the open-type-parameter shortcut below so generic
             // out-parameters (`func M[T](out result T)`) are handled too.
             if permutedArguments[i] is BoundAddressOfExpression inlineOutAddr &&
-                inlineOutAddr
-                .Operand
-                .Type == TypeSymbol
-                .Error {
+                inlineOutAddr.Operand.Type == TypeSymbol.Error {
                 let slotSyntax = if i < permutedSyntax.Length {
                     permutedSyntax[i]
                 } else {
@@ -2242,10 +2527,16 @@ internal partial class OverloadResolver {
                 convertedArgs.Add(bindInterpolatedStringAsFormattable(interpolatedArg, expectedType))
                 continue
             }
+            let finalizedInstanceArg = FinalizeBranchyArgument(
+                permutedArguments[i],
+                argSyntaxForInterp,
+                expectedType,
+                requireConvertibleUnifiedRebind: true
+            )
             convertedArgs.Add(
                 conversions.BindCallArgumentWithRefKind(
                     argLoc,
-                    permutedArguments[i],
+                    finalizedInstanceArg,
                     expectedType,
                     method.Parameters[i + parameterOffset],
                     i + 1
@@ -2283,6 +2574,7 @@ internal partial class OverloadResolver {
             convertedArgs.ToImmutable(),
             callableParameterNameAt
         )
+        let isElided = KnownAttributes.IsConditionallyElided(method, Scope.ConditionalCompilation, ce)
         let MakeCall = func (returnTypeOverride TypeSymbol?) BoundUserInstanceCallExpression {
             let result = BoundUserInstanceCallExpression(
                 ce,
@@ -2294,7 +2586,12 @@ internal partial class OverloadResolver {
                 constrainedReceiverTypeParameter?.InterfaceConstraint
             )
             result.MethodTypeArguments = methodTypeArguments
+            result.IsElidedConditionalCall = isElided
+            result.ConditionalElisionChecked = true
             return result
+        }
+        if isElided {
+            return MakeCall(method.Type)
         }
         if substitution != nil {
             var substitutedReturn = substituteType(method.Type, substitution)
@@ -2384,12 +2681,8 @@ internal partial class OverloadResolver {
                     }
                 }
                 if c.Definition == nil || object.ReferenceEquals(c.Definition, c) ||
-                    c
-                    .TypeArguments
-                    .IsDefaultOrEmpty ||
-                    c.Definition!!
-                    .TypeParameters
-                    .IsDefaultOrEmpty {
+                    c.TypeArguments.IsDefaultOrEmpty ||
+                    c.Definition!!.TypeParameters.IsDefaultOrEmpty {
                     continue
                 }
                 let defTps = c.Definition!!.TypeParameters

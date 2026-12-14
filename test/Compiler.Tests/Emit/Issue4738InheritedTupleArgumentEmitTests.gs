@@ -121,7 +121,7 @@ public func NewItem() Item -> Item(37)`)
             let item = Assert.IsAssignableFrom[object](FindMethod(assembly, "NewItem").Invoke(nil, nil))
             let counterType = Assert.Single(assembly.GetTypes(), (type Type) -> type.Name == "Counter")
             let counter = Assert.IsAssignableFrom[object](Activator.CreateInstance(counterType, values, item))
-            Assert.Same(values, producer.Invoke(nil, []object{counter}))
+            Assert.Same(values, producer.Invoke(nil, []object? {counter}))
             Assert.Equal(
                 switch shape {
                     case 0: 123
@@ -132,8 +132,8 @@ public func NewItem() Item -> Item(37)`)
             )
             let result = Assert.Single(values.Cast[object]())
             Assert.Equal(expectedTuple, result.GetType())
-            Assert.Equal(result, roundTrip.Invoke(nil, []object{result}))
-            Assert.Equal(result, box.Invoke(nil, []object{result}))
+            Assert.Equal(result, roundTrip.Invoke(nil, []object? {result}))
+            Assert.Equal(result, box.Invoke(nil, []object? {result}))
             let storedPair object? = switch shape {
                 case 0: result
                 case 1: expectedTuple.GetField("Item2")!!.GetValue(result)
@@ -199,7 +199,7 @@ public func NewItem() Item -> Item(37)`, contractPath)
             )
             for value in[]object{item, marker, object(43)} {
                 let values = Assert.IsAssignableFrom[IList](
-                    producer.MakeGenericMethod(value.GetType()).Invoke(nil, []object{value})
+                    producer.MakeGenericMethod(value.GetType()).Invoke(nil, []object? {value})
                 )
                 let pair = Assert.Single(values.Cast[object]())
                 let tuple = typeof(ValueTuple[_, _]).MakeGenericType(value.GetType(), typeof(int32))
@@ -212,14 +212,14 @@ public func NewItem() Item -> Item(37)`, contractPath)
                 }
                 Assert.Equal(7, tuple.GetField("Item2")!!.GetValue(pair))
             }
-            let keep = Assert.IsAssignableFrom[object](FindMethod(assembly, "Keep").Invoke(nil, []object{item}))
+            let keep = Assert.IsAssignableFrom[object](FindMethod(assembly, "Keep").Invoke(nil, []object? {item}))
             Assert.Same(item, keep.GetType().GetField("Item1")!!.GetValue(keep))
             Assert.Equal(11, keep.GetType().GetField("Item2")!!.GetValue(keep))
             let mix = FindMethod(assembly, "Mix")
             Assert.Equal(typeof(object), mix.ReturnType)
             for value in[]object{marker, object(47)} {
                 let pair = Assert.IsAssignableFrom[object](
-                    mix.MakeGenericMethod(value.GetType()).Invoke(nil, []object{item, value})
+                    mix.MakeGenericMethod(value.GetType()).Invoke(nil, []object? {item, value})
                 )
                 Assert.Equal(typeof(ValueTuple[_, _]).MakeGenericType(item.GetType(), value.GetType()), pair.GetType())
                 Assert.Same(item, pair.GetType().GetField("Item1")!!.GetValue(pair))

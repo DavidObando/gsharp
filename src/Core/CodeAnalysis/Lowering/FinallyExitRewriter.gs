@@ -156,7 +156,11 @@ internal shared class FinallyExitRewriter {
             let innerStatement = if catches.Count == 0 {
                 tryBody
             } else {
-                cast[BoundStatement](BoundTryStatement(nil, tryBody, catches.ToImmutable(), finallyBlock: nil))
+                cast[BoundStatement](
+                    BoundTryStatement(nil, tryBody, catches.ToImmutable(), finallyBlock: nil){
+                        FailedCatchFilters = rewritten.FailedCatchFilters
+                    }
+                )
             }
             let exceptionCaptureTry = BoundTryStatement(
                 nil,

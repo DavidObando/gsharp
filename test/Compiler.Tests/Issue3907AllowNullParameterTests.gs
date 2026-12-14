@@ -165,7 +165,7 @@ Console.WriteLine("unreachable")
     /// renders a signature element as ILAsm-ish text, so the assertion above can
     /// name the exact shape it requires without depending on a reflection
     /// context.
-    private class SignatureText : ISignatureTypeProvider[string, object] {
+    private class SignatureText : ISignatureTypeProvider[string, object?] {
         func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> switch typeCode {
             case PrimitiveTypeCode.Boolean: "bool"
             case PrimitiveTypeCode.Int32: "int32"
@@ -175,9 +175,9 @@ Console.WriteLine("unreachable")
             default: typeCode.ToString()
         }
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
         func GetTypeFromDefinition(
             reader MetadataReader,
@@ -193,7 +193,7 @@ Console.WriteLine("unreachable")
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader

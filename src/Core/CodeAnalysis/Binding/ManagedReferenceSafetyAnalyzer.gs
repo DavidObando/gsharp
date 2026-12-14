@@ -76,6 +76,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         switch node {
             case literal is BoundFunctionLiteralExpression {
+                if literal.ClosedFirstArgument != nil {
+                    this.AnalyzeExpression(literal.ClosedFirstArgument)
+                }
                 this.AnalyzeFunction(literal.Function, literal.Body)
                 return
             }
@@ -133,9 +136,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             }
             case array is BoundArrayCreationExpression {
                 if this.RequiredHandle(this.InitializerType(array.ElementType)) != nil &&
-                    !array
-                    .DimensionExpressions
-                    .Any((dimension BoundExpression) -> dimension.ConstantValue is {HasValue: true, Value: 0}) &&
+                    !array.DimensionExpressions.Any(
+                    (dimension BoundExpression) -> dimension.ConstantValue is {HasValue: true, Value: 0}
+                ) &&
                     (
                     array.LengthExpression != nil ||
                         (array.ContainerType is ArrayTypeSymbol fixedArray && fixedArray.Length > array.Elements.Length)
@@ -232,15 +235,14 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             this.CheckArguments(operation.Arguments, operation.CalledFunction as FunctionSymbol, receiver)
         }
         if node is BoundIndirectAssignmentExpression assignment && this.IsManagedLocation(assignment.Pointer) &&
-            AsyncBoundTreeQueries
-            .HasAwait(assignment.Value) {
+            AsyncBoundTreeQueries.HasAwait(assignment.Value) {
             this.Report(
                 assignment,
                 "a borrowed write cannot survive suspension; evaluate the value before selecting the borrow"
             )
         }
-        if node?.Type is TupleTypeSymbol && ManagedReferenceOrigins.IsScopedHandle(node!!) {
-            this.Report(node!!, "a scoped managed-reference value cannot be stored in an aggregate")
+        if node?.Type is TupleTypeSymbol && ManagedReferenceOrigins.IsScopedHandle(node) {
+            this.Report(node, "a scoped managed-reference value cannot be stored in an aggregate")
         }
         base.VisitExpression(node)
     }
@@ -254,9 +256,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         if node.Initializer != nil && this.IsManagedLocation(node.Initializer) &&
             (
-            node
-                .Variable
-                .Type is ByRefTypeSymbol ||
+            node.Variable.Type is ByRefTypeSymbol ||
                 (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
         ) {
             this.managedLocations.Add(node.Variable)
@@ -264,8 +264,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         if node.Initializer is BoundDefaultExpression &&
             node.Variable is LocalVariableSymbol &&
             (node.Syntax is VariableDeclarationSyntax and {Initializer: nil}) &&
-            ManagedReferenceTypes
-            .TryGetElement(node.Variable.Type, out _, out _) {
+            ManagedReferenceTypes.TryGetElement(node.Variable.Type, out _, out _) {
             // The existing definite-assignment pass checks every use.
             return
         }
@@ -506,9 +505,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             "zero initialization would synthesize a null non-null managed-reference field '${storage.Key.Name}'; explicitly construct the aggregate"
                         )
                     }
-                } else if storage
-                    .Key
-                    .Accessibility != Accessibility.Public &&
+                } else if storage.Key.Accessibility != Accessibility.Public &&
                     MagicCollectionZeroValue.TrySynthesizeEmptyInstance(zeroValue.Syntax, storage.Value) != nil &&
                     zeroValue.Syntax is {} syntax {
                     // No in-type store exists, and an external private-field
@@ -556,8 +553,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             this.managedLocations,
             captureReferenceOwners
         ) &&
-            AsyncBoundTreeQueries
-            .HasAwait(value) {
+            AsyncBoundTreeQueries.HasAwait(value) {
             this.Report(
                 value,
                 "a borrowed receiver cannot survive a later suspension; evaluate the suspending value before selecting the location"
@@ -587,8 +583,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         let defaultedPrimaryFields = HashSet[FieldSymbol]()
         if node is BoundStructLiteralExpression literal &&
             !literal.CallsPrimaryConstructor &&
-            type
-            .HasDeclaredPrimaryConstructor {
+            type.HasDeclaredPrimaryConstructor {
             for argument in literal.GetPrimaryConstructorArguments() {
                 if !argument.IsSupplied {
                     this.VisitExpression(argument.Value)
@@ -623,11 +618,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             (
             node is BoundConstructorCallExpression{SelectedConstructor: nil} call &&
                 type.HasDeclaredPrimaryConstructor &&
-                call
-                .Arguments
-                .Length == type
-                .PrimaryConstructorParameters
-                .Length
+                call.Arguments.Length == type.PrimaryConstructorParameters.Length
         )
         let constructorStores = HashSet[FieldSymbol](defaultedPrimaryFields)
         let constructorStoreNames = defaultedPrimaryFields.Select((field FieldSymbol) -> field.Name).ToHashSet()
@@ -678,8 +669,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 declaredField
             ) &&
                 !suppliedNames.Contains(declaredField.Name) && !constructorStores.Contains(declaredField) &&
-                !constructorStoreNames
-                .Contains(declaredField.Name) {
+                !constructorStoreNames.Contains(declaredField.Name) {
                 this.ReportRequired(
                     node,
                     storage.Value,
@@ -705,7 +695,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             fields = tuple.ElementTypes
         } else if type is ArrayTypeSymbol{Length: > 0} array {
             fields = []TypeSymbol{array.ElementType}
-        } else if !(type is NullableTypeSymbol) &&
+        } else if !type.IsStatedNullable &&
             !(type is TypeParameterSymbol) &&
             type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false, IsGenericParameter: false} clr {
             fields = clr.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Select(
@@ -882,14 +872,10 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         protected override func RewriteFieldAssignmentExpression(node BoundFieldAssignmentExpression) BoundExpression {
             if this.fields.TryGetValue(node.Field, out var variable) &&
                 (
-                node.Receiver == this
-                    .function
-                    .ThisParameter ||
+                node.Receiver == this.function.ThisParameter ||
                     (
                     node.ReceiverExpression is BoundVariableExpression receiver &&
-                        receiver.Variable == this
-                        .function
-                        .ThisParameter
+                        receiver.Variable == this.function.ThisParameter
                 )
             ) {
                 return BoundAssignmentExpression(node.Syntax, variable, this.RewriteExpression(node.Value))
@@ -1012,24 +998,98 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             interfaces ImmutableArray[InterfaceSymbol],
             diagnostics DiagnosticBag
         ) {
+            Analyze(
+                functions,
+                BoundProgramOrder.SortFunctions(functions.ToImmutable()),
+                types,
+                interfaces,
+                diagnostics,
+                perBodyDiagnostics: nil,
+                nonBodyDiagnostics: nil,
+                hasRequiredConstructorPathCheck: out _
+            )
+        }
+
+        internal func Analyze(
+            functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+            types ImmutableArray[StructSymbol],
+            interfaces ImmutableArray[InterfaceSymbol],
+            diagnostics DiagnosticBag,
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
+            nonBodyDiagnostics List[Diagnostic]?,
+            out hasRequiredConstructorPathCheck bool
+        ) {
+            hasRequiredConstructorPathCheck = false
             NativeProtocolSafety.BeginMemo()
             try {
-                AnalyzeCore(functions, types, interfaces, diagnostics)
+                AnalyzeCore(
+                    functions,
+                    orderedFunctions,
+                    types,
+                    interfaces,
+                    diagnostics,
+                    perBodyDiagnostics,
+                    nonBodyDiagnostics,
+                    &hasRequiredConstructorPathCheck
+                )
             } finally {
                 NativeProtocolSafety.EndMemo()
             }
         }
 
+        internal func AnalyzeDeltaBodies(
+            reboundBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
+        ) {
+            NativeProtocolSafety.BeginMemo()
+            try {
+                let bag = DiagnosticBag()
+                let analyzer = ManagedReferenceSafetyAnalyzer(bag)
+                for (function, body) in reboundBodies {
+                    let before = bag.Count
+                    analyzer.AnalyzeFunction(function, body)
+                    if bag.Count > before {
+                        perBodyDiagnostics[function] = SliceDiagnostics(bag, before)
+                    }
+                }
+            } finally {
+                NativeProtocolSafety.EndMemo()
+            }
+        }
+
+        private func SliceDiagnostics(bag DiagnosticBag, startIndex int32) ImmutableArray[Diagnostic] {
+            let count = bag.Count - startIndex
+            let builder = ImmutableArray.CreateBuilder[Diagnostic](count)
+            var index = 0
+            for diagnostic in bag {
+                if index >= startIndex {
+                    builder.Add(diagnostic)
+                }
+                index++
+            }
+            return builder.MoveToImmutable()
+        }
+
         private func AnalyzeCore(
             functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
             types ImmutableArray[StructSymbol],
             interfaces ImmutableArray[InterfaceSymbol],
-            diagnostics DiagnosticBag
+            diagnostics DiagnosticBag,
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
+            nonBodyDiagnostics List[Diagnostic]?,
+            ref hasRequiredConstructorPathCheck bool
         ) {
             let analyzer = ManagedReferenceSafetyAnalyzer(diagnostics)
-            for (function, body) in functions {
+            for (function, body) in orderedFunctions {
+                let before = diagnostics.Count
                 analyzer.AnalyzeFunction(function, body)
+                if perBodyDiagnostics != nil && diagnostics.Count > before {
+                    perBodyDiagnostics[function] = SliceDiagnostics(diagnostics, before)
+                }
             }
+            let nonBodyStart = diagnostics.Count
             for type in types {
                 ValidateDeclaredSignatures(
                     type.Methods.Concat(type.StaticMethods),
@@ -1040,8 +1100,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                 )
                 if type.BaseType is {} importedBase &&
                     importedBase.ClrType != nil &&
-                    NativeProtocolSafety
-                    .ContainsSavedProtocol(importedBase) {
+                    NativeProtocolSafety.ContainsSavedProtocol(importedBase) {
                     diagnostics.ReportNativeProtocol(
                         type.Declaration?.Location ?? default(TextLocation),
                         "native-bearing imported base initialization requires a separately admitted metadata-aware constructor contract"
@@ -1103,6 +1162,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                     .Where((f FieldSymbol) -> analyzer.RequiredHandle(f.Type) != nil)
                     .ToImmutableArray()
                 if !instanceFields.IsDefaultOrEmpty {
+                    hasRequiredConstructorPathCheck = true
                     analyzer.CheckRequiredConstructorPaths(type, instanceFields, functions)
                 }
             }
@@ -1145,6 +1205,15 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             )
                         }
                     }
+                }
+            }
+            if nonBodyDiagnostics != nil && diagnostics.Count > nonBodyStart {
+                var idx = 0
+                for d in diagnostics {
+                    if idx >= nonBodyStart {
+                        nonBodyDiagnostics.Add(d)
+                    }
+                    idx++
                 }
             }
         }

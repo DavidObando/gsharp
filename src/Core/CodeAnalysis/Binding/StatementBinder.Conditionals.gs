@@ -594,8 +594,7 @@ internal partial class StatementBinder {
         if bound.IsValid &&
             isFinalBeforeGuard &&
             binding.Initializer is not ParenthesizedExpressionSyntax &&
-            IfLetBindingSupport
-            .HasAmbiguousBooleanContinuation(bound.Initializer, binding.Initializer) {
+            IfLetBindingSupport.HasAmbiguousBooleanContinuation(bound.Initializer, binding.Initializer) {
             Diagnostics.ReportIfLetGuardSplitsInitializer(
                 binding.Initializer.Location,
                 binding.Identifier.ValueText,
@@ -1006,24 +1005,34 @@ internal partial class StatementBinder {
                     }
                     let operandType = TypeTestOperandTypeAfterEffects(isExpr, removedFacts)
                     if isExpr.Pattern is BoundNotPattern notPattern {
-                        return (
-                            nil,
-                            TryClassifyPatternNarrowing(
-                                isExpr.Expression,
-                                notPattern.Pattern,
-                                allowReadOnlyGlobals: false,
-                                operandType
-                            )
+                        let notFrame = TryClassifyPatternNarrowing(
+                            isExpr.Expression,
+                            notPattern.Pattern,
+                            allowReadOnlyGlobals: false,
+                            operandType
                         )
-                    }
-                    return (
-                        TryClassifyPatternNarrowing(
+                        if notFrame != nil {
+                            return (nil, notFrame)
+                        }
+                    } else {
+                        let patternFrame = TryClassifyPatternNarrowing(
                             isExpr.Expression,
                             isExpr.Pattern,
                             allowReadOnlyGlobals: false,
                             operandType
-                        ),
-                        nil
+                        )
+                        if patternFrame != nil {
+                            return (patternFrame, nil)
+                        }
+                    }
+                    return TryClassifyNullConditionalPatternNarrowing(
+                        isExpr,
+                        callableAliases,
+                        (
+                            node BoundNode,
+                            state Dictionary[AccessPath, TypeSymbol],
+                            aliases IReadOnlyCollection[VariableSymbol]?
+                        ) -> ClearAssignedRootsForConditionOperand(node, state, aliases)
                     )
                 }
             }
@@ -1122,8 +1131,7 @@ internal partial class StatementBinder {
             return nil
         }
         if SmartCastStability.TryGetStableMemberPath(operand, out var path, out var currentType) &&
-            removedFacts
-            .TryGetValue(path, out var removedMemberType) {
+            removedFacts.TryGetValue(path, out var removedMemberType) {
             let declared = MemberLookup.GetDeclaredAccessPathType(path, currentType)
             if IsNullabilityOnlyFact(declared, removedMemberType) &&
                 (currentType == removedMemberType || currentType == declared) {
@@ -1315,22 +1323,26 @@ internal partial class StatementBinder {
     // a type test, or `{}`.
     private func RunsNoCode(pattern BoundPattern) bool -> switch pattern {
         case BoundDiscardPattern: true
-        case constantPattern is BoundConstantPattern: constantPattern.Value is BoundLiteralExpression &&
+        case constantPattern is BoundConstantPattern: constantPattern.UnionUnwrap == nil &&
+            constantPattern.Value is BoundLiteralExpression &&
             !ConstantPatternRunsUserCode(constantPattern)
-        case typePattern is BoundTypePattern: typePattern.PropertyPattern == nil ||
-            RunsNoCode(typePattern.PropertyPattern)
+        case typePattern is BoundTypePattern: typePattern.UnionUnwrap == nil &&
+            (typePattern.PropertyPattern == nil || RunsNoCode(typePattern.PropertyPattern))
         case propertyPattern is BoundPropertyPattern: propertyPattern.Fields.Length == 0
         default: false
     }
 
-    private func IsNullabilityOnlyFact(declared TypeSymbol, fact TypeSymbol) bool -> switch declared {
-        case nullable is NullableTypeSymbol: nullable.UnderlyingType == fact && !NullableLifting.IsValueTypeNullable(
-            nullable
-        ) &&
-            !NullableLifting.IsUserValueTypeNullable(nullable)
-        case platform is PlatformTypeSymbol: platform.UnderlyingType == fact
-        case tp is TypeParameterSymbol when !Binder.SatisfiesNotNullConstraint(tp): tp == fact
-        default: false
+    private func IsNullabilityOnlyFact(declared TypeSymbol, fact TypeSymbol) bool {
+        if declared.TryGetReferenceNullableUnderlying(out var nullableUnderlying) {
+            return nullableUnderlying == fact
+        }
+        if declared.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return platformUnderlying == fact
+        }
+        if declared is TypeParameterSymbol tp && !Binder.SatisfiesNotNullConstraint(tp) {
+            return tp == fact
+        }
+        return false
     }
 
     private func TryClassifyNilGuard(condition BoundExpression, forShortCircuitOperand bool = false)(
@@ -1575,8 +1587,7 @@ internal partial class StatementBinder {
             if effectiveValueSyntax == nil && equalsToken != nil {
                 if boundTargetExpr is not BoundErrorExpression &&
                     boundTargetExpr.Type != nil &&
-                    boundTargetExpr.Type != TypeSymbol
-                    .Error {
+                    boundTargetExpr.Type != TypeSymbol.Error {
                     let probeLocal = LocalVariableSymbol("$$macap_probe", isReadOnly: true, boundTargetExpr.Type)
                     $scope.TryDeclareVariable(probeLocal)
                     effectiveValueSyntax = NameExpressionSyntax(
@@ -1667,10 +1678,7 @@ internal partial class StatementBinder {
                 let boundReceiver = bindExpression(receiver, false)
                 ApplySubExpressionNarrowingEffects(receiver, boundReceiver)
             } else if unwrapped is UnaryExpressionSyntax dereference &&
-                dereference
-                .OperatorToken
-                .Kind == SyntaxKind
-                .StarToken {
+                dereference.OperatorToken.Kind == SyntaxKind.StarToken {
                 let boundOperand = bindExpression(dereference.Operand, false)
                 ApplySubExpressionNarrowingEffects(dereference.Operand, boundOperand)
             }
@@ -1769,14 +1777,11 @@ internal partial class StatementBinder {
             let plan = BindMultiAssignmentTarget(targets[i], sourceSyntax, syntax.OperatorToken, captures)
             rawPlans[i] = plan
             let sourceTargetType = FindMultiAssignmentSourceConversionType(plan.AssignedValue, source) ??
-                plan
-                .AssignedValue
-                ?.Type
+                plan.AssignedValue?.Type
             if (rawElement == TypeSymbol.Null || rawElement is TupleTypeSymbol{HasNilElement: true}) &&
                 sourceTargetType != nil &&
                 sourceTargetType != TypeSymbol.Error &&
-                !TypeSymbol
-                .ContainsNullLiteralType(sourceTargetType) {
+                !TypeSymbol.ContainsNullLiteralType(sourceTargetType) {
                 resolvedElements.Add(TupleTypeSymbol.ResolveNilElements(rawElement, sourceTargetType))
             } else {
                 resolvedElements.Add(TupleTypeSymbol.ResolveNilElements(rawElement))
@@ -2112,7 +2117,7 @@ internal partial class StatementBinder {
         }
         switch storage {
             case field is BoundFieldAccessExpression when field.Receiver != nil {
-                let receiver = PrepareMultiAssignmentStorageReceiver(field.Receiver!!, targetSyntax, captures)
+                let receiver = PrepareMultiAssignmentStorageReceiver(field.Receiver, targetSyntax, captures)
                 return if field.InterfaceType != nil {
                     field
                 } else {
@@ -2160,8 +2165,8 @@ internal partial class StatementBinder {
         targetSyntax ExpressionSyntax,
         captures ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        let receiverType = if receiver.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let receiverType = if receiver.Type.TryGetStatedNullableUnderlying(out var nullable) {
+            nullable
         } else {
             receiver.Type
         }
@@ -2192,8 +2197,8 @@ internal partial class StatementBinder {
             object.ReferenceEquals(variableReceiver.Variable, thisParameter) {
             return receiver
         }
-        let receiverType = if receiver.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let receiverType = if receiver.Type.TryGetStatedNullableUnderlying(out var nullable) {
+            nullable
         } else {
             receiver.Type
         }
@@ -2286,12 +2291,9 @@ internal partial class StatementBinder {
         }
 
         protected override func RewriteBlockExpression(node BoundBlockExpression) BoundExpression {
-            if node
-                .Statements
-                .Length == 1 &&
+            if node.Statements.Length == 1 &&
                 node.Statements[0] is BoundVariableDeclaration{Initializer: BoundVariableExpression v} &&
-                object
-                .ReferenceEquals(v.Variable, source) {
+                object.ReferenceEquals(v.Variable, source) {
                 if node.Type == replacement.Type {
                     return replacement
                 }
@@ -2326,9 +2328,7 @@ internal partial class StatementBinder {
                 return FindMultiAssignmentSourceConversionType(conv.Expression, source)
             }
             case block is BoundBlockExpression {
-                if block
-                    .Statements
-                    .Length == 1 &&
+                if block.Statements.Length == 1 &&
                     block.Statements[0] is BoundVariableDeclaration{Initializer: BoundVariableExpression v} &&
                     object.ReferenceEquals(v.Variable, source) {
                     return block.Type
@@ -2420,8 +2420,8 @@ internal partial class StatementBinder {
         }
 
         internal func IsNullableWidening(path AccessPath, type TypeSymbol) bool -> !path.HasMembers &&
-            !(path.Root.Type is NullableTypeSymbol) &&
-            type is NullableTypeSymbol
+            !path.Root.Type.IsStatedNullable &&
+            type.IsStatedNullable
 
         internal func CombineLogicalAndNarrowings(
             leftThenRaw Dictionary[AccessPath, TypeSymbol]?,
@@ -2555,12 +2555,12 @@ internal partial class StatementBinder {
             }
         }
 
-        private func StripNullable(type TypeSymbol) TypeSymbol {
-            return if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else {
-                type
-            }
+        private func StripNullable(type TypeSymbol) TypeSymbol -> if type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) {
+            underlying
+        } else {
+            type
         }
 
         private func IsStrictlyNarrower(declared TypeSymbol, candidate TypeSymbol) bool {
@@ -2582,9 +2582,10 @@ internal partial class StatementBinder {
             return joined
         }
 
-        /// Equality with a Boolean requires a non-nil conditional receiver (#5849).
+        /// Equality with a Boolean (#5849) or comparison with `nil` (#6042)
+        /// requires a non-nil conditional receiver.
         /// Effects after the receiver read must preserve the tested storage.
-        internal func TryClassifyNullConditionalBoolNarrowing(
+        internal func TryClassifyNullConditionalNarrowing(
             condition BoundExpression,
             restrictBareVariableToLocalsAndParams bool,
             callableAliases IReadOnlyCollection[VariableSymbol]?,
@@ -2594,54 +2595,355 @@ internal partial class StatementBinder {
                 IReadOnlyCollection[VariableSymbol]?
             ) -> void
         )(Then Dictionary[AccessPath, TypeSymbol]?, Else Dictionary[AccessPath, TypeSymbol]?) {
-            if condition is not BoundBinaryExpression binary ||
-                binary
-                .Op
-                .Kind is not(BoundBinaryOperatorKind.Equals or BoundBinaryOperatorKind.NotEquals) {
+            if condition is not BoundBinaryOperationExpression binary ||
+                binary.BinaryOperatorKind is not(BoundBinaryOperatorKind.Equals or BoundBinaryOperatorKind.NotEquals) {
                 return (nil, nil)
             }
-            let Unwrap = func (expression BoundExpression) BoundExpression {
-                var expression = expression
-                while expression is BoundConversionExpression conversion && IsFlowTransparentConversion(conversion) {
-                    expression = conversion.Expression
+            let left = UnwrapFlowTransparentConversions(binary.Left)
+            let right = UnwrapFlowTransparentConversions(binary.Right)
+            var access BoundNullConditionalAccessExpression? = nil
+            var narrowWhenTrue = false
+            if right is BoundLiteralExpression{Value: bool} &&
+                left is BoundNullConditionalAccessExpression leftBoolAccess &&
+                !(binary is BoundClrBinaryOperatorExpression) &&
+                StripNullability(leftBoolAccess.Type) == TypeSymbol.Bool {
+                access = leftBoolAccess
+                narrowWhenTrue = binary.BinaryOperatorKind == BoundBinaryOperatorKind.Equals
+            } else if left is BoundLiteralExpression{Value: bool} &&
+                right is BoundNullConditionalAccessExpression rightBoolAccess &&
+                !(binary is BoundClrBinaryOperatorExpression) &&
+                StripNullability(rightBoolAccess.Type) == TypeSymbol.Bool {
+                access = rightBoolAccess
+                narrowWhenTrue = binary.BinaryOperatorKind == BoundBinaryOperatorKind.Equals
+            } else if IsNilLiteral(right) && left is BoundNullConditionalAccessExpression leftNilAccess {
+                if binary is BoundClrBinaryOperatorExpression &&
+                    StripNullability(leftNilAccess.Type) != TypeSymbol.String {
+                    return (nil, nil)
                 }
-                return expression
-            }
-            let left = Unwrap(binary.Left)
-            let right = Unwrap(binary.Right)
-            let access = if right is BoundLiteralExpression{Value: bool} {
-                left as BoundNullConditionalAccessExpression
-            } else if left is BoundLiteralExpression{Value: bool} {
-                right as BoundNullConditionalAccessExpression
+                access = leftNilAccess
+                narrowWhenTrue = binary.BinaryOperatorKind == BoundBinaryOperatorKind.NotEquals
+            } else if IsNilLiteral(left) && right is BoundNullConditionalAccessExpression rightNilAccess {
+                if binary is BoundClrBinaryOperatorExpression &&
+                    StripNullability(rightNilAccess.Type) != TypeSymbol.String {
+                    return (nil, nil)
+                }
+                access = rightNilAccess
+                narrowWhenTrue = binary.BinaryOperatorKind == BoundBinaryOperatorKind.NotEquals
             } else {
-                default(BoundNullConditionalAccessExpression?)
-            }
-            if access == nil || StripNullability(access.Type) != TypeSymbol.Bool {
                 return (nil, nil)
             }
-            let receiver = Unwrap(access.Receiver)
-            var path AccessPath? = nil
-            var declared TypeSymbol? = nil
-            if receiver is BoundVariableExpression variable &&
-                (!restrictBareVariableToLocalsAndParams || variable.Variable is LocalVariableSymbol) {
-                path = AccessPath.ForVariable(variable.Variable)
-                declared = variable.Variable.Type
-            } else if SmartCastStability.TryGetStableMemberPath(receiver, out var memberPath, out var memberType) {
-                path = memberPath
-                declared = MemberLookup.GetDeclaredAccessPathType(memberPath, memberType)
-            }
-            if path == nil || declared is not(NullableTypeSymbol or PlatformTypeSymbol) {
+            let frame = TryClassifyNullConditionalAccessChain(
+                access,
+                restrictBareVariableToLocalsAndParams,
+                callableAliases,
+                clearAssignedRoots,
+                postEffects: nil
+            )
+            if frame == nil || frame.Count == 0 {
                 return (nil, nil)
             }
-            let frame = Dictionary[AccessPath, TypeSymbol]{[path] = StripNullability(declared)!!}
-            clearAssignedRoots(access.WhenNotNull, frame, callableAliases)
-            if frame.Count == 0 {
-                return (nil, nil)
-            }
-            return if binary.Op.Kind == BoundBinaryOperatorKind.Equals {
+            return if narrowWhenTrue {
                 (frame, default(Dictionary[AccessPath, TypeSymbol]?))
             } else {
                 (default(Dictionary[AccessPath, TypeSymbol]?), frame)
+            }
+        }
+
+        internal func TryClassifyNullConditionalPatternNarrowing(
+            isExpr BoundIsExpression,
+            callableAliases IReadOnlyCollection[VariableSymbol]?,
+            clearAssignedRoots(
+                BoundNode,
+                Dictionary[AccessPath, TypeSymbol],
+                IReadOnlyCollection[VariableSymbol]?
+            ) -> void
+        )(Then Dictionary[AccessPath, TypeSymbol]?, Else Dictionary[AccessPath, TypeSymbol]?) {
+            if UnwrapFlowTransparentConversions(isExpr.Expression) is not BoundNullConditionalAccessExpression access {
+                return (nil, nil)
+            }
+            let (provesWhenTrue, provesWhenFalse) = PatternProvesNonNil(isExpr.Pattern)
+            if !provesWhenTrue && !provesWhenFalse {
+                return (nil, nil)
+            }
+            let frame = TryClassifyNullConditionalAccessChain(
+                access,
+                restrictBareVariableToLocalsAndParams: true,
+                callableAliases,
+                clearAssignedRoots,
+                postEffects: isExpr.Pattern
+            )
+            if frame == nil || frame.Count == 0 {
+                return (nil, nil)
+            }
+            return (
+                if provesWhenTrue {
+                    frame
+                } else {
+                    default(Dictionary[AccessPath, TypeSymbol]?)
+                },
+                if provesWhenFalse {
+                    frame
+                } else {
+                    default(Dictionary[AccessPath, TypeSymbol]?)
+                }
+            )
+        }
+
+        private func UnwrapFlowTransparentConversions(expression BoundExpression) BoundExpression {
+            var expression = expression
+            while expression is BoundConversionExpression conversion && IsFlowTransparentConversion(conversion) {
+                expression = conversion.Expression
+            }
+            return expression
+        }
+
+        private func TryClassifyNullConditionalAccessChain(
+            access BoundNullConditionalAccessExpression,
+            restrictBareVariableToLocalsAndParams bool,
+            callableAliases IReadOnlyCollection[VariableSymbol]?,
+            clearAssignedRoots(
+                BoundNode,
+                Dictionary[AccessPath, TypeSymbol],
+                IReadOnlyCollection[VariableSymbol]?
+            ) -> void,
+            postEffects BoundNode?
+        ) Dictionary[AccessPath, TypeSymbol]? {
+            let captures = Dictionary[VariableSymbol, BoundExpression]()
+            let frame = CollectNullConditionalChainNarrowings(
+                access,
+                captures,
+                restrictBareVariableToLocalsAndParams,
+                callableAliases,
+                clearAssignedRoots
+            )
+            if frame == nil || frame.Count == 0 {
+                return nil
+            }
+            if postEffects != nil {
+                clearAssignedRoots(postEffects, frame, callableAliases)
+            }
+            return if frame.Count > 0 {
+                frame
+            } else {
+                default(Dictionary[AccessPath, TypeSymbol]?)
+            }
+        }
+
+        private func CollectNullConditionalChainNarrowings(
+            access BoundNullConditionalAccessExpression,
+            captures Dictionary[VariableSymbol, BoundExpression],
+            restrictBareVariableToLocalsAndParams bool,
+            callableAliases IReadOnlyCollection[VariableSymbol]?,
+            clearAssignedRoots(
+                BoundNode,
+                Dictionary[AccessPath, TypeSymbol],
+                IReadOnlyCollection[VariableSymbol]?
+            ) -> void
+        ) Dictionary[AccessPath, TypeSymbol]? {
+            let receiver = UnwrapFlowTransparentConversions(access.Receiver)
+            var frame Dictionary[AccessPath, TypeSymbol]? = nil
+            if receiver is BoundNullConditionalAccessExpression leftNested {
+                frame = CollectNullConditionalChainNarrowings(
+                    leftNested,
+                    captures,
+                    restrictBareVariableToLocalsAndParams,
+                    callableAliases,
+                    clearAssignedRoots
+                )
+            } else if TryResolveNullConditionalTarget(
+                receiver,
+                captures,
+                restrictBareVariableToLocalsAndParams,
+                out var path,
+                out var underlying
+            ) {
+                frame = Dictionary[AccessPath, TypeSymbol]{[path] = underlying}
+            }
+            if frame != nil && frame.Count > 0 {
+                clearAssignedRoots(access.WhenNotNull, frame, callableAliases)
+                if frame.Count == 0 {
+                    frame = nil
+                }
+            }
+            let whenNotNull = UnwrapFlowTransparentConversions(access.WhenNotNull)
+            captures[access.Capture] = access.Receiver
+            try {
+                if whenNotNull is BoundNullConditionalAccessExpression rightNested {
+                    let nestedFrame = CollectNullConditionalChainNarrowings(
+                        rightNested,
+                        captures,
+                        restrictBareVariableToLocalsAndParams,
+                        callableAliases,
+                        clearAssignedRoots
+                    )
+                    frame = MergeNarrowingFrames(frame, nestedFrame)
+                } else if TryResolveNullConditionalTarget(
+                    whenNotNull,
+                    captures,
+                    restrictBareVariableToLocalsAndParams,
+                    out var leafPath,
+                    out var leafUnderlying
+                ) {
+                    frame ??= Dictionary[AccessPath, TypeSymbol]()
+                    frame[leafPath] = leafUnderlying
+                }
+            } finally {
+                captures.Remove(access.Capture)
+            }
+            return frame
+        }
+
+        private func TryResolveNullConditionalTarget(
+            expr BoundExpression,
+            captures Dictionary[VariableSymbol, BoundExpression],
+            restrictBareVariableToLocalsAndParams bool,
+            @NotNullWhen(true) out path AccessPath?,
+            @NotNullWhen(true) out underlying TypeSymbol?
+        ) bool {
+            path = nil
+            underlying = nil
+            let unwrapped = UnwrapFlowTransparentConversions(expr)
+            var declared TypeSymbol? = nil
+            if unwrapped is BoundVariableExpression variable {
+                if captures.TryGetValue(variable.Variable, out var capturedReceiver) {
+                    return TryResolveNullConditionalTarget(
+                        capturedReceiver,
+                        captures,
+                        restrictBareVariableToLocalsAndParams,
+                        out path,
+                        out underlying
+                    )
+                }
+                if !restrictBareVariableToLocalsAndParams || variable.Variable is LocalVariableSymbol {
+                    path = AccessPath.ForVariable(variable.Variable)
+                    declared = if variable.NarrowedType?.IsStatedNullable == true {
+                        variable.NarrowedType
+                    } else {
+                        variable.Variable.Type
+                    }
+                }
+            } else if TryResolveStablePathWithCaptures(unwrapped, captures) is {} memberPath && memberPath.HasMembers {
+                path = memberPath
+                declared = MemberLookup.GetDeclaredAccessPathType(memberPath, unwrapped.Type)
+            }
+            let narrowed TypeSymbol? = if declared != nil && declared.TryGetStatedNullableUnderlying(
+                out var nullableUnderlying
+            ) {
+                nullableUnderlying
+            } else if declared != nil && declared.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
+            } else if declared is TypeParameterSymbol tpTarget && !Binder.SatisfiesNotNullConstraint(tpTarget) {
+                cast[TypeSymbol](tpTarget)
+            } else {
+                default(TypeSymbol?)
+            }
+            if path == nil || narrowed == nil {
+                path = nil
+                return false
+            }
+            underlying = narrowed
+            return true
+        }
+
+        private func TryResolveStablePathWithCaptures(
+            expr BoundExpression,
+            captures Dictionary[VariableSymbol, BoundExpression]
+        ) AccessPath? {
+            let unwrapped = UnwrapFlowTransparentConversions(expr)
+            switch unwrapped {
+                case bve is BoundVariableExpression {
+                    if captures.TryGetValue(bve.Variable, out var capturedReceiver) {
+                        return TryResolveStablePathWithCaptures(capturedReceiver, captures)
+                    }
+                    return if SmartCastStability.IsStableRoot(bve.Variable) {
+                        AccessPath.ForVariable(bve.Variable)
+                    } else {
+                        default(AccessPath?)
+                    }
+                }
+                case fa is BoundFieldAccessExpression when fa.Receiver != nil &&
+                    fa.InterfaceType == nil &&
+                    SmartCastStability.IsStableField(fa.Field) {
+                    return TryResolveStablePathWithCaptures(fa.Receiver, captures)?.Append(fa.Field)
+                }
+                case pa is BoundPropertyAccessExpression when pa.Receiver != nil && SmartCastStability.IsStableProperty(
+                    pa.Property
+                ) {
+                    return TryResolveStablePathWithCaptures(pa.Receiver, captures)?.Append(pa.Property)
+                }
+                case ca is BoundClrPropertyAccessExpression when ca.Receiver != nil &&
+                    SmartCastStability.IsStableClrMember(ca.Member) {
+                    return TryResolveStablePathWithCaptures(ca.Receiver, captures)?.Append(ca.Member)
+                }
+                case nested is BoundNullConditionalAccessExpression {
+                    let hadPrevious = captures.TryGetValue(nested.Capture, out var previous)
+                    captures[nested.Capture] = nested.Receiver
+                    try {
+                        return TryResolveStablePathWithCaptures(nested.WhenNotNull, captures)
+                    } finally {
+                        if hadPrevious && previous != nil {
+                            captures[nested.Capture] = previous
+                        } else {
+                            captures.Remove(nested.Capture)
+                        }
+                    }
+                }
+                default {
+                    return nil
+                }
+            }
+        }
+
+        private func PatternProvesNonNil(pattern BoundPattern)(WhenTrue bool, WhenFalse bool) {
+            switch pattern {
+                case constantPattern is BoundConstantPattern {
+                    if IsNullOperand(constantPattern.Value) {
+                        return (false, true)
+                    }
+                    let unwrapped = BoundConstantPattern.UnwrapInputConversion(
+                        constantPattern.Type,
+                        constantPattern.Value
+                    )
+                    return if unwrapped is BoundLiteralExpression literal && literal.Value != nil {
+                        (true, false)
+                    } else {
+                        (false, false)
+                    }
+                }
+                case _ is BoundTypePattern or BoundPropertyPattern or BoundListPattern {
+                    return (true, false)
+                }
+                case rel is BoundRelationalPattern {
+                    return if rel.Op.Kind == BoundBinaryOperatorKind.Equals &&
+                        (rel.Test == nil || rel.Test is BoundBinaryExpression) &&
+                        IsNullOperand(rel.Value) {
+                        (false, true)
+                    } else if rel.Op.Kind == BoundBinaryOperatorKind.NotEquals &&
+                        (rel.Test == nil || rel.Test is BoundBinaryExpression) &&
+                        IsNullOperand(rel.Value) {
+                        (true, false)
+                    } else if rel.Op.Kind is not(BoundBinaryOperatorKind.Equals or BoundBinaryOperatorKind.NotEquals) {
+                        (true, false)
+                    } else {
+                        (false, false)
+                    }
+                }
+                case notPattern is BoundNotPattern {
+                    let (innerTrue, innerFalse) = PatternProvesNonNil(notPattern.Pattern)
+                    return (innerFalse, innerTrue)
+                }
+                case binaryPattern is BoundBinaryPattern {
+                    let (leftTrue, leftFalse) = PatternProvesNonNil(binaryPattern.Left)
+                    let (rightTrue, rightFalse) = PatternProvesNonNil(binaryPattern.Right)
+                    return if binaryPattern.IsConjunction {
+                        (leftTrue || rightTrue, leftFalse && rightFalse)
+                    } else {
+                        (leftTrue && rightTrue, leftFalse || rightFalse)
+                    }
+                }
+                default {
+                    return (false, false)
+                }
             }
         }
 
@@ -2684,8 +2986,7 @@ internal partial class StatementBinder {
                 )
             }
             if inner is BoundImportedInstanceCallExpression importedInstanceCall &&
-                importedInstanceCall.Type == TypeSymbol
-                .Bool {
+                importedInstanceCall.Type == TypeSymbol.Bool {
                 var (thenFrame, elseFrame) = ClassifyImportedMethodBoolCallNarrowing(
                     importedInstanceCall,
                     importedInstanceCall.Method.GetParameters(),
@@ -2898,7 +3199,7 @@ internal partial class StatementBinder {
                 resolvedOwner.Definition ?? resolvedOwner,
                 fieldVar.StructType.Definition ?? fieldVar.StructType
             ) &&
-                fieldVar.Type is NullableTypeSymbol nullable &&
+                fieldVar.Type.TryGetStatedNullableUnderlying(out var fieldVarUnderlying) &&
                 PreservesReceiverPath(
                 call,
                 call.Arguments,
@@ -2908,7 +3209,7 @@ internal partial class StatementBinder {
                 clearAssignedRoots,
                 evolveAliases
             ) {
-                frame[fieldVar] = nullable.UnderlyingType
+                frame[fieldVar] = fieldVarUnderlying
             }
             if SmartCastStability.TryGetStablePath(receiver) is {} receiverPath &&
                 PreservesReceiverPath(
@@ -2921,11 +3222,11 @@ internal partial class StatementBinder {
                 evolveAliases
             ) {
                 if resolvedField != nil && SmartCastStability.IsStableField(resolvedField) &&
-                    resolvedField.Type is NullableTypeSymbol fldNullable {
-                    frame[receiverPath.Append(resolvedField)] = fldNullable.UnderlyingType
+                    resolvedField.Type.TryGetStatedNullableUnderlying(out var fldUnderlying) {
+                    frame[receiverPath.Append(resolvedField)] = fldUnderlying
                 } else if resolvedProperty != nil && SmartCastStability.IsStableProperty(resolvedProperty) &&
-                    resolvedProperty.Type is NullableTypeSymbol propNullable {
-                    frame[receiverPath.Append(resolvedProperty)] = propNullable.UnderlyingType
+                    resolvedProperty.Type.TryGetStatedNullableUnderlying(out var propUnderlying) {
+                    frame[receiverPath.Append(resolvedProperty)] = propUnderlying
                 }
             }
         }
@@ -2946,13 +3247,7 @@ internal partial class StatementBinder {
             declaringStruct StructSymbol,
             memberName string
         )(Field FieldSymbol?, Property PropertySymbol?, Owner StructSymbol?) {
-            let unwrappedType = if receiverType is NullableTypeSymbol nullableReceiver {
-                nullableReceiver.UnderlyingType
-            } else if receiverType is PlatformTypeSymbol platformReceiver {
-                platformReceiver.UnderlyingType
-            } else {
-                receiverType
-            }
+            let unwrappedType = receiverType.UnwrapAnyNullability()
             var startStruct = declaringStruct
             if unwrappedType is StructSymbol receiverStruct {
                 for owner in receiverStruct.GetHierarchy() {
@@ -2994,13 +3289,7 @@ internal partial class StatementBinder {
             if declaringClrType == nil {
                 return
             }
-            let unwrappedType = if receiverType is NullableTypeSymbol nullableReceiver {
-                nullableReceiver.UnderlyingType
-            } else if receiverType is PlatformTypeSymbol platformReceiver {
-                platformReceiver.UnderlyingType
-            } else {
-                receiverType
-            }
+            let unwrappedType = receiverType.UnwrapAnyNullability()
             let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
             if declaringClrType.IsInterface {
                 if ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
@@ -3011,8 +3300,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(ifaceProp) && MemberLookup.GetClrPropertyTypeSymbol(
                         unwrappedType,
                         ifaceProp
-                    ) is NullableTypeSymbol ifacePropNullable {
-                        frame[receiverPath.Append(ifaceProp)] = ifacePropNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var ifacePropUnderlying) {
+                        frame[receiverPath.Append(ifaceProp)] = ifacePropUnderlying
                     }
                     return
                 }
@@ -3024,8 +3314,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(ifaceField) && MemberLookup.GetClrFieldTypeSymbol(
                         unwrappedType,
                         ifaceField
-                    ) is NullableTypeSymbol ifaceFieldNullable {
-                        frame[receiverPath.Append(ifaceField)] = ifaceFieldNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var ifaceFieldUnderlying) {
+                        frame[receiverPath.Append(ifaceField)] = ifaceFieldUnderlying
                     }
                 }
                 return
@@ -3036,8 +3327,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(clrField) && MemberLookup.GetClrFieldTypeSymbol(
                         unwrappedType,
                         clrField
-                    ) is NullableTypeSymbol clrFieldNullable {
-                        frame[receiverPath.Append(clrField)] = clrFieldNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var clrFieldUnderlying) {
+                        frame[receiverPath.Append(clrField)] = clrFieldUnderlying
                     }
                     return
                 }
@@ -3045,8 +3337,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(clrProp) && MemberLookup.GetClrPropertyTypeSymbol(
                         unwrappedType,
                         clrProp
-                    ) is NullableTypeSymbol clrPropNullable {
-                        frame[receiverPath.Append(clrProp)] = clrPropNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var clrPropUnderlying) {
+                        frame[receiverPath.Append(clrProp)] = clrPropUnderlying
                     }
                     return
                 }
@@ -3129,16 +3422,10 @@ internal partial class StatementBinder {
                     }
                     if widenArg is BoundVariableExpression widenVarExpr &&
                         (!restrictBareVariableToLocalsAndParams || widenVarExpr.Variable is LocalVariableSymbol) &&
-                        !(widenVarExpr.Variable.Type is NullableTypeSymbol) &&
-                        !widenVarExpr
-                        .Variable
-                        .Type
-                        .IsValueType &&
+                        !widenVarExpr.Variable.Type.IsStatedNullable &&
+                        !widenVarExpr.Variable.Type.IsValueType &&
                         NullabilityImportRule.ClassifyArgument(widenVarExpr.Variable.Type) != TypeArgumentKind.Value &&
-                        widenVarExpr
-                        .Variable
-                        .Type != TypeSymbol
-                        .Null {
+                        widenVarExpr.Variable.Type != TypeSymbol.Null {
                         let widenedType = NullableTypeSymbol.Get(widenVarExpr.Variable.Type)
                         let preserved = PreservesArgumentTarget(
                             call,
@@ -3239,9 +3526,7 @@ internal partial class StatementBinder {
             )
             // Issue #4216: user extensions use the same compatibility rule as
             // imported extensions; an explicit receiver contract wins.
-            if call
-                .Function
-                .IsExtension &&
+            if call.Function.IsExtension &&
                 !HasUserNullabilityContract(parameters.FirstOrDefault()) &&
                 IsNullOrEmptyCompatibilityCandidate(call.Function.Name, parameters, call.Arguments) {
                 result = MergeNotNullWhenFalseReceiver(
@@ -3351,16 +3636,10 @@ internal partial class StatementBinder {
                 if (maybeNullWhenReturnValue != nil) &&
                     widenVarExpr != nil &&
                     (!restrictBareVariableToLocalsAndParams || widenVarExpr.Variable is LocalVariableSymbol) &&
-                    !(widenVarExpr.Variable.Type is NullableTypeSymbol) &&
-                    !widenVarExpr
-                    .Variable
-                    .Type
-                    .IsValueType &&
+                    !widenVarExpr.Variable.Type.IsStatedNullable &&
+                    !widenVarExpr.Variable.Type.IsValueType &&
                     NullabilityImportRule.ClassifyArgument(widenVarExpr.Variable.Type) != TypeArgumentKind.Value &&
-                    widenVarExpr
-                    .Variable
-                    .Type != TypeSymbol
-                    .Null {
+                    widenVarExpr.Variable.Type != TypeSymbol.Null {
                     let widenedType = NullableTypeSymbol.Get(widenVarExpr.Variable.Type)
                     let preserved = PreservesArgumentTarget(
                         call,
@@ -3707,9 +3986,7 @@ internal partial class StatementBinder {
                 function.IsOverride ||
                 function.HasCaptures ||
                 function.ReceiverType != nil ||
-                function
-                .Declaration
-                ?.Body is not{} body {
+                function.Declaration?.Body is not{} body {
                 return false
             }
             for node in body.DescendantNodesAndSelf() {
@@ -3760,8 +4037,8 @@ internal partial class StatementBinder {
         private func IsBuiltInNullableParameter(parameters ImmutableArray[ParameterSymbol], name string) bool {
             for parameter in parameters {
                 if parameter.Name == name {
-                    let underlying = if parameter.Type is NullableTypeSymbol nullable {
-                        nullable.UnderlyingType
+                    let underlying = if parameter.Type.TryGetStatedNullableUnderlying(out var nullable) {
+                        nullable
                     } else {
                         parameter.Type
                     }
@@ -3776,7 +4053,7 @@ internal partial class StatementBinder {
         private func IsCallableEffectType(type TypeSymbol?) bool -> (
             type is FunctionTypeSymbol or DelegateTypeSymbol
         ) ||
-            (type?.ClrType is {} clrType && ClrTypeUtilities.IsDelegateType(clrType))
+            StatementBinderHandleQueries.IsImportedDelegateType(type)
 
         private func UnwrapCallableEffectArgument(expression BoundExpression) BoundExpression {
             var current = expression
@@ -3876,15 +4153,15 @@ internal partial class StatementBinder {
             parameters ImmutableArray[ParameterSymbol],
             arguments ImmutableArray[BoundExpression]
         ) bool -> IsNullOrEmptyCompatibilityShape(name, parameters.Length, arguments.Length) &&
-            parameters[0].Type is NullableTypeSymbol nullable &&
-            IsNullOrEmptyReceiverType(nullable.UnderlyingType)
+            parameters[0].Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            IsNullOrEmptyReceiverType(nullableUnderlying)
 
         private func IsNullOrEmptyCompatibilityCandidate(
             name string,
             parameters[]ParameterInfo,
             arguments ImmutableArray[BoundExpression]
         ) bool -> IsNullOrEmptyCompatibilityShape(name, parameters.Length, arguments.Length) &&
-            ClrNullability.GetParameterTypeSymbol(parameters[0]) is NullableTypeSymbol &&
+            ClrNullability.GetParameterTypeSymbol(parameters[0]).IsStatedNullable &&
             IsNullOrEmptyReceiverType(parameters[0].ParameterType)
 
         private func IsNullOrEmptyCompatibilityShape(
@@ -3901,7 +4178,7 @@ internal partial class StatementBinder {
         // contract at any sequence-typed call site.
         private func IsNullOrEmptyReceiverType(receiverType TypeSymbol) bool -> receiverType == TypeSymbol.String ||
             receiverType is SequenceTypeSymbol ||
-            (receiverType.ClrType != nil && IsNullOrEmptyReceiverType(receiverType.ClrType))
+            StatementBinderHandleQueries.IsNullOrEmptyImportedReceiverType(receiverType)
 
         private func IsNullOrEmptyReceiverType(receiverType Type) bool -> !receiverType.IsGenericParameter &&
             (
@@ -4003,7 +4280,7 @@ internal partial class StatementBinder {
             if expression is BoundAddressOfExpression address {
                 expression = address.Operand
             }
-            if expression.Type is not NullableTypeSymbol nullable {
+            if !expression.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 target = nil
                 underlying = nil
                 return false
@@ -4021,7 +4298,7 @@ internal partial class StatementBinder {
                 underlying = nil
                 return false
             }
-            underlying = nullable.UnderlyingType
+            underlying = nullableUnderlying
             return true
         }
 
@@ -4029,17 +4306,11 @@ internal partial class StatementBinder {
             if object.ReferenceEquals(conversion.Type, conversion.Expression.Type) {
                 return true
             }
-            if conversion.Type is NullableTypeSymbol widened && widened.UnderlyingType == conversion.Expression.Type {
+            if conversion.Type.TryGetStatedNullableUnderlying(out var widened) &&
+                widened == conversion.Expression.Type {
                 return true
             }
-            return conversion
-                .Type
-                ?.ClrType != nil &&
-                conversion
-                .Expression
-                .Type
-                ?.ClrType != nil &&
-                ClrTypeUtilities.AreSame(conversion.Type.ClrType, conversion.Expression.Type.ClrType)
+            return StatementBinderHandleQueries.AreSameImportedRuntimeType(conversion.Type, conversion.Expression.Type)
         }
 
         internal func IsNilLiteral(expr BoundExpression) bool {
@@ -4091,14 +4362,22 @@ internal partial class StatementBinder {
             var narrowedType TypeSymbol? = nil
             switch pattern {
                 case typePattern is BoundTypePattern {
-                    let targetType = StripNullable(typePattern.TargetType)
-                    if SmartCastStability.IsTypeTestNarrowing(discriminantType, targetType) {
-                        narrowedType = targetType
+                    if typePattern.UnionUnwrap != nil {
+                        if discriminantType.TryGetStatedNullableUnderlying(out var nullableUnion) {
+                            narrowedType = nullableUnion
+                        }
+                    } else {
+                        let targetType = StripNullable(typePattern.TargetType)
+                        if SmartCastStability.IsTypeTestNarrowing(discriminantType, targetType) {
+                            narrowedType = targetType
+                        }
                     }
                 }
-                case constantPattern is BoundConstantPattern when discriminantType is NullableTypeSymbol nullable &&
+                case constantPattern is BoundConstantPattern when discriminantType.TryGetStatedNullableUnderlying(
+                    out var constantUnderlying
+                ) &&
                     !IsNilLiteral(constantPattern.Value) {
-                    narrowedType = nullable.UnderlyingType
+                    narrowedType = constantUnderlying
                 }
                 case constantPattern is BoundConstantPattern when discriminantType is TypeParameterSymbol constTp &&
                     !Binder.SatisfiesNotNullConstraint(constTp) && !IsNilLiteral(constantPattern.Value) {
@@ -4147,11 +4426,15 @@ internal partial class StatementBinder {
                 case BoundNotPattern { }
                 // ADR-0208 R18 (#5534): a property pattern does not match nil. It restores only a fact that the
                 // condition's own effects removed; `operandType` is then a nullable reference or platform type.
-                case BoundPropertyPattern when operandType is NullableTypeSymbol restoredNullable {
-                    narrowedType = restoredNullable.UnderlyingType
+                case BoundPropertyPattern when operandType != nil && operandType.TryGetStatedNullableUnderlying(
+                    out var restoredNullable
+                ) {
+                    narrowedType = restoredNullable
                 }
-                case BoundPropertyPattern when operandType is PlatformTypeSymbol restoredPlatform {
-                    narrowedType = restoredPlatform.UnderlyingType
+                case BoundPropertyPattern when operandType != nil && operandType.TryGetPlatformUnderlying(
+                    out var restoredPlatform
+                ) {
+                    narrowedType = restoredPlatform
                 }
                 case BoundPropertyPattern when discriminantType is TypeParameterSymbol propTp &&
                     !Binder.SatisfiesNotNullConstraint(propTp) {

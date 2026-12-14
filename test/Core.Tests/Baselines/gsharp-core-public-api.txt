@@ -228,6 +228,17 @@ type abstract class GSharp.Core.CodeAnalysis.Binding.BoundTreeWalker : System.Ob
   method public virtual Void VisitExpression(GSharp.Core.CodeAnalysis.Binding.BoundExpression node)
   method public virtual Void VisitPattern(GSharp.Core.CodeAnalysis.Binding.BoundPattern node)
   method public virtual Void VisitStatement(GSharp.Core.CodeAnalysis.Binding.BoundStatement node)
+type abstract class GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider : System.Object
+  method protected Void .ctor()
+  method public abstract System.Collections.Immutable.ImmutableArray`1<String> get_FixableDiagnosticIds()
+  method public abstract Void RegisterCodeFixes(GSharp.Core.CodeAnalysis.CodeFixes.CodeFixContext context)
+  method public virtual Boolean get_IsDataDefined()
+  method public virtual Boolean get_SupportsFixAll()
+  method public virtual String get_Id()
+  property public Boolean IsDataDefined { get; }
+  property public Boolean SupportsFixAll { get; }
+  property public String Id { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<String> FixableDiagnosticIds { get; }
 type abstract class GSharp.Core.CodeAnalysis.Documentation.DocInline : System.Object, System.IEquatable`1<GSharp.Core.CodeAnalysis.Documentation.DocInline>
   method protected Void .ctor()
   method protected Void .ctor(GSharp.Core.CodeAnalysis.Documentation.DocInline original)
@@ -301,6 +312,7 @@ type abstract class GSharp.Core.CodeAnalysis.Syntax.SyntaxNode : System.Object
   method protected Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree)
   method public !!0 FirstAncestorOrSelf<T : GSharp.Core.CodeAnalysis.Syntax.SyntaxNode>()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxNode get_Parent()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken FindToken(Int32 position)
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken GetFirstToken()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken GetLastToken()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_SyntaxTree()
@@ -308,6 +320,7 @@ type abstract class GSharp.Core.CodeAnalysis.Syntax.SyntaxNode : System.Object
   method public System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxNode> DescendantNodes()
   method public System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxNode> DescendantNodesAndSelf()
   method public System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxNode> GetChildren()
+  method public System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxToken> DescendantTokens()
   method public Void WriteTo(System.IO.TextWriter writer)
   method public abstract GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   method public virtual GSharp.Core.CodeAnalysis.Text.TextLocation get_Location()
@@ -320,6 +333,7 @@ type abstract class GSharp.Core.CodeAnalysis.Syntax.SyntaxNode : System.Object
   property public GSharp.Core.CodeAnalysis.Text.TextSpan Span { get; }
 type class GSharp.Core.CodeAnalysis.Analyzers.AnalysisContext : System.Object
   method public Void ConfigureGeneratedCodeAnalysis(GSharp.Core.CodeAnalysis.Analyzers.GeneratedCodeAnalysisFlags flags)
+  method public Void ConfigureScope(GSharp.Core.CodeAnalysis.Analyzers.AnalyzerScope analyzerScope)
   method public Void EnableConcurrentExecution()
   method public Void RegisterBoundBodyAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.BoundBodyAnalysisContext> action)
   method public Void RegisterBoundNodeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.BoundNodeAnalysisContext> action, GSharp.Core.CodeAnalysis.Binding.BoundNodeKind[] boundNodeKinds)
@@ -329,30 +343,38 @@ type class GSharp.Core.CodeAnalysis.Analyzers.AnalysisContext : System.Object
   method public Void RegisterSymbolAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SymbolAnalysisContext> action, GSharp.Core.CodeAnalysis.Symbols.SymbolKind[] symbolKinds)
   method public Void RegisterSyntaxNodeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SyntaxNodeAnalysisContext> action, GSharp.Core.CodeAnalysis.Syntax.SyntaxKind[] syntaxKinds)
   method public Void RegisterSyntaxTreeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SyntaxTreeAnalysisContext> action)
-type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
+type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, System.IDisposable
+  method public Boolean IsActive(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode syntax)
   method public Boolean get_ImplicitSystemImport()
   method public Boolean get_IncrementalBodyReuse()
   method public Boolean get_IsLibrary()
   method public Boolean get_Optimize()
   method public Boolean get_PlatformNilChecks()
   method public Boolean get_RecordMemberGroups()
+  method public Boolean get_RuntimeAsync()
   method public Boolean get_WarnOnMissingDocumentation()
+  method public GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers WithAnalyzers(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> analyzers, GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions options = null)
   method public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap get_DiagnosticSuppressions()
   method public GSharp.Core.CodeAnalysis.Binding.BoundGlobalScope get_GlobalScope()
   method public GSharp.Core.CodeAnalysis.Binding.BoundProgram get_BoundProgram()
   method public GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions get_Submission()
   method public GSharp.Core.CodeAnalysis.Compilation.Compilation AddSyntaxTrees(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] trees)
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation Fork(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree oldTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree newTree)
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation Fork(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> oldTrees, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> newTrees)
   method public GSharp.Core.CodeAnalysis.Compilation.Compilation RemoveSyntaxTrees(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] trees)
   method public GSharp.Core.CodeAnalysis.Compilation.Compilation ReplaceSyntaxTree(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree oldTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree newTree)
   method public GSharp.Core.CodeAnalysis.Compilation.Compilation WithReplacedSyntaxTree(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree oldTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree newTree)
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation WithReplacedSyntaxTrees(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> oldTrees, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> newTrees)
   method public GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget get_WorkBudget()
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit()
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream)
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream, System.IO.Stream pdbStream, System.IO.Stream refStream, String assemblyName = null, String assemblyVersion = null)
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream, System.IO.Stream pdbStream, System.IO.Stream refStream, System.IO.Stream docStream, String assemblyName = null, String assemblyVersion = null, String targetFrameworkMoniker = null)
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream, System.IO.Stream refStream)
+  method public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseReport get_IncrementalReuse()
   method public GSharp.Core.CodeAnalysis.Diagnostics.ILogger get_Logger()
   method public GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions get_DebugInformation()
+  method public GSharp.Core.CodeAnalysis.PrefixBindResult BindPrefix(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree, Int32 cut, GSharp.Core.CodeAnalysis.PrefixBindOptions options, GSharp.Core.CodeAnalysis.PrefixBindResult previous, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.PrefixBindResult BindPrefix(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree, Int32 cut, GSharp.Core.CodeAnalysis.PrefixBindOptions options, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.SemanticModel GetSemanticModel(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree)
   method public GSharp.Core.CodeAnalysis.Symbols.NullabilityMode get_Nullability()
@@ -367,6 +389,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
   method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> get_SyntaxTrees()
   method public System.Collections.Immutable.ImmutableArray`1<System.ValueTuple`3<String, Byte[], Boolean>> get_EmbeddedResources()
   method public System.Collections.Immutable.ImmutableHashSet`1<String> get_PreprocessorSymbols()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, Boolean ownsReferences, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void .ctor(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void EmitTree(System.IO.TextWriter writer)
@@ -382,22 +405,27 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
   method public Void set_PlatformNilChecks(Boolean value)
   method public Void set_PreprocessorSymbols(System.Collections.Immutable.ImmutableHashSet`1<String> value)
   method public Void set_RecordMemberGroups(Boolean value)
+  method public Void set_RuntimeAsync(Boolean value)
   method public Void set_Submission(GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions value)
   method public Void set_WarnOnMissingDocumentation(Boolean value)
   method public Void set_WorkBudget(GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget value)
+  method public sealed Void Dispose()
   method public static GSharp.Core.CodeAnalysis.Diagnostic CreateInternalErrorDiagnostic(System.Exception ex)
+  method public static Void ClearProcessCaches()
   property public Boolean ImplicitSystemImport { get; set; }
   property public Boolean IncrementalBodyReuse { get; set; }
   property public Boolean IsLibrary { get; set; }
   property public Boolean Optimize { get; set; }
   property public Boolean PlatformNilChecks { get; set; }
   property public Boolean RecordMemberGroups { get; set; }
+  property public Boolean RuntimeAsync { get; set; }
   property public Boolean WarnOnMissingDocumentation { get; set; }
   property public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap DiagnosticSuppressions { get; }
   property public GSharp.Core.CodeAnalysis.Binding.BoundGlobalScope GlobalScope { get; }
   property public GSharp.Core.CodeAnalysis.Binding.BoundProgram BoundProgram { get; }
   property public GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions Submission { get; set; }
   property public GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget WorkBudget { get; set; }
+  property public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseReport IncrementalReuse { get; }
   property public GSharp.Core.CodeAnalysis.Diagnostics.ILogger Logger { get; set; }
   property public GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions DebugInformation { get; set; }
   property public GSharp.Core.CodeAnalysis.Symbols.NullabilityMode Nullability { get; set; }
@@ -581,6 +609,11 @@ type class GSharp.Core.CodeAnalysis.Syntax.SyntaxTree : System.Object
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxNode GetParent(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node)
   method public GSharp.Core.CodeAnalysis.Text.SourceText get_Text()
   method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Diagnostics()
+  method public static GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax ParseExpression(GSharp.Core.CodeAnalysis.Text.SourceText text)
+  method public static GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax ParseExpression(GSharp.Core.CodeAnalysis.Text.SourceText text, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> diagnostics)
+  method public static GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax ParseExpression(String text)
+  method public static GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax ParseExpression(String text, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> diagnostics)
+  method public static GSharp.Core.CodeAnalysis.Syntax.StatementSyntax ParseStatement(String text)
   method public static GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Load(String filePath)
   method public static GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Parse(GSharp.Core.CodeAnalysis.Text.SourceText text)
   method public static GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Parse(String text)
@@ -599,6 +632,9 @@ type class GSharp.Core.CodeAnalysis.Syntax.UnaryExpressionSyntax : GSharp.Core.C
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Operand { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxKind Kind { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OperatorToken { get; }
+type enum GSharp.Core.CodeAnalysis.Analyzers.AnalyzerScope : Int32
+  field public const GSharp.Core.CodeAnalysis.Analyzers.AnalyzerScope Compilation = 0
+  field public const GSharp.Core.CodeAnalysis.Analyzers.AnalyzerScope MemberBody = 1
 type enum GSharp.Core.CodeAnalysis.Analyzers.GeneratedCodeAnalysisFlags : Int32
   field public const GSharp.Core.CodeAnalysis.Analyzers.GeneratedCodeAnalysisFlags Analyze = 1
   field public const GSharp.Core.CodeAnalysis.Analyzers.GeneratedCodeAnalysisFlags None = 0
@@ -767,10 +803,50 @@ type enum GSharp.Core.CodeAnalysis.Binding.RefKind : Int32
   field public const GSharp.Core.CodeAnalysis.Binding.RefKind Out = 2
   field public const GSharp.Core.CodeAnalysis.Binding.RefKind Ref = 1
   field public const GSharp.Core.CodeAnalysis.Binding.RefKind RefReadOnly = 4
+type enum GSharp.Core.CodeAnalysis.CodeFixes.Applicability : Int32
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.Applicability HasPlaceholders = 2
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.Applicability MachineApplicable = 0
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.Applicability MaybeIncorrect = 1
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.Applicability Unspecified = 3
+type enum GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind : Int32
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind Document = 0
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind Project = 1
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind Solution = 2
+type enum GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason : Int32
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason ApplicabilityFiltered = 2
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason DeltaRejected = 3
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason NotSupported = 4
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason Overlap = 0
+  field public const GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason ProviderFailed = 1
+type enum GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind : Int32
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind BodyOnlyReuse = 1
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind FullRebind = 3
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind MemberLevelReuse = 2
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind None = 0
+type enum GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason : Int32
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason BaseNotBound = 1
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason BaseRetired = 2
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason ConditionalInclusionPresent = 5
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason DeclarationErrorInEditedTree = 9
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason MemberChangeRequiresFullRebind = 10
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason NativeProtocolsPresent = 4
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason None = 0
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason OverlayMappingFailed = 12
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason PackageOrImportChanged = 7
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason SubmissionCompilation = 3
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason SuspensionOrCrossBodyEffectChanged = 11
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason TypeHierarchyOrTopLevelTypeChanged = 8
+  field public const GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason UnsupportedConstruct = 6
 type enum GSharp.Core.CodeAnalysis.DiagnosticFinality : Int32
   field public const GSharp.Core.CodeAnalysis.DiagnosticFinality Artifact = 2
   field public const GSharp.Core.CodeAnalysis.DiagnosticFinality Final = 0
   field public const GSharp.Core.CodeAnalysis.DiagnosticFinality FutureDependent = 1
+type enum GSharp.Core.CodeAnalysis.DiagnosticPhase : Int32
+  field public const GSharp.Core.CodeAnalysis.DiagnosticPhase Body = 3
+  field public const GSharp.Core.CodeAnalysis.DiagnosticPhase Declaration = 2
+  field public const GSharp.Core.CodeAnalysis.DiagnosticPhase Emit = 4
+  field public const GSharp.Core.CodeAnalysis.DiagnosticPhase Parse = 1
+  field public const GSharp.Core.CodeAnalysis.DiagnosticPhase Unknown = 0
 type enum GSharp.Core.CodeAnalysis.DiagnosticSeverity : Int32
   field public const GSharp.Core.CodeAnalysis.DiagnosticSeverity Error = 3
   field public const GSharp.Core.CodeAnalysis.DiagnosticSeverity Hidden = 0
@@ -807,6 +883,13 @@ type enum GSharp.Core.CodeAnalysis.Lowering.Async.StateMachineContainerKind : In
 type enum GSharp.Core.CodeAnalysis.PrefixRemainder : Int32
   field public const GSharp.Core.CodeAnalysis.PrefixRemainder KeepDeclarations = 1
   field public const GSharp.Core.CodeAnalysis.PrefixRemainder Nothing = 0
+type enum GSharp.Core.CodeAnalysis.ReportDiagnostic : Int32
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Default = 0
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Error = 1
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Hidden = 4
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Info = 3
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Suppress = 5
+  field public const GSharp.Core.CodeAnalysis.ReportDiagnostic Warn = 2
 type enum GSharp.Core.CodeAnalysis.Symbols.Accessibility : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.Accessibility Internal = 1
   field public const GSharp.Core.CodeAnalysis.Symbols.Accessibility Private = 2
@@ -835,6 +918,12 @@ type enum GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPartKind : Int32
 type enum GSharp.Core.CodeAnalysis.Symbols.DisplayFormat : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.DisplayFormat FullyQualified = 1
   field public const GSharp.Core.CodeAnalysis.Symbols.DisplayFormat Minimal = 0
+type enum GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind : Int32
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Event = 4
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Field = 3
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Method = 1
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind None = 0
+  field public const GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Property = 2
 type enum GSharp.Core.CodeAnalysis.Symbols.MemberKinds : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.MemberKinds All = 15
   field public const GSharp.Core.CodeAnalysis.Symbols.MemberKinds Event = 4
@@ -866,6 +955,7 @@ type enum GSharp.Core.CodeAnalysis.Symbols.SymbolKind : Int32
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind GlobalVariable = 1
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind Import = 6
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind ImportedClass = 7
+  field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind ImportedConstructor = 14
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind ImportedFunction = 8
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind LocalVariable = 2
   field public const GSharp.Core.CodeAnalysis.Symbols.SymbolKind Package = 5
@@ -963,6 +1053,7 @@ type enum GSharp.Core.CodeAnalysis.Syntax.SyntaxKind : Int32
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DefaultKeyword = 78
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DeferKeyword = 79
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DeferStatement = 209
+  field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DefinedExpression = 285
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DeinitDeclaration = 257
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DelegateDeclaration = 258
   field public const GSharp.Core.CodeAnalysis.Syntax.SyntaxKind DiscardPattern = 191
@@ -1434,6 +1525,17 @@ type public sealed class GSharp.Core.CodeAnalysis.StructValue+FieldCollection : 
   method public Void set_Item(String key, Object value)
   method public sealed System.Collections.Generic.IEnumerator`1<System.Collections.Generic.KeyValuePair`2<String, Object>> GetEnumerator()
   property public Object Item[String] { get; set; }
+type sealed class GSharp.Core.CodeAnalysis.Analyzers.AnalyzerAssemblyLoader : System.Object, System.IDisposable
+  field public static readonly GSharp.Core.CodeAnalysis.Analyzers.AnalyzerAssemblyLoader Shared
+  method public GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry LoadCodeFixRegistry(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
+  method public Int32 get_CachedAssemblyCount()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> LoadAnalyzers(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> LoadCodeFixProviders(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
+  method public System.Reflection.Assembly LoadAssembly(String analyzerPath)
+  method public Void .ctor()
+  method public Void Clear()
+  method public sealed Void Dispose()
+  property public Int32 CachedAssemblyCount { get; }
 type sealed class GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions : System.Object
   method public System.Nullable`1<Int32> get_TimeBudgetMilliseconds()
   method public Void .ctor()
@@ -1445,6 +1547,25 @@ type sealed class GSharp.Core.CodeAnalysis.Analyzers.CompilationStartAnalysisCon
   method public Void RegisterCompilationEndAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.CompilationAnalysisContext> action)
   property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
   property public System.Threading.CancellationToken CancellationToken { get; }
+type sealed class GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers : System.Object
+  method public GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions get_AnalysisOptions()
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation get_Compilation()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> get_Analyzers()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> GetAllDiagnostics(System.Threading.CancellationToken cancellationToken = null)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> GetAnalyzerDiagnostics(System.Threading.CancellationToken cancellationToken = null)
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> analyzers, GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions options = null)
+  method public static GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers FromAnalyzerPaths(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics, GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions options = null, GSharp.Core.CodeAnalysis.Analyzers.AnalyzerAssemblyLoader loader = null)
+  method public static GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers FromProjectConfiguration(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration configuration, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics, GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions analyzerOptions = null, GSharp.Core.CodeAnalysis.Analyzers.AnalyzerAssemblyLoader loader = null)
+  property public GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions AnalysisOptions { get; }
+  property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> Analyzers { get; }
+type sealed class GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions : System.Object
+  field public static readonly GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions Default
+  method public GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions get_AnalyzerOptions()
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions get_SeverityOptions()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions analyzerOptions = null, GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions severityOptions = null)
+  property public GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions AnalyzerOptions { get; }
+  property public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions SeverityOptions { get; }
 type sealed class GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap : System.Object
   field public static readonly GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap Empty
   method public Boolean IsSuppressed(GSharp.Core.CodeAnalysis.Diagnostic diagnostic)
@@ -1457,6 +1578,15 @@ type sealed class GSharp.Core.CodeAnalysis.Analyzers.GSharpAnalyzerDriver : Syst
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Run(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> analyzers, GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions options = null, System.Threading.CancellationToken cancellationToken = null)
 type sealed class GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzerAttribute : System.Attribute
   method public Void .ctor()
+type sealed class GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration : System.Object
+  field public static readonly GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration Empty
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions get_SeverityOptions()
+  method public System.Collections.Immutable.ImmutableArray`1<String> get_AnalyzerPaths()
+  method public Void .ctor(System.Collections.Immutable.ImmutableArray`1<String> analyzerPaths, GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions severityOptions = null)
+  method public static GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration FromCommandLineArguments(System.Collections.Generic.IEnumerable`1<String> arguments, String baseDirectory = null)
+  method public static GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration FromResponseFile(String responseFilePath, String workingDirectory = null)
+  property public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions SeverityOptions { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<String> AnalyzerPaths { get; }
 type sealed class GSharp.Core.CodeAnalysis.Binding.AccessPath : System.Object, System.IEquatable`1<GSharp.Core.CodeAnalysis.Binding.AccessPath>
   method public Boolean StartsWith(GSharp.Core.CodeAnalysis.Binding.AccessPath other)
   method public Boolean get_HasMembers()
@@ -3286,6 +3416,183 @@ type sealed class GSharp.Core.CodeAnalysis.ClosureValue : System.Object
   property public GSharp.Core.CodeAnalysis.Symbols.FunctionTypeSymbol FunctionType { get; }
   property public System.Collections.Generic.Dictionary`2<GSharp.Core.CodeAnalysis.Symbols.TypeParameterSymbol, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol> CapturedTypeArguments { get; }
   property public System.Collections.Generic.Dictionary`2<GSharp.Core.CodeAnalysis.Symbols.VariableSymbol, Object> CapturedLocals { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.CodeFix : System.Object
+  method public Boolean get_IsDataDefined()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.Applicability get_Applicability()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.CodeFix WithLowerApplicability(GSharp.Core.CodeAnalysis.CodeFixes.Applicability applicability)
+  method public GSharp.Core.CodeAnalysis.CodeFixes.FixChanges GetChanges(System.Threading.CancellationToken cancellationToken = null)
+  method public String get_EquivalenceKey()
+  method public String get_ProviderId()
+  method public String get_Title()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Diagnostics()
+  method public Void .ctor(String title, String equivalenceKey, GSharp.Core.CodeAnalysis.CodeFixes.Applicability applicability, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> diagnostics, String providerId, System.Func`2<System.Threading.CancellationToken, GSharp.Core.CodeAnalysis.CodeFixes.FixChanges> compute)
+  method public virtual override String ToString()
+  property public Boolean IsDataDefined { get; }
+  property public GSharp.Core.CodeAnalysis.CodeFixes.Applicability Applicability { get; }
+  property public String EquivalenceKey { get; }
+  property public String ProviderId { get; }
+  property public String Title { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Diagnostics { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.CodeFixContext : System.Object
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation get_Compilation()
+  method public GSharp.Core.CodeAnalysis.Diagnostic get_Diagnostic()
+  method public GSharp.Core.CodeAnalysis.SemanticModel get_SemanticModel()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_Tree()
+  method public System.Threading.CancellationToken get_CancellationToken()
+  method public Void RegisterFix(GSharp.Core.CodeAnalysis.CodeFixes.CodeFix fix)
+  method public Void RegisterFix(String title, String equivalenceKey, GSharp.Core.CodeAnalysis.CodeFixes.Applicability applicability, System.Action`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxEditor> compute)
+  method public Void RegisterMultiDocumentFix(String title, String equivalenceKey, GSharp.Core.CodeAnalysis.CodeFixes.Applicability applicability, System.Action`1<GSharp.Core.CodeAnalysis.CodeFixes.MultiDocumentEditor> compute)
+  property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
+  property public GSharp.Core.CodeAnalysis.Diagnostic Diagnostic { get; }
+  property public GSharp.Core.CodeAnalysis.SemanticModel SemanticModel { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Tree { get; }
+  property public System.Threading.CancellationToken CancellationToken { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry : System.Object
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> GetProviders(String diagnosticId)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> get_Providers()
+  method public Void .ctor()
+  method public Void Add(GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider provider)
+  method public Void AddRange(System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> added)
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry CreateDefault()
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> Providers { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.CodeFixService : System.Object
+  field public const String SuggestionProviderId = "GSharp.CodeFixes.Suggestion"
+  method public GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry get_Registry()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DiagnosticDelta ComputeDelta(GSharp.Core.CodeAnalysis.CodeFixes.DeltaBaseline baseline, GSharp.Core.CodeAnalysis.CodeFixes.CodeFix fix, System.Threading.CancellationToken cancellationToken = null)
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DiagnosticDelta ComputeDelta(GSharp.Core.CodeAnalysis.CodeFixes.DeltaBaseline baseline, GSharp.Core.CodeAnalysis.CodeFixes.FixChanges changes, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> targets, System.Threading.CancellationToken cancellationToken = null)
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DiagnosticDelta ComputeDelta(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.CodeFixes.CodeFix fix, GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions options = null, System.Threading.CancellationToken cancellationToken = null)
+  method public GSharp.Core.CodeAnalysis.CodeFixes.FixAllResult FixAll(GSharp.Core.CodeAnalysis.CodeFixes.FixAllScope fixAllScope, String equivalenceKey, GSharp.Core.CodeAnalysis.CodeFixes.FixAllOptions options = null, System.Threading.CancellationToken cancellationToken = null)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.CodeFix> GetFixes(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.Diagnostic diagnostic, System.Threading.CancellationToken cancellationToken = null)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.CodeFix> GetFixes(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.Diagnostic diagnostic, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> providerDiagnostics, System.Threading.CancellationToken cancellationToken = null)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.CodeFix> GetFixes(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree, GSharp.Core.CodeAnalysis.Text.TextSpan span, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> additionalDiagnostics, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> providerDiagnostics, System.Threading.CancellationToken cancellationToken = null)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> Apply(GSharp.Core.CodeAnalysis.CodeFixes.CodeFix fix, System.Threading.CancellationToken cancellationToken = null)
+  method public Void .ctor(GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry registry)
+  property public GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry Registry { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DeltaBaseline : System.Object
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions get_Options()
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation get_Compilation()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Diagnostics()
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.DeltaBaseline Create(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions options = null, System.Threading.CancellationToken cancellationToken = null)
+  property public GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions Options { get; }
+  property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Diagnostics { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions : System.Object
+  method public Boolean get_BodyLocalBind()
+  method public Boolean get_StopOnNewSyntaxError()
+  method public Boolean get_SyntaxOnly()
+  method public GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions get_AnalyzerOptions()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> get_Analyzers()
+  method public System.Func`2<GSharp.Core.CodeAnalysis.Diagnostic, GSharp.Core.CodeAnalysis.Diagnostic> get_DiagnosticFilter()
+  method public Void .ctor()
+  method public Void set_AnalyzerOptions(GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions value)
+  method public Void set_Analyzers(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> value)
+  method public Void set_BodyLocalBind(Boolean value)
+  method public Void set_DiagnosticFilter(System.Func`2<GSharp.Core.CodeAnalysis.Diagnostic, GSharp.Core.CodeAnalysis.Diagnostic> value)
+  method public Void set_StopOnNewSyntaxError(Boolean value)
+  method public Void set_SyntaxOnly(Boolean value)
+  property public Boolean BodyLocalBind { get; set; }
+  property public Boolean StopOnNewSyntaxError { get; set; }
+  property public Boolean SyntaxOnly { get; set; }
+  property public GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions AnalyzerOptions { get; set; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> Analyzers { get; set; }
+  property public System.Func`2<GSharp.Core.CodeAnalysis.Diagnostic, GSharp.Core.CodeAnalysis.Diagnostic> DiagnosticFilter { get; set; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy : System.Object
+  field public static readonly GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy NetImprovement
+  field public static readonly GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy NoNewDiagnostics
+  field public static readonly GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy PhaseAware
+  field public static readonly GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy RemovesTargetNoNewErrors
+  method public Boolean Accepts(GSharp.Core.CodeAnalysis.CodeFixes.DiagnosticDelta delta)
+  method public String get_Name()
+  method public virtual override String ToString()
+  property public String Name { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DiagnosticDelta : System.Object
+  method public Boolean get_ParseOnly()
+  method public Boolean get_TargetRemoved()
+  method public Boolean get_TargetsAreSyntax()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Added()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_AddedSyntax()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Persisting()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> get_Removed()
+  method public System.TimeSpan get_Elapsed()
+  property public Boolean ParseOnly { get; }
+  property public Boolean TargetRemoved { get; }
+  property public Boolean TargetsAreSyntax { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Added { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> AddedSyntax { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Persisting { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Removed { get; }
+  property public System.TimeSpan Elapsed { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DocumentChanges : System.Object
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_Tree()
+  method public GSharp.Core.CodeAnalysis.Text.SourceText GetChangedText()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> get_Changes()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextSpan> get_Placeholders()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> changes, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextSpan> placeholders)
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Tree { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> Changes { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextSpan> Placeholders { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.DroppedFix : System.Object
+  method public GSharp.Core.CodeAnalysis.CodeFixes.CodeFix get_Fix()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason get_Reason()
+  method public GSharp.Core.CodeAnalysis.Diagnostic get_Diagnostic()
+  method public Int32 get_Round()
+  property public GSharp.Core.CodeAnalysis.CodeFixes.CodeFix Fix { get; }
+  property public GSharp.Core.CodeAnalysis.CodeFixes.FixDropReason Reason { get; }
+  property public GSharp.Core.CodeAnalysis.Diagnostic Diagnostic { get; }
+  property public Int32 Round { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.FixAllDocument : System.Object
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_Changed()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_Original()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> GetChanges()
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Changed { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Original { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.FixAllOptions : System.Object
+  method public GSharp.Core.CodeAnalysis.CodeFixes.Applicability get_MinimumApplicability()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions get_DeltaOptions()
+  method public GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy get_Gate()
+  method public Int32 get_MaxRounds()
+  method public Void .ctor()
+  method public Void set_DeltaOptions(GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions value)
+  method public Void set_Gate(GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy value)
+  method public Void set_MaxRounds(Int32 value)
+  method public Void set_MinimumApplicability(GSharp.Core.CodeAnalysis.CodeFixes.Applicability value)
+  property public GSharp.Core.CodeAnalysis.CodeFixes.Applicability MinimumApplicability { get; set; }
+  property public GSharp.Core.CodeAnalysis.CodeFixes.DeltaOptions DeltaOptions { get; set; }
+  property public GSharp.Core.CodeAnalysis.CodeFixes.DeltaPolicy Gate { get; set; }
+  property public Int32 MaxRounds { get; set; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.FixAllResult : System.Object
+  method public Int32 get_Rounds()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.CodeFix> get_Applied()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.DroppedFix> get_Dropped()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.FixAllDocument> get_Documents()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Compilation.Compilation> get_Compilations()
+  property public Int32 Rounds { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.CodeFix> Applied { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.DroppedFix> Dropped { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.FixAllDocument> Documents { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Compilation.Compilation> Compilations { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.FixAllScope : System.Object
+  method public GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind get_Kind()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_Tree()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Compilation.Compilation> get_Compilations()
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.FixAllScope Document(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree)
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.FixAllScope Project(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation)
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.FixAllScope Solution(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Compilation.Compilation> compilations)
+  property public GSharp.Core.CodeAnalysis.CodeFixes.FixAllScopeKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree Tree { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Compilation.Compilation> Compilations { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.FixChanges : System.Object
+  method public Boolean get_IsEmpty()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.DocumentChanges> get_Documents()
+  method public Void .ctor(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.DocumentChanges> documents)
+  property public Boolean IsEmpty { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.DocumentChanges> Documents { get; }
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProviderAttribute : System.Attribute
+  method public Void .ctor()
+type sealed class GSharp.Core.CodeAnalysis.CodeFixes.MultiDocumentEditor : System.Object
+  method public GSharp.Core.CodeAnalysis.Compilation.Compilation get_Compilation()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxEditor EditorFor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree)
+  property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
 type sealed class GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements : System.Object, System.IDisposable
   method public Int64 GetCounter(String name)
   method public String get_Tool()
@@ -3311,15 +3618,37 @@ type sealed class GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget : S
   property public Int32 MaxWorkers { get; }
   property public Int32 MemoryBudgetMiB { get; }
   property public System.Threading.CancellationToken CancellationToken { get; }
+type sealed class GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseReport : System.Object
+  method public Boolean get_Reused()
+  method public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind get_Kind()
+  method public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason get_MissReason()
+  method public Int32 get_ChangedMemberCount()
+  method public Int32 get_ChangedTreeCount()
+  method public Int32 get_DependentBodyCount()
+  method public Int32 get_ReboundBodyCount()
+  method public Int32 get_ReusedBodyCount()
+  method public String get_MissDetail()
+  property public Boolean Reused { get; }
+  property public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseMissReason MissReason { get; }
+  property public Int32 ChangedMemberCount { get; }
+  property public Int32 ChangedTreeCount { get; }
+  property public Int32 DependentBodyCount { get; }
+  property public Int32 ReboundBodyCount { get; }
+  property public Int32 ReusedBodyCount { get; }
+  property public String MissDetail { get; }
 type sealed class GSharp.Core.CodeAnalysis.Diagnostic : System.Object
   method public Boolean get_IsError()
   method public GSharp.Core.CodeAnalysis.Diagnostic WithSeverity(GSharp.Core.CodeAnalysis.DiagnosticSeverity severity)
   method public GSharp.Core.CodeAnalysis.DiagnosticDescriptor get_Descriptor()
+  method public GSharp.Core.CodeAnalysis.DiagnosticPhase get_Phase()
   method public GSharp.Core.CodeAnalysis.DiagnosticSeverity get_Severity()
   method public GSharp.Core.CodeAnalysis.Text.TextLocation get_Location()
   method public String get_Id()
   method public String get_Message()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.DiagnosticSuggestion> get_Suggestions()
   method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextLocation> get_AdditionalLocations()
+  method public System.Collections.Immutable.ImmutableArray`1<String> get_MessageArguments()
   method public System.Collections.Immutable.ImmutableDictionary`2<String, String> get_Properties()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Text.TextLocation location, String id, GSharp.Core.CodeAnalysis.DiagnosticSeverity severity, String message)
   method public Void .ctor(GSharp.Core.CodeAnalysis.Text.TextLocation location, String message)
@@ -3328,11 +3657,14 @@ type sealed class GSharp.Core.CodeAnalysis.Diagnostic : System.Object
   method public virtual override String ToString()
   property public Boolean IsError { get; }
   property public GSharp.Core.CodeAnalysis.DiagnosticDescriptor Descriptor { get; }
+  property public GSharp.Core.CodeAnalysis.DiagnosticPhase Phase { get; }
   property public GSharp.Core.CodeAnalysis.DiagnosticSeverity Severity { get; }
   property public GSharp.Core.CodeAnalysis.Text.TextLocation Location { get; }
   property public String Id { get; }
   property public String Message { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.DiagnosticSuggestion> Suggestions { get; }
   property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextLocation> AdditionalLocations { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<String> MessageArguments { get; }
   property public System.Collections.Immutable.ImmutableDictionary`2<String, String> Properties { get; }
 type sealed class GSharp.Core.CodeAnalysis.DiagnosticBag : System.Object, System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Diagnostic>, System.Collections.IEnumerable
   method public Int32 get_Count()
@@ -3836,6 +4168,49 @@ type sealed class GSharp.Core.CodeAnalysis.DiagnosticDescriptor : System.Object
   property public String Id { get; }
   property public String MessageFormat { get; }
   property public String Title { get; }
+type sealed class GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions : System.Object
+  field public static readonly GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions Default
+  method public Boolean IsExplicitlyEnabled(String diagnosticId)
+  method public Boolean get_IncludeHidden()
+  method public Boolean get_TreatWarningsAsErrors()
+  method public GSharp.Core.CodeAnalysis.Diagnostic Apply(GSharp.Core.CodeAnalysis.Diagnostic diagnostic)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithDiagnosticOption(String diagnosticId, GSharp.Core.CodeAnalysis.ReportDiagnostic report)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithEditorConfig(String projectDirectory)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithIncludeHidden(Boolean value)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithNoWarn(System.Collections.Generic.IEnumerable`1<String> diagnosticIds)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithSpecificDiagnosticOptions(System.Collections.Generic.IEnumerable`1<System.Collections.Generic.KeyValuePair`2<String, GSharp.Core.CodeAnalysis.ReportDiagnostic>> options)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithTreatWarningsAsErrors(Boolean value)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithWarningsAsErrors(System.Collections.Generic.IEnumerable`1<String> diagnosticIds)
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions WithWarningsNotAsErrors(System.Collections.Generic.IEnumerable`1<String> diagnosticIds)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Apply(System.Collections.Generic.IEnumerable`1<GSharp.Core.CodeAnalysis.Diagnostic> diagnostics)
+  method public System.Collections.Immutable.ImmutableDictionary`2<String, GSharp.Core.CodeAnalysis.ReportDiagnostic> get_SpecificDiagnosticOptions()
+  method public System.Collections.Immutable.ImmutableHashSet`1<String> get_NoWarn()
+  method public System.Collections.Immutable.ImmutableHashSet`1<String> get_WarningsAsErrors()
+  method public System.Collections.Immutable.ImmutableHashSet`1<String> get_WarningsNotAsErrors()
+  method public System.Nullable`1<GSharp.Core.CodeAnalysis.DiagnosticSeverity> GetEffectiveSeverity(GSharp.Core.CodeAnalysis.Diagnostic diagnostic)
+  method public Void .ctor()
+  method public Void .ctor(Boolean treatWarningsAsErrors, Boolean includeHidden, System.Collections.Immutable.ImmutableDictionary`2<String, GSharp.Core.CodeAnalysis.ReportDiagnostic> specificDiagnosticOptions, System.Collections.Immutable.ImmutableHashSet`1<String> noWarn, System.Collections.Immutable.ImmutableHashSet`1<String> warningsAsErrors, System.Collections.Immutable.ImmutableHashSet`1<String> warningsNotAsErrors)
+  method public static GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions FromCommandLineArguments(System.Collections.Generic.IEnumerable`1<String> arguments)
+  method public static GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions FromEditorConfig(String projectDirectory)
+  method public static GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions FromResponseFile(String responseFilePath)
+  method public static System.Collections.Immutable.ImmutableDictionary`2<String, GSharp.Core.CodeAnalysis.ReportDiagnostic> ParseEditorConfigLines(System.Collections.Generic.IEnumerable`1<String> lines)
+  property public Boolean IncludeHidden { get; }
+  property public Boolean TreatWarningsAsErrors { get; }
+  property public System.Collections.Immutable.ImmutableDictionary`2<String, GSharp.Core.CodeAnalysis.ReportDiagnostic> SpecificDiagnosticOptions { get; }
+  property public System.Collections.Immutable.ImmutableHashSet`1<String> NoWarn { get; }
+  property public System.Collections.Immutable.ImmutableHashSet`1<String> WarningsAsErrors { get; }
+  property public System.Collections.Immutable.ImmutableHashSet`1<String> WarningsNotAsErrors { get; }
+type sealed class GSharp.Core.CodeAnalysis.DiagnosticSuggestion : System.Object
+  method public GSharp.Core.CodeAnalysis.CodeFixes.Applicability get_Applicability()
+  method public String get_EquivalenceKey()
+  method public String get_Message()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> get_Changes()
+  method public Void .ctor(String message, String equivalenceKey, GSharp.Core.CodeAnalysis.CodeFixes.Applicability applicability, System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> changes)
+  method public virtual override String ToString()
+  property public GSharp.Core.CodeAnalysis.CodeFixes.Applicability Applicability { get; }
+  property public String EquivalenceKey { get; }
+  property public String Message { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> Changes { get; }
 type sealed class GSharp.Core.CodeAnalysis.Diagnostics.FileLogger : System.Object, GSharp.Core.CodeAnalysis.Diagnostics.ILogger, System.IDisposable
   method public Void .ctor(String filePath)
   method public sealed Boolean IsEnabled(GSharp.Core.CodeAnalysis.Diagnostics.LogLevel level)
@@ -3862,6 +4237,7 @@ type sealed class GSharp.Core.CodeAnalysis.Documentation.AssemblyDocumentationPr
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Reflection.MethodInfo method)
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Reflection.PropertyInfo property)
   method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment Resolve(System.Type type)
+  method public static GSharp.Core.CodeAnalysis.Documentation.DocumentationComment ResolveSymbol(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
 type sealed class GSharp.Core.CodeAnalysis.Documentation.DocException : System.Object, System.IEquatable`1<GSharp.Core.CodeAnalysis.Documentation.DocException>
   method public GSharp.Core.CodeAnalysis.Documentation.DocException <Clone>$()
   method public String get_Cref()
@@ -4274,9 +4650,11 @@ type sealed class GSharp.Core.CodeAnalysis.SemanticModel : System.Object
   method public GSharp.Core.CodeAnalysis.Binding.BoundExpression GetReferencedExpression(GSharp.Core.CodeAnalysis.Syntax.SyntaxToken token, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.Binding.BoundNode GetBoundNode(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.Compilation.Compilation get_Compilation()
+  method public GSharp.Core.CodeAnalysis.SpeculativeStatementResult GetSpeculativeStatementDiagnostics(Int32 position, GSharp.Core.CodeAnalysis.Syntax.StatementSyntax statement, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.SymbolInfo GetSymbolInfo(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.Symbols.Symbol GetDeclaredSymbol(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.Symbols.Symbol GetEnclosingSymbol(Int32 position, System.Threading.CancellationToken cancellationToken = null)
+  method public GSharp.Core.CodeAnalysis.Symbols.TypeSymbol GetExpectedType(Int32 position, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_SyntaxTree()
   method public GSharp.Core.CodeAnalysis.TypeInfo GetReceiverTypeInfo(GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax expression, System.Threading.CancellationToken cancellationToken = null)
   method public GSharp.Core.CodeAnalysis.TypeInfo GetSpeculativeTypeInfo(Int32 position, GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax expression, System.Threading.CancellationToken cancellationToken = null)
@@ -4287,6 +4665,15 @@ type sealed class GSharp.Core.CodeAnalysis.SemanticModel : System.Object
   method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Symbol> LookupSymbols(Int32 position, String name = null, System.Threading.CancellationToken cancellationToken = null)
   property public GSharp.Core.CodeAnalysis.Compilation.Compilation Compilation { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree SyntaxTree { get; }
+type sealed class GSharp.Core.CodeAnalysis.SpeculativeStatementResult : System.Object
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_SyntaxTree()
+  method public GSharp.Core.CodeAnalysis.Text.TextSpan get_StatementSpan()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.ClassifiedDiagnostic> get_Diagnostics()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Symbol> get_DeclaredSymbols()
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree SyntaxTree { get; }
+  property public GSharp.Core.CodeAnalysis.Text.TextSpan StatementSpan { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.ClassifiedDiagnostic> Diagnostics { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Symbol> DeclaredSymbols { get; }
 type sealed class GSharp.Core.CodeAnalysis.StructValue : System.Object
   method public GSharp.Core.CodeAnalysis.StructValue+FieldCollection get_Fields()
   method public GSharp.Core.CodeAnalysis.Symbols.StructSymbol get_StructType()
@@ -4843,6 +5230,13 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedClassSymbol : GSharp.
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Declaration { get; }
   property public System.Type ClassType { get; }
   property public System.Type FamilyAccessBase { get; }
+type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedConstructorSymbol : GSharp.Core.CodeAnalysis.Symbols.Symbol
+  method public GSharp.Core.CodeAnalysis.Symbols.TypeSymbol get_Type()
+  method public System.Reflection.ConstructorInfo get_Constructor()
+  method public virtual override GSharp.Core.CodeAnalysis.Symbols.SymbolKind get_Kind()
+  property public GSharp.Core.CodeAnalysis.Symbols.SymbolKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Symbols.TypeSymbol Type { get; }
+  property public System.Reflection.ConstructorInfo Constructor { get; }
 type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedFunctionSymbol : GSharp.Core.CodeAnalysis.Symbols.Symbol
   method public Boolean get_IsSuspending()
   method public GSharp.Core.CodeAnalysis.Binding.RefKind get_ReturnRefKind()
@@ -4866,6 +5260,28 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedFunctionSymbol : GSha
   property public GSharp.Core.CodeAnalysis.Symbols.TypeSymbol Type { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Declaration { get; }
   property public System.Reflection.MethodInfo Method { get; }
+type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedMemberMetadata : System.Object
+  method public GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind get_Kind()
+  method public GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata get_DeclaringType()
+  method public Int32 get_MetadataToken()
+  method public Int32 get_ParameterCount()
+  method public String get_Name()
+  method public System.Nullable`1<Int32> get_AccessorMetadataToken()
+  property public GSharp.Core.CodeAnalysis.Symbols.ImportedMemberKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata DeclaringType { get; }
+  property public Int32 MetadataToken { get; }
+  property public Int32 ParameterCount { get; }
+  property public String Name { get; }
+  property public System.Nullable`1<Int32> AccessorMetadataToken { get; }
+type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata : System.Object
+  method public Int32 get_MetadataToken()
+  method public String get_AssemblyPath()
+  method public String get_MetadataFullName()
+  method public String get_SimpleName()
+  property public Int32 MetadataToken { get; }
+  property public String AssemblyPath { get; }
+  property public String MetadataFullName { get; }
+  property public String SimpleName { get; }
 type sealed class GSharp.Core.CodeAnalysis.Symbols.ImportedTypeSymbol : GSharp.Core.CodeAnalysis.Symbols.TypeSymbol
   method public Boolean get_HasSubstitutableTypeArgument()
   method public Boolean get_HasTypeParameterArgument()
@@ -5182,9 +5598,11 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver : System.Ob
   method public Boolean CanAccessInternalMembers(System.Reflection.Assembly assembly)
   method public Boolean IsHostFallback(System.Type type)
   method public Boolean TryResolveNestedType(System.Type containingType, String nestedName, out System.Type nestedType)
+  method public Boolean TryResolveNestedTypeSymbol(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol containingType, String nestedName, out GSharp.Core.CodeAnalysis.Symbols.TypeSymbol nestedType)
   method public Boolean TryResolveType(String fullName, Boolean requireExternalVisibility, out System.Type type)
   method public Boolean TryResolveType(String fullName, out System.Type type)
   method public Boolean TryResolveTypeInAssembly(String assemblySimpleName, String fullName, out System.Type type)
+  method public Boolean TryResolveTypeSymbol(String fullName, out GSharp.Core.CodeAnalysis.Symbols.TypeSymbol type)
   method public Boolean TryUseMetadataIndex(GSharp.Core.CodeAnalysis.Symbols.ReferenceMetadataIndex index)
   method public GSharp.Core.CodeAnalysis.Symbols.ReferenceMetadataIndex ExportMetadataIndex()
   method public String get_CurrentAssemblyName()
@@ -5203,6 +5621,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver : System.Ob
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithRuntimeReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithRuntimeReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths, System.Collections.Immutable.ImmutableArray`1<System.Reflection.Assembly> hostSnapshot)
+  method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithTargetingPackReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths, System.Collections.Generic.IEnumerable`1<String> targetingPacks)
   method public static System.Collections.Generic.IReadOnlyList`1<String> HostTrustedPlatformAssemblyPaths()
   method public static System.Collections.Generic.IReadOnlyList`1<String> ResolveDriverReferencePaths(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static System.Collections.Generic.IReadOnlyList`1<String> ResolveDriverReferencePaths(System.Collections.Generic.IEnumerable`1<String> referencePaths, String runtimeDirectory)
@@ -5957,6 +6376,20 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.DeferStatementSyntax : GSharp.
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Expression { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxKind Kind { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken DeferKeyword { get; }
+type sealed class GSharp.Core.CodeAnalysis.Syntax.DefinedExpressionSyntax : GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
+  method public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> get_Arguments()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_AtToken()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_CloseParenthesis()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_Identifier()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_OpenParenthesis()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken atToken, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken identifier, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken openParenthesis, GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> arguments, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken closeParenthesis)
+  method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
+  property public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> Arguments { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxKind Kind { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken AtToken { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken CloseParenthesis { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken Identifier { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OpenParenthesis { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.DeinitDeclarationSyntax : GSharp.Core.CodeAnalysis.Syntax.MemberSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.BlockStatementSyntax get_Body()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_DeinitKeyword()
@@ -6072,6 +6505,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.EventAccessorSyntax : GSharp.C
   method public GSharp.Core.CodeAnalysis.Syntax.BlockStatementSyntax get_Body()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_AccessorKeyword()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_SemicolonToken()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> get_Annotations()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken accessorKeyword, GSharp.Core.CodeAnalysis.Syntax.BlockStatementSyntax body, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken semicolonToken)
   method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   property public Boolean IsAdd { get; }
@@ -6081,6 +6515,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.EventAccessorSyntax : GSharp.C
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxKind Kind { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken AccessorKeyword { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken SemicolonToken { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> Annotations { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.EventDeclarationSyntax : GSharp.Core.CodeAnalysis.Syntax.SyntaxNode
   method public Boolean get_HasExplicitInterfaceClause()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_AccessibilityModifier()
@@ -6904,12 +7339,14 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.MultiAssignmentStatementSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> get_Targets()
   method public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> get_Values()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_OperatorToken()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> get_Annotations()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> targets, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken operatorToken, GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> values)
   method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   property public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> Targets { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> Values { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxKind Kind { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OperatorToken { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> Annotations { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.NameOfExpressionSyntax : GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax get_Argument()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_CloseParenthesis()
@@ -6949,6 +7386,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.NamedDeconstructionStatementSy
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_EqualsToken()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_Keyword()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_OpenBraceToken()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> get_Annotations()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken keyword, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken openBraceToken, GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.NamedDeconstructionFieldSyntax> fields, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken closeBraceToken, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken equalsToken, GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax initializer)
   method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Initializer { get; }
@@ -6958,6 +7396,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.NamedDeconstructionStatementSy
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken EqualsToken { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken Keyword { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OpenBraceToken { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> Annotations { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.NamedTupleElementSyntax : GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax get_Expression()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_ColonToken()
@@ -7079,6 +7518,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.PropertyAccessorSyntax : GShar
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_OpenParenToken()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_ParameterIdentifier()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_SemicolonToken()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> get_Annotations()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken accessibilityModifier, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken accessorKeyword, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken openParenToken, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken parameterIdentifier, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken closeParenToken, GSharp.Core.CodeAnalysis.Syntax.BlockStatementSyntax body, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken semicolonToken)
   method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   property public Boolean IsGetter { get; }
@@ -7093,6 +7533,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.PropertyAccessorSyntax : GShar
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OpenParenToken { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken ParameterIdentifier { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken SemicolonToken { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> Annotations { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.PropertyDeclarationSyntax : GSharp.Core.CodeAnalysis.Syntax.SyntaxNode
   method public Boolean get_HasExplicitInterfaceClause()
   method public Boolean get_HasStaticModifier()
@@ -7588,6 +8029,24 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.SwitchStatementSyntax : GSharp
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OpenBraceToken { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken SwitchKeyword { get; }
   property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SwitchCaseSyntax> Cases { get; }
+type sealed class GSharp.Core.CodeAnalysis.Syntax.SyntaxEditor : System.Object
+  method public Boolean get_HasChanges()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree GetChangedTree()
+  method public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree get_OriginalTree()
+  method public GSharp.Core.CodeAnalysis.Text.SourceText GetChangedText()
+  method public String OriginalText(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node)
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> GetChanges()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextSpan> GetPlaceholders()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree)
+  method public Void InsertAfter(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, String text)
+  method public Void InsertBefore(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, String text)
+  method public Void MarkPlaceholder(Int32 start, Int32 length)
+  method public Void RemoveNode(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node)
+  method public Void RemoveToken(GSharp.Core.CodeAnalysis.Syntax.SyntaxToken token)
+  method public Void ReplaceNode(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode node, String newText)
+  method public Void ReplaceToken(GSharp.Core.CodeAnalysis.Syntax.SyntaxToken token, String newText)
+  property public Boolean HasChanges { get; }
+  property public GSharp.Core.CodeAnalysis.Syntax.SyntaxTree OriginalTree { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.ThrowExpressionSyntax : GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax get_Expression()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_ThrowKeyword()
@@ -7633,6 +8092,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.TupleDeconstructionStatementSy
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_EqualsToken()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_Keyword()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_OpenParenToken()
+  method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> get_Annotations()
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree syntaxTree, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken keyword, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken openParenToken, GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxToken> identifiers, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken closeParenToken, GSharp.Core.CodeAnalysis.Syntax.SyntaxToken equalsToken, GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax initializer)
   method public virtual override GSharp.Core.CodeAnalysis.Syntax.SyntaxKind get_Kind()
   property public GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax Initializer { get; }
@@ -7642,6 +8102,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.TupleDeconstructionStatementSy
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken EqualsToken { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken Keyword { get; }
   property public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken OpenParenToken { get; }
+  property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.AnnotationSyntax> Annotations { get; }
 type sealed class GSharp.Core.CodeAnalysis.Syntax.TupleLiteralExpressionSyntax : GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax
   method public GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList`1<GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax> get_Elements()
   method public GSharp.Core.CodeAnalysis.Syntax.SyntaxToken get_CloseParenToken()
@@ -8071,6 +8532,7 @@ type sealed class GSharp.Core.CodeAnalysis.Syntax.YieldStatementSyntax : GSharp.
 type sealed class GSharp.Core.CodeAnalysis.Text.SourceText : System.Object
   method public Byte[] get_RawBytes()
   method public Char get_Item(Int32 index)
+  method public GSharp.Core.CodeAnalysis.Text.SourceText WithChanges(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextChange> changes)
   method public Int32 GetLineIndex(Int32 position)
   method public Int32 get_Length()
   method public String ToString(GSharp.Core.CodeAnalysis.Text.TextSpan span)
@@ -8085,6 +8547,13 @@ type sealed class GSharp.Core.CodeAnalysis.Text.SourceText : System.Object
   property public Int32 Length { get; }
   property public String FileName { get; }
   property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Text.TextLine> Lines { get; }
+type sealed class GSharp.Core.CodeAnalysis.Text.TextChange : System.Object
+  method public GSharp.Core.CodeAnalysis.Text.TextSpan get_Span()
+  method public String get_NewText()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Text.TextSpan span, String newText)
+  method public virtual override String ToString()
+  property public GSharp.Core.CodeAnalysis.Text.TextSpan Span { get; }
+  property public String NewText { get; }
 type sealed class GSharp.Core.CodeAnalysis.Text.TextLine : System.Object
   method public GSharp.Core.CodeAnalysis.Text.SourceText get_Text()
   method public GSharp.Core.CodeAnalysis.Text.TextSpan get_Span()
@@ -8132,7 +8601,9 @@ type sealed class GSharp.Core.Resx.ResxEntry : System.Object
   property public String TypeName { get; }
   property public String Value { get; }
 type static class GSharp.Core.CodeAnalysis.Analyzers.GSharpAnalyzerHost : System.Object
+  method public static GSharp.Core.CodeAnalysis.CodeFixes.CodeFixRegistry LoadCodeFixRegistry(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> Load(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
+  method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.CodeFixes.GSharpCodeFixProvider> LoadCodeFixProviders(System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, out System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> hostDiagnostics)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Diagnostic> Run(GSharp.Core.CodeAnalysis.Compilation.Compilation compilation, System.Collections.Generic.IReadOnlyList`1<String> analyzerPaths, GSharp.Core.CodeAnalysis.Analyzers.AnalyzerOptions options = null, System.Threading.CancellationToken cancellationToken = null)
 type static class GSharp.Core.CodeAnalysis.Binding.BoundNodePrinter : System.Object
   method public static Void WriteTo(GSharp.Core.CodeAnalysis.Binding.BoundNode node, System.CodeDom.Compiler.IndentedTextWriter writer)
@@ -8146,6 +8617,25 @@ type static class GSharp.Core.CodeAnalysis.Binding.ExhaustivenessAnalyzer : Syst
 type static class GSharp.Core.CodeAnalysis.Binding.IteratorDetection : System.Object
   method public static Boolean ContainsYield(GSharp.Core.CodeAnalysis.Binding.BoundStatement body)
   method public static Boolean ContainsYield(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode body)
+type static class GSharp.Core.CodeAnalysis.ConditionalSymbols : System.Object
+  method public static Boolean IsValidName(String name)
+type static class GSharp.Core.CodeAnalysis.DiagnosticPropertyKeys : System.Object
+  field public const String ActualType = "ActualType"
+  field public const String CalleeDisplay = "CalleeDisplay"
+  field public const String CalleeName = "CalleeName"
+  field public const String CalleeSymbolId = "CalleeSymbolId"
+  field public const String CandidateOverloads = "CandidateOverloads"
+  field public const String EnclosingScope = "EnclosingScope"
+  field public const String EnclosingScopeId = "EnclosingScopeId"
+  field public const String ExpectedType = "ExpectedType"
+  field public const String LookupPosition = "LookupPosition"
+  field public const String MissingName = "MissingName"
+  field public const String ParameterName = "ParameterName"
+  field public const String ReceiverSpanLength = "ReceiverSpanLength"
+  field public const String ReceiverSpanStart = "ReceiverSpanStart"
+  field public const String ReceiverType = "ReceiverType"
+  field public const String ReceiverTypeId = "ReceiverTypeId"
+  field public const String ScopeKind = "ScopeKind"
 type static class GSharp.Core.CodeAnalysis.Diagnostics.DiagnosticLogPaths : System.Object
   method public static String GetDefaultFilePath(String fileName)
 type static class GSharp.Core.CodeAnalysis.Documentation.DocumentationIdProvider : System.Object
@@ -8294,12 +8784,24 @@ type static class GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplay : Syste
   method public static String ToDisplayString(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static String ToDisplayString(System.Reflection.MemberInfo member, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
   method public static String ToDisplayString(System.Type clrType, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
+  method public static String ToImportedDisplayString(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static String ToTypeDisplayString(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol type)
   method public static String ToTypeDisplayString(System.Type type)
   method public static String ToTypeDisplayString(System.Type type, Boolean qualifyNames)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format, GSharp.Core.CodeAnalysis.Compilation.Compilation compilation = null)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(System.Reflection.MemberInfo member, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
   method public static System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayPart> ToDisplayParts(System.Type clrType, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat format)
+type static class GSharp.Core.CodeAnalysis.Symbols.ImportedSymbolQueries : System.Object
+  method public static Boolean IsExtensionMember(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedMember(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsImportedType(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean IsReceiverExtension(GSharp.Core.CodeAnalysis.Symbols.Symbol member, GSharp.Core.CodeAnalysis.Symbols.TypeSymbol receiver)
+  method public static Boolean IsStaticImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
+  method public static Boolean SameImportedMethod(GSharp.Core.CodeAnalysis.Symbols.Symbol left, GSharp.Core.CodeAnalysis.Symbols.Symbol right)
+  method public static Boolean TryGetMemberMetadata(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, out GSharp.Core.CodeAnalysis.Symbols.ImportedMemberMetadata metadata)
+  method public static Boolean TryGetTypeMetadata(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol, out GSharp.Core.CodeAnalysis.Symbols.ImportedTypeMetadata metadata)
+  method public static GSharp.Core.CodeAnalysis.Symbols.TypeSymbol GetImportedMethodReturnType(GSharp.Core.CodeAnalysis.Symbols.Symbol symbol)
 type static class GSharp.Core.CodeAnalysis.Symbols.NullableLifting : System.Object
   method public static Boolean TryConstructNullable(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, System.Type underlying, out System.Type constructed)
   method public static System.Type GetEffectiveClrType(GSharp.Core.CodeAnalysis.Symbols.TypeSymbol typeSymbol)

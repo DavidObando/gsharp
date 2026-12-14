@@ -280,7 +280,7 @@ public static class NativeConsumer {
     @Theory
     @InlineData("User()", "GS0144")
     @InlineData("User(\"wrong\")", "GS0154")
-    @InlineData("User[int32](1)", "GS0148")
+    @InlineData("User[int32](1)", "GS0643")
     func QualifiedConstructor_InvalidArgumentsUseConstructorDiagnostics(call string, diagnostic string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (code, output) = fixture.TryCompile((`package RejectedNested4803

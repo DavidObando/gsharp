@@ -53,13 +53,15 @@ export NuGetAudit=false
 
 echo "code-exploder gate '$label': $actual_commit"
 
-dotnet restore "$source_dir/codeexploder.slnx"
-dotnet build "$source_dir/codeexploder.slnx" --configuration Release --no-restore
+# Run the C# baseline inside the source checkout so dotnet honors
+# code-exploder's global.json SDK pin instead of this repository's (#6298).
+(cd "$source_dir" && dotnet restore "$source_dir/codeexploder.slnx")
+(cd "$source_dir" && dotnet build "$source_dir/codeexploder.slnx" --configuration Release --no-restore)
 if [[ -n "${CS2GS_VERIFIED_STAMP:-}" && -f "$CS2GS_VERIFIED_STAMP" && "$(cat "$CS2GS_VERIFIED_STAMP")" == "$actual_commit" ]]; then
   echo "code-exploder C# baseline tests already verified for $actual_commit; skipping C# test rerun."
 else
-  dotnet test "$source_dir/codeexploder.slnx" \
-    --configuration Release --no-build --no-restore
+  (cd "$source_dir" && dotnet test "$source_dir/codeexploder.slnx" \
+    --configuration Release --no-build --no-restore)
   if [[ -n "${CS2GS_VERIFIED_STAMP:-}" ]]; then
     mkdir -p "$(dirname "$CS2GS_VERIFIED_STAMP")"
     printf '%s\n' "$actual_commit" > "$CS2GS_VERIFIED_STAMP"

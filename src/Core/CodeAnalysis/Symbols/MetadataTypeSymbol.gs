@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.ComponentModel
 import System.Reflection
 import System.Reflection.Metadata
 import System.Threading
@@ -60,6 +61,8 @@ internal class MetadataTypeSymbol : TypeSymbol {
     private let baseChain Lazy[MetadataBaseChain]
     private let typeParameters Lazy[MetadataGenericParameterSet]
     private let decodedBase Lazy[TypeSymbol?]
+    private let decodedInterfaces Lazy[ImmutableArray[TypeSymbol]]
+    private var memberIndex MetadataMemberIndex?
 
     internal init(module MetadataModule, handle TypeDefinitionHandle) : base(
         module.Reader.GetString(module.Reader.GetTypeDefinition(handle).Name)
@@ -79,6 +82,10 @@ internal class MetadataTypeSymbol : TypeSymbol {
             LazyThreadSafetyMode.ExecutionAndPublication
         )
         decodedBase = Lazy[TypeSymbol?](DecodeBase, LazyThreadSafetyMode.ExecutionAndPublication)
+        decodedInterfaces = Lazy[ImmutableArray[TypeSymbol]](
+            DecodeInterfaces,
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
     }
 
     /// Gets the module that defines the type.
@@ -92,6 +99,23 @@ internal class MetadataTypeSymbol : TypeSymbol {
 
     /// Gets the namespace, empty for the global namespace and for a nested type.
     internal prop Namespace string -> Module.Reader.GetString(Module.Reader.GetTypeDefinition(Handle).Namespace)
+
+    /// Gets the containing namespace of this type, walking enclosing types for nested definitions.
+    override prop ContainingNamespace string? {
+        get {
+            if EnclosingType is {} enclosing {
+                return enclosing.ContainingNamespace
+            }
+            let ns = Namespace
+            return if string.IsNullOrEmpty(ns) {
+                nil
+            } else {
+                ns
+            }
+        }
+    }
+
+    internal override func DefaultContainingType() TypeSymbol? -> EnclosingType
 
     /// Gets the type that encloses this one, or `null`.
     internal prop EnclosingType MetadataTypeSymbol? {
@@ -116,49 +140,59 @@ internal class MetadataTypeSymbol : TypeSymbol {
     /// the kind flags of the same type are still being computed.
     internal prop IsInterface bool -> (Attributes & TypeAttributes.ClassSemanticsMask) == TypeAttributes.Interface
 
-    /// Gets the methods and constructors the type declares, in table order.
-    internal prop Methods ImmutableArray[MetadataMethodSymbol] {
+    /// Gets the lazily published per-type member index in metadata table order (ADR-0209 Q6).
+    internal prop MemberIndex MetadataMemberIndex {
         get {
-            let builder = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetMethods() {
-                builder.Add(Module.GetMethodSymbol(handle))
+            let existing = Volatile.Read(&memberIndex)
+            if existing != nil {
+                return existing
             }
-            return builder.ToImmutable()
+            let created = MetadataMemberIndex.Build(this)
+            return Interlocked.CompareExchange(&memberIndex, created, nil) ?? created
         }
     }
+
+    /// Gets the methods and constructors the type declares, in table order.
+    internal prop Methods ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Methods
 
     /// Gets the fields the type declares, in table order.
-    internal prop Fields ImmutableArray[MetadataFieldSymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataFieldSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetFields() {
-                builder.Add(Module.GetFieldSymbol(handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Fields ImmutableArray[MetadataFieldSymbol] -> MemberIndex.Fields
 
     /// Gets the properties the type declares, in table order.
-    internal prop Properties ImmutableArray[MetadataPropertySymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataPropertySymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetProperties() {
-                builder.Add(Module.GetPropertySymbol(this, handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Properties ImmutableArray[MetadataPropertySymbol] -> MemberIndex.Properties
 
     /// Gets the events the type declares, in table order.
-    internal prop Events ImmutableArray[MetadataEventSymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataEventSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetEvents() {
-                builder.Add(Module.GetEventSymbol(this, handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Events ImmutableArray[MetadataEventSymbol] -> MemberIndex.Events
+
+    /// Gets declared instance constructors (`.ctor`) in table order (ADR-0209 Q6).
+    internal prop Constructors ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Constructors
+
+    /// Gets declared static constructors (`.cctor`) in table order (ADR-0209 Q6).
+    internal prop StaticConstructors ImmutableArray[MetadataMethodSymbol] -> MemberIndex.StaticConstructors
+
+    /// Gets declared indexers in table order (ADR-0209 Q6).
+    internal prop Indexers ImmutableArray[MetadataPropertySymbol] -> MemberIndex.Indexers
+
+    /// Gets declared special-name operators (`op_*`) in table order (ADR-0209 Q6).
+    internal prop Operators ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Operators
+
+    /// Gets declared methods named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetMethods(name string) ImmutableArray[MetadataMethodSymbol] -> MemberIndex.GetMethods(name)
+
+    /// Gets declared properties named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetProperties(name string) ImmutableArray[MetadataPropertySymbol] -> MemberIndex.GetProperties(name)
+
+    /// Gets declared fields named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetFields(name string) ImmutableArray[MetadataFieldSymbol] -> MemberIndex.GetFields(name)
+
+    /// Gets declared events named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetEvents(name string) ImmutableArray[MetadataEventSymbol] -> MemberIndex.GetEvents(name)
+
+    /// Gets all declared members named [`name`](paramref) in deterministic kind-then-table order (ADR-0209 Q6).
+    internal func GetMembers(name string) ImmutableArray[Symbol] -> MemberIndex.GetMembers(name)
+
+    /// Tells whether the type declares any member named [`name`](paramref) (ADR-0209 Q6).
+    internal func HasMemberNamed(name string) bool -> MemberIndex.HasMemberNamed(name)
 
     /// Gets the kind flags.
     internal prop Kinds MetadataTypeKinds -> kinds.Value
@@ -187,6 +221,9 @@ internal class MetadataTypeSymbol : TypeSymbol {
     /// A base that the set lacks is a (cref:MissingTypeSymbol).
     override prop BaseType TypeSymbol? -> decodedBase.Value
 
+    /// Gets the direct interfaces declared by `InterfaceImpl` rows, in table order (ADR-0209 Q5).
+    internal prop Interfaces ImmutableArray[TypeSymbol] -> decodedInterfaces.Value
+
     private func ReadTypeParameters() MetadataGenericParameterSet -> MetadataTypeParameters.Read(
         Module,
         Module.Reader.GetTypeDefinition(Handle).GetGenericParameters(),
@@ -208,6 +245,23 @@ internal class MetadataTypeSymbol : TypeSymbol {
             baseType,
             MetadataGenericContext(MetadataTypeParameters.CastUp(TypeParameters), ImmutableArray[TypeSymbol].Empty)
         )
+    }
+
+    private func DecodeInterfaces() ImmutableArray[TypeSymbol] {
+        let reader = Module.Reader
+        let impls = reader.GetTypeDefinition(Handle).GetInterfaceImplementations()
+        if impls.Count == 0 {
+            return ImmutableArray[TypeSymbol].Empty
+        }
+        let context = MetadataGenericContext(
+            MetadataTypeParameters.CastUp(TypeParameters),
+            ImmutableArray[TypeSymbol].Empty
+        )
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](impls.Count)
+        for implHandle in impls {
+            builder.Add(Module.Decoder.Decode(reader.GetInterfaceImplementation(implHandle).Interface, context))
+        }
+        return builder.MoveToImmutable()
     }
 
     private func ResolveBase() ResolvedTypeReference? {
@@ -291,6 +345,49 @@ internal class MetadataTypeSymbol : TypeSymbol {
 
     /// Reads the answer for a type this module defines. The symbol is a view, so it has no state of its own.
     override prop IsValueType bool -> Kinds.IsValueType
+
+    /// Gets the layout metadata of a non-interface type, or `null` for an interface (ADR-0209 Q20).
+    internal prop Layout MetadataTypeLayout? -> MetadataAttributes.ReadTypeLayout(Module.Reader, Handle)
+
+    /// Gets whether the type carries `[IsByRefLikeAttribute]` (ADR-0209 Q3, Q16).
+    internal prop IsByRefLike bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.IsByRefLikeName
+    )
+
+    /// Reads the positive element count of `[InlineArrayAttribute(int)]` when present (ADR-0209 Q16, Q30).
+    internal func TryGetInlineArrayLength(out length int32) bool -> MetadataAttributes.TryReadInlineArrayLength(
+        Module.Reader,
+        Handle,
+        out length
+    )
+
+    /// Gets whether the type carries `[IsReadOnlyAttribute]` (ADR-0209 Q16).
+    internal prop IsReadOnly bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.IsReadOnlyName
+    )
+
+    /// Gets whether the type carries `[ExtensionAttribute]` (ADR-0209 Q16).
+    internal prop IsExtension bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.ExtensionName
+    )
+
+    /// Gets `[ObsoleteAttribute]` metadata when present on the type (ADR-0209 Q16).
+    internal prop Obsolete MetadataObsoleteInfo? -> MetadataAttributes.TryReadObsolete(Module.Reader, Handle)
+
+    /// Gets `[EditorBrowsableAttribute]` state when present on the type (ADR-0209 Q16).
+    internal prop EditorBrowsable EditorBrowsableState? -> MetadataAttributes.TryReadEditorBrowsable(
+        Module.Reader,
+        Handle
+    )
 }
 
 /// The result of walking the base chain of a type definition.

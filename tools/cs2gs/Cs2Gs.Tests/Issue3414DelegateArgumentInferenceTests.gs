@@ -27,9 +27,7 @@ class Issue3414DelegateArgumentInferenceTests {
             ("Protocol.cs", ProtocolSource),
             ("Program.cs", ReplSource)
         )
-        let consumer = translated.Single(
-            (source string) -> source.Contains("class Program", StringComparison.Ordinal)
-        )!!
+        let consumer = translated.Single((source string) -> source.Contains("class Program", StringComparison.Ordinal))
         Assert.Contains(
             "SelectMany(func (c Cell) IEnumerable[CoreModel.Diagnostic]",
             consumer,
@@ -70,7 +68,7 @@ class Issue3414DelegateArgumentInferenceTests {
         )
         let consumer = translated.Single(
             (source string) -> source.Contains("class ScopeIsolation", StringComparison.Ordinal)
-        )!!
+        )
         Assert.Contains("ApplyText(cell, (value Cell) -> {", consumer, StringComparison.Ordinal)
         Assert.DoesNotContain("ApplyText(cell, func", consumer, StringComparison.Ordinal)
     }
@@ -286,7 +284,7 @@ public sealed class Diagnostic
 {
 }`
 
-        private func Translate(sources ...(Path string, Source string))[]string? {
+        private func Translate(sources ...(Path string, Source string))[]string {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             return project

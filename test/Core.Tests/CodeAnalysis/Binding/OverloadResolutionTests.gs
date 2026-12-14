@@ -971,9 +971,7 @@ open class OverloadResolutionTests {
                         []Type{typeof(object)},
                         supplementaryInterfaceCheck: (source Type, target Type) -> target == wantInterface
                     )
-                    if result.Outcome != ClrOverloadResolution
-                        .ResolutionOutcome
-                        .Resolved ||
+                    if result.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
                         result.Best!!.Name != expectedName {
                         lock errors {
                             errors.Add(
@@ -1088,19 +1086,19 @@ open class OverloadResolutionTests {
             return result.Best
         }
 
-        private func ThreeWayCandidates() sequence[MethodInfo?] {
+        private func ThreeWayCandidates() sequence[MethodInfo] {
             yield NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayClass"
             )
-                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)
+                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
             yield NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayStruct"
             )
-                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)
+                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
             yield NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Binding.OverloadResolutionTests+ThreeWayNone"
             )
-                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)
+                .GetMethod("Choose", BindingFlags.Public | BindingFlags.Static)!!
         }
     }
 }

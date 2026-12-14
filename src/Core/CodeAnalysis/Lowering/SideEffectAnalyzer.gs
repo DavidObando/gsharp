@@ -5,22 +5,28 @@
 package GSharp.Core.CodeAnalysis.Lowering
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Symbols
 
-/// Issue #452: classifies bound expressions by whether re-evaluating them
-/// could produce an observable side effect or a different result. Used by
-/// the (cref:SideEffectSpiller) lowering pass to decide which
-/// sub-expressions inside a "duplicating context" (compound index /
-/// property assignments, etc.) must be hoisted into a temp before the
-/// emit phase walks them.
+/// Named purity modes for (cref:SideEffectAnalyzer.IsPure) (#5131).
+internal enum ExpressionPurityMode {
+    /// No observable side effect on re-evaluation (compound pure expressions allowed).
+    NoObservableSideEffect,
+    /// Single read of a readonly, non-ref local variable (cannot observe writes through an alias).
+    StableLocalRead,
+    /// Trivially repeatable leaf expression: literal, default, or non-ref-kind variable read.
+    TriviallyRepeatable,
+    /// Single-step leaf capture for interpolated-string handler forwarding: literal or variable read.
+    HandlerCaptureLeaf
+}
+
+/// Issue #452 / #5131: classifies bound expressions by purity and repeatability.
+/// Used by (cref:SideEffectSpiller), `RefInitializationHoister`, and
+/// `ExpressionBinder` through explicit (cref:ExpressionPurityMode) options so all
+/// purity queries share one conservative classifier.
 /// @remarks The analyzer is intentionally conservative: any expression whose kind
-/// is not explicitly recognised as side-effect-free is reported as
-/// side-effecting. This means the spiller may occasionally introduce a
-/// redundant temp for an expression that is in fact pure, but it will
-/// never miss an expression that could re-fire observable behaviour. The
-/// IL optimizer / JIT can fold away redundant copies of variable reads at
-/// no runtime cost.
+/// is not explicitly recognised as pure for the requested mode is treated as impure.
 ///
-/// "Side effect" here covers more than just method calls. It includes:
+/// "Side effect" in (cref:ExpressionPurityMode.NoObservableSideEffect) covers:
 ///
 /// - Method / constructor / delegate invocations.
 /// - Assignments (which themselves return the new value).
@@ -31,6 +37,97 @@ import GSharp.Core.CodeAnalysis.Binding
 /// - Block / spill-sequence expressions (already contain effects).
 /// - Anything the analyzer does not recognise.
 internal shared class SideEffectAnalyzer {
+    /// Returns `true` when [`expression`](paramref) satisfies the requested
+    /// purity [`mode`](paramref).
+    /// @param expression The expression to classify.
+    /// @param mode The purity contract required by the caller.
+    /// @returns `true` when the expression is pure under [`mode`](paramref).
+    func IsPure(expression BoundExpression?, mode ExpressionPurityMode) bool {
+        if expression == nil {
+            return mode == ExpressionPurityMode.NoObservableSideEffect
+        }
+        switch expression.Kind {
+            case BoundNodeKind.LiteralExpression {
+                return mode != ExpressionPurityMode.StableLocalRead
+            }
+            case BoundNodeKind.DefaultExpression {
+                return mode is ExpressionPurityMode.NoObservableSideEffect or ExpressionPurityMode.TriviallyRepeatable
+            }
+            case BoundNodeKind.VariableExpression {
+                return IsVariableReadPure((cast[BoundVariableExpression](expression)).Variable, mode)
+            }
+            case BoundNodeKind.TypeOfExpression,
+            BoundNodeKind.SizeOfExpression,
+            BoundNodeKind.FunctionPointerFromMethodExpression,
+            BoundNodeKind.MethodGroupExpression,
+            BoundNodeKind.ClrMethodGroupExpression,
+            BoundNodeKind.ErrorExpression,
+            BoundNodeKind.PatternOperandExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect
+            }
+            case BoundNodeKind.ConversionExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundConversionExpression](expression)).Expression, mode)
+            }
+            case BoundNodeKind.UnaryExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundUnaryExpression](expression)).Operand, mode)
+            }
+            case BoundNodeKind.BinaryExpression {
+                if mode != ExpressionPurityMode.NoObservableSideEffect {
+                    return false
+                }
+                let b = cast[BoundBinaryExpression](expression)
+                return IsPure(b.Left, mode) && IsPure(b.Right, mode)
+            }
+            case BoundNodeKind.AddressOfExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundAddressOfExpression](expression)).Operand, mode)
+            }
+            case BoundNodeKind.ConditionalAddressExpression {
+                if mode != ExpressionPurityMode.NoObservableSideEffect {
+                    return false
+                }
+                // ADR-0061: conditional address-of is pure when all three
+                // sub-expressions are pure — the lowering is a CIL branch
+                // around two address-of forms, with no user-visible writes.
+                let ca = cast[BoundConditionalAddressExpression](expression)
+                return IsPure(ca.Condition, mode) &&
+                    IsPure(ca.WhenTrueOperand, mode) &&
+                    IsPure(ca.WhenFalseOperand, mode)
+            }
+            case BoundNodeKind.ConditionalExpression {
+                if mode != ExpressionPurityMode.NoObservableSideEffect {
+                    return false
+                }
+                // ADR-0062: a general ternary is pure when all three
+                // sub-expressions are pure — the lowering is a CIL branch
+                // around two value-producing arms.
+                let c = cast[BoundConditionalExpression](expression)
+                return IsPure(c.Condition, mode) && IsPure(c.WhenTrue, mode) && IsPure(c.WhenFalse, mode)
+            }
+            case BoundNodeKind.DereferenceExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundDereferenceExpression](expression)).Operand, mode)
+            }
+            case BoundNodeKind.FieldAccessExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundFieldAccessExpression](expression)).Receiver, mode)
+            }
+            case BoundNodeKind.TupleElementAccessExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundTupleElementAccessExpression](expression)).Receiver, mode)
+            }
+            case BoundNodeKind.LenExpression {
+                return mode == ExpressionPurityMode.NoObservableSideEffect &&
+                    IsPure((cast[BoundLenExpression](expression)).Operand, mode)
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     /// Returns `true` when re-evaluating [`expression`](paramref)
     /// could observably change program behaviour (i.e. it is unsafe to
     /// duplicate at an emit-time re-emission point without first spilling
@@ -39,82 +136,22 @@ internal shared class SideEffectAnalyzer {
     /// for an absent optional operand such as a static access's receiver;
     /// a null expression evaluates nothing and so has no side effects.
     /// @returns `true` if the expression has observable side effects.
-    func HasObservableSideEffect(expression BoundExpression?) bool {
-        if expression == nil {
-            return false
+    func HasObservableSideEffect(expression BoundExpression?) bool -> !IsPure(
+        expression,
+        ExpressionPurityMode.NoObservableSideEffect
+    )
+
+    private func IsVariableReadPure(variable VariableSymbol, mode ExpressionPurityMode) bool -> switch mode {
+        case ExpressionPurityMode.NoObservableSideEffect, ExpressionPurityMode.HandlerCaptureLeaf: true
+        // A readonly ref alias can still observe writes through another alias.
+        case ExpressionPurityMode.StableLocalRead: variable is LocalVariableSymbol{
+            IsReadOnly: true,
+            RefKind: RefKind.None
         }
-        switch expression.Kind {
-            case BoundNodeKind.LiteralExpression,
-            BoundNodeKind.DefaultExpression,
-            BoundNodeKind.TypeOfExpression,
-            BoundNodeKind.SizeOfExpression,
-            BoundNodeKind.FunctionPointerFromMethodExpression,
-            BoundNodeKind.MethodGroupExpression,
-            BoundNodeKind.ClrMethodGroupExpression,
-            BoundNodeKind.ErrorExpression {
-                return false
-            }
-            case BoundNodeKind.VariableExpression, BoundNodeKind.PatternOperandExpression {
-                return false
-            }
-            case BoundNodeKind.ConversionExpression {
-                return HasObservableSideEffect((cast[BoundConversionExpression](expression)).Expression)
-            }
-            case BoundNodeKind.UnaryExpression {
-                return HasObservableSideEffect((cast[BoundUnaryExpression](expression)).Operand)
-            }
-            case BoundNodeKind.BinaryExpression {
-                {
-                    let b = cast[BoundBinaryExpression](expression)
-                    return HasObservableSideEffect(b.Left) || HasObservableSideEffect(b.Right)
-                }
-            }
-            case BoundNodeKind.AddressOfExpression {
-                return HasObservableSideEffect((cast[BoundAddressOfExpression](expression)).Operand)
-            }
-            case BoundNodeKind.ConditionalAddressExpression {
-                {
-                    // ADR-0061: conditional address-of is pure when all three
-                    // sub-expressions are pure — the lowering is a CIL branch
-                    // around two address-of forms, with no user-visible writes.
-                    let ca = cast[BoundConditionalAddressExpression](expression)
-                    return HasObservableSideEffect(ca.Condition) ||
-                        HasObservableSideEffect(ca.WhenTrueOperand) ||
-                        HasObservableSideEffect(ca.WhenFalseOperand)
-                }
-            }
-            case BoundNodeKind.ConditionalExpression {
-                {
-                    // ADR-0062: a general ternary is pure when all three
-                    // sub-expressions are pure — the lowering is a CIL branch
-                    // around two value-producing arms.
-                    let c = cast[BoundConditionalExpression](expression)
-                    return HasObservableSideEffect(c.Condition) ||
-                        HasObservableSideEffect(c.WhenTrue) ||
-                        HasObservableSideEffect(c.WhenFalse)
-                }
-            }
-            case BoundNodeKind.DereferenceExpression {
-                return HasObservableSideEffect((cast[BoundDereferenceExpression](expression)).Operand)
-            }
-            case BoundNodeKind.FieldAccessExpression {
-                {
-                    let fa = cast[BoundFieldAccessExpression](expression)
-                    return HasObservableSideEffect(fa.Receiver)
-                }
-            }
-            case BoundNodeKind.TupleElementAccessExpression {
-                {
-                    let ta = cast[BoundTupleElementAccessExpression](expression)
-                    return HasObservableSideEffect(ta.Receiver)
-                }
-            }
-            case BoundNodeKind.LenExpression {
-                return HasObservableSideEffect((cast[BoundLenExpression](expression)).Operand)
-            }
-            default {
-                return true
-            }
-        }
+        case ExpressionPurityMode.TriviallyRepeatable: !(
+            variable is LocalVariableSymbol l && l.RefKind != RefKind.None
+        ) &&
+            !(variable is ParameterSymbol p && p.RefKind != RefKind.None)
+        default: false
     }
 }

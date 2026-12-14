@@ -5,7 +5,8 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
-import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Represents a managed by-ref pointer type `*T` (CLR `ELEMENT_TYPE_BYREF`).
 /// Instances are interned per pointee type for identity equality.
@@ -20,10 +21,12 @@ class ByRefTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[TypeSymbol, ByRefTypeSymbol] = ConcurrentDictionary[
+        private var cache ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol] = ConditionalWeakTable[
             TypeSymbol,
             ByRefTypeSymbol
         ]()
+        private let CreateCallback ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol].CreateValueCallback =
+        (pt TypeSymbol) -> ByRefTypeSymbol(pt)
 
         /// Gets or creates the interned (cref:ByRefTypeSymbol) for the given pointee type.
         /// @param pointeeType The type being pointed to.
@@ -32,13 +35,13 @@ class ByRefTypeSymbol : TypeSymbol {
             if pointeeType == nil {
                 throw ArgumentNullException("pointeeType")
             }
-            return Cache.GetOrAdd(pointeeType, (pt TypeSymbol) -> ByRefTypeSymbol(pt))
+            return Volatile.Read(&cache).GetValue(pointeeType, CreateCallback)
         }
 
         /// Removes all entries from the static type cache. Called by
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol]())
     }
 }

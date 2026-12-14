@@ -60,6 +60,21 @@ class CodeActionParams {
 
     @JsonPropertyName("range")
     prop Range Range
+
+    @JsonPropertyName("context")
+    prop Context CodeActionContext?
+}
+
+/// The `context` of a `textDocument/codeAction` request (ADR-0227 D7).
+class CodeActionContext {
+    @JsonPropertyName("diagnostics")
+    prop Diagnostics IReadOnlyList[Diagnostic]?
+
+    @JsonPropertyName("only")
+    prop Only IReadOnlyList[CodeActionKind]?
+
+    @JsonPropertyName("triggerKind")
+    prop TriggerKind int32?
 }
 
 class FormattingOptions {
@@ -297,6 +312,26 @@ class LanguageServerInitializationOptions {
             _coldStartCache = value
         }
     }
+}
+
+class ExecuteCommandParams {
+    @JsonPropertyName("command")
+    prop Command string
+
+    @JsonPropertyName("arguments")
+    prop Arguments([]JsonElement)?
+}
+
+/// The parameters of the `window/showDocument` request (LSP 3.16).
+class ShowDocumentParams {
+    @JsonPropertyName("uri")
+    prop Uri DocumentUri
+
+    @JsonPropertyName("takeFocus")
+    prop TakeFocus bool?
+
+    @JsonPropertyName("selection")
+    prop Selection Range?
 }
 
 class ServerInfo {

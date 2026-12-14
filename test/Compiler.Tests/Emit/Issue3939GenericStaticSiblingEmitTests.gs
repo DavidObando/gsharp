@@ -307,6 +307,13 @@ Console.WriteLine("done")
         using let stream = File.OpenRead(assemblyPath)
         using let pe = PEReader(stream)
         let reader = pe.GetMetadataReader()
+        if RuntimeAsyncTestHarness.IsEnabled {
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchSharedG"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchShared"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchInstanceG"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Flat", "FetchSharedG"))
+            return
+        }
         Assert.Equal(2, StateMachineGenericParameterCount(reader, "FetchSharedG", "Holder`1"))
         Assert.Equal(1, StateMachineGenericParameterCount(reader, "FetchShared", "Holder`1"))
         Assert.Equal(2, StateMachineGenericParameterCount(reader, "FetchInstanceG", "Holder`1"))

@@ -18,12 +18,16 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
         header SignatureHeader,
         requiredParameterCount int32,
         returnType TypeSymbol,
-        parameterTypes ImmutableArray[TypeSymbol]
+        parameterTypes ImmutableArray[TypeSymbol],
+        ownerImageSet ReferenceImageSet? = nil,
+        isCompilationOwned bool = false
     ) : base("fnptr") {
         Header = header
         RequiredParameterCount = requiredParameterCount
         ReturnType = returnType
         ParameterTypes = parameterTypes
+        OwnerImageSet = ownerImageSet
+        IsCompilationOwned = isCompilationOwned
     }
 
     /// Gets the signature header: kind, calling convention, `this` and explicit `this`.
@@ -38,4 +42,10 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
     internal prop UnmanagedConventions ImmutableArray[TypeSymbol] -> MetadataModifiers.CallingConventions(ReturnType)
 
     internal prop ParameterTypes ImmutableArray[TypeSymbol]
+
+    /// Gets the (cref:ReferenceImageSet) that validated and interns this symbol, or `null` when compilation-owned.
+    internal prop OwnerImageSet ReferenceImageSet?
+
+    /// Gets whether this symbol was interned in a (cref:CompilationImportContext) (never consumer-independent).
+    internal prop IsCompilationOwned bool
 }

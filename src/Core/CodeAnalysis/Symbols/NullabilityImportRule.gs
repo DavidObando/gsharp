@@ -143,9 +143,9 @@ internal shared class NullabilityImportRule {
     internal func InferOpenSlotArgument(
         argument TypeSymbol,
         declaredState ClrNullabilityState
-    ) TypeSymbol -> if argument is NullableTypeSymbol nullable &&
-        DecideOpenSlot(declaredState, ClassifyArgument(nullable)) == ImportedReferenceNullability.Nullable {
-        nullable.UnderlyingType
+    ) TypeSymbol -> if argument.TryGetStatedNullableUnderlying(out var underlying) &&
+        DecideOpenSlot(declaredState, ClassifyArgument(argument)) == ImportedReferenceNullability.Nullable {
+        underlying
     } else {
         argument
     }
@@ -169,8 +169,8 @@ internal shared class NullabilityImportRule {
         argument TypeSymbol,
         declaredState ClrNullabilityState
     ) TypeSymbol -> if declaredState == ClrNullabilityState.Oblivious &&
-        !(argument is NullableTypeSymbol) &&
-        !(argument is PlatformTypeSymbol) &&
+        !argument.IsStatedNullable &&
+        argument.ReferenceNullability != ReferenceNullabilityKind.Platform &&
         ClassifyArgument(argument) == TypeArgumentKind.Reference {
         Apply(argument, ImportedReferenceNullability.Platform)
     } else {
@@ -194,12 +194,15 @@ internal shared class NullabilityImportRule {
                 cast[TypeSymbol](ByRefTypeSymbol.Get(liftedPointee))
             }
         }
-        if parameterType is NullableTypeSymbol {
+        if parameterType.IsStatedNullable {
             return parameterType
         }
         let kind = ClassifyArgument(parameterType)
         return if kind == TypeArgumentKind.Reference ||
-            (kind == TypeArgumentKind.Unknown && !(parameterType is TypeParameterSymbol)) {
+            (
+            kind == TypeArgumentKind.Unknown &&
+                !(parameterType.StripReferenceNullability(deep: false) is TypeParameterSymbol)
+        ) {
             NullableTypeSymbol.Get(parameterType)
         } else {
             parameterType
@@ -278,8 +281,7 @@ internal shared class NullabilityImportRule {
         }
         return argument.DeclaringType is {} argumentOwner &&
             slot.DeclaringType is {} slotOwner &&
-            ClrTypeUtilities
-            .AreSame(
+            ClrTypeUtilities.AreSame(
             if argumentOwner.IsGenericType {
                 argumentOwner.GetGenericTypeDefinition()
             } else {
@@ -293,12 +295,26 @@ internal shared class NullabilityImportRule {
         )
     }
 
+    /// Widens only the top-level input contract to nullable for `[AllowNull]`
+    /// on a non-value parameter while preserving all inner nullability and
+    /// rejecting value-type `Nullable<V>` storage mismatches (issue #3907).
+    /// @param type The declared parameter type.
+    /// @returns The effective input contract type.
+    internal func ApplyAllowNullInput(type TypeSymbol) TypeSymbol -> if ClassifyArgument(
+        type
+    ) == TypeArgumentKind.Value {
+        type
+    } else {
+        NullableTypeSymbol.Get(type)
+    }
+
     /// Classifies a (cref:TypeSymbol) into (cref:TypeArgumentKind).
     /// The one classifier the appliers and (cref:PlatformTypeSymbol.Get)'s
     /// value-type normalisation share, so the two cannot disagree about what a
     /// value type is.
     /// @param type The type to classify.
     /// @returns What is known about its kind.
+    @NullabilityRepresentation("Classifies TypeSymbol argument kind through wrapper representations")
     internal func ClassifyArgument(type TypeSymbol) TypeArgumentKind {
         switch type {
             case nullable is NullableTypeSymbol {
@@ -350,7 +366,7 @@ internal shared class NullabilityImportRule {
             case _ is MetadataFunctionPointerTypeSymbol {
                 return TypeArgumentKind.Value
             }
-            case imported is ImportedTypeSymbol when imported.OpenDefinition?.IsValueType == true {
+            case imported is ImportedTypeSymbol when ClrTypeUtilities.SafeIsValueType(imported.OpenDefinition) {
                 return TypeArgumentKind.Value
             }
             case _ is StructSymbol or _ is EnumSymbol {
@@ -375,7 +391,7 @@ internal shared class NullabilityImportRule {
         if type.IsGenericParameter {
             return ClassifyGenericParameter(type, visited: nil)
         }
-        return if type.IsValueType || type.IsPointer || type.IsFunctionPointer {
+        return if ClrTypeUtilities.SafeIsValueType(type) || type.IsPointer || type.IsFunctionPointer {
             TypeArgumentKind.Value
         } else {
             TypeArgumentKind.Reference
@@ -396,7 +412,7 @@ internal shared class NullabilityImportRule {
         let chain = List[Type]{parameter}
         visited ??= HashSet[Type](ReferenceEqualityComparer.Instance){parameter}
         for var i = 0; i < chain.Count; i++ {
-            for constraint in chain[i].GetGenericParameterConstraints() {
+            for constraint in ClrTypeUtilities.SafeGetGenericParameterConstraints(chain[i]) {
                 if constraint.IsGenericParameter {
                     if visited.Add(constraint) {
                         chain.Add(constraint)

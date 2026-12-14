@@ -181,7 +181,7 @@ open class Program {
         private async func RunAsync(sending Stream, receiving Stream, logger ILogger) {
             let documentContentService = DocumentContentService()
             let workspaceState = WorkspaceState()
-            let target = LspServer(documentContentService, workspaceState, logger)
+            using let target = LspServer(documentContentService, workspaceState, logger)
             let formatter = LspJson.CreateFormatter()
             let handler = HeaderDelimitedMessageHandler(sending, receiving, formatter)
             let rpc = JsonRpc(handler)

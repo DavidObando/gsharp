@@ -68,14 +68,16 @@ internal shared class ByRefStorageMatching {
         }
         var storage = StripReferenceWrapper(storageType)
         var parameter = StripReferenceWrapper(parameterType)
-        if storage is NullableTypeSymbol || parameter is NullableTypeSymbol {
+        let storageIsNullable = storage.TryGetStatedNullableUnderlying(out var storageValueUnderlying)
+        let parameterIsNullable = parameter.TryGetStatedNullableUnderlying(out var parameterValueUnderlying)
+        if storageIsNullable || parameterIsNullable {
             // What is left is a value-type `Nullable<V>`, a runtime type of its
             // own: both sides must be one.
-            if storage is not NullableTypeSymbol storageValue || parameter is not NullableTypeSymbol parameterValue {
+            if !storageIsNullable || !parameterIsNullable {
                 return false
             }
-            storage = storageValue.UnderlyingType
-            parameter = parameterValue.UnderlyingType
+            storage = storageValueUnderlying!!
+            parameter = parameterValueUnderlying!!
         }
         if !IsSameRuntimeType(storage, parameter) {
             return false
@@ -159,10 +161,12 @@ internal shared class ByRefStorageMatching {
                 bareParameter is FunctionPointerTypeSymbol parameterPointer &&
                 storagePointer.SignatureEquals(parameterPointer, Conversion.HaveIdenticalTypeArgumentContracts)
         }
-        if bareStorage is NullableTypeSymbol || bareParameter is NullableTypeSymbol {
-            return bareStorage is NullableTypeSymbol storageNullable &&
-                bareParameter is NullableTypeSymbol parameterNullable &&
-                IsSameRuntimeType(storageNullable.UnderlyingType, parameterNullable.UnderlyingType)
+        let bareStorageIsNullable = bareStorage.TryGetStatedNullableUnderlying(out var storageNullableUnderlying)
+        let bareParameterIsNullable = bareParameter.TryGetStatedNullableUnderlying(out var parameterNullableUnderlying)
+        if bareStorageIsNullable || bareParameterIsNullable {
+            return bareStorageIsNullable &&
+                bareParameterIsNullable &&
+                IsSameRuntimeType(storageNullableUnderlying!!, parameterNullableUnderlying!!)
         }
         if !TypeSymbol.ContainsFunctionPointer(bareStorage) && !TypeSymbol.ContainsFunctionPointer(bareParameter) &&
             TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(bareStorage, bareParameter) {
@@ -222,13 +226,11 @@ internal shared class ByRefStorageMatching {
             return storageRank == parameterRank && IsSameRuntimeType(storageMultiElement, parameterMultiElement)
         }
         if MapTypeSymbol.TryGetMapShape(bareStorage, out var storageKey, out var storageValue) &&
-            MapTypeSymbol
-            .TryGetMapShape(bareParameter, out var parameterKey, out var parameterValue) {
+            MapTypeSymbol.TryGetMapShape(bareParameter, out var parameterKey, out var parameterValue) {
             return IsSameRuntimeType(storageKey, parameterKey) && IsSameRuntimeType(storageValue, parameterValue)
         }
         if TupleTypeSymbol.TryGetTupleShape(bareStorage, out var storageTupleElements) &&
-            TupleTypeSymbol
-            .TryGetTupleShape(bareParameter, out var parameterTupleElements) {
+            TupleTypeSymbol.TryGetTupleShape(bareParameter, out var parameterTupleElements) {
             return AreSameRuntimeElementSequence(storageTupleElements, parameterTupleElements)
         }
         if SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
@@ -236,8 +238,11 @@ internal shared class ByRefStorageMatching {
             out var storageSeqDef,
             out var storageSeqElement
         ) &&
-            SequenceTypeSymbol
-            .TryGetEnumerableInterfaceShape(bareParameter, out var parameterSeqDef, out var parameterSeqElement) {
+            SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
+            bareParameter,
+            out var parameterSeqDef,
+            out var parameterSeqElement
+        ) {
             return ClrTypeUtilities.AreSame(storageSeqDef, parameterSeqDef) &&
                 IsSameRuntimeType(storageSeqElement, parameterSeqElement)
         }
@@ -247,8 +252,7 @@ internal shared class ByRefStorageMatching {
             out var storageChanDirection,
             out var storageChanConstructed
         ) &&
-            ChannelTypeSymbol
-            .TryGetChannelShape(
+            ChannelTypeSymbol.TryGetChannelShape(
             bareParameter,
             out var parameterChanElement,
             out var parameterChanDirection,
@@ -357,31 +361,33 @@ internal shared class ByRefStorageMatching {
                 ByRefTypeSymbol.Get(inner)
             }
         }
-        if typeSymbol is PlatformTypeSymbol platform {
-            let inner = PreserveNominalClrTypeCore(clrType, platform.UnderlyingType, preserveNominalArray)
-            return if object.ReferenceEquals(inner, platform.UnderlyingType) {
+        if typeSymbol.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let inner = PreserveNominalClrTypeCore(clrType, platformUnderlying, preserveNominalArray)
+            return if object.ReferenceEquals(inner, platformUnderlying) {
                 typeSymbol
             } else {
                 PlatformTypeSymbol.Get(inner)
             }
         }
-        if typeSymbol is NullableTypeSymbol nullable {
+        if typeSymbol.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let underlyingClr = NullableLifting.GetValueTypeNullableUnderlyingClr(clrType) ?? clrType
-            let inner = PreserveNominalClrTypeCore(underlyingClr, nullable.UnderlyingType, preserveNominalArray)
-            return if object.ReferenceEquals(inner, nullable.UnderlyingType) {
+            let inner = PreserveNominalClrTypeCore(underlyingClr, nullableUnderlying, preserveNominalArray)
+            return if object.ReferenceEquals(inner, nullableUnderlying) {
                 typeSymbol
             } else {
                 NullableTypeSymbol.Get(inner)
             }
         }
-        if typeSymbol is NullabilityAnnotatedTypeSymbol annotated {
-            let inner = PreserveNominalClrTypeCore(clrType, annotated.BaseType, preserveNominalArray)
-            return if object.ReferenceEquals(inner, annotated.BaseType) {
+        if typeSymbol.TryGetNullabilityAnnotationBase(out var annotatedBase) && typeSymbol.TryGetAnnotatedNullableFlags(
+            out var annotatedFlags
+        ) {
+            let inner = PreserveNominalClrTypeCore(clrType, annotatedBase, preserveNominalArray)
+            return if object.ReferenceEquals(inner, annotatedBase) {
                 typeSymbol
             } else if preserveNominalArray {
                 inner
             } else {
-                NullabilityAnnotatedTypeSymbol(inner, annotated.NullableFlags)
+                NullabilityAnnotatedTypeSymbol(inner, annotatedFlags)
             }
         }
         if clrType.IsGenericType {
@@ -404,9 +410,7 @@ internal shared class ByRefStorageMatching {
                 typeSymbol is TupleTypeSymbol valueTuple {
                 let clrElements = ImmutableArray.CreateBuilder[Type]()
                 if TryCollectFlattenedValueTupleClrElements(clrType, clrElements) &&
-                    clrElements.Count == valueTuple
-                    .ElementTypes
-                    .Length {
+                    clrElements.Count == valueTuple.ElementTypes.Length {
                     let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrElements.Count)
                     var changed = false
                     for var i = 0; i < clrElements.Count; i++ {
@@ -591,9 +595,7 @@ internal shared class ByRefStorageMatching {
             clrType.GetGenericTypeDefinition()
         }
         return openDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
-            openDef
-            .FullName
-            ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
+            openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true
     }
 
     private func TryCollectFlattenedValueTupleClrElements(clrType Type, sink ImmutableArray[Type].Builder) bool {
@@ -684,7 +686,7 @@ internal shared class ByRefStorageMatching {
         } else {
             target.ClrType!!
         }
-        let baseType Type? = targetDefinition.BaseType
+        let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
         if !string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) ||
             baseType == nil ||
             !string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) || !string.Equals(
@@ -830,18 +832,11 @@ internal shared class ByRefStorageMatching {
     /// `Nullable<V>` in place.
     /// @param type The type.
     /// @returns The type without its top-level reference-nullability wrapper.
-    private func StripReferenceWrapper(type TypeSymbol) TypeSymbol {
-        if type is PlatformTypeSymbol platform {
-            return platform.UnderlyingType
-        }
-        if type is NullableTypeSymbol nullable && type.ReferenceNullability == ReferenceNullabilityKind.Nullable {
-            return nullable.UnderlyingType
-        }
-        return type
-    }
+    private func StripReferenceWrapper(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
-    private func StripValueWrapper(type TypeSymbol) TypeSymbol -> if type is NullableTypeSymbol nullable {
-        nullable.UnderlyingType
+    private func StripValueWrapper(type TypeSymbol) TypeSymbol ->
+    if type.TryGetStatedNullableUnderlying(out var underlying) {
+        underlying
     } else {
         type
     }

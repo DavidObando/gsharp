@@ -6,11 +6,13 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import System
 import System.Collections.Concurrent
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Security.Cryptography
 import System.Text
 import System.Threading
+import SystemObject = System.Object
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -78,6 +80,7 @@ internal class BoundBodyCache {
         string,
         BoundBodyCacheKey
     ]()
+    private let mutationGate object = SystemObject()
 
     private var hits int64
     private var misses int64
@@ -94,6 +97,9 @@ internal class BoundBodyCache {
 
     /// Gets the number of entries currently retained in the cache.
     prop Count int32 -> entries.Count
+
+    /// Gets the number of member identities currently tracked in the latest-key index.
+    internal prop TrackedMemberCount int32 -> latestKeyByMember.Count
 
     /// Attempts a <em>sound</em> reuse of a previously cached lowered body for
     /// [`member`](paramref). A hit is returned only when the stable key
@@ -112,15 +118,25 @@ internal class BoundBodyCache {
         bodySyntax SyntaxNode,
         @MaybeNullWhen(false) out loweredBody BoundBlockStatement?,
         out diagnostics ImmutableArray[Diagnostic]
+    ) bool -> TryReuse(member, bodySyntax, out loweredBody, out diagnostics, out _)
+
+    func TryReuse(
+        member FunctionSymbol,
+        bodySyntax SyntaxNode,
+        @MaybeNullWhen(false) out loweredBody BoundBlockStatement?,
+        out diagnostics ImmutableArray[Diagnostic],
+        out failedCalls ImmutableArray[BoundErrorExpression]
     ) bool {
         loweredBody = nil
         diagnostics = ImmutableArray[Diagnostic].Empty
+        failedCalls = ImmutableArray[BoundErrorExpression].Empty
         if !TryCreateKey(member, bodySyntax, out var key) {
             return false
         }
         if entries.TryGetValue(key, out var entry) && object.ReferenceEquals(entry.Member, member) {
             loweredBody = entry.LoweredBody
             diagnostics = entry.Diagnostics
+            failedCalls = entry.FailedCalls
             CallCandidateRecorder.ReplayFailedCalls(entry.FailedCalls)
             Interlocked.Increment(&hits)
             CompilationMeasurements.Count("bodies.cache-hits")
@@ -148,7 +164,7 @@ internal class BoundBodyCache {
         if loweredBody == nil || !TryCreateKey(member, bodySyntax, out var key) {
             return
         }
-        entries[key] = Entry(
+        let entry = Entry(
             member,
             loweredBody,
             if diagnostics.IsDefault {
@@ -162,14 +178,59 @@ internal class BoundBodyCache {
                 failedCalls
             }
         )
+        lock mutationGate {
+            // Evict the previous body for this member (if any and if different):
+            // a superseded bodyHash can never hit again, so keeping it is a pure leak.
+            if latestKeyByMember.TryGetValue(key.StableMemberId, out var priorKey) && !priorKey.Equals(key) {
+                entries.TryRemove(priorKey, out _)
+            }
+            entries[key] = entry
+            latestKeyByMember[key.StableMemberId] = key
+        }
         Interlocked.Increment(&stores)
         CompilationMeasurements.Count("bodies.cache-stores")
-        // Evict the previous body for this member (if any and if different):
-        // a superseded bodyHash can never hit again, so keeping it is a pure leak.
-        let priorKey = latestKeyByMember.GetOrAdd(key.StableMemberId, key)
-        if !priorKey.Equals(key) {
-            latestKeyByMember[key.StableMemberId] = key
-            entries.TryRemove(priorKey, out _)
+    }
+
+    /// Removes cached entries whose member symbol is not in [`liveMembers`](paramref) (#6322).
+    /// @param liveMembers The member symbols retained by the latest completed body bind.
+    internal func RetainOnlyMembers(liveMembers IReadOnlyDictionary[FunctionSymbol, BoundBlockStatement]) {
+        lock mutationGate {
+            if entries.Count == 0 {
+                return
+            }
+            var toRemove List[BoundBodyCacheKey]? = nil
+            for kv in entries {
+                if !liveMembers.ContainsKey(kv.Value.Member) {
+                    if toRemove == nil {
+                        toRemove = List[BoundBodyCacheKey]()
+                    }
+                    toRemove.Add(kv.Key)
+                }
+            }
+            if toRemove == nil {
+                return
+            }
+            for staleKey in toRemove {
+                entries.TryRemove(staleKey, out _)
+                if latestKeyByMember.TryGetValue(staleKey.StableMemberId, out var latest) && latest.Equals(staleKey) {
+                    latestKeyByMember.TryRemove(staleKey.StableMemberId, out _)
+                }
+            }
+        }
+    }
+
+    /// Clears all cached member entries while keeping lifetime statistics (#6322).
+    internal func Clear() {
+        lock mutationGate {
+            entries.Clear()
+            latestKeyByMember.Clear()
+        }
+    }
+
+    /// Accounts for unchanged bodies served directly from a prior bound program (#6426).
+    internal func RecordExternalHits(count int64) {
+        if count > 0 {
+            Interlocked.Add(&hits, count)
         }
     }
 

@@ -78,6 +78,35 @@ class ImportedClassSymbol : Symbol {
         get;
     }
 
+    internal prop ConsumerAssemblyName string? {
+        get;
+        init;
+    }
+
+    internal prop HasExplicitConsumerAssemblyName bool {
+        get;
+        init;
+    }
+
+    internal prop EffectiveConsumerAssemblyName string? -> if HasExplicitConsumerAssemblyName {
+        ConsumerAssemblyName
+    } else {
+        ConsumerAssemblyName ?? References?.CurrentAssemblyName
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportedClassSymbol {
+        let decl = overlay.ResolveSyntax(Declaration) as ExpressionSyntax?
+        let symRecv = overlay.MaterializeType_Locked(SymbolicReceiver) as ImportedTypeSymbol?
+        let ctorRecv = overlay.MaterializeType_Locked(ConstructedReceiver) as ImportedTypeSymbol?
+        let clone = ImportedClassSymbol(ClassType, decl, symRecv, References, ctorRecv){
+            ConsumerAssemblyName = ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName,
+            FamilyAccessBase = FamilyAccessBase
+        }
+        overlay.RegisterMaterialized_Locked(this, clone)
+        return clone
+    }
+
     /// Gets the imported class declaration.
     prop Declaration ExpressionSyntax? {
         get;
@@ -104,7 +133,9 @@ class ImportedClassSymbol : Symbol {
             return this
         }
         return ImportedClassSymbol(ClassType, Declaration, SymbolicReceiver, References, ConstructedReceiver){
-            FamilyAccessBase = familyAccessBase
+            FamilyAccessBase = familyAccessBase,
+            ConsumerAssemblyName = ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
         }
     }
 
@@ -120,8 +151,7 @@ class ImportedClassSymbol : Symbol {
         let level = FindNearestNamedMemberLevel(text)
         var property PropertyInfo? = nil
         for candidate in level.Properties {
-            if candidate.GetIndexParameters()
-                .Length == 0 &&
+            if candidate.GetIndexParameters().Length == 0 &&
                 IsStatic(candidate) &&
                 IsVisibleToCurrentCompilation(candidate) {
                 property = candidate
@@ -307,6 +337,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous,
         out ambiguousMethods,
         out isExpanded,
+        out _,
+        out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -323,6 +356,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
         out isExpanded bool,
+        out missingAssemblyReference MissingAssemblyReferenceInfo?,
+        out missingArgumentHierarchyType Type?,
+        out missingConstraintMethod MethodInfo?,
         explicitTypeArgs[]?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -340,8 +376,15 @@ class ImportedClassSymbol : Symbol {
         isAmbiguous = false
         ambiguousMethods = ImmutableArray[MethodInfo].Empty
         isExpanded = false
+        missingAssemblyReference = nil
+        missingArgumentHierarchyType = nil
+        missingConstraintMethod = nil
         let nameMatches = List[MethodInfo]()
-        for method in FindNearestNamedMemberLevel(text).Methods {
+        for method in FindNearestNamedMemberLevel(
+            text,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
                 nameMatches.Add(method)
             }
@@ -453,6 +496,10 @@ class ImportedClassSymbol : Symbol {
             // Issue #658: provide surrogate type for user-defined G# classes.
             var t Type? = NullableTypeSymbol.GetEffectiveClrType(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
+                if ExpressionBinder.IsDeferredBranchyClrArgumentPlaceholder(arguments[i]) {
+                    argTypes[i] = ClrOverloadResolution.DeferredBranchyArgumentType
+                    continue
+                }
                 if ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
                     argTypes[i] = nil
                     continue
@@ -474,7 +521,8 @@ class ImportedClassSymbol : Symbol {
                 } else if arguments[i].Type is EnumSymbol {
                     // Issue #661: user-defined G# enum — backed by int32 at CLR level.
                     t = typeof(int32)
-                } else if (arguments[i].Type is NullableTypeSymbol and {UnderlyingType: EnumSymbol}) {
+                } else if arguments[i].Type.TryGetValueNullableUnderlying(out var enumUnderlying) &&
+                    enumUnderlying is EnumSymbol {
                     // Issue #661: Nullable<UserEnum> — map to Nullable<int>.
                     t = typeof(int32?)
                 } else if MemberLookup.TryProjectErasedClrType(arguments[i].Type, out var erased) {
@@ -546,7 +594,10 @@ class ImportedClassSymbol : Symbol {
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
                 return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
-                    ConstructedReceiver ?? SymbolicReceiver,
+                    ConstructedReceiver ?? SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
+                        ClassType,
+                        NullabilityFreeReason.TypeStructure
+                    ),
                     closed,
                     recovered
                 )
@@ -602,8 +653,7 @@ class ImportedClassSymbol : Symbol {
                     out var position
                 ) &&
                     position >= 0 &&
-                    position < typeArgSymbols
-                    .Length {
+                    position < typeArgSymbols.Length {
                     // #4451: the explicit-argument rule, as in
                     // BuildSymbolicMethodTypeArgs (an oblivious slot gives T!).
                     returnOverride = MemberLookup.ApplyExplicitMethodTypeArgument(
@@ -654,6 +704,9 @@ class ImportedClassSymbol : Symbol {
                 return false
             }
             default {
+                missingAssemblyReference = result.MissingAssemblyReference
+                missingArgumentHierarchyType = result.MissingArgumentHierarchyType
+                missingConstraintMethod = result.MissingConstraintMethod
                 return false
             }
         }
@@ -727,11 +780,11 @@ class ImportedClassSymbol : Symbol {
     /// not a static method.
     /// @param text The method-group name.
     /// @returns The visible, non-special static methods at the winning level.
-    internal func GetStaticMethodGroup(text string) ImmutableArray[MethodInfo] {
+    internal func GetStaticMethodGroup(text string, includeGenericDefinitions bool = false) ImmutableArray[MethodInfo] {
         let methods = ImmutableArray.CreateBuilder[MethodInfo]()
         for method in FindNearestNamedMemberLevel(text).Methods {
             if method.IsStatic &&
-                !method.IsGenericMethodDefinition &&
+                (includeGenericDefinitions || !method.IsGenericMethodDefinition) &&
                 !method.IsSpecialName &&
                 IsVisibleToCurrentCompilation(method) {
                 methods.Add(method)
@@ -788,7 +841,11 @@ class ImportedClassSymbol : Symbol {
         return false
     }
 
-    private func FindNearestNamedMemberLevel(name string) NamedMemberLevel {
+    private func FindNearestNamedMemberLevel(
+        name string,
+        callArgCount int32 = -1,
+        explicitTypeArgCount int32 = 0
+    ) NamedMemberLevel {
         const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
         for var current Type? = ClassType; current != nil; current = GetBaseTypeSafe(current!!) {
             let methodBuilder = ImmutableArray.CreateBuilder[MethodInfo]()
@@ -825,11 +882,72 @@ class ImportedClassSymbol : Symbol {
                 !properties.IsEmpty ||
                 !fields.IsEmpty ||
                 declaresEvent ||
-                DeclaresVisibleNestedType(current, name) {
+                DeclaresVisibleNestedType(current, name) ||
+                DeclaresUnavailableVisibleMember(current, name, Flags, callArgCount, explicitTypeArgCount) {
                 return NamedMemberLevel(methods, properties, fields)
             }
         }
         return NamedMemberLevel.Empty
+    }
+
+    private func DeclaresUnavailableVisibleMember(
+        type Type,
+        name string,
+        flags BindingFlags,
+        callArgCount int32,
+        explicitTypeArgCount int32
+    ) bool {
+        var hasUnavailableStaticMethod = false
+        for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(method, name) && IsVisibleToCurrentCompilation(method) {
+                // Any accessible derived instance method stops lookup at this level,
+                // mirroring loadable `FindNearestNamedMemberLevel` semantics (#6425).
+                if !method.IsStatic {
+                    return true
+                }
+                hasUnavailableStaticMethod = true
+            }
+        }
+        if hasUnavailableStaticMethod {
+            if callArgCount < 0 {
+                return true
+            }
+            let canAccessInternals = (t Type?) -> t != nil && References?.CanAccessInternalMembers(
+                t.Assembly,
+                EffectiveConsumerAssemblyName
+            ) == true
+            if MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                type,
+                name,
+                isStatic: true,
+                References,
+                out _,
+                canAccessInternalsOf: canAccessInternals,
+                canAccessProtectedOf: IsFamilyAccessible,
+                callArgCount: callArgCount,
+                explicitTypeArgCount: explicitTypeArgCount,
+                checkHierarchy: false,
+                maxLevel: type
+            ) {
+                return true
+            }
+        }
+        for property in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(property, name) && IsVisibleToCurrentCompilation(property) {
+                return true
+            }
+        }
+        for field in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(field, name) && IsVisibleToCurrentCompilation(field) {
+                return true
+            }
+        }
+        for eventInfo in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(eventInfo, name) && IsVisibleToCurrentCompilation(eventInfo) {
+                return true
+            }
+        }
+        return false
     }
 
     private func DeclaresVisibleNestedType(type Type, name string) bool {
@@ -840,7 +958,8 @@ class ImportedClassSymbol : Symbol {
                 nested.IsNestedPublic ||
                     (
                     (nested.IsNestedAssembly || nested.IsNestedFamORAssem) && References?.CanAccessInternalMembers(
-                        nested.Assembly
+                        nested.Assembly,
+                        EffectiveConsumerAssemblyName
                     ) == true
                 )
             )
@@ -850,7 +969,10 @@ class ImportedClassSymbol : Symbol {
     }
 
     private func IsVisibleToCurrentCompilation(method MethodBase) bool {
-        let includeInternal = References?.CanAccessInternalMembers(method.DeclaringType?.Assembly) == true
+        let includeInternal = References?.CanAccessInternalMembers(
+            method.DeclaringType?.Assembly,
+            EffectiveConsumerAssemblyName
+        ) == true
         return ClrMemberVisibility.IsVisible(method, includeInternal) ||
             (
             ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal) &&
@@ -859,7 +981,10 @@ class ImportedClassSymbol : Symbol {
     }
 
     private func IsVisibleToCurrentCompilation(field FieldInfo) bool {
-        let includeInternal = References?.CanAccessInternalMembers(field.DeclaringType?.Assembly) == true
+        let includeInternal = References?.CanAccessInternalMembers(
+            field.DeclaringType?.Assembly,
+            EffectiveConsumerAssemblyName
+        ) == true
         return ClrMemberVisibility.IsVisible(field, includeInternal) ||
             (
             ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) && IsFamilyAccessible(field.DeclaringType)
@@ -940,12 +1065,8 @@ class ImportedClassSymbol : Symbol {
             }
         }
 
-        private func IsStatic(property PropertyInfo) bool -> property
-            .GetMethod
-            ?.IsStatic == true ||
-            property
-            .SetMethod
-            ?.IsStatic == true
+        private func IsStatic(property PropertyInfo) bool -> property.GetMethod?.IsStatic == true ||
+            property.SetMethod?.IsStatic == true
 
         /// Issue #3907: whether a by-ref argument's pointee is a same-compilation
         /// user REFERENCE type — a G# `class`, interface or named delegate
@@ -958,17 +1079,13 @@ class ImportedClassSymbol : Symbol {
         /// @param pointee The by-ref argument's pointee type.
         /// @returns `true` when the sentinel applies.
         private func IsSameCompilationUserReferencePointee(pointee TypeSymbol) bool {
-            var pointee = pointee
-            while pointee is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) &&
-                nullable.UnderlyingType != nil {
-                pointee = nullable.UnderlyingType
-            }
-            return pointee.ClrType == nil &&
+            let unwrapped = pointee.StripTopLevelReferenceNullability()
+            return unwrapped.ClrType == nil &&
                 (
-                pointee is StructSymbol &&
-                    pointee.IsClass == true ||
-                    pointee is InterfaceSymbol ||
-                    pointee is DelegateTypeSymbol
+                unwrapped is StructSymbol &&
+                    unwrapped.IsClass == true ||
+                    unwrapped is InterfaceSymbol ||
+                    unwrapped is DelegateTypeSymbol
             )
         }
 

@@ -428,5 +428,134 @@ class PeGroupTests(unittest.TestCase):
         self.assertTrue(outcome["sizeDiffers"])
 
 
+def fake_inprocess_bind_compiler(
+    directory: Path,
+    name: str,
+    *,
+    wall_ms: float = 1234.5,
+    peak_managed: int = 104857600,
+    live_managed: int = 83886080,
+    allocated: int = 524288000,
+    after_dispose: int = 10485760,
+    methods: int = 42,
+    errors: int = 0,
+    warnings: int = 0,
+    omit_report: bool = False,
+    exit_code: int = 0,
+) -> str:
+    """Stand-in gsc executable handling `--bench-inprocess-bind --report <path> @rsp`."""
+    path = directory / name
+    path.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "assert sys.argv[1] == '--bench-inprocess-bind', sys.argv\n"
+        "assert sys.argv[2] == '--report', sys.argv\n"
+        "report_path = sys.argv[3]\n"
+        "assert sys.argv[4].startswith('@'), sys.argv\n"
+        "rsp = open(sys.argv[4][1:], encoding='utf-8').read()\n"
+        "assert not rsp.startswith('\\ufeff')\n"
+        "payload = {\n"
+        "  'schemaVersion': 1,\n"
+        "  'sourceCount': 1,\n"
+        "  'referenceCount': 2,\n"
+        f"  'methodCount': {methods},\n"
+        f"  'errorCount': {errors},\n"
+        f"  'warningCount': {warnings},\n"
+        f"  'wallMs': {wall_ms},\n"
+        f"  'peakManagedBytes': {peak_managed},\n"
+        f"  'peakGcHeapSizeBytes': {peak_managed},\n"
+        f"  'liveManagedBytes': {live_managed},\n"
+        f"  'allocatedBytes': {allocated},\n"
+        f"  'afterFullDisposeManagedBytes': {after_dispose},\n"
+        "  'iterations': [{\n"
+        "    'phases': {\n"
+        "      'references': {'wallMs': 10.0, 'allocatedBytes': 1048576},\n"
+        "      'parse': {'wallMs': 20.0, 'allocatedBytes': 2097152},\n"
+        "      'declarations': {'wallMs': 30.0, 'allocatedBytes': 3145728},\n"
+        "      'bodies': {'wallMs': 1174.5, 'allocatedBytes': 10485760},\n"
+        "      'dispose': {'wallMs': 0.5, 'allocatedBytes': 0},\n"
+        "    }\n"
+        "  }],\n"
+        "}\n"
+        f"if not {omit_report!r}:\n"
+        "    open(report_path, 'w', encoding='utf-8').write(json.dumps(payload))\n"
+        "phases = {'Phases': [{'Name': 'bodies', 'ElapsedMilliseconds': 1174.5, 'ProcessAllocatedBytes': 10485760}],\n"
+        "          'Counters': {'input.methods': 42}}\n"
+        "open(os.environ['GSHARP_MEASURE_PHASES'], 'w', encoding='utf-8').write(json.dumps(phases))\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+class InProcessBindTests(BenchTestCase):
+    def bind_bench(self, baseline: str, candidate: str, *extra: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cb.main([
+                "--baseline", baseline,
+                "--candidate", candidate,
+                "--inprocess-bind", "core-inprocess-bind", str(self.rsp), str(self.project),
+                "--runs", "2", "--warmup", "0", "--work", str(self.work), *extra,
+            ])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_inprocess_bind_row_summarizes_wall_time_and_peak_managed_memory(self) -> None:
+        a = fake_inprocess_bind_compiler(self.root, "bind-a", wall_ms=2000.0, peak_managed=200 * 1048576)
+        b = fake_inprocess_bind_compiler(self.root, "bind-b", wall_ms=1500.0, peak_managed=150 * 1048576)
+        code, out, err = self.bind_bench(a, b)
+        self.assertEqual(0, code, err)
+        cell = self.report()["cells"]["core-inprocess-bind"]
+        self.assertEqual("inprocess-bind", cell["kind"])
+        self.assertEqual([], cell["problems"])
+        self.assertEqual(2.0, cell["baseline"]["bindWallSeconds"]["median"])
+        self.assertEqual(1.5, cell["candidate"]["bindWallSeconds"]["median"])
+        self.assertEqual(200.0, cell["baseline"]["peakManagedMb"]["median"])
+        self.assertEqual(150.0, cell["candidate"]["peakManagedMb"]["median"])
+        self.assertEqual(80.0, cell["candidate"]["liveManagedMb"]["median"])
+        self.assertEqual(10.0, cell["candidate"]["afterDisposeManagedMb"]["median"])
+        self.assertEqual({"wallMs": 1174.5, "allocMiB": 10.0}, cell["candidate"]["bindPhases"]["bodies"])
+        self.assertIn("== core-inprocess-bind (in-process bind) ==", out)
+        self.assertIn("peakManagedMb", out)
+        self.assertIn("parity: OK", out)
+
+    def test_inprocess_bind_method_count_mismatch_fails_parity(self) -> None:
+        a = fake_inprocess_bind_compiler(self.root, "bind-a", methods=42)
+        b = fake_inprocess_bind_compiler(self.root, "bind-b", methods=41)
+        code, _, _ = self.bind_bench(a, b)
+        self.assertEqual(1, code)
+        problems = " ".join(self.report()["cells"]["core-inprocess-bind"]["problems"])
+        self.assertIn("methodCount differs (42 vs 41)", problems)
+
+    def test_inprocess_bind_nonzero_error_count_fails_parity(self) -> None:
+        a = fake_inprocess_bind_compiler(self.root, "bind-a", errors=0)
+        b = fake_inprocess_bind_compiler(self.root, "bind-b", errors=1)
+        code, _, _ = self.bind_bench(a, b)
+        self.assertEqual(1, code)
+        problems = " ".join(self.report()["cells"]["core-inprocess-bind"]["problems"])
+        self.assertIn("errorCount is 1", problems)
+
+    def test_inprocess_bind_missing_report_is_tool_error(self) -> None:
+        a = fake_inprocess_bind_compiler(self.root, "bind-a")
+        b = fake_inprocess_bind_compiler(self.root, "bind-b", omit_report=True)
+        code, _, err = self.bind_bench(a, b)
+        self.assertEqual(2, code)
+        self.assertIn("did not write", err)
+
+    def test_duplicate_name_between_cell_and_inprocess_bind_is_rejected(self) -> None:
+        a = fake_inprocess_bind_compiler(self.root, "bind-a")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cb.main([
+                "--baseline", a, "--candidate", a,
+                "--cell", "dup", str(self.rsp), str(self.project),
+                "--inprocess-bind", "dup", str(self.rsp), str(self.project),
+                "--runs", "1", "--warmup", "0", "--work", str(self.work),
+            ])
+        self.assertEqual(2, code)
+        self.assertIn("unique", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

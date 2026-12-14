@@ -43,8 +43,9 @@ abstract class BoundNode {
     }
 
     /// Gets this node's immediate child statements, expressions and patterns,
-    /// in the order (cref:BoundTreeWalker) visits them — the Roslyn
+    /// in source visitation order — the Roslyn
     /// `IOperation.ChildOperations` analogue (ADR-0169, issue #4436).
+    /// Includes retained operands and receiver preludes of omitted conditional calls.
     /// Helper nodes that are not themselves statements, expressions or
     /// patterns (a switch arm, a catch clause) are transparent: their own
     /// children are listed in their place. Three shapes follow Roslyn's
@@ -62,8 +63,7 @@ abstract class BoundNode {
             if childNodes.IsDefault {
                 let collector = NodeCollector(this)
                 collector.Visit(this)
-                // The builder is not reused, so its contents move without a copy.
-                ImmutableInterlocked.InterlockedInitialize(&childNodes, collector.Nodes.DrainToImmutable())
+                ImmutableInterlocked.InterlockedInitialize(&childNodes, collector.ToImmutable())
             }
             return childNodes
         }
@@ -163,18 +163,26 @@ abstract class BoundNode {
     }
 
     /// Records the statements, expressions and patterns one level below a
-    /// root, in the order the default walker visits them, with the
+    /// root, in source visitation order, with the
     /// operation-tree overrides described on (cref:ChildNodes).
-    private class NodeCollector : BoundTreeWalker {
+    private class NodeCollector : BoundSemanticTreeWalker {
         private let root BoundNode
+        private var first BoundNode?
+        private var nodes ImmutableArray[BoundNode].Builder?
 
         init(root BoundNode) {
-            Nodes = ImmutableArray.CreateBuilder[BoundNode]()
             this.root = root
         }
 
-        prop Nodes ImmutableArray[BoundNode].Builder {
-            get;
+        internal func ToImmutable() ImmutableArray[BoundNode] {
+            if nodes is {} builder {
+                return builder.DrainToImmutable()
+            }
+            return if first is {} single {
+                ImmutableArray.Create(single)
+            } else {
+                ImmutableArray[BoundNode].Empty
+            }
         }
 
         override func VisitStatement(node BoundStatement?) {
@@ -192,6 +200,9 @@ abstract class BoundNode {
             // literal met as a child was recorded by Take and not entered, so
             // its body never becomes a sibling in its parent's list.
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 VisitStatement(literal.Body)
                 return
             }
@@ -226,7 +237,17 @@ abstract class BoundNode {
             if object.ReferenceEquals(node, root) {
                 return true
             }
-            Nodes.Add(node)
+            if first is not{} existing {
+                first = node
+            } else {
+                var builder = nodes
+                if builder == nil {
+                    builder = ImmutableArray.CreateBuilder[BoundNode](2)
+                    builder.Add(existing)
+                    nodes = builder
+                }
+                builder.Add(node)
+            }
             return false
         }
     }

@@ -5,10 +5,12 @@
 package GSharp.GeneratorHost
 
 import Compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.Diagnostics
 import System
 import System.Collections.Generic
+import System.IO
 import System.Linq
 import GSharp.Core.CodeAnalysis.Compilation
 
@@ -99,6 +101,38 @@ shared class GeneratorHostRunner {
         failures,
         Array.Empty[string]()
     )
+
+    /// Loads and parses G# source files in input order under the shared request work budget.
+    /// @param paths Source file paths in original input order.
+    /// @param workBudget Shared request concurrency and memory budget.
+    /// @returns Parsed syntax trees in the exact order of [`paths`](paramref).
+    func LoadSyntaxTrees(paths IReadOnlyList[string], workBudget CompilationWorkBudget)[]GsSyntaxTree {
+        ArgumentNullException.ThrowIfNull(paths, paramName: "paths")
+        ArgumentNullException.ThrowIfNull(workBudget, paramName: "workBudget")
+        let trees = [paths.Count]GsSyntaxTree
+        if paths.Count == 0 {
+            return trees
+        }
+        var largestSource int64 = 0
+        var totalSourceBytes int64 = 0
+        if workBudget.MaxWorkers > 1 {
+            for var index = 0; index < paths.Count; index++ {
+                let sourceBytes = FileInfo(paths[index]).Length
+                largestSource = Math.Max(largestSource, sourceBytes)
+                totalSourceBytes += sourceBytes
+            }
+        }
+        workBudget.Run(
+            paths.Count,
+            (index int32) -> {
+                trees[index] = GsSyntaxTree.Load(paths[index])
+            },
+            Math.Max(16777216, largestSource * 16),
+            allowParallel: paths.Count >= 4 || totalSourceBytes >= 65536
+        )
+        CompilationMeasurements.Count("generator.parse.workers.active", workBudget.LastObservedWorkers)
+        return trees
+    }
 
     private func ProjectStub(gsCompilation Compilation, out stub string) GsStubRenderer {
         using let phase = CompilationMeasurements.BeginPhase("generator.projection")

@@ -54,9 +54,9 @@ result = "ok"`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal("ok", cast[string](resultField!!.GetValue(nil)!!))
@@ -94,9 +94,9 @@ result = c.Double(21).Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
@@ -135,9 +135,9 @@ result = c.Add(7, 35).Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
@@ -178,9 +178,9 @@ result = t.Tag(42).Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(142, int32(resultField!!.GetValue(nil)!!))
@@ -215,9 +215,9 @@ result = a.Bump(2).Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
@@ -256,9 +256,9 @@ result = Math2.Triple(14).Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
@@ -286,6 +286,13 @@ class Box {
         let assembly = CompileToAssembly(source, library: true)
         let box = assembly.GetTypes().Single((t Type) -> t.Name == "Box")
         let nested = box.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+        if RuntimeAsyncTestHarness.IsEnabled {
+            let inc = box.GetMethod("Inc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            Assert.NotNull(inc)
+            Assert.True((int32(inc!!.MethodImplementationFlags) & 0x2000) != 0)
+            Assert.DoesNotContain(nested, (t Type) -> t.Name.Contains("Inc") && t.Name.Contains("d__"))
+            return
+        }
         Assert.Contains(nested, (t Type) -> t.Name.Contains("Inc") && t.Name.Contains("d__"))
     }
 
@@ -524,9 +531,9 @@ p.Pc_Roundtrip().Wait()`
                         entry!!.Invoke(
                             nil,
                             if entry!!.GetParameters().Length == 0 {
-                                default([]?object)
+                                default([]?object?)
                             } else {
-                                []object{Array.Empty[string]()}
+                                []object? {Array.Empty[string]()}
                             }
                         )
                     } catch (ex Exception) {

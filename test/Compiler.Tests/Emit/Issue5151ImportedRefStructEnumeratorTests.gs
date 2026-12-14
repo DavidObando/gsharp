@@ -133,7 +133,7 @@ func Sum(v Fld[object, (X int32, Y int32)]) int32 {
             // Probe.View<T>: GetEnumerator() returns View<int>.Enumerator.
             let view = moduleBuilder.DefineType("Probe.View`1", structAttrs, parent: typeof(ValueType))
             view.DefineGenericParameters("T")
-            view.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+            view.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
             let viewEnumerator = view.DefineNestedType("Enumerator", nestedAttrs, parent: typeof(ValueType))
             let viewEnumeratorParams = viewEnumerator.DefineGenericParameters("T")
             EmitEnumeratorMembers(viewEnumerator, viewEnumeratorParams[0])
@@ -146,7 +146,7 @@ func Sum(v Fld[object, (X int32, Y int32)]) int32 {
             // Probe.Fld<A, B>: the enumerator's Current is a public field.
             let fld = moduleBuilder.DefineType("Probe.Fld`2", structAttrs, parent: typeof(ValueType))
             let fldParams = fld.DefineGenericParameters("A", "B")
-            fld.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+            fld.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
             let fldEnumerator = fld.DefineNestedType("Enumerator", nestedAttrs, parent: typeof(ValueType))
             fldEnumerator.DefineGenericParameters("A", "B")
             fldEnumerator.DefineField("Current", typeof(int32), FieldAttributes.Public)

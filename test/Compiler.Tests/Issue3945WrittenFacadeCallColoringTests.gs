@@ -79,7 +79,7 @@ open class Issue3945WrittenFacadeCallColoringTests {
 
     /// Decodes a signature blob to type NAMES: the assertions here are about
     /// arity and the identity of the hidden parameter, not full type identity.
-    private class NameOnlySignatureProvider : ISignatureTypeProvider[string, object] {
+    private class NameOnlySignatureProvider : ISignatureTypeProvider[string, object?] {
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
 
         func GetByReferenceType(elementType string) string -> elementType + "&"
@@ -90,9 +90,9 @@ open class Issue3945WrittenFacadeCallColoringTests {
             "<" +
             string.Join(",", typeArguments) + ">"
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
 
@@ -118,7 +118,7 @@ open class Issue3945WrittenFacadeCallColoringTests {
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> "typespec"

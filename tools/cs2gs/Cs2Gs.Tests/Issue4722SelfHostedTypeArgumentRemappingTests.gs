@@ -232,7 +232,7 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
         }
         for remappingTarget in targets {
             let mapped = Assert.IsAssignableFrom[INamedTypeSymbol](
-                method!!.Invoke(nil, []object{remappingTarget.Item1, input})
+                method!!.Invoke(nil, []object? {remappingTarget.Item1, input})
             )
             Assert.Equal(
                 Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
@@ -260,7 +260,7 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                     )
                 }
                 let result = Assert.IsAssignableFrom[IMethodSymbol](
-                    method!!.Invoke(nil, []object{remappingTarget.Item1, constructed})
+                    method!!.Invoke(nil, []object? {remappingTarget.Item1, constructed})
                 )
                 Assert.Equal(RefKind.Ref, result.Parameters[0].RefKind)
                 Assert.Equal(
@@ -268,7 +268,7 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                     result.OriginalDefinition.GetDocumentationCommentId()
                 )
                 let parameter = Assert.IsAssignableFrom[IParameterSymbol](
-                    method!!.Invoke(nil, []object{remappingTarget.Item1, constructed.Parameters[0]})
+                    method!!.Invoke(nil, []object? {remappingTarget.Item1, constructed.Parameters[0]})
                 )
                 Assert.True(SymbolEqualityComparer.Default.Equals(result.Parameters[0], parameter))
                 if result.Arity != 0 {
@@ -290,12 +290,12 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                 )
             )
             let remappedPrimaryConstructor = Assert.IsAssignableFrom[IMethodSymbol](
-                method!!.Invoke(nil, []object{remappingTarget.Item1, primaryConstructor})
+                method!!.Invoke(nil, []object? {remappingTarget.Item1, primaryConstructor})
             )
             Assert.Equal(MethodKind.Constructor, remappedPrimaryConstructor.MethodKind)
             let primary = Assert.Single(primaryConstructor.Parameters)
             let remappedPrimary = Assert.IsAssignableFrom[IParameterSymbol](
-                method!!.Invoke(nil, []object{remappingTarget.Item1, primary})
+                method!!.Invoke(nil, []object? {remappingTarget.Item1, primary})
             )
             Assert.Equal(primary.Name, remappedPrimary.Name)
             let snapshot INamedTypeSymbol? = native.Compilation.GetTypeByMetadataName("Snapshot")
@@ -309,12 +309,12 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                     .Parameters
             )
             let remappedPositional = Assert.IsAssignableFrom[IParameterSymbol](
-                method!!.Invoke(nil, []object{remappingTarget.Item1, positional})
+                method!!.Invoke(nil, []object? {remappingTarget.Item1, positional})
             )
             Assert.Equal(positional.Name, remappedPositional.Name)
             let positionalProperty = Assert.Single(snapshot!!.GetMembers("Value").OfType[IPropertySymbol]())
             let remappedPositionalProperty = Assert.IsAssignableFrom[IPropertySymbol](
-                method!!.Invoke(nil, []object{remappingTarget.Item1, positionalProperty})
+                method!!.Invoke(nil, []object? {remappingTarget.Item1, positionalProperty})
             )
             Assert.Equal(positionalProperty.Name, remappedPositionalProperty.Name)
         }
@@ -336,8 +336,10 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                 Assert.Single(contractRoot.DescendantNodes().OfType[LocalFunctionStatementSyntax]())
             )
         )
-        Assert.IsAssignableFrom[ILocalSymbol](method!!.Invoke(nil, []object{linkedTarget.Compilation, local}))
-        Assert.IsAssignableFrom[IMethodSymbol](method!!.Invoke(nil, []object{linkedTarget.Compilation, localFunction}))
+        Assert.IsAssignableFrom[ILocalSymbol](method!!.Invoke(nil, []object? {linkedTarget.Compilation, local}))
+        Assert.IsAssignableFrom[IMethodSymbol](
+            method!!.Invoke(nil, []object? {linkedTarget.Compilation, localFunction})
+        )
         let constructedLocalFunction = localFunction.Construct(
             native
                 .Compilation
@@ -345,7 +347,7 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
                 .WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
         )
         let remappedConstructedLocalFunction = Assert.IsAssignableFrom[IMethodSymbol](
-            method!!.Invoke(nil, []object{linkedTarget.Compilation, constructedLocalFunction})
+            method!!.Invoke(nil, []object? {linkedTarget.Compilation, constructedLocalFunction})
         )
         Assert.Equal(
             Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
@@ -369,14 +371,14 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
             path: "Contracts.cs"
         )
         let preprocessedTarget = linkedTarget.Compilation.ReplaceSyntaxTree(linkedContractTree, preprocessedTree)
-        Assert.Null(method!!.Invoke(nil, []object{preprocessedTarget, conditional}))
+        Assert.Null(method!!.Invoke(nil, []object? {preprocessedTarget, conditional}))
         let caseVariantTree = CSharpSyntaxTree.ParseText(
             contract,
             CSharpParseOptions(LanguageVersion.Latest),
             path: "contracts.cs"
         )
         let caseVariantTarget = linkedTarget.Compilation.ReplaceSyntaxTree(linkedContractTree, caseVariantTree)
-        let caseVariantResult object? = method!!.Invoke(nil, []object{caseVariantTarget, input})
+        let caseVariantResult object? = method!!.Invoke(nil, []object? {caseVariantTarget, input})
         if OperatingSystem.IsWindows() {
             Assert.IsAssignableFrom[INamedTypeSymbol](caseVariantResult)
         } else {
@@ -391,10 +393,10 @@ public sealed class Consumer { public Outer<string?>.Rows<(string? Value, int Co
             .Compilation
             .RemoveSyntaxTrees(linkedContractTree)
             .AddSyntaxTrees(duplicatePathTree, linkedContractTree)
-        Assert.IsAssignableFrom[INamedTypeSymbol](method!!.Invoke(nil, []object{duplicatePathTarget, input}))
+        Assert.IsAssignableFrom[INamedTypeSymbol](method!!.Invoke(nil, []object? {duplicatePathTarget, input}))
         let unrelated = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Unrelated.cs", "public sealed class Unrelated { }")}
         )
-        Assert.Null(method!!.Invoke(nil, []object{unrelated.Compilation, input}))
+        Assert.Null(method!!.Invoke(nil, []object? {unrelated.Compilation, input}))
     }
 }

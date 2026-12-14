@@ -51,7 +51,7 @@ func Run(b Builder[Book]) Expression[Func[Book, Conversion]] {
             let run = GetProgramMethod(consumerAsm, "Run")
             let builderType = run.GetParameters()[0].ParameterType
             let builder object? = Activator.CreateInstance(builderType)
-            let capturedExpr object? = run.Invoke(nil, []object{builder})
+            let capturedExpr object? = run.Invoke(nil, []object? {builder})
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](capturedExpr)
             Assert.Equal(bookType, lambda.Parameters[0].Type)
             Assert.Equal(conversionType, lambda.ReturnType)
@@ -84,7 +84,7 @@ func Run(b Builder[Book]) Expression[Func[Book, Conversion]] {
             let run = GetProgramMethod(consumerAsm, "Run")
             let builderType = run.GetParameters()[0].ParameterType
             let builder object? = Activator.CreateInstance(builderType)
-            let capturedExpr object? = run.Invoke(nil, []object{builder})
+            let capturedExpr object? = run.Invoke(nil, []object? {builder})
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](capturedExpr)
             // Defect 1's exact reported symptom: before the fix this was `Book` (the RECEIVER's own
             // TEntity), not `Conversion`.
@@ -130,7 +130,7 @@ func Run(b Builder[Book]) {
             let builderType = run.GetParameters()[0].ParameterType
             let builder object? = Activator.CreateInstance(builderType)
             // Must not throw (no invalid-cast / no unresolved-generic-token runtime failure).
-            run.Invoke(nil, []object{builder})
+            run.Invoke(nil, []object? {builder})
         } finally {
             loadContext.Unload()
         }
@@ -175,7 +175,7 @@ func Run(b Book) Conversion {
             let conversionInstance object? = Activator.CreateInstance(conversionType)
             let bookInstance object? = Activator.CreateInstance(bookType)
             bookType.GetField("Conversion")!!.SetValue(bookInstance, conversionInstance)
-            let invoked object? = run.Invoke(nil, []object{bookInstance})
+            let invoked object? = run.Invoke(nil, []object? {bookInstance})
             Assert.Same(conversionInstance, invoked)
         } finally {
             loadContext.Unload()

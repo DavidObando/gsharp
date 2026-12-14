@@ -59,7 +59,7 @@ internal partial class ExpressionBinder {
         // ADR-0151: `else` is mandatory in value position, exactly as for the
         // ADR-0064 if-expression (GS0276).
         if syntax.ElseExpression == nil {
-            Diagnostics.ReportIfExpressionMissingElse(syntax.IfKeyword.Location)
+            ReportIfExpressionMissingElseAtCut(syntax, syntax.IfKeyword)
             return BoundErrorExpression(nil)
         }
         return bindDeferrableConditional(
@@ -132,7 +132,16 @@ internal partial class ExpressionBinder {
                 let id = nextExpressionFrameId
                 expressionNarrowingFrames.Add((id, topFrame, initialAliases, savedStatementAliases))
                 try {
-                    let bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    let prevDefer = binderCtx.DeferTargetlessConditional
+                    if deferOnFailure && targetType == nil {
+                        this.binderCtx.DeferTargetlessConditional = true
+                    }
+                    var bound BoundExpression
+                    try {
+                        bound = BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+                    } finally {
+                        this.binderCtx.DeferTargetlessConditional = prevDefer
+                    }
                     ApplySubExpressionNarrowingEffects(syntax.ThenBlock, bound)
                     trueExitNarrowing = CaptureNarrowingBindSnapshot()
                     RestoreNarrowingBindSnapshot(postHeaderNarrowing!!)
@@ -170,7 +179,7 @@ internal partial class ExpressionBinder {
         for initExit in afterBindingInitializers {
             MergeBranchExpressionNarrowingFrames(initExit)
         }
-        var whenFalse = BindIfLetElseBranch(syntax.ElseExpression!!, canBeVoid, targetType)
+        var whenFalse = BindIfLetElseBranch(syntax.ElseExpression!!, canBeVoid, targetType, deferOnFailure)
         ApplySubExpressionNarrowingEffects(syntax.ElseExpression!!, whenFalse)
         let falseExitNarrowing = CaptureNarrowingBindSnapshot()
         TruncateBranchSiblingExpressions(afterHeader)
@@ -184,12 +193,26 @@ internal partial class ExpressionBinder {
             whenFalse.Type,
             falseExitNarrowing
         )
+        if deferOnFailure &&
+            !anyInvalid &&
+            clauses.Length > 0 &&
+            guard_ is not BoundErrorExpression &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+        ) &&
+            (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
+            (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
+            Diagnostics.TruncateTo(diagMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+        }
         if anyInvalid ||
             clauses.Length == 0 ||
             guard_ is BoundErrorExpression ||
             whenTrue is BoundErrorExpression ||
             whenFalse is BoundErrorExpression {
-            return BoundErrorExpression(nil)
+            return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         let condition = IfLetBindingSupport.BuildShortCircuitCondition(clauses, 0, guard_)
         if IsVoidInDiscardedPosition(canBeVoid, []BoundExpression{whenTrue, whenFalse}) {
@@ -216,9 +239,9 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         if targetType == nil {
             resultType = MaterializeSynthesizedRefDelegateResultType(resultType, []BoundExpression{whenTrue, whenFalse})
@@ -227,14 +250,10 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
-            return BoundErrorExpression(nil)
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
+            return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
         let convertedTrue = ConvertConditionalBranchWithNarrowing(
@@ -257,11 +276,33 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         return BoundConditionalExpression(nil, condition, convertedTrue, convertedFalse, resultType)
+    }
+
+    private func FailedIfLet(
+        clauses System.Collections.Immutable.ImmutableArray[IfLetBindingSupport.BoundIfLetClause],
+        guard_ BoundExpression?,
+        whenTrue BoundExpression,
+        whenFalse BoundExpression
+    ) BoundErrorExpression {
+        let error = BoundErrorExpression.WithFailedOperands(whenTrue, whenFalse)
+        if !clauses.IsDefaultOrEmpty {
+            let declarations = System.Collections.Immutable.ImmutableArray.CreateBuilder[BoundStatement](clauses.Length)
+            for clause in clauses {
+                declarations.Add(
+                    BoundVariableDeclaration(clause.Syntax, clause.Binding.Variable, clause.Binding.Initializer)
+                )
+            }
+            error.KeepStatements(declarations.MoveToImmutable())
+        }
+        if guard_ != nil {
+            error.KeepOperands(guard_)
+        }
+        return error
     }
 
     private func DeclareIfLetLocal(identifier SyntaxToken, isReadOnly bool, type TypeSymbol) VariableSymbol {
@@ -279,6 +320,7 @@ internal partial class ExpressionBinder {
     private func BindIfLetElseBranch(
         elseSyntax ExpressionSyntax,
         canBeVoid bool,
-        targetType TypeSymbol? = nil
-    ) BoundExpression -> BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType)
+        targetType TypeSymbol? = nil,
+        deferOnFailure bool = false
+    ) BoundExpression -> BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType, deferOnFailure)
 }

@@ -7,7 +7,78 @@ description: "Bring your C# and .NET experience to G#: compare syntax, data mode
 
 # G# for C# developers
 
-G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, but it chooses packages, functions, structural data types, channels, and explicit width-bearing primitives.
+G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, while choosing packages, top-level functions, structural data types, channels, and explicit width-bearing primitives.
+
+## At a glance: G# vs C#
+
+<Tabs groupId="csharp-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Users.gs"
+package Acme.Users
+
+import System
+import System.Collections.Generic
+import System.Linq
+
+data class User(Name string, Email string?)
+
+func display(user User) string {
+    if let email = user.Email {
+        return "${user.Name} <${email}>"
+    }
+    return user.Name
+}
+
+let users = List[User]{
+    User("Ada", "ada@example.com"),
+    User("Lin", nil),
+}
+
+for line in users.Select(u -> display(u)) {
+    Console.WriteLine(line)
+}
+```
+
+</TabItem>
+<TabItem value="csharp" label="C#">
+
+```csharp title="Users.cs"
+namespace Acme.Users;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+record User(string Name, string? Email);
+
+static class Program
+{
+    static string Display(User user)
+    {
+        if (user.Email is string email)
+            return $"{user.Name} <{email}>";
+        return user.Name;
+    }
+
+    static void Main()
+    {
+        var users = new List<User>
+        {
+            new("Ada", "ada@example.com"),
+            new("Lin", null),
+        };
+
+        foreach (var line in users.Select(Display))
+        {
+            Console.WriteLine(line);
+        }
+    }
+}
+```
+
+</TabItem>
+</Tabs>
 
 ## Quick comparison
 
@@ -164,6 +235,27 @@ unsafe func scratch() {
 ```
 
 Use `unmanaged` constraints and `sizeof(T)` for generic pointer code. Pointer member access supports `p->Field` as sugar for `(*p).Field`.
+
+## Array and container nullability invariance
+
+In C#, `string[]` converts to `string?[]` without a nullable warning even though writing `null` through the `string?[]` alias corrupts the underlying `string[]`. G# intentionally rejects `[]T` → `[]T?`, `[N]T` → `[N]T?`, `List[T]` → `List[T?]`, and `map[K, V]` → `map[K, V?]` (and the reverse directions) with `GS0154`/`GS0155`.
+
+For read-only consumption, take a covariant read-only view (`IReadOnlyList[T?]` or `IEnumerable[T?]`):
+
+```gsharp
+import System.Collections.Generic
+
+// Rejected (GS0154): []string does not convert to []string?
+// func Count(items []string?) int32 -> items.Length
+
+// Accepted: IReadOnlyList[out T] and IEnumerable[out T] are covariant.
+func Count(items IReadOnlyList[string?]) int32 -> items.Count
+
+let arr = []string{"a", "b"}
+let n = Count(arr)
+```
+
+When the target must be mutable, declare the source with matching element nullability (`[]string?`) or copy the elements into a new container.
 
 ## Anonymous and partial types
 

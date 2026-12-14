@@ -324,8 +324,7 @@ open partial class Parser {
             if Current.Kind == SyntaxKind.PublicKeyword ||
                 Current.Kind == SyntaxKind.InternalKeyword ||
                 Current.Kind == SyntaxKind.PrivateKeyword ||
-                Current.Kind == SyntaxKind
-                .ProtectedKeyword {
+                Current.Kind == SyntaxKind.ProtectedKeyword {
                 var ahead = 1
                 while Peek(ahead).Kind == SyntaxKind.OpenKeyword || Peek(ahead).Kind == SyntaxKind.OverrideKeyword {
                     ahead++
@@ -703,18 +702,13 @@ open partial class Parser {
         return decl
     }
 
-    /// Issue #865 revision (ADR-0089): parses a `shared { … }` block on an
-    /// interface. Each member is a `func` (optionally `private`) and
-    /// becomes a static-virtual interface member — abstract when the body is
-    /// omitted, default when present (body-vs-no-body discriminator, mirroring
-    /// the instance DIM path). The parsed functions are appended to
-    /// [`methods`](paramref) with (cref:FunctionDeclarationSyntax.StaticModifier)
-    /// set to the `shared` keyword token, so the binder routes them into
-    /// `InterfaceSymbol.StaticMethods` /
-    /// `InterfaceSymbol.StaticPrivateMethods` via the existing
-    /// (cref:FunctionDeclarationSyntax.HasStaticModifier) check.
-    /// Non-`func` members are rejected with GS0330 (interface static state
-    /// is not supported).
+    /// Parses a `shared { … }` block on an interface (ADR-0089). Accepts
+    /// `func` (optionally `private`), `prop`, and `var`/`let`/`const`
+    /// members. Appends parsed methods to [`methods`](paramref) with
+    /// (cref:FunctionDeclarationSyntax.StaticModifier) set to the `shared`
+    /// keyword token so the binder routes them through
+    /// (cref:FunctionDeclarationSyntax.HasStaticModifier). Rejects unsupported
+    /// members (such as `init` blocks and `event` declarations) with GS0330.
     private func ParseInterfaceSharedBlock(
         methods ImmutableArray[FunctionDeclarationSyntax].Builder,
         properties ImmutableArray[PropertyDeclarationSyntax].Builder,
@@ -730,6 +724,7 @@ open partial class Parser {
         let openBrace = MatchToken(SyntaxKind.OpenBraceToken)
         while Current.Kind != SyntaxKind.CloseBraceToken && Current.Kind != SyntaxKind.EndOfFileToken {
             let startToken = Current
+            let annotations = ParseAnnotations()
             // ADR-0192 / issue #4301 (Copilot review round 4): skip a
             // partial-bearing run so `private partial func F();` is still
             // recognized as `private`-led — the plain `Peek(1) ==
@@ -745,16 +740,24 @@ open partial class Parser {
                 TryRejectMisplacedPartialModifier()
             }
             if Current.Kind == SyntaxKind.FuncKeyword {
-                methods.Add(ParseInterfaceMethodSignatureCore(accessibilityModifier, sharedKeyword))
+                methods.Add(
+                    cast[FunctionDeclarationSyntax](
+                        ParseInterfaceMethodSignatureCore(accessibilityModifier, sharedKeyword).WithAnnotations(
+                            annotations
+                        )
+                    )
+                )
             } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "prop" {
                 // ADR-0089 / issue #1019: a `prop` inside an interface shared
                 // block is a static-virtual interface property. Mark it with
                 // the `shared` keyword as its static modifier so the binder
                 // routes it onto InterfaceSymbol static-property accessors.
-                let propDecl = ParsePropertyDeclaration(
-                    accessibilityModifier: nil,
-                    openModifier: nil,
-                    overrideModifier: nil
+                let propDecl = cast[PropertyDeclarationSyntax](
+                    ParsePropertyDeclaration(
+                        accessibilityModifier: nil,
+                        openModifier: nil,
+                        overrideModifier: nil
+                    ).WithAnnotations(annotations)
                 )
                 propDecl.StaticModifier = sharedKeyword
                 properties.Add(propDecl)
@@ -782,15 +785,12 @@ open partial class Parser {
                 // ADR-0089 / issue #1030: interface static *state*. A `var` /
                 // `let` / `const` member inside an interface `shared { … }`
                 // block declares a CLR static field on the interface TypeDef.
-                fields.Add(ParseFieldDeclaration())
+                fields.Add(cast[FieldDeclarationSyntax](ParseFieldDeclaration().WithAnnotations(annotations)))
             } else {
-                // Only `func` (static-virtual) members, `prop` (static-virtual
-                // properties, ADR-0089/issue #1019) and `var`/`let`/`const`
-                // (interface static state, issue #1030) are allowed inside an
-                // interface shared block. Anything else (e.g. `event`) is
-                // rejected with GS0330. Report once at the member start, then
-                // skip the remainder of the offending declaration so the
-                // diagnostic isn't repeated per token.
+                // Interface `shared` blocks accept `func`, `prop`, `var`,
+                // `let`, and `const` members. Reject unsupported members (such
+                // as `init` blocks and `event` declarations) once at the
+                // member start with GS0330, then skip to the next member.
                 Diagnostics.ReportInterfaceSharedMemberMustBeFunc(Current.Location, interfaceName)
                 while Current.Kind != SyntaxKind.CloseBraceToken &&
                     Current.Kind != SyntaxKind.EndOfFileToken &&
@@ -1019,8 +1019,7 @@ open partial class Parser {
         var parseNextParameter = true
         while parseNextParameter &&
             Current.Kind != SyntaxKind.CloseSquareBracketToken &&
-            Current.Kind != SyntaxKind
-            .EndOfFileToken {
+            Current.Kind != SyntaxKind.EndOfFileToken {
             let parameter = ParseParameter()
             nodesAndSeparators.Add(parameter)
             if Current.Kind == SyntaxKind.CommaToken {
@@ -1086,6 +1085,7 @@ open partial class Parser {
         let accessors = ImmutableArray.CreateBuilder[EventAccessorSyntax]()
         while Current.Kind != SyntaxKind.CloseBraceToken && Current.Kind != SyntaxKind.EndOfFileToken {
             let startToken = Current
+            let annotations = ParseAnnotations()
             if Current.Kind == SyntaxKind.IdentifierToken &&
                 (Current.Text == "add" || Current.Text == "remove" || Current.Text == "raise") {
                 let accessorKeyword = NextToken()
@@ -1096,7 +1096,9 @@ open partial class Parser {
                 } else if Current.Kind == SyntaxKind.SemicolonToken {
                     semicolon = NextToken()
                 }
-                accessors.Add(EventAccessorSyntax(syntaxTree, accessorKeyword, body, semicolon))
+                accessors.Add(
+                    EventAccessorSyntax(syntaxTree, accessorKeyword, body, semicolon).WithAnnotations(annotations)
+                )
             } else {
                 Diagnostics.ReportUnexpectedToken(Current.Location, Current.Kind, SyntaxKind.IdentifierToken)
                 NextToken()
@@ -1117,6 +1119,7 @@ open partial class Parser {
         let accessors = ImmutableArray.CreateBuilder[PropertyAccessorSyntax]()
         while Current.Kind != SyntaxKind.CloseBraceToken && Current.Kind != SyntaxKind.EndOfFileToken {
             let startToken = Current
+            let annotations = ParseAnnotations()
             var accessibilityModifier SyntaxToken? = nil
             if (
                 Current.Kind == SyntaxKind.PublicKeyword ||
@@ -1136,8 +1139,7 @@ open partial class Parser {
                 var paramIdentifier SyntaxToken? = nil
                 var closeParen SyntaxToken? = nil
                 if (accessorKeyword.Text == "set" || accessorKeyword.Text == "init") &&
-                    Current.Kind == SyntaxKind
-                    .OpenParenthesisToken {
+                    Current.Kind == SyntaxKind.OpenParenthesisToken {
                     openParen = MatchToken(SyntaxKind.OpenParenthesisToken)
                     paramIdentifier = MatchToken(SyntaxKind.IdentifierToken)
                     closeParen = MatchToken(SyntaxKind.CloseParenthesisToken)
@@ -1186,7 +1188,7 @@ open partial class Parser {
                         closeParen,
                         body,
                         semicolon
-                    )
+                    ).WithAnnotations(annotations)
                 )
             } else {
                 // Unknown token in accessor list — skip to avoid infinite loop.
@@ -1816,8 +1818,7 @@ open partial class Parser {
         var parseNext = true
         while parseNext &&
             Current.Kind != SyntaxKind.CloseSquareBracketToken &&
-            Current.Kind != SyntaxKind
-            .EndOfFileToken {
+            Current.Kind != SyntaxKind.EndOfFileToken {
             nodesAndSeparators.Add(ParseTypeParameter())
             if Current.Kind == SyntaxKind.CommaToken {
                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
@@ -1859,8 +1860,7 @@ open partial class Parser {
                 k == SyntaxKind.ClassKeyword ||
                 k == SyntaxKind.StructKeyword ||
                 k == SyntaxKind.QuestionToken ||
-                k == SyntaxKind
-                .DotToken {
+                k == SyntaxKind.DotToken {
                 // `init` is lexed as an identifier; consume an optional `()` pair
                 // when this identifier is the contextual `init` constraint keyword.
                 if k == SyntaxKind.IdentifierToken && Peek(ahead).Text == "init" && Peek(
@@ -1982,8 +1982,7 @@ open partial class Parser {
                         var parseNext = true
                         while parseNext &&
                             Current.Kind != SyntaxKind.CloseSquareBracketToken &&
-                            Current.Kind != SyntaxKind
-                            .EndOfFileToken {
+                            Current.Kind != SyntaxKind.EndOfFileToken {
                             nodesAndSeparators.Add(ParseTypeClause())
                             if Current.Kind == SyntaxKind.CommaToken {
                                 nodesAndSeparators.Add(MatchToken(SyntaxKind.CommaToken))
@@ -2365,8 +2364,7 @@ open partial class Parser {
         var parseNextParameter = true
         while parseNextParameter &&
             Current.Kind != SyntaxKind.CloseParenthesisToken &&
-            Current.Kind != SyntaxKind
-            .EndOfFileToken {
+            Current.Kind != SyntaxKind.EndOfFileToken {
             let parameter = ParseParameter()
             nodesAndSeparators.Add(parameter)
             if Current.Kind == SyntaxKind.CommaToken {

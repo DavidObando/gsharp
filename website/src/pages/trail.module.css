@@ -1,26 +1,39 @@
 .hero {
   padding: 4.5rem 0;
-  background: #211e24;
-  color: #faf7f2;
+  background:
+    radial-gradient(520px circle at 84% 22%, var(--gs-hero-glow-b), transparent 60%),
+    radial-gradient(560px circle at 76% 86%, var(--gs-hero-glow-c), transparent 62%),
+    radial-gradient(circle at 1px 1px, var(--gs-hero-dot) 1px, transparent 0),
+    var(--gs-hero-bg);
+  background-size: auto, auto, 24px 24px, auto;
+  color: var(--gs-hero-text);
+  border-bottom: 1px solid var(--gs-hero-border);
+}
+[data-theme='dark'] .hero {
+  background:
+    radial-gradient(540px circle at 12% 18%, var(--gs-hero-glow-a), transparent 65%),
+    radial-gradient(540px circle at 88% 82%, var(--gs-hero-glow-c), transparent 65%),
+    var(--gs-hero-bg);
+  background-size: auto;
 }
 .hero :global(.gs-eyebrow) {
-  color: #ffbf78;
+  color: var(--gs-hero-eyebrow);
 }
 .hero h1 {
   font-size: clamp(2.8rem, 6vw, 5.5rem);
   line-height: 1.05;
-  letter-spacing: -0.06em;
+  letter-spacing: -0.055em;
 }
 .lede {
   max-width: 750px;
   font-size: 1.12rem;
 }
 .hero .lede {
-  color: #d8ceca;
+  color: var(--gs-hero-muted);
   margin: 1.5rem 0 2rem;
 }
 .note {
-  color: #c8bcb9;
+  color: var(--gs-hero-muted);
   font-size: 0.8rem;
   margin: 1.5rem 0 0;
 }

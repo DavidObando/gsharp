@@ -179,6 +179,37 @@ test('all current and released articles have intentional descriptions', () => {
   }
 });
 
+test('released native features retain legacy anchors without preview-only guidance', () => {
+  const sections = [
+    ['guide/types-and-values.md', 'Native protocols', 'native-protocols-next-adr-0205'],
+    ['ref/spec.md', 'UTF-8 span literals', 'utf-8-span-literals-next'],
+    ['ref/clr-interop.md', 'Native CLR span aliases', 'native-clr-span-aliases-next'],
+    ['ref/clr-interop.md', 'Native protocol contract boundary', 'native-protocol-contract-boundary-next'],
+    ['ref/diagnostics.md', 'Fixed-array ABI imports', 'fixed-array-abi-imports-next-adr-0210-f1'],
+    ['ref/diagnostics.md', 'Native protocols', 'native-protocols-next-adr-0205'],
+    ['ref/diagnostics.md', 'Native CLR span aliases', 'native-clr-span-aliases-next-adr-0211'],
+  ];
+  for (const directory of ['docs', `versioned_docs/version-${versions[0]}`]) {
+    for (const [page, title, anchor] of sections) {
+      const source = readFileSync(path.join(site, directory, page), 'utf8');
+      assert.doesNotMatch(source, new RegExp(`^#{2,3} ${title}[^\\n]*Next`, 'm'), `${directory}/${page}`);
+      assert.ok(source.includes(`{/* #${anchor} */}`), `${directory}/${page}: legacy ${anchor}`);
+    }
+    const guide = readFileSync(path.join(site, directory, 'guide/types-and-values.md'), 'utf8')
+      .split('## Native protocols')[1].split('```')[0];
+    assert.match(guide, /available in the published SDK/);
+    assert.doesNotMatch(guide, /development feature|0\.5\.212/);
+    const spec = readFileSync(path.join(site, directory, 'ref/spec.md'), 'utf8')
+      .split('### UTF-8 span literals')[1].split('### Byte-string literals')[0];
+    assert.match(spec, /available in the published SDK/);
+    assert.doesNotMatch(spec, /unreleased compiler feature/);
+    const matrix = readFileSync(path.join(site, directory, 'ref/feature-matrix.md'), 'utf8')
+      .split('\n').find((line) => line.startsWith('| Native protocols'));
+    assert.ok(matrix);
+    assert.doesNotMatch(matrix, /\(Next\)/);
+  }
+});
+
 test('ordinary documentation links retain their version', () => {
   for (const directory of [
     'docs',
@@ -254,6 +285,28 @@ test('tutorial source and output match the canonical showcase fixture', () => {
   }
 });
 
+test('the Go bridge example matches its G# and Go samples', () => {
+  // Current docs only: the released snapshots must not change.
+  const read = (file) =>
+    readFileSync(path.join(site, '../samples', file), 'utf8').replace(/\r\n/g, '\n').trim();
+  const page = readFileSync(path.join(site, 'docs/bridges/gsharp-for-go-developers.md'), 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  );
+  assert.ok(
+    page.includes(`\`\`\`gsharp title="counter.gs"\n${read('WebsiteGo.gs')}\n\`\`\``),
+    'G# source must match WebsiteGo.gs',
+  );
+  assert.ok(
+    page.includes(`\`\`\`text\n${read('WebsiteGo.golden')}\n\`\`\``),
+    'output must match WebsiteGo.golden',
+  );
+  assert.ok(
+    page.includes(`\`\`\`go title="main.go"\n${read('GoBridge/main.go')}\n\`\`\``),
+    'Go source must match GoBridge/main.go',
+  );
+});
+
 test('the ten-pattern comparison matches its executed bundle and benchmark source', () => {
   const examples = JSON.parse(
     readFileSync(path.join(site, 'src/data/concurrency-examples.json'), 'utf8'),
@@ -327,18 +380,20 @@ test('active control-flow documentation describes supported explicit fallthrough
   }
 });
 
-test('Trail uses the release while authentic editor evidence remains explicitly historical', () => {
+test('Trail uses the release and editor captures match the current SDK and source', () => {
   const source = readFileSync(path.join(site, '../samples/Trail/Program.gs'), 'utf8').replace(/\r\n/g, '\n');
   const project = readFileSync(path.join(site, '../samples/Trail/Trail.gsproj'), 'utf8');
-  const capture = JSON.parse(readFileSync(path.join(site, 'static/img/trail-editor.json'), 'utf8'));
+  const capture = JSON.parse(
+    readFileSync(path.join(site, 'static/img/trail-editor-0.5.767.json'), 'utf8'),
+  );
   assert.ok(project.includes(`Gsharp.NET.Sdk/${release.version}`));
-  assert.equal(capture.applicationSdk, '0.4.591');
-  assert.equal(capture.extension, 'gsharplang.vscode-gsharp 0.4.591');
+  assert.equal(capture.applicationSdk, '0.5.767');
+  assert.equal(capture.extension, 'gsharplang.vscode-gsharp 0.5.767');
   assert.equal(capture.sourceSha256, createHash('sha256').update(source).digest('hex'));
   const component = readFileSync(path.join(site, 'src/components/EditorProof/index.tsx'), 'utf8');
-  assert.match(component, /Historical capture:/);
-  assert.match(component, /extension \{capture\.extension\}/);
-  assert.match(component, /application SDK\{' '\}/);
+  assert.match(component, /Captured in \{capture\.editor\}/);
+  assert.match(component, /\{capture\.extension\}/);
+  assert.match(component, /G# SDK \{capture\.applicationSdk\}/);
   for (const directory of ['docs', `versioned_docs/version-${versions[0]}`]) {
     const tutorial = readFileSync(path.join(site, directory, 'tutorials/trail.md'), 'utf8');
     assert.ok(tutorial.includes(`trail-${release.version}.zip`));

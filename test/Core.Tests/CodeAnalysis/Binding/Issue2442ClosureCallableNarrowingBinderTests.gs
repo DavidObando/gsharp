@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -347,6 +348,83 @@ func Run(box Box, data []uint8) {
 Run(Box{convertAction: nil}, []uint8{})
 `)
         Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.IsError)
+    }
+
+    @Fact
+    func DeferrableConditionalRebinding_WithEmptyPostAliases_PreservesLocalCallableInvalidation() {
+        let result = Evaluate(`
+interface IAnimal {
+    func Speak() int32;
+}
+open class Pet {}
+class Dog : Pet, IAnimal {
+    func Speak() int32 -> 1
+}
+class Cat : Pet, IAnimal {
+    func Speak() int32 -> 2
+}
+func Take(a IAnimal, b int32) int32 -> a.Speak() + b
+
+func Run(cond bool, ext () -> void) int32 {
+    var text string? = "ok"
+    let clear () -> void = () -> { text = nil }
+    var cb () -> void = clear
+    Take(
+        if cond {
+            cb = ext
+            Dog()
+        } else {
+            cb = ext
+            Cat()
+        },
+        {
+            cb = clear
+            1
+        }
+    )
+    if text != nil {
+        if cond {
+        }
+        cb()
+        return text.Length
+    }
+    return 0
+}
+
+Run(true, () -> { })
+`)
+        AssertContainsError(result, "GS0158")
+    }
+
+    @Fact
+    func BindDeferrableConditional_EmptyPostAliasesSnapshot_IsOwnedAndNotSharedAcrossCaptures() {
+        let tree = SyntaxTree.Parse(SourceText.From("let x = 1\n"))
+        let syntax = tree.Root
+        let binder = Binder(BoundScope(nil), function: nil)
+        let statementsField = typeof(Binder).GetField(
+            "statements",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+        )!!
+        let statements = cast[StatementBinder](statementsField.GetValue(binder)!!)
+        let localCallable = LocalVariableSymbol("cb", false, TypeSymbol.Object)
+        let dummy = BoundLiteralExpression(nil, value: 0, TypeSymbol.Int32)
+
+        statements.BindDeferrableConditional(syntax, deferOnFailure: true, () -> dummy)
+        statements.BindDeferrableConditional(
+            syntax,
+            deferOnFailure: false,
+            () -> {
+                let added = HashSet[VariableSymbol]()
+                added.Add(localCallable)
+                statements.SetExternalCallableAliasesFromExpression(added)
+                return dummy
+            }
+        )
+
+        statements.SetExternalCallableAliasesFromExpression(HashSet[VariableSymbol]())
+        let rollback = statements.CaptureCallArgumentPrebindRollback(syntax)
+        rollback()
+        Assert.Empty(statements.CaptureExternalCallableAliasesForExpression())
     }
 
     shared {

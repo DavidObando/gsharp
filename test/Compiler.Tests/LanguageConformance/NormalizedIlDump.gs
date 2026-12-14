@@ -39,7 +39,7 @@ import System.Text
 /// `finally`) is precisely a missing protected region.
 internal shared class NormalizedIlDump {
     /// Renders signature blobs as assembly-agnostic type names.
-    private class NameTypeProvider : ISignatureTypeProvider[string, object] {
+    private class NameTypeProvider : ISignatureTypeProvider[string, object?] {
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType +
             "[" +
             String(',', Math.Max(0, shape.Rank - 1)) +
@@ -56,11 +56,11 @@ internal shared class NormalizedIlDump {
             "<" +
             string.Join(", ", typeArguments) + ">"
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString(
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString(
             CultureInfo.InvariantCulture
         )
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString(
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString(
             CultureInfo.InvariantCulture
         )
 
@@ -97,7 +97,7 @@ internal shared class NormalizedIlDump {
 
         func GetTypeFromSpecification(
             metadataReader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> metadataReader

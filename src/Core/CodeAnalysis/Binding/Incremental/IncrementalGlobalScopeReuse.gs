@@ -63,11 +63,14 @@ import System
 /// skeletons differ and forces a full rebuild (correctness-preserving
 /// over-invalidation).
 ///
-/// The single remaining outright bail is a file containing top-level statements
-/// (the synthesized `<Main>$` entry-point body): that body is bound
-/// from (cref:BoundGlobalScope.Statements) rather than from a
-/// member-declaration node, so it is not member-addressable for re-pointing.
-/// Such a file falls back to a full rebuild.
+/// A file containing top-level statements (the synthesized `<Main>$` entry-point
+/// body) is reused only when the previous and the edited tree share their text,
+/// as successive cuts of a prefix chain do (#6178, ADR-0225 D6.6). That body is
+/// bound from (cref:BoundGlobalScope.Statements) rather than from a
+/// member-declaration node, so the reused statements keep the previous tree's
+/// syntax; with a shared text their spans and text stay valid. The globals that
+/// the statements declare are re-pointed positionally. Otherwise such a file
+/// falls back to a full rebuild.
 internal shared class IncrementalGlobalScopeReuse {
     private enum EventAccessorKind {
         Add,
@@ -90,13 +93,26 @@ internal shared class IncrementalGlobalScopeReuse {
     /// @param previousTree The file's syntax tree before the edit.
     /// @param updatedTree The file's freshly parsed syntax tree after the edit.
     /// @returns `true` when the edit was a supported body-only change and reuse was applied.
-    func TryRepointBodyOnlyEdit($scope BoundGlobalScope?, previousTree SyntaxTree?, updatedTree SyntaxTree?) bool {
+    func TryRepointBodyOnlyEdit(
+        $scope BoundGlobalScope?,
+        previousTree SyntaxTree?,
+        updatedTree SyntaxTree?,
+        allowPartialTypes bool = false
+    ) bool {
         if $scope == nil || previousTree == nil || updatedTree == nil {
             return false
         }
         // Chained (REPL) scopes are not produced by the language server; reuse
         // only the single-link shape the LSP builds.
         if $scope.Previous != nil || $scope.HasNativeProtocols {
+            return false
+        }
+        let previousScan = SyntaxTreeDeclarationScan.Get(previousTree)
+        let updatedScan = SyntaxTreeDeclarationScan.Get(updatedTree)
+        previousScan.EnsureBodyFacts()
+        updatedScan.EnsureBodyFacts()
+        // Inclusion can change declaration-time iterator classification inside an otherwise body-only edit.
+        if previousScan.HasConditionalInclusion || updatedScan.HasConditionalInclusion {
             return false
         }
         let previousText SourceText? = previousTree.Text
@@ -107,7 +123,25 @@ internal shared class IncrementalGlobalScopeReuse {
         // The edited file must not contain any construct this phase cannot
         // re-point soundly (top-level statements only — see remarks). Reject on
         // either side.
-        if ContainsUnsupportedConstruct(previousTree) || ContainsUnsupportedConstruct(updatedTree) {
+        // #6178: top-level statements are supported only when both trees share their text, which successive
+        // cuts of one prefix chain do (ADR-0225 D6.6). The bound global statements then keep valid spans
+        // and the same text, and the skeleton check below proves that the statements did not change.
+        let hasTopLevel = previousScan.HasTopLevelStatements || updatedScan.HasTopLevelStatements
+        let sharesText = hasTopLevel && object.ReferenceEquals(previousText, updatedText) &&
+            ReusableGlobalStatements($scope, previousTree, updatedTree, previousScan, updatedScan)
+        if (hasTopLevel && !sharesText) ||
+            (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
+            return false
+        }
+        // Check cross-body top-level dependencies even when the edited tree is declarations-only (#6178).
+        if !hasTopLevel &&
+            AreTopLevelCallEffectsAffectedByEdit(
+            $scope.TopLevelCallEffects,
+            previousTree,
+            updatedTree,
+            previousScan,
+            updatedScan
+        ) {
             return false
         }
         // Blank out every body-bearing member body and require everything else —
@@ -115,29 +149,62 @@ internal shared class IncrementalGlobalScopeReuse {
         // enum members, delegate signatures, struct/interface headers — to be
         // byte-identical. A signature edit, added/removed member, or any
         // non-body change makes the skeletons differ.
-        let previousSkeleton string? = BuildSkeleton(previousText, CollectBodySpans(previousTree))
-        let updatedSkeleton string? = BuildSkeleton(updatedText, CollectBodySpans(updatedTree))
+        let previousSkeleton string? = BuildSkeleton(previousText, previousScan.BodySpans)
+        let updatedSkeleton string? = BuildSkeleton(updatedText, updatedScan.BodySpans)
         if previousSkeleton == nil || updatedSkeleton == nil {
             return false
         }
         if !string.Equals(previousSkeleton, updatedSkeleton, StringComparison.Ordinal) {
             return false
         }
+        let conditionalCompilation = $scope.ConditionalCompilation
+        if conditionalCompilation == nil {
+            return false
+        }
+        let structuralDiagnostics = DiagnosticBag()
+        conditionalCompilation.Validate(updatedTree, structuralDiagnostics)
+        if structuralDiagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {
+            return false
+        }
         // Skeleton equality guarantees identical structure, hence identical
         // per-kind declaration counts and ordering. Build a positional map for
         // each declaration kind; defensively assert matching counts.
-        if !TryBuildPositionalMap[ImportSyntax](previousTree, updatedTree, out var importMap) ||
-            !TryBuildPositionalMap[FunctionDeclarationSyntax](previousTree, updatedTree, out var functionMap) ||
-            !TryBuildPositionalMap[StructDeclarationSyntax](previousTree, updatedTree, out var structMap) ||
-            !TryBuildPositionalMap[InterfaceDeclarationSyntax](previousTree, updatedTree, out var interfaceMap) ||
-            !TryBuildPositionalMap[ConstructorDeclarationSyntax](previousTree, updatedTree, out var constructorMap) ||
-            !TryBuildPositionalMap[DeinitDeclarationSyntax](previousTree, updatedTree, out var deinitMap) ||
-            !TryBuildPositionalMap[FieldDeclarationSyntax](previousTree, updatedTree, out var fieldMap) ||
-            !TryBuildPositionalMap[PropertyDeclarationSyntax](previousTree, updatedTree, out var propertyMap) ||
-            !TryBuildPositionalMap[EventDeclarationSyntax](previousTree, updatedTree, out var eventMap) ||
-            !TryBuildPositionalMap[EnumDeclarationSyntax](previousTree, updatedTree, out var enumMap) ||
-            !TryBuildPositionalMap[DelegateDeclarationSyntax](previousTree, updatedTree, out var delegateMap) ||
-            !TryBuildPositionalMap[TypeAliasDeclarationSyntax](previousTree, updatedTree, out var typeAliasMap) {
+        if !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Imports, updatedScan.Imports, out var importMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Functions,
+            updatedScan.Functions,
+            out var functionMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Structs, updatedScan.Structs, out var structMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Interfaces,
+            updatedScan.Interfaces,
+            out var interfaceMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Constructors,
+            updatedScan.Constructors,
+            out var constructorMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Deinits, updatedScan.Deinits, out var deinitMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Fields, updatedScan.Fields, out var fieldMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Properties,
+            updatedScan.Properties,
+            out var propertyMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Events, updatedScan.Events, out var eventMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Enums, updatedScan.Enums, out var enumMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Delegates,
+            updatedScan.Delegates,
+            out var delegateMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.TypeAliases,
+            updatedScan.TypeAliases,
+            out var typeAliasMap
+        ) {
             return false
         }
         // Reusing the prior scope keeps the prior (signature-level) diagnostics
@@ -160,8 +227,10 @@ internal shared class IncrementalGlobalScopeReuse {
         // ---- Phase 1: gather every reused member whose backing syntax belongs
         // to the edited file, validating that each maps to a positional
         // counterpart. Nothing is mutated yet; on any unmapped member we bail.
+        let treeIndex = $scope.GetOrBuildTreeIndex()
+        let treeMembers = treeIndex.GetMembers(previousTree)
         let importsToRepoint = List[(Symbol ImportSymbol, Updated ImportSyntax)]()
-        for import_ in $scope.Imports {
+        for import_ in treeMembers.Imports {
             let declaration = import_.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -172,7 +241,7 @@ internal shared class IncrementalGlobalScopeReuse {
             importsToRepoint.Add((import_, updated))
         }
         let functionsToRepoint = List[(Symbol FunctionSymbol, Updated FunctionDeclarationSyntax)]()
-        for function in EnumerateFunctionSymbols($scope) {
+        for function in treeMembers.Functions {
             let declaration FunctionDeclarationSyntax? = function.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -183,29 +252,80 @@ internal shared class IncrementalGlobalScopeReuse {
             functionsToRepoint.Add((function, updated))
         }
         let structsToRepoint = List[(Symbol StructSymbol, Updated StructDeclarationSyntax)]()
-        for structSymbol in $scope.Structs {
-            let declaration StructDeclarationSyntax? = structSymbol.Declaration
-            if declaration == nil || declaration.SyntaxTree != previousTree {
-                continue
+        let partialStructsToRepoint = Dictionary[
+            StructSymbol,
+            List[(OldPart StructDeclarationSyntax, NewPart StructDeclarationSyntax)]
+        ](ReferenceEqualityComparer.Instance)
+        let partialInterfacesToRepoint = Dictionary[
+            InterfaceSymbol,
+            List[(OldPart InterfaceDeclarationSyntax, NewPart InterfaceDeclarationSyntax)]
+        ](ReferenceEqualityComparer.Instance)
+        if allowPartialTypes {
+            for pair in structMap {
+                let oldPart = pair.Key
+                let newPart = pair.Value
+                if !treeIndex.TryGetStructForPart(oldPart, out var structSym) || structSym == nil {
+                    continue
+                }
+                if structSym.Declaration is {} baseDecl {
+                    if baseDecl.PartialPartLocations.Length > 1 {
+                        if !partialStructsToRepoint.TryGetValue(structSym, out var partList) {
+                            partList = List[(StructDeclarationSyntax, StructDeclarationSyntax)]()
+                            partialStructsToRepoint.Add(structSym, partList)
+                        }
+                        partList.Add((oldPart, newPart))
+                    } else if object.ReferenceEquals(baseDecl.SyntaxTree, previousTree) {
+                        if !TryMapStruct(baseDecl, structMap, out var updated) {
+                            return false
+                        }
+                        structsToRepoint.Add((structSym, updated))
+                    }
+                }
             }
-            if !TryMapStruct(declaration, structMap, out var updated) {
-                return false
+        } else {
+            for structSymbol in treeMembers.Structs {
+                let declaration StructDeclarationSyntax? = structSymbol.Declaration
+                if declaration == nil || declaration.SyntaxTree != previousTree {
+                    continue
+                }
+                if !TryMapStruct(declaration, structMap, out var updated) {
+                    return false
+                }
+                structsToRepoint.Add((structSymbol, updated))
             }
-            structsToRepoint.Add((structSymbol, updated))
         }
         let interfacesToRepoint = List[(Symbol InterfaceSymbol, Updated InterfaceDeclarationSyntax)]()
-        for interfaceSymbol in $scope.Interfaces {
-            let declaration InterfaceDeclarationSyntax? = interfaceSymbol.Declaration
-            if declaration == nil || declaration.SyntaxTree != previousTree {
-                continue
+        if allowPartialTypes {
+            for pair in interfaceMap {
+                let oldPart = pair.Key
+                let newPart = pair.Value
+                if !treeIndex.TryGetInterfaceForPart(oldPart, out var ifaceSym) || ifaceSym == nil {
+                    continue
+                }
+                if ifaceSym.Declaration.PartialPartLocations.Length > 1 {
+                    if !partialInterfacesToRepoint.TryGetValue(ifaceSym, out var partList) {
+                        partList = List[(InterfaceDeclarationSyntax, InterfaceDeclarationSyntax)]()
+                        partialInterfacesToRepoint.Add(ifaceSym, partList)
+                    }
+                    partList.Add((oldPart, newPart))
+                } else if object.ReferenceEquals(ifaceSym.Declaration.SyntaxTree, previousTree) {
+                    interfacesToRepoint.Add((ifaceSym, newPart))
+                }
             }
-            if !interfaceMap.TryGetValue(declaration, out var updated) {
-                return false
+        } else {
+            for interfaceSymbol in treeMembers.Interfaces {
+                let declaration InterfaceDeclarationSyntax? = interfaceSymbol.Declaration
+                if declaration == nil || declaration.SyntaxTree != previousTree {
+                    continue
+                }
+                if !interfaceMap.TryGetValue(declaration, out var updated) {
+                    return false
+                }
+                interfacesToRepoint.Add((interfaceSymbol, updated))
             }
-            interfacesToRepoint.Add((interfaceSymbol, updated))
         }
         let enumsToRepoint = List[(Symbol EnumSymbol, Updated EnumDeclarationSyntax)]()
-        for enumSymbol in $scope.Enums {
+        for enumSymbol in treeMembers.Enums {
             let declaration EnumDeclarationSyntax? = enumSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -216,7 +336,7 @@ internal shared class IncrementalGlobalScopeReuse {
             enumsToRepoint.Add((enumSymbol, updated))
         }
         let delegatesToRepoint = List[(Symbol DelegateTypeSymbol, Updated DelegateDeclarationSyntax)]()
-        for delegateSymbol in $scope.Delegates {
+        for delegateSymbol in treeMembers.Delegates {
             let declaration DelegateDeclarationSyntax? = delegateSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -227,7 +347,7 @@ internal shared class IncrementalGlobalScopeReuse {
             delegatesToRepoint.Add((delegateSymbol, updated))
         }
         let typeAliasesToRepoint = List[(Symbol TypeAliasSymbol, Updated TypeAliasDeclarationSyntax)]()
-        for aliasSymbol in $scope.DeclaredTypeAliases {
+        for aliasSymbol in treeMembers.TypeAliases {
             let declaration TypeAliasDeclarationSyntax? = aliasSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -236,6 +356,36 @@ internal shared class IncrementalGlobalScopeReuse {
                 return false
             }
             typeAliasesToRepoint.Add((aliasSymbol, updated))
+        }
+        // #6178: the globals that top-level statements declare map positionally: the skeleton check proved
+        // that the statements are the same text, so their nodes are the same in document order.
+        let globalsToRepoint = List[(Symbol VariableSymbol, Updated SyntaxNode)]()
+        let previousGlobalNodes = GlobalStatementNodes(previousTree)
+        let updatedGlobalNodes = GlobalStatementNodes(updatedTree)
+        if previousGlobalNodes.Count != updatedGlobalNodes.Count {
+            return false
+        }
+        if previousGlobalNodes.Count > 0 {
+            let globalMap = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
+            for var i = 0; i < previousGlobalNodes.Count; i++ {
+                let before = previousGlobalNodes[i]
+                let after = updatedGlobalNodes[i]
+                if before.Kind != after.Kind ||
+                    before.Span.Start != after.Span.Start ||
+                    before.Span.Length != after.Span.Length {
+                    return false
+                }
+                globalMap[before] = after
+            }
+            for variable in treeMembers.Variables {
+                if variable.DeclaringSyntax is not{} declaration || declaration.SyntaxTree != previousTree {
+                    continue
+                }
+                if !globalMap.TryGetValue(declaration, out var updatedDeclaration) {
+                    return false
+                }
+                globalsToRepoint.Add((variable, updatedDeclaration))
+            }
         }
         let constructorsToRepoint = List[(Symbol ConstructorSymbol, Updated ConstructorDeclarationSyntax)]()
         let deinitsToRepoint = List[(Symbol DeinitSymbol, Updated DeinitDeclarationSyntax)]()
@@ -257,7 +407,7 @@ internal shared class IncrementalGlobalScopeReuse {
                 Raise BlockStatementSyntax?
             )
         ]()
-        for structSymbol in $scope.Structs {
+        for structSymbol in treeMembers.MemberBearingStructs {
             for field in structSymbol.Fields.Concat(structSymbol.StaticFields).Concat(structSymbol.ConstFields) {
                 let declaration SyntaxNode? = field.Declaration
                 if declaration == nil || declaration.SyntaxTree != previousTree {
@@ -297,11 +447,11 @@ internal shared class IncrementalGlobalScopeReuse {
             }
             // Destructor (ADR-0068 / issue #698).
             let deinit = structSymbol.Deinitializer
-            if deinit?.Declaration != nil && deinit!!.Declaration.SyntaxTree == previousTree {
-                if !deinitMap.TryGetValue(deinit!!.Declaration, out var updated) {
+            if deinit?.Declaration != nil && deinit.Declaration.SyntaxTree == previousTree {
+                if !deinitMap.TryGetValue(deinit.Declaration, out var updated) {
                     return false
                 }
-                deinitsToRepoint.Add((deinit!!, updated))
+                deinitsToRepoint.Add((deinit, updated))
             }
             // Computed-property accessor bodies (ADR-0051), instance + static.
             for prop in EnumerateProperties(structSymbol) {
@@ -342,7 +492,7 @@ internal shared class IncrementalGlobalScopeReuse {
                 eventsToRepoint.Add((ev, updated, newAdd, newRemove, newRaise))
             }
         }
-        for interfaceSymbol in $scope.Interfaces {
+        for interfaceSymbol in treeMembers.MemberBearingInterfaces {
             for field in interfaceSymbol.StaticFields.Concat(interfaceSymbol.ConstFields) {
                 let declaration SyntaxNode? = field.Declaration
                 if declaration == nil || declaration.SyntaxTree != previousTree {
@@ -401,6 +551,9 @@ internal shared class IncrementalGlobalScopeReuse {
         for (symbol, updated) in importsToRepoint {
             symbol.RepointDeclaration(updated)
         }
+        for (symbol, updated) in globalsToRepoint {
+            symbol.RepointDeclaration(updated)
+        }
         for (symbol, updated) in functionsToRepoint {
             symbol.RepointDeclaration(updated)
         }
@@ -434,11 +587,42 @@ internal shared class IncrementalGlobalScopeReuse {
             symbol.RaiseBodySyntax = raise
         }
         for (symbol, updated) in structsToRepoint {
+            let oldDecl = symbol.Declaration
             symbol.RepointDeclaration(updated)
+            if oldDecl != nil {
+                treeIndex.UpdateStructDeclarationMapping(oldDecl, updated, symbol, oldDecl, updated)
+            }
         }
         for (symbol, updated) in interfacesToRepoint {
+            let oldDecl = symbol.Declaration
             symbol.RepointDeclaration(updated)
+            treeIndex.UpdateInterfaceDeclarationMapping(oldDecl, updated, symbol, oldDecl, updated)
         }
+        for kv in partialStructsToRepoint {
+            let structSym = kv.Key
+            let parts = kv.Value
+            if structSym.Declaration is {} oldMerged && parts.Count > 0 {
+                let updatedMerged = IncrementalForkPlanner.BuildUpdatedPartialStructDeclaration(oldMerged, parts)
+                structSym.RepointDeclaration(updatedMerged)
+                for (oldPart, newPart) in parts {
+                    treeIndex.UpdateStructDeclarationMapping(oldMerged, updatedMerged, structSym, oldPart, newPart)
+                }
+            }
+        }
+        for kv in partialInterfacesToRepoint {
+            let ifaceSym = kv.Key
+            let parts = kv.Value
+            if parts.Count > 0 {
+                let oldMerged = ifaceSym.Declaration
+                let updatedMerged = IncrementalForkPlanner.BuildUpdatedPartialInterfaceDeclaration(oldMerged, parts)
+                ifaceSym.RepointDeclaration(updatedMerged)
+                for (oldPart, newPart) in parts {
+                    treeIndex.UpdateInterfaceDeclarationMapping(oldMerged, updatedMerged, ifaceSym, oldPart, newPart)
+                }
+            }
+        }
+        treeIndex.RepointTree(previousTree, updatedTree)
+        $scope.RepointCachedParentScopeImports(previousTree, updatedTree)
         return true
     }
 
@@ -525,23 +709,333 @@ internal shared class IncrementalGlobalScopeReuse {
         }
     }
 
-    private func ContainsUnsupportedConstruct(tree SyntaxTree) bool {
+    private func HasConditionalInclusion(tree SyntaxTree) bool {
+        for node in tree.Root.DescendantNodesAndSelf() {
+            if node is AnnotationSyntax annotation && ConditionalCompilationMap.IsIf(annotation) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // #6178: the reused global statements keep their bound form, so nothing that the open body can change
+    // may affect them. A suspending function (ADR-0174) can change how a retained call of it is bound, a
+    // return type that a body infers can change with the open body, and cross-body narrowing or non-null
+    // return dependencies in top-level statements can change when a member body changes.
+    private func ReusableGlobalStatements(
+        $scope BoundGlobalScope,
+        previousTree SyntaxTree,
+        updatedTree SyntaxTree,
+        previousScan SyntaxTreeDeclarationScan,
+        updatedScan SyntaxTreeDeclarationScan
+    ) bool {
+        if !previousScan.HasTopLevelStatements || !updatedScan.HasTopLevelStatements {
+            return false
+        }
+        if AreTopLevelCallEffectsAffectedByEdit(
+            $scope.TopLevelCallEffects,
+            previousTree,
+            updatedTree,
+            previousScan,
+            updatedScan
+        ) {
+            return false
+        }
+        // Both cuts must either keep every later declaration in a member body, or both be under
+        // PrefixRemainder.Nothing inside the same open member body strictly after all top-level statements.
+        let bothKeepDeclarations = KeepsEveryLaterDeclaration(previousTree) && KeepsEveryLaterDeclaration(updatedTree)
+        let bothNothingInSameOpenMember = IsNothingInOpenMemberAfterGlobals(previousTree, previousScan) &&
+            IsNothingInOpenMemberAfterGlobals(updatedTree, updatedScan) &&
+            previousScan.OpenMemberBodyStart == updatedScan.OpenMemberBodyStart
+        if !bothKeepDeclarations && !bothNothingInSameOpenMember {
+            return false
+        }
+        let treeIndex = $scope.GetOrBuildTreeIndex()
+        if treeIndex.HasAnySuspendingFunction || treeIndex.HasAnyReturnTypeInferred {
+            return false
+        }
+        if previousScan.HasInferredAnonymousReturn ||
+            updatedScan.HasInferredAnonymousReturn ||
+            previousScan.HasYieldStatement ||
+            updatedScan.HasYieldStatement ||
+            previousScan.HasAsyncSequenceYieldFunction ||
+            updatedScan.HasAsyncSequenceYieldFunction ||
+            previousScan.HasSuspensionSyntax ||
+            updatedScan.HasSuspensionSyntax {
+            return false
+        }
+        return true
+    }
+
+    internal func KeepsEveryLaterDeclaration(tree SyntaxTree) bool {
+        return tree.Prefix is {} cut &&
+            cut.Remainder == PrefixRemainder.KeepDeclarations &&
+            !cut.LaterDeclarationsPossible &&
+            !cut.LaterOverloadsPossible
+    }
+
+    internal func IsNothingInOpenMemberAfterGlobals(tree SyntaxTree, scan SyntaxTreeDeclarationScan) bool {
+        return tree.Prefix is {} cut &&
+            cut.Remainder == PrefixRemainder.Nothing &&
+            scan.OpenMemberBodyStart >= 0 &&
+            scan.MaxTopLevelStatementEnd <= scan.OpenMemberBodyStart
+    }
+
+    /// Returns `true` when any member body changed between [`oldTree`](paramref) and [`newTree`](paramref)
+    /// can affect cross-body narrowing, non-null return, or written-field queries recorded while binding
+    /// top-level statements (#6178).
+    internal func AreTopLevelCallEffectsAffectedByEdit(
+        topLevelEffects CallEffectDependencySnapshot?,
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        oldScan SyntaxTreeDeclarationScan,
+        newScan SyntaxTreeDeclarationScan
+    ) bool {
+        if topLevelEffects == nil || topLevelEffects.IsEmpty {
+            return false
+        }
+        if !topLevelEffects.WrittenFieldNameQueries.IsEmpty {
+            return true
+        }
+        let oldBodies = oldScan.OuterBodySpans
+        let newBodies = newScan.OuterBodySpans
+        if oldBodies.Count != newBodies.Count {
+            return true
+        }
+        let oldText = oldTree.Text
+        let newText = newTree.Text
+        if oldText == nil || newText == nil {
+            return true
+        }
+        let sameText = object.ReferenceEquals(oldText, newText)
+        let oldCut = oldTree.Prefix
+        let newCut = newTree.Prefix
+        let changedBodyPairs = List[(OldSpan TextSpan, NewSpan TextSpan, NewIndex int32)]()
+        for var i = 0; i < oldBodies.Count; i++ {
+            let oldSpan = oldBodies[i]
+            let newSpan = newBodies[i]
+            let touchedByCut = (oldCut != nil && oldSpan.Start <= oldCut.Cut && oldCut.Cut <= oldSpan.End) ||
+                (newCut != nil && newSpan.Start <= newCut.Cut && newCut.Cut <= newSpan.End)
+            if touchedByCut || !BodyTextEquals(oldText, oldSpan, newText, newSpan, sameText) {
+                changedBodyPairs.Add((oldSpan, newSpan, i))
+            }
+        }
+        if changedBodyPairs.Count == 0 {
+            return false
+        }
+        let changedOldBodies = List[TextSpan](changedBodyPairs.Count)
+        for item in changedBodyPairs {
+            changedOldBodies.Add(item.OldSpan)
+        }
+        using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
+        for pair in topLevelEffects.Summaries {
+            let slot = pair.Value
+            if slot.OverridesNoSeq != nil || slot.OverridesSeq != nil {
+                return true
+            }
+            if FunctionOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                return true
+            }
+        }
+        for pair in topLevelEffects.NonNullReturnQueries {
+            if FunctionOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                if TryFindCorrespondingNewFunctionBody(pair.Key, oldTree, oldScan, newScan, out var newBody) &&
+                    newBody != nil &&
+                    !MayChangeNonNullReturnProof(pair.Key, pair.Value.ReturnsNonNull, newBody) {
+                    continue
+                }
+                return true
+            }
+        }
+        for pair in topLevelEffects.StructRefDependents {
+            if StructOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryFindCorrespondingNewFunctionBody(
+        fn FunctionSymbol,
+        oldTree SyntaxTree,
+        oldScan SyntaxTreeDeclarationScan,
+        newScan SyntaxTreeDeclarationScan,
+        out newBody BlockStatementSyntax?
+    ) bool {
+        newBody = nil
+        if fn.Declaration is not{} oldDecl || !object.ReferenceEquals(oldDecl.SyntaxTree, oldTree) {
+            return false
+        }
+        if oldScan.Functions.Count != newScan.Functions.Count {
+            return false
+        }
+        for var i = 0; i < oldScan.Functions.Count; i++ {
+            if object.ReferenceEquals(oldScan.Functions[i], oldDecl) {
+                newBody = newScan.Functions[i].Body
+                return newBody != nil
+            }
+        }
+        return false
+    }
+
+    private func MayChangeNonNullReturnProof(
+        fn FunctionSymbol,
+        previousResult bool,
+        newBody BlockStatementSyntax
+    ) bool {
+        if fn.Type.IsStatedNullable {
+            return previousResult
+        }
+        let typeName = fn.Type.Name
+        let isStructReturn = fn.Type is StructSymbol
+        var returnCount = 0
+        var hasShadowingLocal = false
+        var allGuaranteedNonNull = true
+        var anyNeedsScopeCheck = false
+        let stack = Stack[SyntaxNode]()
+        stack.Push(newBody)
+        while stack.Count > 0 {
+            let node = stack.Pop()
+            if node is VariableDeclarationSyntax variable && string.Equals(
+                variable.Identifier.ValueText,
+                typeName,
+                StringComparison.Ordinal
+            ) {
+                hasShadowingLocal = true
+            } else if node is ReturnStatementSyntax ret {
+                returnCount++
+                if ret.Expression is LiteralExpressionSyntax literal && literal.Value != nil {
+                    // Guaranteed non-null without scope lookup.
+
+                } else if isStructReturn &&
+                    ret.Expression is CallExpressionSyntax call &&
+                    call.Callee == nil &&
+                    call.NullableQuestionToken == nil &&
+                    string.Equals(call.Identifier.ValueText, typeName, StringComparison.Ordinal) {
+                    anyNeedsScopeCheck = true
+                } else {
+                    allGuaranteedNonNull = false
+                }
+            }
+            let count = node.ChildCount
+            for var i = count - 1; i >= 0; i-- {
+                let child = node.GetChild(i)
+                if !(child is SyntaxToken) {
+                    stack.Push(child)
+                }
+            }
+        }
+        if hasShadowingLocal || returnCount == 0 || !allGuaranteedNonNull {
+            return previousResult
+        }
+        if anyNeedsScopeCheck {
+            return true
+        }
+        return !previousResult
+    }
+
+    private func BodyTextEquals(
+        oldText SourceText,
+        oldSpan TextSpan,
+        newText SourceText,
+        newSpan TextSpan,
+        sameText bool
+    ) bool {
+        if oldSpan.Length != newSpan.Length {
+            return false
+        }
+        if sameText && oldSpan.Start == newSpan.Start {
+            return true
+        }
+        let len = oldSpan.Length
+        let oStart = oldSpan.Start
+        let nStart = newSpan.Start
+        for var i = 0; i < len; i++ {
+            if oldText[oStart + i] != newText[nStart + i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func FunctionOverlapsChangedBodies(
+        fn FunctionSymbol,
+        oldTree SyntaxTree,
+        changedOldBodies List[TextSpan]
+    ) bool {
+        let decl SyntaxNode? = fn.Declaration
+        if decl == nil {
+            // Computed property/event accessors, constructors, and deinitializers have no
+            // FunctionDeclarationSyntax; invalidate conservatively whenever any body changed (#6178).
+            return true
+        }
+        if !object.ReferenceEquals(decl.SyntaxTree, oldTree) {
+            return false
+        }
+        let span = decl.Span
+        for changed in changedOldBodies {
+            if span.Start <= changed.End && changed.Start <= span.End {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func StructOverlapsChangedBodies(
+        structSym StructSymbol,
+        oldTree SyntaxTree,
+        changedOldBodies List[TextSpan]
+    ) bool {
+        let decl = structSym.Declaration
+        if decl == nil {
+            return false
+        }
+        if object.ReferenceEquals(decl.SyntaxTree, oldTree) {
+            let span = decl.Span
+            for changed in changedOldBodies {
+                if span.Start <= changed.End && changed.Start <= span.End {
+                    return true
+                }
+            }
+        }
+        if !decl.PartialPartLocations.IsDefaultOrEmpty {
+            for loc in decl.PartialPartLocations {
+                if object.ReferenceEquals(loc.Text, oldTree.Text) || SourcePathIdentity.AreSame(
+                    loc.FileName,
+                    oldTree.Text?.FileName
+                ) {
+                    for changed in changedOldBodies {
+                        if loc.Span.Start <= changed.End && changed.Start <= loc.Span.End {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func ContainsUnsupportedConstruct(
+        tree SyntaxTree,
+        allowTopLevelStatements bool,
+        allowPartialTypes bool = false
+    ) bool {
         for node in Descendants(tree.Root) {
             // Top-level statements feed the synthesized <Main>$ entry-point body,
             // which is bound from BoundGlobalScope.Statements rather than from a
-            // member-declaration node — so it cannot be re-pointed. Bail.
-            if node is GlobalStatementSyntax {
+            // member-declaration node, so its bound statements keep the syntax of
+            // the previous tree. That is sound only when both trees share their
+            // text (#6178); otherwise bail.
+            if node is GlobalStatementSyntax && !allowTopLevelStatements {
                 return true
             }
+
             // ADR-0144: a `partial` type's symbol is bound from ONE synthetic
             // declaration that PartialTypeMerger builds by merging every part
-            // (across files) during the full bind. The body-only positional
-            // re-point maps this file's raw declarations onto reused symbols, so
-            // a raw partial part cannot be re-pointed onto the merged symbol
-            // soundly (and the sibling parts in other files are not represented
-            // here). Fall back to a full rebuild for any file containing a
-            // partial part.
-            if (
+            // (across files) during the full bind. Unless [`allowPartialTypes`](paramref)
+            // is set (prefix-bind chains, #6426), fall back to a full rebuild or fork.
+            if !allowPartialTypes &&
+                (
                 node is StructDeclarationSyntax and
                     {IsPartial: true} or
                     InterfaceDeclarationSyntax and
@@ -591,31 +1085,11 @@ internal shared class IncrementalGlobalScopeReuse {
         .Length == right
         .Fields
         .Length &&
-        left
-        .Properties
-        .Length == right
-        .Properties
-        .Length &&
-        left
-        .Events
-        .Length == right
-        .Events
-        .Length &&
-        left
-        .Methods
-        .Length == right
-        .Methods
-        .Length &&
-        left
-        .NestedTypes
-        .Length == right
-        .NestedTypes
-        .Length &&
-        left
-        .SharedInitializers
-        .Length == right
-        .SharedInitializers
-        .Length &&
+        left.Properties.Length == right.Properties.Length &&
+        left.Events.Length == right.Events.Length &&
+        left.Methods.Length == right.Methods.Length &&
+        left.NestedTypes.Length == right.NestedTypes.Length &&
+        left.SharedInitializers.Length == right.SharedInitializers.Length &&
         (left.SharedBlock?.Methods.Length ?? -1) == (right.SharedBlock?.Methods.Length ?? -1) &&
         (left.SharedBlock?.Fields.Length ?? -1) == (right.SharedBlock?.Fields.Length ?? -1)
 
@@ -647,12 +1121,12 @@ internal shared class IncrementalGlobalScopeReuse {
     /// bodies and explicit event accessor bodies. Bodies nested inside another
     /// collected body (e.g. a local function) are naturally subsumed by the
     /// outer span and skipped by (cref:BuildSkeleton).
-    private func CollectBodySpans(tree SyntaxTree) List[TextSpan] {
+    internal func CollectBodySpans(tree SyntaxTree) List[TextSpan] {
         let spans = List[TextSpan]()
         for node in Descendants(tree.Root) {
             switch node {
                 case function is FunctionDeclarationSyntax when function.Body != nil {
-                    spans.Add(function.Body!!.Span)
+                    spans.Add(function.Body.Span)
                 }
                 case ctor is ConstructorDeclarationSyntax when ctor.Body != nil {
                     spans.Add(ctor.Body.Span)
@@ -661,10 +1135,24 @@ internal shared class IncrementalGlobalScopeReuse {
                     spans.Add(deinit.Body.Span)
                 }
                 case propAccessor is PropertyAccessorSyntax when propAccessor.Body != nil {
-                    spans.Add(propAccessor.Body!!.Span)
+                    spans.Add(propAccessor.Body.Span)
                 }
                 case eventAccessor is EventAccessorSyntax when eventAccessor.Body != nil {
-                    spans.Add(eventAccessor.Body!!.Span)
+                    spans.Add(eventAccessor.Body.Span)
+                }
+            }
+        }
+        // ADR-0225 D6.6: the open body of a prefix tree ends at the cut. The text that the bind removed
+        // after the cut belongs to the body, so that two cuts in one body give the same skeleton.
+        if tree.Prefix is {} prefixCut {
+            let removedEnd = if prefixCut.Remainder == PrefixRemainder.Nothing || !prefixCut.HasKeptText {
+                tree.Text.Length
+            } else {
+                prefixCut.KeptStart
+            }
+            for var i = 0; i < spans.Count; i++ {
+                if spans[i].End == prefixCut.Cut && removedEnd > prefixCut.Cut {
+                    spans[i] = TextSpan.FromBounds(spans[i].Start, removedEnd)
                 }
             }
         }
@@ -672,7 +1160,7 @@ internal shared class IncrementalGlobalScopeReuse {
         return spans
     }
 
-    private func BuildSkeleton(text SourceText, bodySpans List[TextSpan]) string {
+    internal func BuildSkeleton(text SourceText, bodySpans List[TextSpan]) string {
         let builder = StringBuilder()
         var position = 0
         for span in bodySpans {
@@ -719,6 +1207,26 @@ internal shared class IncrementalGlobalScopeReuse {
             }
         }
         return nil
+    }
+
+    // The nodes of the top-level statements of [`tree`](paramref), in document order.
+    internal func GlobalStatementNodes(tree SyntaxTree) List[SyntaxNode] {
+        let nodes = List[SyntaxNode]()
+        for member in tree.Root.Members {
+            if member is GlobalStatementSyntax global {
+                AddInOrder(global, nodes)
+            }
+        }
+        return nodes
+    }
+
+    private func AddInOrder(node SyntaxNode, nodes List[SyntaxNode]) {
+        nodes.Add(node)
+        for child in node.GetChildren() {
+            if child != nil {
+                AddInOrder(child, nodes)
+            }
+        }
     }
 
     private func Descendants(root SyntaxNode) sequence[SyntaxNode] {

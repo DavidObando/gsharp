@@ -220,6 +220,25 @@ inner.Ping()`
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let metadata = pe.GetMetadataReader()
+            if RuntimeAsyncTestHarness.IsEnabled {
+                let asyncMain = metadata
+                    .MethodDefinitions
+                    .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
+                    .Single(
+                    (method MethodDefinition) -> metadata.GetString(method.Name) == "<Main>$$Async" &&
+                        (int32(method.ImplAttributes) & 0x2000) != 0
+                )
+                let body = pe.GetMethodBody(asyncMain.RelativeVirtualAddress)
+                let cleanupRegions = body
+                    .ExceptionRegions
+                    .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally)
+                    .ToArray()
+                Assert.Contains(
+                    cleanupRegions,
+                    (outer ExceptionRegion) -> cleanupRegions.Any((inner ExceptionRegion) -> Contains(outer, inner))
+                )
+                return
+            }
             let moveNext = metadata
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))
@@ -234,17 +253,15 @@ inner.Ping()`
                 .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
                 .Single((method MethodDefinition) -> metadata.GetString(method.Name) == "MoveNext")
             let body = pe.GetMethodBody(moveNext.RelativeVirtualAddress)
+            // Issue #6476: synchronous finally blocks (including `using let` disposal) stay
+            // native `Finally` regions guarded across suspension inside MoveNext's outer catch.
             let cleanupRegions = body
                 .ExceptionRegions
-                .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Catch)
+                .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally)
                 .ToArray()
             Assert.Contains(
                 cleanupRegions,
-                (outer ExceptionRegion) -> cleanupRegions.Any(
-                    (middle ExceptionRegion) -> Contains(outer, middle) && cleanupRegions.Any(
-                        (inner ExceptionRegion) -> Contains(middle, inner)
-                    )
-                )
+                (outer ExceptionRegion) -> cleanupRegions.Any((inner ExceptionRegion) -> Contains(outer, inner))
             )
         } finally {
             Directory.Delete(Path.GetDirectoryName(assemblyPath)!!, recursive: true)

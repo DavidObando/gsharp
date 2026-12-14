@@ -119,9 +119,7 @@ internal shared class MagicCollectionZeroValue {
         type is RectangularArrayTypeSymbol ||
         type is SequenceTypeSymbol ||
         type is ImportedTypeSymbol &&
-        type
-        .Type
-        .IsValueType ||
+        type.Type.IsValueType ||
         type is StructSymbol &&
         type.IsClass == false &&
         type.IsInline == false
@@ -180,7 +178,9 @@ internal shared class MagicCollectionZeroValue {
                 default(ConstructorInfo?)
             }
         )
-        if primaryCtor != nil && owner.ClrType is {} importedForDefault && type is NullableTypeSymbol liftedNullable {
+        if primaryCtor != nil && owner.ClrType is {} importedForDefault && type.TryGetStatedNullableUnderlying(
+            out var liftedNullableUnderlying
+        ) {
             let indexForDefault = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let ctorParameters = primaryCtor.GetParameters()
             if uint32(indexForDefault) < uint32(ctorParameters.Length) {
@@ -190,8 +190,7 @@ internal shared class MagicCollectionZeroValue {
                 if declaringTypeArguments.IsDefaultOrEmpty && MemberLookup.GetProjectionReceiverImportedType(
                     receiverType ?? owner
                 ) is {} importedReceiver &&
-                    MemberLookup
-                    .TryGetSymbolicDeclaringContext(
+                    MemberLookup.TryGetSymbolicDeclaringContext(
                     importedReceiver,
                     primaryCtor.DeclaringType,
                     out _,
@@ -203,26 +202,23 @@ internal shared class MagicCollectionZeroValue {
                     openParameterType.DeclaringMethod == nil &&
                     !declaringTypeArguments.IsDefault &&
                     uint32(openParameterType.GenericParameterPosition) < uint32(declaringTypeArguments.Length) &&
-                    declaringTypeArguments[openParameterType.GenericParameterPosition] is NullableTypeSymbol
+                    declaringTypeArguments[openParameterType.GenericParameterPosition].IsStatedNullable
                 // Brace/spread literals synthesize legal collection zero values rather than
                 // using optional `= null!` / `= default!` defaults on non-nullable slots (#5419).
                 if !substitutedArgIsNullable && ClrNullability.HasOptionalNullDefault(openParameter) &&
                     ClrNullability.GetParameterDeclaredState(openParameter, 0) == ClrNullabilityState.NotAnnotated {
-                    type = liftedNullable.UnderlyingType
+                    type = liftedNullableUnderlying
                 }
             }
         }
-        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || NullableLifting.IsAnyValueTypeNullable(
-            type as NullableTypeSymbol
-        ) {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || type.IsValueTypeNullable {
             return nil
         }
         if owner.ClrType is {} imported {
             let index = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let field = owner.GetDataConstructionPrimaryField(imported, index)
             if field != nil && ImportedAssemblySemantics.TryGetMagicCollectionFields(imported, out var kinds) &&
-                kinds
-                .TryGetValue(field.Name, out var kind) {
+                kinds.TryGetValue(field.Name, out var kind) {
                 let zero = TrySynthesizeEmptyInstanceFromMarker(
                     field,
                     kind,
@@ -290,9 +286,7 @@ internal shared class MagicCollectionZeroValue {
         return literal.Initializers.All(
             (initializer BoundFieldInitializer) ->
             (
-                literal
-                    .StructType
-                    .ClrType == nil ||
+                literal.StructType.ClrType == nil ||
                     initializer.Field == nil ||
                     BoundStructLiteralExpression.CanWriteInitializerField(literal.StructType, initializer.Field)
             ) &&
@@ -330,9 +324,7 @@ internal shared class MagicCollectionZeroValue {
             nil,
             structField
         ) != nil: "struct"
-        case importedField is ImportedTypeSymbol when importedField
-            .Type
-            .IsValueType &&
+        case importedField is ImportedTypeSymbol when importedField.Type.IsValueType &&
             TrySynthesizeEmptyInstance(nil, importedField) != nil: "struct"
         default: default(string?)
     }
@@ -368,7 +360,7 @@ internal shared class MagicCollectionZeroValue {
         }
         let signatureType = fieldType ?? ClrNullability.GetFieldTypeSymbol(fieldInfo)
         if signatureType.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
-            NullableLifting.IsAnyValueTypeNullable(signatureType as NullableTypeSymbol) {
+            signatureType.IsValueTypeNullable {
             missingDeclarationShape = false
             return nil
         }
@@ -426,9 +418,7 @@ internal shared class MagicCollectionZeroValue {
                 out var rank
             ) ||
                 rank < 2 ||
-                fieldInfo
-                .FieldType
-                .GetArrayRank() != rank {
+                fieldInfo.FieldType.GetArrayRank() != rank {
                 return nil
             }
             type = RectangularArrayTypeSymbol.Get(ElementShape(fieldInfo, 0, fieldType), rank)

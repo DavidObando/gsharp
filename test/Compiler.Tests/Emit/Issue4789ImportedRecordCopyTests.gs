@@ -39,7 +39,7 @@ public data class Leaf[T any](Extra int32) : Root[T](0)`, "Leaf", executable: fa
         let leaf = (
             assemblies[1].GetType("ImportedEq.Leaf`1") ?? throw InvalidOperationException("Missing leaf.")
         ).MakeGenericType(typeof(string))
-        let original = Activator.CreateInstance(leaf, []object{7}) ??
+        let original = Activator.CreateInstance(leaf, []object? {7}) ??
             throw InvalidOperationException("Missing original.")
         let tag = leaf.GetField("Tag") ?? throw InvalidOperationException("Missing base field.")
         tag.SetValue(original, 41)
@@ -141,11 +141,8 @@ public static class Caller
         )
         let copyConstructor = Assert.Single(
             leaf.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic),
-            (constructor ConstructorInfo) -> constructor.GetParameters()
-                .Length == 1 &&
-                constructor
-                .GetParameters()[0]
-                .ParameterType == leaf
+            (constructor ConstructorInfo) -> constructor.GetParameters().Length == 1 &&
+                constructor.GetParameters()[0].ParameterType == leaf
         )
         let body = copyConstructor.GetMethodBody()?.GetILAsByteArray() ??
             throw InvalidOperationException("Missing copy body.")
@@ -274,7 +271,7 @@ public record Root<T> {
             ) ??
                 throw InvalidOperationException("Missing module-identity leaf.")
         ).MakeGenericType(typeof(string))
-        let original object? = Activator.CreateInstance(leaf, []object{7})
+        let original object? = Activator.CreateInstance(leaf, []object? {7})
         let tag = leaf.GetField("Tag") ?? throw InvalidOperationException("Missing selected base field.")
         tag.SetValue(original, 41)
         let copy object? = leaf.GetMethod("<Clone>$$")?.Invoke(original, nil)
@@ -302,7 +299,7 @@ public class FriendBase {
         IlVerifier.Verify(path, []string{contract.AssemblyPath})
         let leaf = EmittedFixture.LoadTogether(contract.AssemblyPath, path)[1].GetType("ImportedCopy.Leaf") ??
             throw InvalidOperationException("Missing friend leaf.")
-        let original object? = Activator.CreateInstance(leaf, []object{7})
+        let original object? = Activator.CreateInstance(leaf, []object? {7})
         let tag = leaf.GetField("Tag") ?? throw InvalidOperationException("Missing friend base field.")
         tag.SetValue(original, 41)
         let copy object? = leaf.GetMethod("<Clone>$$")?.Invoke(original, nil)
@@ -327,7 +324,7 @@ public data class Leaf(Extra int32) : Middle[string](3)`, int32(41))
         IlVerifier.Verify(path)
         let leaf = EmittedFixture.Load(path).GetType("CopyControl.Leaf") ??
             throw InvalidOperationException("Missing control leaf.")
-        let original = Activator.CreateInstance(leaf, []object{7}) ??
+        let original = Activator.CreateInstance(leaf, []object? {7}) ??
             throw InvalidOperationException("Missing control instance.")
         let tag PropertyInfo? = leaf.GetProperty("Tag")
         if tag != nil {

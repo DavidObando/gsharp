@@ -45,42 +45,43 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
     @InlineData(false)
     @InlineData(true)
     func Build_TracksLooseAndRuntimeOnlyDependencies_WithoutReplacingCompileAssets(runtimePackage bool) {
+        let targetFramework = "net${Environment.Version.Major}.0"
         let leaf = Path.Combine(directory, "Leaf")
         let root = Path.Combine(directory, "Root")
         let consumer = Path.Combine(directory, "Consumer")
+        let feed = Path.Combine(directory, "feed")
         Directory.CreateDirectory(leaf)
         Directory.CreateDirectory(root)
         Directory.CreateDirectory(consumer)
+        Directory.CreateDirectory(feed)
         File.WriteAllText(
             Path.Combine(leaf, "Leaf.csproj"),
-            `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>$targetFramework</TargetFramework></PropertyGroup></Project>"
         )
         File.WriteAllText(
             Path.Combine(leaf, "Leaf.cs"),
             "namespace ClosureFixture; public sealed class Leaf { public static string Value => \"closure\"; }"
         )
         File.WriteAllText(Path.Combine(root, "Root.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ProduceReferenceAssembly>true</ProduceReferenceAssembly></PropertyGroup>
+  <PropertyGroup><TargetFramework>__TFM__</TargetFramework><ProduceReferenceAssembly>true</ProduceReferenceAssembly></PropertyGroup>
   <ItemGroup><ProjectReference Include="../Leaf/Leaf.csproj" /></ItemGroup>
-</Project>`)
+</Project>`.Replace("__TFM__", targetFramework))
         File.WriteAllText(
             Path.Combine(root, "Root.cs"),
             "namespace ClosureFixture; public static class Root { public static string Value => Leaf.Value; public static Leaf Related => new Leaf(); }"
         )
         let producer = Run("build", Path.Combine(root, "Root.csproj"), "-c", "Release", "-nr:false", "-v:q")
         Assert.True(producer.ExitCode == 0, producer.Output)
-        let output = Path.Combine(root, "bin", "Release", "net10.0")
-        var reference = `<Reference Include="Root"><HintPath>../Root/bin/Release/net10.0/Root.dll</HintPath></Reference>`
+        let output = Path.Combine(root, "bin", "Release", targetFramework)
+        var reference = "<Reference Include=\"Root\"><HintPath>../Root/bin/Release/$targetFramework/Root.dll</HintPath></Reference>"
         if runtimePackage {
-            let feed = Path.Combine(directory, "feed")
-            Directory.CreateDirectory(feed)
             using let archive = ZipFile.Open(Path.Combine(feed, "Closure.1.0.0.nupkg"), ZipArchiveMode.Create)
             archive.CreateEntryFromFile(
-                Path.Combine(root, "obj", "Release", "net10.0", "ref", "Root.dll"),
-                "ref/net10.0/Root.dll"
+                Path.Combine(root, "obj", "Release", targetFramework, "ref", "Root.dll"),
+                "ref/$targetFramework/Root.dll"
             )
-            archive.CreateEntryFromFile(Path.Combine(output, "Root.dll"), "lib/net10.0/Root.dll")
-            archive.CreateEntryFromFile(Path.Combine(output, "Leaf.dll"), "lib/net10.0/Leaf.dll")
+            archive.CreateEntryFromFile(Path.Combine(output, "Root.dll"), "lib/$targetFramework/Root.dll")
+            archive.CreateEntryFromFile(Path.Combine(output, "Leaf.dll"), "lib/$targetFramework/Leaf.dll")
             using let writer = StreamWriter(archive.CreateEntry("Closure.nuspec").Open())
             writer.Write(
                 `<package><metadata><id>Closure</id><version>1.0.0</version><authors>Fixture</authors><description>Dependency closure fixture</description></metadata></package>`
@@ -93,9 +94,9 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         let tool = SecurityElement.Escape(typeof(BuildTask).Assembly.Location)
         let compiler = SecurityElement.Escape(typeof(GSharp.Compiler.Program).Assembly.Location)
         File.WriteAllText(Path.Combine(consumer, "Control.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems><RestorePackagesPath>../packages</RestorePackagesPath></PropertyGroup>
+  <PropertyGroup><TargetFramework>__TFM__</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems><RestorePackagesPath>../packages</RestorePackagesPath></PropertyGroup>
   <ItemGroup><Compile Include="Control.cs" />__REFERENCE__</ItemGroup>
-</Project>`.Replace("__REFERENCE__", reference))
+</Project>`.Replace("__TFM__", targetFramework).Replace("__REFERENCE__", reference))
         File.WriteAllText(
             Path.Combine(consumer, "Control.cs"),
             "public static class Control { public static string Read() => ClosureFixture.Root.Value; }"
@@ -104,7 +105,7 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         Assert.True(control.ExitCode == 0, control.Output)
         File.WriteAllText(Path.Combine(consumer, "Consumer.gsproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>__TFM__</TargetFramework>
     <LanguageTargets>__TARGETS__</LanguageTargets>
     <GsharpToolFullPath>__TOOL__</GsharpToolFullPath>
     <GsharpCompilerFullPath>__COMPILER__</GsharpCompilerFullPath>
@@ -126,6 +127,9 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
     </ItemGroup>
   </Target>
 </Project>`.Replace(
+                "__TFM__",
+                targetFramework
+            ).Replace(
                 "__TARGETS__",
                 targets
             ).Replace("__TOOL__", tool).Replace("__COMPILER__", compiler).Replace("__REFERENCE__", reference))
@@ -153,7 +157,7 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
         let result = Run("build", Path.Combine(consumer, "Consumer.gsproj"), "-c", "Release", "-nr:false", "-v:q")
         Assert.True(result.ExitCode == 0, result.Output)
         Assert.DoesNotContain("GS9100", result.Output)
-        let responsePath = Path.Combine(consumer, "obj", "Release", "net10.0", "Consumer.rsp")
+        let responsePath = Path.Combine(consumer, "obj", "Release", targetFramework, "Consumer.rsp")
         log.WriteLine("response:\n" + File.ReadAllText(responsePath))
         let response = File
             .ReadAllLines(responsePath)
@@ -168,7 +172,7 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
             .ToArray()
         Assert.NotEmpty(rootReferences)
         if runtimePackage {
-            Assert.Contains("/ref/net10.0/Root.dll", rootReferences[0].Replace('\\', '/'))
+            Assert.Contains("/ref/$targetFramework/Root.dll", rootReferences[0].Replace('\\', '/'))
         }
         Assert.Contains(
             response,
@@ -177,10 +181,10 @@ class Issue5493CompilerReferenceClosureTests : IDisposable {
                 StringComparison.Ordinal
             )
         )
-        let image = Path.Combine(consumer, "bin", "Release", "net10.0", "Consumer.dll")
+        let image = Path.Combine(consumer, "bin", "Release", targetFramework, "Consumer.dll")
         Assert.True(File.Exists(image))
         let imageTime = File.GetLastWriteTimeUtc(image)
-        let cache = Path.Combine(consumer, "obj", "Release", "net10.0", "Consumer.CoreCompileInputs.cache")
+        let cache = Path.Combine(consumer, "obj", "Release", targetFramework, "Consumer.CoreCompileInputs.cache")
         let cacheBefore = File.ReadAllText(cache)
         let cacheTime = File.GetLastWriteTimeUtc(cache)
         let inputs = response

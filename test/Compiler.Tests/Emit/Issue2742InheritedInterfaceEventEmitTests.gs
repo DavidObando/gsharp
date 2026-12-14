@@ -63,9 +63,7 @@ class DownloadSettings : SettingsBase, IDownloadSettings {
         Assert.All(
             map_.TargetMethods.Where(
                 (method MethodInfo) -> method.Name.StartsWith("add_", StringComparison.Ordinal) ||
-                    method
-                    .Name
-                    .StartsWith("remove_", StringComparison.Ordinal)
+                    method.Name.StartsWith("remove_", StringComparison.Ordinal)
             ),
             (method MethodInfo) -> Assert.Equal("DownloadSettings", method.DeclaringType!!.Name)
         )
@@ -110,7 +108,7 @@ class Derived : Middle, IChanges {
             observed = value
         }
         contract.GetEvent("Changed")!!.AddEventHandler(instance, handler)
-        type.GetMethod("Raise")!!.Invoke(instance, []object{17})
+        type.GetMethod("Raise")!!.Invoke(instance, []object? {17})
         Assert.Equal(17, observed)
         Assert.All(
             type.GetInterfaceMap(contract).TargetMethods,

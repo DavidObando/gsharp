@@ -18,16 +18,25 @@ import System.Linq
 /// state-machine classes implementing `IEnumerable<T>` and
 /// `IEnumerator<T>` (ADR-0040).
 shared class IteratorRewriter {
-    private class NestedIteratorCollector : NestedFunctionBodyRewriter {
+    private class NestedIteratorCollector : BoundRewriterParityWalker {
         private let plans ImmutableArray[IteratorStateMachinePlan].Builder
 
         init(plans ImmutableArray[IteratorStateMachinePlan].Builder) {
             this.plans = plans
         }
 
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            IteratorRewriter.AddPlan(node.Function, node.Body, this.plans)
-            return base.RewriteFunctionLiteralExpression(node)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                IteratorRewriter.AddPlan(literal.Function, literal.Body, this.plans)
+                if BodyFacts.HasNestedFunctionLiteral(literal.Body) {
+                    VisitStatement(literal.Body)
+                }
+                if literal.ClosedFirstArgument is {} closedArg {
+                    VisitExpression(closedArg)
+                }
+                return
+            }
+            base.VisitExpression(node)
         }
     }
 
@@ -78,23 +87,19 @@ shared class IteratorRewriter {
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression variable &&
                 !(variable.Variable is ParameterSymbol) &&
-                !TypeSymbol.IsByRefLike(variable.Variable.Type) {
+                !TypeSymbol.IsByRefLike(variable.Variable.Type) && !(variable.Variable.Type is ByRefTypeSymbol) {
                 Add(variable.Variable)
             }
             base.VisitAddressOfExpression(node)
         }
 
         private func Add(variable VariableSymbol) {
-            // Issue #4222: a native `let ref`/`var ref` alias local
-            // (RefKind != None) is excluded from hoisting for the same
-            // reason a by-ref-like local is — its CLR local slot is a
-            // managed pointer (see SlotPlanner), which the CLR forbids as a
-            // state-machine field. RefStructAsyncLivenessAnalyzer proves at
-            // bind time that it is never live across a `yield`, so leaving
-            // it un-hoisted (a plain MoveNext-body local) is safe.
-            let isNativeRefAlias = variable is LocalVariableSymbol local &&
-                (local.RefKind != RefKind.None || local.IsManagedPointerSlot)
-            if !TypeSymbol.IsByRefLike(variable.Type) && !isNativeRefAlias && !Locals.Contains(variable) {
+            // Issue #4222 / #6335: exclude managed pointers (ByRefTypeSymbol, native `let ref`/`var ref`
+            // alias locals, and IsManagedPointerSlot) from iterator state-machine field hoisting because
+            // the CLR forbids managed-pointer instance fields.
+            let isManagedPointer = variable.Type is ByRefTypeSymbol ||
+                (variable is LocalVariableSymbol local && (local.RefKind != RefKind.None || local.IsManagedPointerSlot))
+            if !TypeSymbol.IsByRefLike(variable.Type) && !isManagedPointer && !Locals.Contains(variable) {
                 Locals.Add(variable)
             }
         }
@@ -120,7 +125,9 @@ shared class IteratorRewriter {
             let function = pair.Key
             let body = pair.Value
             AddPlan(function, body, plans)
-            nestedCollector.RewriteStatement(body)
+            if BodyFacts.HasNestedFunctionLiteral(body) {
+                nestedCollector.VisitStatement(body)
+            }
         }
         return IteratorRewriteResult(program, plans.ToImmutable())
     }
@@ -164,43 +171,21 @@ shared class IteratorRewriter {
             returnsEnumerable = true
             return seq.ElementType
         }
-        // Issue #810: prefer the symbolic type argument when the function's
-        // return type is a constructed `ImportedTypeSymbol` (e.g.
-        // `IEnumerable[T]` with `T` an open method type parameter). The
-        // ClrType path below erases T to `object` and loses the
-        // generic-parameter identity we need for the state-machine class.
-        // Issue #806: compare via FullName so the check survives the
-        // BuildTask MetadataLoadContext path (host-process `typeof()` is
-        // not reference-equal to types loaded into a separate context).
-        if type is ImportedTypeSymbol{OpenDefinition: {} openDefinition} imported &&
-            !imported
-            .TypeArguments
-            .IsDefaultOrEmpty &&
+        // Issue #810 / #806: honour symbolic and handle-backed generic arguments
+        // directly so open type parameters and handle-backed symbols preserve identity.
+        if MetadataTypeSymbolQueries.TryGetConstructedGenericShape(type, out var defFullName, out var typeArgs) &&
+            typeArgs.Length == 1 &&
             (
-            openDefinition.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                openDefinition.FullName == "System.Collections.Generic.IEnumerator`1"
+            defFullName == "System.Collections.Generic.IEnumerable`1" ||
+                defFullName == "System.Collections.Generic.IEnumerator`1"
         ) {
-            returnsEnumerable = openDefinition.FullName == "System.Collections.Generic.IEnumerable`1"
-            return imported.TypeArguments[0]
+            returnsEnumerable = defFullName == "System.Collections.Generic.IEnumerable`1"
+            return typeArgs[0]
         }
-        let clr Type? = type?.ClrType
-        if clr == nil {
-            return nil
-        }
-        if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-            let def = clr.GetGenericTypeDefinition()
-            if def.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                def.FullName == "System.Collections.Generic.IEnumerator`1" {
-                returnsEnumerable = def.FullName == "System.Collections.Generic.IEnumerable`1"
-                return TypeSymbol.FromClrTypeWithoutNullability(
-                    clr.GetGenericArguments()[0],
-                    NullabilityFreeReason.TypeStructure
-                )
-            }
-        }
-        if clr.FullName == "System.Collections.IEnumerable" || clr.FullName == "System.Collections.IEnumerator" {
-            returnsEnumerable = clr.FullName == "System.Collections.IEnumerable"
-            return TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
+        if MetadataTypeSymbolQueries.TryGetFullName(type, out var fullName) &&
+            (fullName == "System.Collections.IEnumerable" || fullName == "System.Collections.IEnumerator") {
+            returnsEnumerable = fullName == "System.Collections.IEnumerable"
+            return TypeSymbol.Object
         }
         return nil
     }

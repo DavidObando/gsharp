@@ -187,7 +187,12 @@ open class SdkLayoutTests {
         let hotReloadBaseline = doc.Descendants(MsbuildNs + "Target").Single(
             (t XElement) -> string(t.Attribute(XName?("Name")!!)) == "_GsharpBuildHotReloadBaseline"
         )
-        Assert.Equal("CompileDesignTime", string(hotReloadBaseline.Attribute(XName?("BeforeTargets")!!)))
+        Assert.Equal("_GsharpFilterHotReloadWatchItems", string(hotReloadBaseline.Attribute(XName?("AfterTargets")!!)))
+        Assert.Contains(
+            "$$(GsharpEnableHotReload)",
+            string(hotReloadBaseline.Attribute(XName?("Condition")!!)),
+            StringComparison.Ordinal
+        )
         let hotReloadBaselineDeletes string? = string(
             hotReloadBaseline.Element(MsbuildNs + "Delete")!!.Attribute(XName?("Files")!!)
         )
@@ -279,12 +284,10 @@ open class SdkLayoutTests {
             (group XElement) -> group.Elements(MsbuildNs + "Reference").Any(
                 (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "Gsharp.HotReload.Runtime"
             ) &&
-                group
-                .Elements(MsbuildNs + "None").Any(
+                group.Elements(MsbuildNs + "None").Any(
                 (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "$$(GsharpHotReloadManifestPath)"
             ) &&
-                group
-                .Elements(MsbuildNs + "ProjectCapability").Any(
+                group.Elements(MsbuildNs + "ProjectCapability").Any(
                 (item XElement) -> string(item.Attribute(XName?("Include")!!)) == "SupportsHotReload"
             )
         )

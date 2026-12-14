@@ -42,6 +42,11 @@ internal shared class InitializationPlanner {
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let captures = node
                 .CapturedVariables
                 .Where((variable VariableSymbol) -> !this.IsStoredPrimaryInput(variable))
@@ -50,17 +55,7 @@ internal shared class InitializationPlanner {
             if node.CapturedVariables.Any(this.IsStoredPrimaryInput) && !captures.Contains(this.thisParameter) {
                 captures.Add(this.thisParameter)
             }
-            return if object.ReferenceEquals(body, node.Body) && captures.SequenceEqual(node.CapturedVariables) {
-                node
-            } else {
-                BoundFunctionLiteralExpression(
-                    node.Syntax,
-                    node.Function,
-                    node.FunctionType,
-                    body,
-                    captures.ToImmutable()
-                )
-            }
+            return node.WithRewritten(body, captures.ToImmutable(), closedArg)
         }
 
         protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
@@ -73,9 +68,7 @@ internal shared class InitializationPlanner {
         }
 
         private func IsStoredPrimaryInput(variable VariableSymbol) bool -> this.fieldMap.ContainsKey(variable) ||
-            this
-            .propertyMap
-            .ContainsKey(variable)
+            this.propertyMap.ContainsKey(variable)
     }
 
     private class RequestFinder : BoundTreeWalker {
@@ -93,12 +86,8 @@ internal shared class InitializationPlanner {
         override func VisitExpression(node BoundExpression?) {
             Found |= node is BoundManagedReferenceExpression ||
                 node is BoundStructLiteralExpression &&
-                node
-                .StructType
-                .HasDeclaredPrimaryConstructor == true &&
-                node
-                .StructType
-                .NeedsSynthesizedValueStructDefaultCtor == true
+                node.StructType.HasDeclaredPrimaryConstructor == true &&
+                node.StructType.NeedsSynthesizedValueStructDefaultCtor == true
             if node is BoundFunctionLiteralExpression literal {
                 if this.includeCapturedLambdas && literal.CapturedVariables.Any(
                     (variable VariableSymbol) -> variable is not ParameterSymbol{Name: "this"}
@@ -266,6 +255,8 @@ internal shared class InitializationPlanner {
             FriendAssemblies = program.FriendAssemblies,
             AssemblyAttributes = program.AssemblyAttributes,
             ModuleAttributes = program.ModuleAttributes,
+            ConsumerAssemblyName = program.ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
             NativeProtocols = program.NativeProtocols
         }
     }

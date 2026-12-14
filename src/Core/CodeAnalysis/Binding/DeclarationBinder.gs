@@ -514,6 +514,9 @@ internal partial class DeclarationBinder {
         let members = ImmutableArray.CreateBuilder[EnumMemberSymbol]()
         var nextValue = 0
         for memberSyntax in syntax.Members {
+            if !$scope.ConditionalCompilation.IsActive(memberSyntax) {
+                continue
+            }
             let memberName = memberSyntax.Identifier.ValueText
             if !seenMemberNames.Add(memberName) {
                 Diagnostics.ReportDuplicateEnumMember(memberSyntax.Identifier.Location, memberName, name)
@@ -800,9 +803,7 @@ internal partial class DeclarationBinder {
                     // 1 << 31, etc.) is a common real value (sign-bit flags), so special-case
                     // a uint literal directly under unary minus and fold via long to avoid
                     // overflow.
-                    if unary
-                        .OperatorToken
-                        .Kind == SyntaxKind.MinusToken &&
+                    if unary.OperatorToken.Kind == SyntaxKind.MinusToken &&
                         unary.Operand is LiteralExpressionSyntax{Value: uint32 negatedLiteral} &&
                         negatedLiteral <= uint32(int32.MaxValue) +
                         uint32(1) {

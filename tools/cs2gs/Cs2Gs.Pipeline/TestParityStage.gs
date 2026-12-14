@@ -69,9 +69,7 @@ partial class TestParityStage : IMigrationStage {
         if IsLibraryEligible(context) {
             return await this.RunLibraryParityAsync(context, cancellationToken).ConfigureAwait(false)
         }
-        if context
-            .Options
-            .OutputLayout == MigrationOutputLayout.Repository &&
+        if context.Options.OutputLayout == MigrationOutputLayout.Repository &&
             IsMirroredTestProject(context.IsTestProject, context.App.ProjectPath) {
             return this.RunMirroredTestProject(context)
         }
@@ -287,7 +285,8 @@ partial class TestParityStage : IMigrationStage {
             context.Options.Config,
             context.Options.GeneratedProjectPaths,
             context.Options.SourceRoot,
-            budget
+            budget,
+            context.EmittedAssemblyPath
         )
         return this.EvaluateMirroredTestRun(context, result, budget)
     }
@@ -358,9 +357,22 @@ stderr:
         // translation (map-advanced) is complete, an unsupported construct or a
         // round-trip failure means the live library path cannot run yet; the
         // stage records the reason and skips rather than fabricating a pass.
+        let requestedSdkVersion = context.Options.RepositorySdkVersion ??
+            (
+            if context.Options.OutputLayout == MigrationOutputLayout.Repository {
+                context.Options.SdkVersion
+            } else {
+                default(string?)
+            }
+        )
+        let sdk = this.libraryRunner.ResolveSdkPackage(requestedSdkVersion)
+        let sdkVersion = sdk?.Version ?? requestedSdkVersion
+        let supportsScopedConditionalSymbols = sdk != nil &&
+            SdkCompilerCapabilities.SupportsScopedConditionalSymbolsInPackage(sdk.Version, sdk.NupkgPath)
         let tests = await TranslateProjectAsync(
             context.App.TestsProjectPath,
             context.Options.Config,
+            supportsScopedConditionalSymbols,
             cancellationToken
         ).ConfigureAwait(false)
         if tests.LoadErrors != nil {
@@ -411,16 +423,7 @@ stderr:
             TestsName: libraryName + ".Tests",
             TestsRootNamespace: libraryName.Replace('-', '_') + ".Tests",
             TestFiles: tests.Files,
-            SdkVersion: context
-                .Options
-                .RepositorySdkVersion ??
-                (
-                if context.Options.OutputLayout == MigrationOutputLayout.Repository {
-                    context.Options.SdkVersion
-                } else {
-                    default(string?)
-                }
-            )
+            SdkVersion: sdkVersion
         }
         let workDir = Path.Combine(context.ArtifactDir, "test-parity")
         let run = this.libraryRunner.Run(project, workDir)
@@ -641,10 +644,7 @@ stderr:
                 .OfType[MethodDeclarationSyntax]()
                 .Count(
                 (method MethodDeclarationSyntax) -> HasFactAttribute(method) &&
-                    method
-                    .Ancestors()
-                    .OfType[TypeDeclarationSyntax]()
-                    .All(IsDiscoverableTestClass)
+                    method.Ancestors().OfType[TypeDeclarationSyntax]().All(IsDiscoverableTestClass)
             )
         }
 
@@ -655,14 +655,10 @@ stderr:
         /// class only through its closures. Anything uncertain is left uncounted so
         /// the bound stays a bound.
         private func IsDiscoverableTestClass(type TypeDeclarationSyntax) bool -> type.TypeParameterList == nil &&
-            type
-            .Modifiers
-            .Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) && !type.Modifiers.Any(
+            type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.PublicKeyword)) && !type.Modifiers.Any(
             (m SyntaxToken) -> m.IsKind(SyntaxKind.AbstractKeyword)
         ) &&
-            !type
-            .Modifiers
-            .Any((m SyntaxToken) -> m.IsKind(SyntaxKind.StaticKeyword))
+            !type.Modifiers.Any((m SyntaxToken) -> m.IsKind(SyntaxKind.StaticKeyword))
 
         private func HasFactAttribute(method MethodDeclarationSyntax) bool -> method
             .AttributeLists
@@ -687,9 +683,7 @@ stderr:
             )
         )
 
-        private func IsStdoutEligible(context StageExecutionContext) bool -> context
-            .App
-            .TargetKind == TargetKind.Exe &&
+        private func IsStdoutEligible(context StageExecutionContext) bool -> context.App.TargetKind == TargetKind.Exe &&
             !string.IsNullOrEmpty(context.App.StdoutGolden) && File.Exists(context.App.StdoutGolden)
 
         private func IsLibraryEligible(context StageExecutionContext) bool -> !string.IsNullOrEmpty(
@@ -764,6 +758,7 @@ stderr:
         private async func TranslateProjectAsync(
             projectPath string?,
             config string?,
+            supportsScopedConditionalSymbols bool,
             cancellationToken CancellationToken
         ) TranslatedProject {
             let project = (
@@ -802,7 +797,9 @@ stderr:
             // anonymousTypeRegistriesByPackage`) is shared too — otherwise two
             // files in the same package could each mint a colliding
             // `AnonymousTypeN` name for two DIFFERENT anonymous shapes (GS0102).
-            let translator = CSharpToGSharpTranslator(preservePartialParts: true)
+            let translator = CSharpToGSharpTranslator(preservePartialParts: true){
+                SupportsScopedConditionalSymbols = supportsScopedConditionalSymbols
+            }
             for document in project.Documents {
                 cancellationToken.ThrowIfCancellationRequested()
                 let translationContext = TranslationContext(

@@ -14,12 +14,10 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
-import System.Reflection
 import System.Text.RegularExpressions
 
-/// Resolves imported CLR (cref:Type)s and (cref:MemberInfo)s to
-/// source (cref:Location)s. Implements two tiers of cross-project
-/// Go-to-Definition for the language server:
+/// Resolves imported type and member symbols to source (cref:Location)s without reflection
+/// (ADR-0209 PR 6b). Implements three tiers of cross-project Go-to-Definition for the language server:
 /// 1. <b>Tier 1 — Sibling G# project source walk.</b> When the supplied member belongs to an assembly
 /// produced by another `.gsproj` in the workspace, look the matching declaration up in that project's
 /// (cref:Compilation) and return the in-source identifier token. This path is preferred because it does
@@ -29,25 +27,46 @@ import System.Text.RegularExpressions
 /// packages with embedded or sidecar PDBs, or G# siblings whose Tier 1 lookup did not match) delegate
 /// to (cref:PdbSourceLocator), which reads sequence points to recover the original source file and
 /// line.
+/// 3. <b>Tier 3 — Source-text search.</b> Scans sibling project sources under the workspace when
+/// PDB sequence points are unavailable (for example, interfaces or stripped reference assemblies).
 internal shared class CrossAssemblyDefinitionResolver {
-    /// Resolves an imported CLR (cref:Type) (class, struct, enum,
-    /// interface, delegate) to its source location.
-    /// @param workspace The owning workspace; may be `null` in scenarios
-    /// without project discovery, in which case only Tier 2 is attempted.
-    /// @param type The CLR type to navigate to.
+    /// Resolves an imported type symbol (class, struct, enum, interface, delegate) to its source location.
+    /// @param workspace The owning workspace; may be `null` in scenarios without project discovery.
+    /// @param type The imported type symbol to navigate to.
     /// @param location The resolved source location on success.
     /// @returns True when a location was resolved.
-    func TryResolveType(workspace WorkspaceState?, type Type?, out location Location?) bool {
+    func TryResolveType(workspace WorkspaceState?, type Symbol?, out location Location?) bool {
         location = nil
-        if type == nil {
+        if !ImportedSymbolQueries.TryGetTypeMetadata(type, out var metadata) {
             return false
         }
-        let assemblyPath string? = TryGetAssemblyPath(type.Assembly)
-        if assemblyPath == nil {
+        return TryResolveTypeMetadata(workspace, metadata, out location)
+    }
+
+    /// Resolves an imported member symbol (method, property, field, event) to its source location.
+    /// @param workspace The owning workspace.
+    /// @param member The imported member symbol to navigate to.
+    /// @param location The resolved source location on success.
+    /// @returns True when a location was resolved.
+    func TryResolveMember(workspace WorkspaceState?, member Symbol?, out location Location?) bool {
+        location = nil
+        if !ImportedSymbolQueries.TryGetMemberMetadata(member, out var metadata) {
+            return false
+        }
+        return TryResolveMemberMetadata(workspace, metadata, out location)
+    }
+
+    internal func TryResolveTypeMetadata(
+        workspace WorkspaceState?,
+        type ImportedTypeMetadata?,
+        out location Location?
+    ) bool {
+        location = nil
+        if type == nil || type.AssemblyPath is not{} assemblyPath || assemblyPath.Length == 0 {
             return false
         }
         if workspace != nil && workspace.TryGetProjectByOutputAssembly(assemblyPath, out var siblingProject) &&
-            TryResolveTypeInSiblingProject(siblingProject, type, out location) {
+            TryResolveTypeInSiblingProject(siblingProject, type.MetadataFullName, out location) {
             return true
         }
         // Tier 3 — source-text search. Preferred over the PDB for workspace-local assemblies
@@ -55,165 +74,115 @@ internal shared class CrossAssemblyDefinitionResolver {
         // sequence points, so it lands on the first executable line (e.g. inside a constructor)
         // and can't locate types with no method bodies (interfaces). Only does real work for
         // assemblies built from a project under the workspace; everything else falls through.
-        if TryResolveTypeBySourceSearch(assemblyPath, type, out location) {
+        if TryResolveTypeBySourceSearch(assemblyPath, type.SimpleName, out location) {
             return true
         }
-        if PdbSourceLocator.TryGetTypeSourceLocation(assemblyPath, type.MetadataToken, out var pdbLocation) {
+        if type.MetadataToken != 0 && PdbSourceLocator.TryGetTypeSourceLocation(
+            assemblyPath,
+            type.MetadataToken,
+            out var pdbLocation
+        ) {
             location = ToLocation(pdbLocation)
             return true
         }
         return false
     }
 
-    /// Resolves an imported CLR (cref:MethodInfo) to its source location.
-    /// @param workspace The owning workspace.
-    /// @param method The CLR method to navigate to.
-    /// @param location The resolved source location on success.
-    /// @returns True when a location was resolved.
-    func TryResolveMethod(workspace WorkspaceState?, method MethodInfo?, out location Location?) bool {
+    internal func TryResolveMemberMetadata(
+        workspace WorkspaceState?,
+        member ImportedMemberMetadata?,
+        out location Location?
+    ) bool {
         location = nil
-        if method == nil {
+        if member == nil {
             return false
         }
-        let declaringType Type? = method.DeclaringType
-        let assemblyPath string? = TryGetAssemblyPath(declaringType?.Assembly ?? method.Module?.Assembly)
-        if assemblyPath == nil {
+        let declaringType = member.DeclaringType
+        if declaringType?.AssemblyPath is not{} assemblyPath || assemblyPath.Length == 0 {
             return false
         }
         if workspace != nil && declaringType != nil && workspace.TryGetProjectByOutputAssembly(
             assemblyPath,
             out var siblingProject
-        ) &&
-            TryResolveMethodInSiblingProject(siblingProject, declaringType, method, out location) {
-            return true
+        ) {
+            let resolvedSibling = switch member.Kind {
+                case ImportedMemberKind.Method: TryResolveMethodInSiblingProject(
+                    siblingProject,
+                    declaringType.MetadataFullName,
+                    member.Name,
+                    member.ParameterCount,
+                    out location
+                )
+                case ImportedMemberKind.Property: TryResolvePropertyInSiblingProject(
+                    siblingProject,
+                    declaringType.MetadataFullName,
+                    member.Name,
+                    out location
+                )
+                case ImportedMemberKind.Field: TryResolveFieldInSiblingProject(
+                    siblingProject,
+                    declaringType.MetadataFullName,
+                    member.Name,
+                    out location
+                )
+                case ImportedMemberKind.Event: TryResolveEventInSiblingProject(
+                    siblingProject,
+                    declaringType.MetadataFullName,
+                    member.Name,
+                    out location
+                )
+                default: false
+            }
+            if resolvedSibling {
+                return true
+            }
         }
         // Tier 3 — source-text search (preferred over the PDB for workspace-local assemblies; the
         // PDB token from a stripped ref-assembly often doesn't match the runtime PDB).
-        if TryResolveMemberBySourceSearch(assemblyPath, declaringType, method.Name, out location) {
+        if declaringType != nil &&
+            TryResolveMemberBySourceSearch(assemblyPath, declaringType.SimpleName, member.Name, out location) {
             return true
         }
-        if PdbSourceLocator.TryGetMethodSourceLocation(assemblyPath, method.MetadataToken, out var pdbLocation) {
+        let pdbMethodToken int32? = switch member.Kind {
+            case ImportedMemberKind.Method: if member.MetadataToken != 0 {
+                member.MetadataToken
+            } else {
+                nil
+            }
+            case ImportedMemberKind.Property or ImportedMemberKind.Event: member.AccessorMetadataToken
+            default: default(int32?)
+        }
+        if pdbMethodToken is {} token && PdbSourceLocator.TryGetMethodSourceLocation(
+            assemblyPath,
+            token,
+            out var pdbLocation
+        ) {
             location = ToLocation(pdbLocation)
             return true
         }
         // Fall back to the declaring type's source line — at least gets the user into the right file.
-        return declaringType != nil && TryResolveType(workspace, declaringType, out location)
+        return declaringType != nil && TryResolveTypeMetadata(workspace, declaringType, out location)
     }
 
-    /// Resolves an imported CLR (cref:PropertyInfo) to its source
-    /// location. Tries Tier 1 against the sibling project's
-    /// (cref:PropertySymbol) declaration, then falls back to PDB lookup
-    /// of the property's getter (or setter for write-only properties).
-    /// @param workspace The owning workspace.
-    /// @param property The CLR property to navigate to.
-    /// @param location The resolved source location on success.
-    /// @returns True when a location was resolved.
-    func TryResolveProperty(workspace WorkspaceState?, property PropertyInfo?, out location Location?) bool {
+    internal func TryResolveTypeBySourceSearch(assemblyPath string, type Symbol, out location Location?) bool {
         location = nil
-        if property == nil {
+        if !ImportedSymbolQueries.TryGetTypeMetadata(type, out var metadata) {
             return false
         }
-        let declaringType Type? = property.DeclaringType
-        let assemblyPath string? = TryGetAssemblyPath(declaringType?.Assembly)
-        if assemblyPath == nil {
-            return false
-        }
-        if workspace != nil && declaringType != nil && workspace.TryGetProjectByOutputAssembly(
-            assemblyPath,
-            out var siblingProject
-        ) &&
-            TryResolvePropertyInSiblingProject(siblingProject, declaringType, property.Name, out location) {
-            return true
-        }
-        if TryResolveMemberBySourceSearch(assemblyPath, declaringType, property.Name, out location) {
-            return true
-        }
-        let accessor MethodInfo? = property.GetGetMethod(nonPublic: true) ?? property.GetSetMethod(nonPublic: true)
-        if accessor != nil && PdbSourceLocator.TryGetMethodSourceLocation(
-            assemblyPath,
-            accessor.MetadataToken,
-            out var pdbLocation
-        ) {
-            location = ToLocation(pdbLocation)
-            return true
-        }
-        return declaringType != nil && TryResolveType(workspace, declaringType, out location)
+        return TryResolveTypeBySourceSearch(assemblyPath, metadata.SimpleName, out location)
     }
 
-    /// Resolves an imported CLR (cref:FieldInfo) to its source location.
-    /// Portable PDBs do not record field-level sequence points, so Tier 2
-    /// falls back to the declaring type's source location.
-    /// @param workspace The owning workspace.
-    /// @param field The CLR field to navigate to.
-    /// @param location The resolved source location on success.
-    /// @returns True when a location was resolved.
-    func TryResolveField(workspace WorkspaceState?, field FieldInfo?, out location Location?) bool {
-        location = nil
-        if field == nil {
-            return false
-        }
-        let declaringType Type? = field.DeclaringType
-        let assemblyPath string? = TryGetAssemblyPath(declaringType?.Assembly)
-        if assemblyPath == nil {
-            return false
-        }
-        if workspace != nil && declaringType != nil && workspace.TryGetProjectByOutputAssembly(
-            assemblyPath,
-            out var siblingProject
-        ) &&
-            TryResolveFieldInSiblingProject(siblingProject, declaringType, field.Name, out location) {
-            return true
-        }
-        if TryResolveMemberBySourceSearch(assemblyPath, declaringType, field.Name, out location) {
-            return true
-        }
-        return declaringType != nil && TryResolveType(workspace, declaringType, out location)
-    }
-
-    /// Resolves an imported CLR (cref:EventInfo) to its source location.
-    /// @param workspace The owning workspace.
-    /// @param evt The CLR event to navigate to.
-    /// @param location The resolved source location on success.
-    /// @returns True when a location was resolved.
-    func TryResolveEvent(workspace WorkspaceState?, evt EventInfo?, out location Location?) bool {
-        location = nil
-        if evt == nil {
-            return false
-        }
-        let declaringType Type? = evt.DeclaringType
-        let assemblyPath string? = TryGetAssemblyPath(declaringType?.Assembly)
-        if assemblyPath == nil {
-            return false
-        }
-        if workspace != nil && declaringType != nil && workspace.TryGetProjectByOutputAssembly(
-            assemblyPath,
-            out var siblingProject
-        ) &&
-            TryResolveEventInSiblingProject(siblingProject, declaringType, evt.Name, out location) {
-            return true
-        }
-        if TryResolveMemberBySourceSearch(assemblyPath, declaringType, evt.Name, out location) {
-            return true
-        }
-        let accessor MethodInfo? = evt.GetAddMethod(nonPublic: true) ?? evt.GetRemoveMethod(nonPublic: true)
-        if accessor != nil && PdbSourceLocator.TryGetMethodSourceLocation(
-            assemblyPath,
-            accessor.MetadataToken,
-            out var pdbLocation
-        ) {
-            location = ToLocation(pdbLocation)
-            return true
-        }
-        return declaringType != nil && TryResolveType(workspace, declaringType, out location)
-    }
-
-    internal func TryResolveTypeBySourceSearch(assemblyPath string, type Type, out location Location?) bool {
+    internal func TryResolveTypeBySourceSearch(
+        assemblyPath string,
+        typeSimpleName string,
+        out location Location?
+    ) bool {
         location = nil
         let projectDirectory string? = DeriveProjectDirectory(assemblyPath)
         if projectDirectory == nil || !Directory.Exists(projectDirectory) {
             return false
         }
-        var simpleName = type.Name
+        var simpleName = typeSimpleName
         let backtick = simpleName.IndexOf('`')
         if backtick > 0 {
             simpleName = simpleName.Substring(0, backtick)
@@ -251,6 +220,19 @@ internal shared class CrossAssemblyDefinitionResolver {
         return false
     }
 
+    internal func TryResolveMemberBySourceSearch(
+        assemblyPath string,
+        declaringType Symbol?,
+        memberName string,
+        out location Location?
+    ) bool {
+        location = nil
+        if !ImportedSymbolQueries.TryGetTypeMetadata(declaringType, out var metadata) {
+            return false
+        }
+        return TryResolveMemberBySourceSearch(assemblyPath, metadata.SimpleName, memberName, out location)
+    }
+
     // Tier-3 member navigation: scans the declaring type's source file(s) (under the workspace)
     // for a member declaration of memberName. Distinguishes a declaration from a call/usage by
     // requiring the member name to be preceded, on the same line, by a return/field type (and
@@ -258,19 +240,19 @@ internal shared class CrossAssemblyDefinitionResolver {
     // plausible declaration found.
     internal func TryResolveMemberBySourceSearch(
         assemblyPath string,
-        declaringType Type?,
+        declaringTypeSimpleName string?,
         memberName string,
         out location Location?
     ) bool {
         location = nil
-        if declaringType == nil || string.IsNullOrEmpty(memberName) {
+        if string.IsNullOrEmpty(declaringTypeSimpleName) || string.IsNullOrEmpty(memberName) {
             return false
         }
         let projectDirectory string? = DeriveProjectDirectory(assemblyPath)
         if projectDirectory == nil || !Directory.Exists(projectDirectory) {
             return false
         }
-        var typeName = declaringType.Name
+        var typeName = declaringTypeSimpleName
         let backtick = typeName.IndexOf('`')
         if backtick > 0 {
             typeName = typeName.Substring(0, backtick)
@@ -352,8 +334,7 @@ internal shared class CrossAssemblyDefinitionResolver {
                 "${Path.DirectorySeparatorChar}obj${Path.DirectorySeparatorChar}",
                 StringComparison.OrdinalIgnoreCase
             ) ||
-                file
-                .Contains(
+                file.Contains(
                 "${Path.DirectorySeparatorChar}bin${Path.DirectorySeparatorChar}",
                 StringComparison.OrdinalIgnoreCase
             ) {
@@ -375,31 +356,36 @@ internal shared class CrossAssemblyDefinitionResolver {
         return (line, offset - lineStart)
     }
 
-    private func TryResolveTypeInSiblingProject(siblingProject ProjectState, type Type, out location Location?) bool {
+    private func TryResolveTypeInSiblingProject(
+        siblingProject ProjectState,
+        metadataName string,
+        out location Location?
+    ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil {
+        if siblingProject == nil {
             return false
         }
-        if TryFindStructSymbol(compilation, type, out var structSymbol) &&
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if TryFindStructSymbol(compilation, metadataName, out var structSymbol) &&
             structSymbol != nil &&
             structSymbol.Declaration != nil {
             location = ToLocation(structSymbol.Declaration!!.Identifier)
             return location != nil
         }
-        if TryFindEnumSymbol(compilation, type, out var enumSymbol) &&
+        if TryFindEnumSymbol(compilation, metadataName, out var enumSymbol) &&
             enumSymbol != nil &&
             enumSymbol.Declaration != nil {
             location = ToLocation(enumSymbol.Declaration.Identifier)
             return location != nil
         }
-        if TryFindInterfaceSymbol(compilation, type, out var interfaceSymbol) &&
+        if TryFindInterfaceSymbol(compilation, metadataName, out var interfaceSymbol) &&
             interfaceSymbol != nil &&
             interfaceSymbol.Declaration != nil {
             location = ToLocation(interfaceSymbol.Declaration.Identifier)
             return location != nil
         }
-        if TryFindDelegateSymbol(compilation, type, out var delegateDeclaration) && delegateDeclaration != nil {
+        if TryFindDelegateSymbol(compilation, metadataName, out var delegateDeclaration) && delegateDeclaration != nil {
             location = ToLocation(delegateDeclaration.Identifier)
             return location != nil
         }
@@ -408,43 +394,46 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryResolveMethodInSiblingProject(
         siblingProject ProjectState,
-        declaringType Type,
-        method MethodInfo,
+        declaringMetadataName string,
+        methodName string,
+        parameterCount int32,
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil {
+        if siblingProject == nil {
             return false
         }
-        if TryFindStructSymbol(compilation, declaringType, out var structSymbol) && structSymbol != nil {
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if TryFindStructSymbol(compilation, declaringMetadataName, out var structSymbol) && structSymbol != nil {
             let candidates = structSymbol
                 .Methods
                 .Concat(structSymbol.StaticMethods)
                 .Where(
                 (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
                     fs.Name,
-                    method.Name,
+                    methodName,
                     StringComparison.Ordinal
                 )
             )
                 .ToArray()
-            let best = SelectMatchingMethod(candidates, method) ?? candidates.FirstOrDefault()
+            let best = SelectMatchingMethod(candidates, parameterCount) ?? candidates.FirstOrDefault()
             if best?.Declaration != nil {
-                location = ToLocation(best!!.Declaration!!.Identifier)
+                location = ToLocation(best.Declaration!!.Identifier)
                 return location != nil
             }
         }
-        if TryFindInterfaceSymbol(compilation, declaringType, out var interfaceSymbol) && interfaceSymbol != nil {
+        if TryFindInterfaceSymbol(compilation, declaringMetadataName, out var interfaceSymbol) &&
+            interfaceSymbol != nil {
             let match = interfaceSymbol.Methods.FirstOrDefault(
                 (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
                     fs.Name,
-                    method.Name,
+                    methodName,
                     StringComparison.Ordinal
                 )
             )
             if match?.Declaration != nil {
-                location = ToLocation(match!!.Declaration!!.Identifier)
+                location = ToLocation(match.Declaration!!.Identifier)
                 return location != nil
             }
         }
@@ -453,15 +442,17 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryResolvePropertyInSiblingProject(
         siblingProject ProjectState,
-        declaringType Type,
+        declaringMetadataName string,
         propertyName string,
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
-            structSymbol == nil {
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringMetadataName, out var structSymbol) || structSymbol == nil {
             return false
         }
         let property = structSymbol
@@ -471,7 +462,7 @@ internal shared class CrossAssemblyDefinitionResolver {
             (p PropertySymbol) -> p.Declaration != nil && string.Equals(p.Name, propertyName, StringComparison.Ordinal)
         )
         if property?.Declaration != nil {
-            location = ToLocation(property!!.Declaration!!.Identifier)
+            location = ToLocation(property.Declaration!!.Identifier)
             return location != nil
         }
         return false
@@ -479,14 +470,17 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryResolveFieldInSiblingProject(
         siblingProject ProjectState,
-        declaringType Type,
+        declaringMetadataName string,
         fieldName string,
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringMetadataName, out var structSymbol) ||
             structSymbol == nil ||
             structSymbol.Declaration == nil {
             return false
@@ -502,15 +496,17 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryResolveEventInSiblingProject(
         siblingProject ProjectState,
-        declaringType Type,
+        declaringMetadataName string,
         eventName string,
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
-            structSymbol == nil {
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringMetadataName, out var structSymbol) || structSymbol == nil {
             return false
         }
         let match = structSymbol
@@ -520,7 +516,7 @@ internal shared class CrossAssemblyDefinitionResolver {
             (e EventSymbol) -> e.Declaration != nil && string.Equals(e.Name, eventName, StringComparison.Ordinal)
         )
         if match?.Declaration != nil {
-            location = ToLocation(match!!.Declaration!!.Identifier)
+            location = ToLocation(match.Declaration!!.Identifier)
             return location != nil
         }
         return false
@@ -529,29 +525,32 @@ internal shared class CrossAssemblyDefinitionResolver {
     /// When several G# methods match a CLR method by name (overloads), pick the
     /// one whose parameter arity equals the CLR method's. Best-effort; the
     /// caller will fall back to the first match when nothing better is found.
-    private func SelectMatchingMethod(candidates[]FunctionSymbol, method MethodInfo) FunctionSymbol? {
+    private func SelectMatchingMethod(candidates[]FunctionSymbol, parameterCount int32) FunctionSymbol? {
         if candidates.Length <= 1 {
             return candidates.FirstOrDefault()
         }
-        let parameterCount = method.GetParameters().Length
         let arityMatch FunctionSymbol? = candidates.FirstOrDefault(
             (c FunctionSymbol) -> c.Parameters.Length == parameterCount
         )
         return arityMatch ?? candidates.FirstOrDefault()
     }
 
-    private func TryFindStructSymbol(compilation Compilation?, type Type?, out structSymbol StructSymbol?) bool {
+    private func TryFindStructSymbol(
+        compilation Compilation?,
+        metadataName string?,
+        out structSymbol StructSymbol?
+    ) bool {
         structSymbol = nil
-        if FindDeclaredType(compilation, type) is StructSymbol found {
+        if FindDeclaredType(compilation, metadataName) is StructSymbol found {
             structSymbol = found
             return true
         }
         return false
     }
 
-    private func TryFindEnumSymbol(compilation Compilation?, type Type?, out enumSymbol EnumSymbol?) bool {
+    private func TryFindEnumSymbol(compilation Compilation?, metadataName string?, out enumSymbol EnumSymbol?) bool {
         enumSymbol = nil
-        if FindDeclaredType(compilation, type) is EnumSymbol found {
+        if FindDeclaredType(compilation, metadataName) is EnumSymbol found {
             enumSymbol = found
             return true
         }
@@ -560,11 +559,11 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryFindInterfaceSymbol(
         compilation Compilation?,
-        type Type?,
+        metadataName string?,
         out interfaceSymbol InterfaceSymbol?
     ) bool {
         interfaceSymbol = nil
-        if FindDeclaredType(compilation, type) is InterfaceSymbol found {
+        if FindDeclaredType(compilation, metadataName) is InterfaceSymbol found {
             interfaceSymbol = found
             return true
         }
@@ -573,12 +572,12 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryFindDelegateSymbol(
         compilation Compilation?,
-        type Type?,
+        metadataName string?,
         out declaration DelegateDeclarationSyntax?
     ) bool {
         declaration = nil
         // Reuse never re-points a delegate's declaration, so read the current trees for the syntax.
-        if FindDeclaredType(compilation, type) is DelegateTypeSymbol found {
+        if FindDeclaredType(compilation, metadataName) is DelegateTypeSymbol found {
             declaration = FindCurrentDelegateDeclaration(compilation!!, found.Declaration) ?? found.Declaration
             return declaration != nil
         }
@@ -626,19 +625,10 @@ internal shared class CrossAssemblyDefinitionResolver {
         }
     }
 
-    /// Asks the sibling compilation for the type it declares under the CLR type's metadata name
+    /// Asks the sibling compilation for the type it declares under the imported type's metadata name
     /// (ADR-0212 §7a): package, dot, name with generic arity, and `+` for each nesting level.
-    private func FindDeclaredType(compilation Compilation?, type Type?) TypeSymbol? {
-        if compilation == nil || type == nil {
-            return nil
-        }
-        let definition = if type.IsGenericType && !type.IsGenericTypeDefinition {
-            type.GetGenericTypeDefinition()
-        } else {
-            type
-        }
-        let metadataName = definition.FullName
-        if string.IsNullOrEmpty(metadataName) {
+    private func FindDeclaredType(compilation Compilation?, metadataName string?) TypeSymbol? {
+        if compilation == nil || string.IsNullOrEmpty(metadataName) {
             return nil
         }
         return compilation.GetTypeByMetadataName(metadataName)
@@ -667,21 +657,6 @@ internal shared class CrossAssemblyDefinitionResolver {
         return Location{
             Uri: DocumentUri.FromFileSystemPath(source.FilePath),
             Range: Range(Position(startLine, startCol), Position(endLine, endCol))
-        }
-    }
-
-    private func TryGetAssemblyPath(assembly Assembly?) string? {
-        if assembly == nil {
-            return nil
-        }
-        // Delegates to ReferenceResolver.TryGetAssemblyPath which falls back
-        // to the per-process registry of original paths for assemblies loaded
-        // via MetadataLoadContext.LoadFromByteArray (whose Assembly.Location
-        // is the empty string). See #853 / #858.
-        return if ReferenceResolver.TryGetAssemblyPath(assembly, out var path) {
-            path
-        } else {
-            default(string?)
         }
     }
 }

@@ -69,6 +69,18 @@ internal class BinderContext {
     /// `out` argument receivers. Mutated in place by callers.
     var OutDiscardCounter int32
 
+    /// Existing top-level global variables keyed by declaring identifier token for on-demand
+    /// SemanticModel rebinding of reused top-level statements (#6178).
+    internal var PreexistingTopLevelGlobals Dictionary[SyntaxNode, VariableSymbol]?
+
+    /// Shared global variable symbols reused during SemanticModel replay whose declaration-state
+    /// metadata must remain unmutated to preserve base compilation isolation (#6178).
+    internal var PreservedTopLevelGlobals HashSet[VariableSymbol]?
+
+    internal func IsPreservedTopLevelGlobal(variable VariableSymbol?) bool -> variable != nil &&
+        PreservedTopLevelGlobals is {} preserved &&
+        preserved.Contains(variable)
+
     /// ADR-0122 / issue #1014. Nesting depth of the current `unsafe`
     /// context. Greater than zero inside an `unsafe func`, the body of an
     /// `unsafe class` / `unsafe struct`, or an `unsafe { … }`
@@ -83,6 +95,196 @@ internal class BinderContext {
     /// Nesting depth while binding base or delegating-constructor arguments.
     /// Instance access is unavailable until the selected constructor has run.
     var ConstructorInitializerDepth int32
+
+    /// Issue #6150: the last bound value of each argument of a call being bound, by the argument's
+    /// value syntax. (cref:CompleteCall) gives a call that failed the arguments it bound, and
+    /// forgets them either way. Allocated on the first argument. A (cref:BinderContext) belongs to
+    /// one (cref:Binder), and a body bind (parallel or not) has its own binder, so the table is
+    /// not shared between threads.
+    private var callArguments Dictionary[SyntaxNode, BoundExpression]?
+
+    /// The arguments of calls being bound whose argument list is not their syntax parent: a call
+    /// the binder synthesized over source expressions (the `Add` of a collection initializer).
+    private var expectedArguments HashSet[SyntaxNode]?
+
+    /// Issue #6189: the callee of each call through a function value being bound, by the call's
+    /// syntax, built only when the call fails. (cref:CompleteCall) gives a call that failed its
+    /// callee, and forgets it either way.
+    private var callCallees Dictionary[CallExpressionSyntax, Func[BoundExpression?]]?
+
+    /// Remembers how to build the callee of [`call`](paramref), a call through a function value, so
+    /// a call that fails keeps it for the semantic model (#6189). The callee is built only when the
+    /// call fails, and must not report diagnostics; the last record of a call wins.
+    /// @param call The call.
+    /// @param callee Builds the callee's bound load, anchored at the call's identifier, or null.
+    internal func RecordCallCallee(call CallExpressionSyntax, callee Func[BoundExpression?]) {
+        let table = callCallees ??
+            Dictionary[CallExpressionSyntax, Func[BoundExpression?]](ReferenceEqualityComparer.Instance)
+        callCallees = table
+        table[call] = callee
+    }
+
+    /// Forgets the callee recorded for [`call`](paramref) when the binder does not invoke it after
+    /// all (#6189).
+    /// @param call The call.
+    internal func ForgetCallCallee(call CallExpressionSyntax) {
+        let _ = callCallees?.Remove(call)
+    }
+
+    /// Declares the arguments of a call about to be bound, so they are recorded even when the call
+    /// is not their syntax parent (a synthesized call over source expressions, #6150).
+    /// @param arguments The call's argument list.
+    internal func ExpectCallArguments(arguments SeparatedSyntaxList[ExpressionSyntax]) {
+        if arguments.Count == 0 {
+            return
+        }
+        let expected = expectedArguments ?? HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
+        expectedArguments = expected
+        for argument in arguments {
+            let value = ArgumentValue(argument)
+            if !(value.Parent is CallExpressionSyntax or NamedArgumentExpressionSyntax) {
+                let _ = expected.Add(value)
+            }
+        }
+    }
+
+    /// Remembers [`bound`](paramref) when [`syntax`](paramref) is a call argument, so a call that
+    /// fails keeps it for the semantic model (#6150). The record is keyed by the argument as the
+    /// argument list holds it (inside a named argument), reached from its operand through
+    /// parentheses, `checked`/`unchecked` and `ref`/`out`; the last bind of the argument wins, so the argument's own bind
+    /// (the address-of, the conditional reference, the inline declaration, the target-typed
+    /// function literal) replaces its operand's.
+    /// @param syntax The expression the binder bound.
+    /// @param bound Its bound node.
+    internal func RecordCallArgument(syntax SyntaxNode, bound BoundExpression) {
+        var argument SyntaxNode = syntax
+        while argument.Parent is {} enclosing and
+            (ParenthesizedExpressionSyntax or CheckedExpressionSyntax or RefArgumentExpressionSyntax) {
+            argument = enclosing
+        }
+        var listed SyntaxNode = argument
+        if argument.Parent is {} wrapper and (NamedArgumentExpressionSyntax or NamedTupleElementSyntax) {
+            listed = wrapper
+        }
+        let expected = expectedArguments?.Contains(argument) == true
+        if !expected && listed.Parent is not(CallExpressionSyntax or BaseInterfaceCallExpressionSyntax) {
+            return
+        }
+        // The callee of an indirect call (`(f)(x)`) is a child of the call too, but not an argument.
+        if listed.Parent is CallExpressionSyntax{Callee: {} callee} && object.ReferenceEquals(callee, listed) {
+            return
+        }
+        let table = callArguments ?? Dictionary[SyntaxNode, BoundExpression](ReferenceEqualityComparer.Instance)
+        callArguments = table
+        table[argument] = bound
+    }
+
+    /// Finishes the bind of the call that [`syntax`](paramref) spells, if any: a call, a
+    /// `base[I].M(...)` call, or an accessor chain that ends in a call (`a.b.M(x)`). Every call is
+    /// bound through the expression of its syntax, so this completes a call whichever path bound
+    /// it; (cref:CompleteCall) at a call-binding entry point has already completed it with its
+    /// receiver.
+    /// @param syntax The expression the binder bound.
+    /// @param bound Its bound node.
+    internal func CompleteCallSyntax(syntax ExpressionSyntax, bound BoundExpression) {
+        if callCallees is not{Count: > 0} && callArguments is not{Count: > 0} {
+            return
+        }
+        var terminal ExpressionSyntax = syntax
+        while terminal is AccessorExpressionSyntax accessor {
+            terminal = accessor.RightPart
+        }
+        if terminal is CallExpressionSyntax call {
+            CompleteCall(bound, call.Arguments, call: call)
+        } else if terminal is BaseInterfaceCallExpressionSyntax baseCall {
+            CompleteCall(bound, baseCall.Arguments)
+        }
+    }
+
+    /// Gives the error of a call through a function value that did not bind its callee (#6189), and
+    /// forgets the callee's record either way.
+    private func CompleteCallee(call CallExpressionSyntax, bound BoundExpression) {
+        if callCallees is not{} table || !table.Remove(call, out var callee) {
+            return
+        }
+        if BoundErrorExpression.FindFailedCall(bound) is {FailedCallee: nil} error &&
+            callee() is {} load &&
+            !(load is BoundErrorExpression) {
+            // A member load has no anchor of its own; the failed call is not in the tree, so its
+            // callee is not anchored later. The read under a conversion or a null assertion (a
+            // narrowed read) is anchored at the identifier too; the receiver keeps its own anchor.
+            var anchored BoundExpression? = load
+            while anchored != nil {
+                anchored.AnchorSyntax(call.Identifier)
+                anchored = switch anchored {
+                    case conversion is BoundConversionExpression: conversion.Expression
+                    case assertion is BoundUnaryExpression when assertion
+                        .Op
+                        .Kind == BoundUnaryOperatorKind.NullAssertion: assertion.Operand
+                    default: default(BoundExpression?)
+                }
+            }
+            error.FailedCallee = load
+        }
+    }
+
+    /// Finishes the bind of a call: when [`bound`](paramref) is the error of a call that did not
+    /// bind, it keeps the call's receiver (#6151), the arguments the binder bound (#6150) and the
+    /// callee of a call through a function value (#6189), for the semantic model only. The records
+    /// are forgotten either way.
+    /// @param bound The bound call.
+    /// @param arguments The call's argument list.
+    /// @param receiver The call's bound receiver, when any.
+    /// @param receiverSyntax The receiver's syntax, when the receiver does not carry it.
+    /// @param call The call's syntax, whose callee (cref:RecordCallCallee) recorded, when any.
+    internal func CompleteCall(
+        bound BoundExpression,
+        arguments SeparatedSyntaxList[ExpressionSyntax],
+        receiver BoundExpression? = nil,
+        receiverSyntax SyntaxNode? = nil,
+        call CallExpressionSyntax? = nil
+    ) {
+        if call != nil && callCallees is {Count: > 0} {
+            CompleteCallee(call, bound)
+        }
+        var failed ImmutableArray[BoundExpression].Builder? = nil
+        let error = BoundErrorExpression.FindFailedCall(bound)
+        if expectedArguments is {Count: > 0} expected {
+            for argument in arguments {
+                let _ = expected.Remove(ArgumentValue(argument))
+            }
+        }
+        if callArguments is {Count: > 0} table {
+            for argument in arguments {
+                if !table.Remove(ArgumentValue(argument), out var argumentBound) {
+                    continue
+                }
+                if error != nil && !object.ReferenceEquals(argumentBound, error) {
+                    failed ??= ImmutableArray.CreateBuilder[BoundExpression]()
+                    failed.Add(argumentBound)
+                }
+            }
+        }
+        if error == nil {
+            return
+        }
+        if failed != nil && error.FailedArguments.IsDefault {
+            error.FailedArguments = failed.ToImmutable()
+        }
+        if error.FailedReceiver == nil && receiver != nil && !(receiver is BoundErrorExpression) {
+            error.FailedReceiver = receiver
+            error.FailedReceiverSyntax = receiverSyntax
+        }
+    }
+
+    private func ArgumentValue(argument ExpressionSyntax) ExpressionSyntax -> switch argument {
+        case named is NamedArgumentExpressionSyntax: named.Expression
+        case namedTuple is NamedTupleElementSyntax: namedTuple.Expression
+        default: argument
+    }
+
+    /// True when the active compilation targets a library (no executable entry point).
+    internal var IsLibrary bool
 
     internal var SourceNullableConstraintDepth int32
     internal let PendingSourceNullableAnnotations List[
@@ -133,9 +335,7 @@ internal class BinderContext {
             if !isOperator ||
                 (
                 !sourceNullableAnnotationErrors.Contains(parameter) &&
-                    !Services
-                    .SourceNullableAnnotationErrors
-                    .Contains(parameter)
+                    !Services.SourceNullableAnnotationErrors.Contains(parameter)
             ) {
                 Diagnostics.ReportNullableTypeParameterRequiresKind(location, parameter.Name)
             }
@@ -155,22 +355,21 @@ internal class BinderContext {
         if type == nil {
             return true
         }
-        if type is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol} nullable {
-            let parameter = cast[TypeParameterSymbol](nullable.UnderlyingType)
-            if inputs != nil && !inputs.Contains(TypeSymbol.Null) && inputs.Any(
-                (input TypeSymbol) -> ContainsNullableParameter(input, parameter)
-            ) {
-                return true
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if nullableUnderlying is TypeParameterSymbol parameter {
+                if inputs != nil && !inputs.Contains(TypeSymbol.Null) && inputs.Any(
+                    (input TypeSymbol) -> ContainsNullableParameter(input, parameter)
+                ) {
+                    return true
+                }
+                return ValidateSourceNullable(location, parameter, isOperator: true)
             }
-            return ValidateSourceNullable(location, parameter, isOperator: true)
-        }
-        if type is NullableTypeSymbol nullableResult {
             return ValidateSourceNullableResult(
-                nullableResult.UnderlyingType,
+                nullableUnderlying,
                 location,
                 inputs?.Where((input TypeSymbol) -> input != TypeSymbol.Null).Select(
-                    (input TypeSymbol) -> if input is NullableTypeSymbol existing {
-                        existing.UnderlyingType
+                    (input TypeSymbol) -> if input.TryGetStatedNullableUnderlying(out var existingUnderlying) {
+                        existingUnderlying
                     } else {
                         input
                     }
@@ -194,7 +393,10 @@ internal class BinderContext {
     }
 
     private func ContainsNullableParameter(type TypeSymbol, parameter TypeParameterSymbol) bool {
-        if type is NullableTypeSymbol nullable && object.ReferenceEquals(nullable.UnderlyingType, parameter) {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && object.ReferenceEquals(
+            nullableUnderlying,
+            parameter
+        ) {
             return true
         }
         return TypeSymbol.GetWrappedTypes(type).Any((inner TypeSymbol) -> ContainsNullableParameter(inner, parameter))
@@ -300,6 +502,37 @@ internal class BinderContext {
     /// Provided as a first-class accessor so downstream extracted components
     /// don't need to reach through (cref:RootScope).
     prop References ReferenceResolver -> RootScope.References!!
+
+    internal func CanAccessInternalMembers(assembly Assembly?) bool -> RootScope.CanAccessInternalMembers(assembly)
+
+    internal func TryResolveType(fullName string, @NotNullWhen(true) out type Type?) bool -> RootScope.TryResolveType(
+        fullName,
+        out type
+    )
+
+    internal func TryCreateSemanticAggregate(
+        type Type?,
+        @NotNullWhen(true) out aggregate StructSymbol?
+    ) bool -> RootScope.TryCreateSemanticAggregate(type, out aggregate)
+
+    internal func NormalizeSemanticAggregate(
+        type TypeSymbol,
+        clrType Type?
+    ) TypeSymbol -> RootScope.NormalizeSemanticAggregate(type, clrType)
+
+    internal prop ClrTypeProjector Func[Type, Type] -> RootScope.ClrTypeProjector
+
+    internal func CreateImportedClassSymbol(
+        type Type,
+        declaration ExpressionSyntax?,
+        symbolicReceiver ImportedTypeSymbol? = nil,
+        constructedReceiver ImportedTypeSymbol? = nil
+    ) ImportedClassSymbol -> RootScope.CreateImportedClassSymbol(
+        type,
+        declaration,
+        symbolicReceiver,
+        constructedReceiver
+    )
 
     /// Gets a value indicating whether binding is currently inside an
     /// `unsafe` context (ADR-0122 / issue #1014). When true the prefix
@@ -456,6 +689,70 @@ internal class BinderContext {
         RetriedFunctionLiterals = saved
     }
 
+    private let retriedBindingUndo List[Action] = List[Action]()
+    private var retriedBindingTransactionDepth int32
+
+    internal func SetRetriedBinding[K, V](cache Dictionary[K, V], key K, value V) {
+        if retriedBindingTransactionDepth > 0 {
+            let existed = cache.TryGetValue(key, out var previous)
+            retriedBindingUndo.Add(
+                func () void {
+                    if existed {
+                        cache[key] = previous
+                    } else {
+                        cache.Remove(key)
+                    }
+                }
+            )
+        }
+        cache[key] = value
+    }
+
+    internal func BeginRetriedBindingsTransaction() RetriedBindingsTransaction {
+        retriedBindingTransactionDepth++
+        return RetriedBindingsTransaction(this, retriedBindingUndo.Count)
+    }
+
+    private func FinishRetriedBindingsTransaction(mark int32, rollback bool) {
+        if rollback {
+            for var index = retriedBindingUndo.Count - 1; index >= mark; index-- {
+                retriedBindingUndo[index].Invoke()
+            }
+            retriedBindingUndo.RemoveRange(mark, retriedBindingUndo.Count - mark)
+        }
+        // Keep committed inner writes available to an enclosing rollback.
+        retriedBindingTransactionDepth--
+        if retriedBindingTransactionDepth == 0 {
+            retriedBindingUndo.Clear()
+        }
+    }
+
+    internal sealed class RetriedBindingsTransaction : IDisposable {
+        private let owner BinderContext
+        private let mark int32
+        private var finished bool
+
+        init(owner BinderContext, mark int32) {
+            this.owner = owner
+            this.mark = mark
+        }
+
+        func Commit() {
+            Finish(rollback: false)
+        }
+
+        func Dispose() {
+            Finish(rollback: true)
+        }
+
+        private func Finish(rollback bool) {
+            if !finished {
+                owner.FinishRetriedBindingsTransaction(mark, rollback)
+                finished = true
+            }
+        }
+    }
+
     /// Gets or sets a value indicating whether the current function, lambda, or
     /// local-function body contains a user `goto` statement or non-loop `label:`
     /// declaration, computed syntactically once before that body binds (see
@@ -565,12 +862,10 @@ internal class BinderContext {
     }
 
     func HasValueName($scope BoundScope, name string) bool -> $scope.TryLookupSymbol(name) != nil ||
-        !$scope
-        .TryLookupFunctions(name).IsDefaultOrEmpty || GetStaticImportTypes().Any(
+        !$scope.TryLookupFunctions(name).IsDefaultOrEmpty || GetStaticImportTypes().Any(
         (type StructSymbol) -> ImportedTypeExposesStaticMember(type, name)
     ) ||
-        $scope
-        .EnumerateStaticImportClrTypes().Any((type Type) -> ClrTypeExposesStaticMember(type, name)) ||
+        $scope.EnumerateStaticImportClrTypes().Any((type Type) -> ClrTypeExposesStaticMember(type, name)) ||
         SubmissionBinding.HasMember($scope, name)
 
     /// Resolves a source type at the current binding site. Lexically visible
@@ -869,6 +1164,40 @@ internal class BinderContext {
         return true
     }
 
+    /// Gets whether the lexical binding context has family access to [`declaringType`](paramref) (#6289).
+    /// @param declaringType The CLR type declaring a protected nested type or member.
+    /// @param currentFunction The currently bound function, or `null` in declaration/signature position.
+    /// @returns `true` when an enclosing source class derives from [`declaringType`](paramref).
+    internal func HasClrFamilyAccess(declaringType Type?, currentFunction FunctionSymbol?) bool {
+        if declaringType == nil ||
+            (currentFunction != nil && AccessibilityChecker.NormalizeAccessContext(currentFunction) == nil) {
+            return false
+        }
+        let declaringDefinition = if declaringType.IsGenericType {
+            declaringType.GetGenericTypeDefinition()
+        } else {
+            declaringType
+        }
+        let start TypeSymbol? = if currentFunction != nil {
+            currentFunction.ReceiverType ?? currentFunction.StaticOwnerType ?? currentFunction.LexicalEnclosingType
+        } else {
+            CurrentContainingType
+        }
+        for var type TypeSymbol? = start; type != nil; type = type!!.ContainingType {
+            if type is not StructSymbol{IsClass: true} enclosingClass {
+                continue
+            }
+            if MemberLookupHandleQueries.IsImportedBaseDerivedFromReflectionType(
+                TypeMemberModel.GetNearestImportedBase(enclosingClass),
+                declaringType,
+                declaringDefinition
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Issue #1201: resolves the compilation's non-alias type imports
     /// (`import Ns.Type`) to the user-defined (cref:StructSymbol)s
     /// whose `shared` (static) members are thereby brought into scope for
@@ -903,9 +1232,7 @@ internal class BinderContext {
         let structs = RootScope.GetDeclaredStructs()
         let services = Services
         if services.HasCachedStaticImportTypes && services.CachedStaticImportImports.SequenceEqual(imports) &&
-            services
-            .CachedStaticImportStructs
-            .Equals(structs) && object.ReferenceEquals(
+            services.CachedStaticImportStructs.Equals(structs) && object.ReferenceEquals(
             services.CachedStaticImportSyntaxTree,
             RootScope.GetCurrentReferencingSyntaxTreeForCache()
         ) {
@@ -1282,13 +1609,29 @@ internal class BinderContext {
             return ClrTypeUtilities.SafeGetMethods(type, flags).Any(
                 (member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
             ) ||
-                ClrTypeUtilities
-                .SafeGetProperties(type, flags).Any(
+                ClrTypeUtilities.SafeGetProperties(type, flags).Any(
                 (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
             ) ||
-                ClrTypeUtilities
-                .SafeGetFields(type, flags).Any(
+                ClrTypeUtilities.SafeGetFields(type, flags).Any(
                 (member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
+            )
+        }
+
+        func ClrTypeExposesStaticCallable(type Type?, name string) bool {
+            if type == nil {
+                return false
+            }
+            const flags = BindingFlags.Static | BindingFlags.Public
+            return ClrTypeUtilities.SafeGetMethods(type, flags).Any(
+                (member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
+            ) ||
+                ClrTypeUtilities.SafeGetProperties(type, flags).Any(
+                (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
+                    (member.PropertyType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(member.PropertyType))
+            ) ||
+                ClrTypeUtilities.SafeGetFields(type, flags).Any(
+                (member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
+                    (member.FieldType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(member.FieldType))
             )
         }
 
@@ -1297,24 +1640,48 @@ internal class BinderContext {
             name string
         ) bool -> TypeMemberModel.TryGetStaticFieldIncludingInherited(type, name, out _, out _) ||
             TypeMemberModel.TryGetStaticPropertyIncludingInherited(type, name, out _, out _) ||
-            !TypeMemberModel
-            .GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method)).IsDefaultOrEmpty
+            !TypeMemberModel.GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method)).IsDefaultOrEmpty
+
+        func ImportedTypeExposesStaticCallable(type StructSymbol, name string) bool {
+            if !TypeMemberModel.GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method))
+                .IsDefaultOrEmpty {
+                return true
+            }
+            if TypeMemberModel.TryGetStaticFieldIncludingInherited(type, name, out var field, out _) &&
+                field != nil &&
+                (
+                field.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                    field.Type,
+                    out _
+                )
+            ) {
+                return true
+            }
+            if TypeMemberModel.TryGetStaticPropertyIncludingInherited(type, name, out var propSym, out _) &&
+                propSym != nil &&
+                (
+                propSym.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                    propSym.Type,
+                    out _
+                )
+            ) {
+                return true
+            }
+            return false
+        }
 
         func NarrowedReadChangesRuntimeType(declaredType TypeSymbol, narrowedType TypeSymbol?) bool {
             if narrowedType == nil || declaredType == narrowedType {
                 return false
             }
-            if declaredType is PlatformTypeSymbol platform && platform.UnderlyingType == narrowedType {
+            if declaredType.TryGetPlatformUnderlying(out var platformUnderlying) && platformUnderlying == narrowedType {
                 return false
             }
-            if declaredType is NullableTypeSymbol nullable && nullable.UnderlyingType == narrowedType {
-                return NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(
-                    nullable
-                )
+            if declaredType.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                nullableUnderlying == narrowedType {
+                return declaredType.IsValueTypeNullable
             }
-            return declaredType.ClrType == nil ||
-                narrowedType.ClrType == nil ||
-                declaredType.ClrType != narrowedType.ClrType
+            return !MemberLookupHandleQueries.HaveSameRuntimeClrType(declaredType, narrowedType)
         }
     }
 }

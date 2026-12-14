@@ -98,7 +98,7 @@ internal partial class MethodBodyEmitter {
         this.il.LoadLocal(pinnedSlot)
         this.il.LoadConstantI4(0)
         this.il.OpCode(ILOpCode.Ldelema)
-        this.il.Token(this.outer.memberRefs.GetExactTypeToken(elementType))
+        this.il.Token(this.ResolveExactTypeToken(elementType))
         this.EmitManagedPointerAsUnmanagedPointer(elementType, node.Syntax)
         this.il.StoreLocal(pointerSlot)
         this.il.MarkLabel(afterLabel)
@@ -160,39 +160,46 @@ internal partial class MethodBodyEmitter {
             expression: "node.SourceVariable"
         )
         let sourceSlot = this.locals[sourceVariable]
-        let sourceClr = node
-            .PinnedSource
-            .Type
-            ?.ClrType ??
-            throw InvalidOperationException("Span-like fixed source '${node.PinnedSource.Type?.Name}' has no CLR type.")
-        let getPinnableReference = sourceClr.GetMethod(
+        let sourceType = node.PinnedSource.Type ??
+            throw InvalidOperationException("Span-like fixed source has no type.")
+        var getPinnableReferenceToken EntityHandle
+        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(sourceType) &&
+            MethodBodyHandleQueries.TryFindMetadataMethod(
+            sourceType,
             "GetPinnableReference",
-            BindingFlags.Public | BindingFlags.Instance,
-            binder: nil,
-            types: Type.EmptyTypes,
-            modifiers: nil
-        ) ??
-            throw InvalidOperationException(
-            "Type '${sourceClr.FullName}' has no public instance GetPinnableReference() method."
-        )
+            paramCount: 0,
+            requirePublicInstance: true,
+            out var mdGetPinnableReference
+        ) {
+            getPinnableReferenceToken = this.GetMetadataTokenResolverFor(sourceType).ResolveMethodToken(
+                mdGetPinnableReference,
+                sourceType
+            )
+        } else {
+            let sourceClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                sourceType,
+                this.outer.emitCtx.References,
+                "Span-like fixed source '${sourceType.Name}' has no CLR type."
+            )
+            let getPinnableReference = sourceClr.GetMethod(
+                "GetPinnableReference",
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: nil,
+                types: Type.EmptyTypes,
+                modifiers: nil
+            ) ??
+                throw InvalidOperationException(
+                "Type '${sourceClr.FullName}' has no public instance GetPinnableReference() method."
+            )
+            getPinnableReferenceToken = this.outer.memberRefs.GetMethodEntityHandle(getPinnableReference, sourceType)
+        }
         // Spill the source value to a local so its address can feed the
         // instance call (`this` of a value-type method is a managed pointer).
         this.EmitExpression(node.PinnedSource)
         this.il.StoreLocal(sourceSlot)
         this.il.LoadLocalAddress(sourceSlot)
         this.il.OpCode(ILOpCode.Call)
-        // Issue #2838: encode the parent through the SYMBOLIC source type, not
-        // the `MethodInfo` alone. For `fixed p *T = span` inside a generic
-        // method, `sourceClr` is the erased `Span<object>` (an open type
-        // argument has no reference-context CLR type), so the plain MemberRef
-        // path emitted `Span<object>::GetPinnableReference()` against a
-        // `Span<!!T>` receiver — verifier-rejected `StackUnexpected`.
-        // `GetMethodEntityHandle` re-encodes the parent TypeSpec from the
-        // symbol's real type arguments, and falls through to the plain
-        // MemberRef when the container is non-generic or fully closed.
-        this.il.Token(
-            this.outer.memberRefs.GetMethodEntityHandle(getPinnableReference, node.PinnedSource.Type)
-        ) // -> T&
+        this.il.Token(getPinnableReferenceToken) // -> T&
         this.il.StoreLocal(pinnedSlot) // T& pinned = ref
         this.il.LoadLocal(pinnedSlot)
         this.EmitManagedPointerAsUnmanagedPointer(
@@ -255,23 +262,17 @@ internal partial class MethodBodyEmitter {
         // emitted `System.Runtime.CompilerServices.Unsafe` scoped to the host's
         // `System.Private.CoreLib` while the compile reported success. That is
         // #3730's defect, on a different member.
-        if !PinningShapes.TryGetUnsafeAsPointer(this.outer.emitCtx.References, out var openAsPointer) {
+        if !PinningShapes.TryGetUnsafeAsPointer(
+            this.outer.emitCtx.References,
+            this.outer.emitCtx.ConsumerAssemblyName,
+            out var openAsPointer
+        ) {
             EmitDiagnosticException.ThrowTargetFrameworkMemberUnavailable(
                 anchor,
                 PinningShapes.UnsafeAsPointerSignature
             )
         }
-        // CloseOver projects the type argument into the resolved definition's
-        // reflection context first: the pointee is frequently a built-in
-        // TypeSymbol wrapping a host RuntimeType while `openAsPointer` now
-        // belongs to the reference closure, and closing across contexts yields
-        // a MethodBuilderInstantiation whose GetParameters() answers the
-        // unsubstituted `T` (the #3752 artefact) instead of failing loudly.
-        let closedAsPointer = PinningShapes.CloseOver(openAsPointer!!, pointeeType.ClrType ?? typeof(object))
-        let symbolicTypeArguments = ImmutableArray.Create[TypeSymbol?](pointeeType)
-        this.il.Call(
-            this.outer.memberRefs.GetMethodEntityHandle(closedAsPointer, typeArgSymbols: symbolicTypeArguments)
-        )
+        this.EmitUnsafeGenericHelperCall(openAsPointer!!, "AsPointer", pointeeType)
     }
 
     private func EmitTryStatement(node BoundTryStatement) {
@@ -379,7 +380,7 @@ internal partial class MethodBodyEmitter {
                 let matched = this.il.DefineLabel()
                 let done = this.il.DefineLabel()
                 this.il.OpCode(ILOpCode.Isinst)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(clause.ExceptionType))
+                this.il.Token(this.ResolveElementTypeToken(clause.ExceptionType))
                 this.il.OpCode(ILOpCode.Dup)
                 this.il.Branch(ILOpCode.Brtrue, matched)
                 this.il.OpCode(ILOpCode.Pop)
@@ -434,7 +435,7 @@ internal partial class MethodBodyEmitter {
             // at emit time, so fall back to the emitter's user-defined type registry
             // via GetElementTypeToken (which handles both CLR-backed and source-defined
             // types) instead of dereferencing ClrType directly.
-            let catchTypeHandle = this.outer.memberRefs.GetElementTypeToken(clause.ExceptionType)
+            let catchTypeHandle = this.ResolveElementTypeToken(clause.ExceptionType)
             this.ControlFlow.AddCatchRegion(tryStart, tryEnd, handlerStart, handlerEnd, catchTypeHandle)
         }
     }
@@ -466,7 +467,6 @@ internal partial class MethodBodyEmitter {
         if !this
             .outer
             .emitCtx
-            .References
             .TryResolveType(
             "Gsharp.Concurrency.GoroutineRuntime",
             requireExternalVisibility: false,

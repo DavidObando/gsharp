@@ -472,15 +472,13 @@ partial class CSharpToGSharpTranslator {
         let hasNativeTopLevelStatements = globalStatements.Count > 0 &&
             (this.packageFilter == nil || this.includeGlobalNamespace) &&
             entryPoint != nil &&
-            entryPoint
-            .DeclaringSyntaxReferences
-            .Length > 0 &&
-            entryPoint
-            .DeclaringSyntaxReferences[0]
-            .SyntaxTree == root.SyntaxTree &&
-            entryPoint
-            .DeclaringSyntaxReferences[0]
-            .GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
+            entryPoint.DeclaringSyntaxReferences.Length > 0 &&
+            entryPoint.DeclaringSyntaxReferences[0].SyntaxTree == root.SyntaxTree &&
+            entryPoint.DeclaringSyntaxReferences[0].GetSyntax() is Microsoft
+            .CodeAnalysis
+            .CSharp
+            .Syntax
+            .CompilationUnitSyntax
         let members = List[GNode]()
         let trailingStatements = List[GNode]()
         if hasNativeTopLevelStatements {
@@ -506,9 +504,7 @@ partial class CSharpToGSharpTranslator {
                 entryType != nil &&
                 member is TypeDeclarationSyntax typeDecl &&
                 context.GetDeclaredSymbol(member) is INamedTypeSymbol declaredType &&
-                SymbolEqualityComparer
-                .Default
-                .Equals(declaredType.OriginalDefinition, entryType.OriginalDefinition) {
+                SymbolEqualityComparer.Default.Equals(declaredType.OriginalDefinition, entryType.OriginalDefinition) {
                 let (hoistedFuncs, entryStatements) = visitor.TranslateEntryType(typeDecl, entryPoint)
                 members.AddRange(hoistedFuncs)
                 trailingStatements.AddRange(entryStatements)
@@ -538,6 +534,13 @@ partial class CSharpToGSharpTranslator {
         // Top-level statements are appended after every declaration so the program
         // entry runs with all package types and funcs already in scope.
         members.AddRange(trailingStatements)
+        visitor.ReportObliviousContainerFlowDiagnostics(
+            root.SyntaxTree,
+            unitDeclarations,
+            globalStatements,
+            hasNativeTopLevelStatements,
+            this.packageFilter
+        )
         visitor.ReportDroppedGsaPragmas(
             root,
             allTopLevelDeclarations,
@@ -626,7 +629,7 @@ partial class CSharpToGSharpTranslator {
             allImports,
             members,
             leadingComments: FileHeader.GetLines(root),
-            fileAttributes: fileAttributes
+            fileAttributes: this.PreserveConditionalSymbols(visitor.ConditionalInvocations, context, fileAttributes)
         )
     }
 
@@ -1673,6 +1676,10 @@ partial class CSharpToGSharpTranslator {
                         }
                         continue
                     }
+                    if method.Parameters.Length > 0 && method.Parameters[0].RefKind != RefKind.None {
+                        result.AddStaticHelper(methodDeclaration)
+                        continue
+                    }
                     if !TryGetOwnedExtensionReceiver(method, out var receiverDefinition) {
                         continue
                     }
@@ -1682,27 +1689,18 @@ partial class CSharpToGSharpTranslator {
             for (receiver, syntax, method) in candidates {
                 let crossContainerOverload = HasCrossContainerOwnedExtensionOverload(receiver, method)
                 let reducedCollision = HasReducedDeclarationCollision(receiver, method)
-                let byRefReceiver = method.Parameters[0].RefKind != RefKind.None
-                if crossContainerOverload || reducedCollision || byRefReceiver {
+                if crossContainerOverload || reducedCollision {
                     result.AddStaticHelper(syntax)
                     if crossContainerOverload &&
                         !HasCrossContainerOwnedExtensionDuplicate(receiver, method) &&
-                        !reducedCollision &&
-                        !byRefReceiver {
+                        !reducedCollision {
                         result.AddReceiverCompanion(syntax)
                     }
                     continue
                 }
                 if (receiver!!.TypeKind == TypeKind.Class || receiver!!.TypeKind == TypeKind.Struct) &&
-                    method
-                    .Parameters[0]
-                    .NullableAnnotation != Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated &&
-                    method
-                    .Parameters[0]
-                    .Type is INamedTypeSymbol receiverType &&
+                    !NullabilityImportAdapter.IsParameterDeclaredNullable(method.Parameters[0]) &&
+                    method.Parameters[0].Type is INamedTypeSymbol receiverType &&
                     !IsGenericReceiver(receiverType) &&
                     !HasApplicableInstanceMember(receiver!!, method) {
                     result.Add(receiver!!, syntax)
@@ -1718,12 +1716,8 @@ partial class CSharpToGSharpTranslator {
             receiverDefinition = nil
             if method == nil ||
                 !method.IsExtensionMethod ||
-                method
-                .Parameters
-                .Length == 0 ||
-                method
-                .Parameters[0]
-                .Type is not INamedTypeSymbol receiverType {
+                method.Parameters.Length == 0 ||
+                method.Parameters[0].Type is not INamedTypeSymbol receiverType {
                 return false
             }
             receiverDefinition = receiverType.OriginalDefinition
@@ -1733,12 +1727,14 @@ partial class CSharpToGSharpTranslator {
             return (
                 receiverDefinition!!.TypeKind == TypeKind.Class || receiverDefinition!!.TypeKind == TypeKind.Struct
             ) &&
-                SymbolEqualityComparer
-                .Default
-                .Equals(receiverDefinition!!.ContainingAssembly, method.ContainingAssembly) &&
-                SymbolEqualityComparer
-                .Default
-                .Equals(receiverDefinition!!.ContainingNamespace, method.ContainingNamespace)
+                SymbolEqualityComparer.Default.Equals(
+                receiverDefinition!!.ContainingAssembly,
+                method.ContainingAssembly
+            ) &&
+                SymbolEqualityComparer.Default.Equals(
+                receiverDefinition!!.ContainingNamespace,
+                method.ContainingNamespace
+            )
         }
 
         private func HasCrossContainerOwnedExtensionOverload(receiver INamedTypeSymbol?, method IMethodSymbol?) bool {
@@ -1746,9 +1742,7 @@ partial class CSharpToGSharpTranslator {
                 for other in type.GetMembers(method!!.Name).OfType[IMethodSymbol]() {
                     if !SymbolEqualityComparer.Default.Equals(other.ContainingType, method!!.ContainingType) &&
                         TryGetOwnedExtensionReceiver(other, out var otherReceiver) &&
-                        SymbolEqualityComparer
-                        .Default
-                        .Equals(otherReceiver, receiver) {
+                        SymbolEqualityComparer.Default.Equals(otherReceiver, receiver) {
                         return true
                     }
                 }
@@ -1761,9 +1755,8 @@ partial class CSharpToGSharpTranslator {
                 for other in type.GetMembers(method!!.Name).OfType[IMethodSymbol]() {
                     if !SymbolEqualityComparer.Default.Equals(other.ContainingType, method!!.ContainingType) &&
                         TryGetOwnedExtensionReceiver(other, out var otherReceiver) &&
-                        SymbolEqualityComparer
-                        .Default
-                        .Equals(otherReceiver, receiver) && HaveSameReducedSignature(method, other) {
+                        SymbolEqualityComparer.Default.Equals(otherReceiver, receiver) &&
+                        HaveSameReducedSignature(method, other) {
                         return true
                     }
                 }
@@ -1773,13 +1766,16 @@ partial class CSharpToGSharpTranslator {
 
         private func IsReproducibleStaticHelper(method IMethodSymbol?) bool {
             let original IMethodSymbol? = method?.ReducedFrom ?? method
+            if original != nil &&
+                original.IsExtensionMethod &&
+                original.Parameters.Length > 0 &&
+                original.Parameters[0].RefKind != RefKind.None {
+                return true
+            }
             return TryGetOwnedExtensionReceiver(original, out var receiver) &&
                 (
                 HasCrossContainerOwnedExtensionOverload(receiver, original) ||
-                    HasReducedDeclarationCollision(receiver, original) ||
-                    original!!
-                    .Parameters[0]
-                    .RefKind != RefKind.None
+                    HasReducedDeclarationCollision(receiver, original)
             )
         }
 
@@ -1884,9 +1880,7 @@ partial class CSharpToGSharpTranslator {
         ) {
             for attribute in attributes {
                 if AttributesNamePrivateNestedType(ImmutableArray.Create(attribute), owner) &&
-                    attribute
-                    .ApplicationSyntaxReference
-                    ?.GetSyntax() is Microsoft.CodeAnalysis.SyntaxNode syntax {
+                    attribute.ApplicationSyntaxReference?.GetSyntax() is Microsoft.CodeAnalysis.SyntaxNode syntax {
                     found.Add(syntax)
                 }
             }
@@ -2021,12 +2015,8 @@ partial class CSharpToGSharpTranslator {
                 original!!.DeclaredAccessibility == Accessibility.Private ||
                 original!!.IsExtern ||
                 !IsEffectivelyPublic(original!!.ContainingType) ||
-                original!!
-                .Parameters[0]
-                .RefKind != RefKind.None ||
-                original!!
-                .Parameters
-                .Any((parameter IParameterSymbol) -> parameter.IsParams) ||
+                original!!.Parameters[0].RefKind != RefKind.None ||
+                original!!.Parameters.Any((parameter IParameterSymbol) -> parameter.IsParams) ||
                 original!!.ReturnsByRef ||
                 original!!.ReturnsByRefReadonly ||
                 SignatureTypesNamePrivateNestedType(original) {
@@ -2063,9 +2053,7 @@ partial class CSharpToGSharpTranslator {
                 return IsOwnerScopedCompanionShapeEligible(original)
             }
             return TryGetOwnedExtensionReceiver(original, out var receiver) &&
-                original!!
-                .Parameters[0]
-                .RefKind == RefKind.None &&
+                original!!.Parameters[0].RefKind == RefKind.None &&
                 HasCrossContainerOwnedExtensionOverload(receiver, original) &&
                 !HasCrossContainerOwnedExtensionDuplicate(receiver, original) &&
                 !HasReducedDeclarationCollision(receiver, original)

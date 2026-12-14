@@ -1319,32 +1319,20 @@ class Box {
 
         let edit = RenameComputer.ComputeRename(uri, content, boxValuePos, "Count")
         Assert.NotNull(edit)
-        let changes = edit!!.Changes[uri].ToList()
+        let changes = edit!!.Changes!![uri].ToList()
         Assert.Equal(2, changes.Count)
 
         let otherInitPos = LanguageServerTestHelpers.PositionOf(source, "Value", 2)
         let boxInitPos = LanguageServerTestHelpers.PositionOf(source, "Value", 3)
         Assert.Contains(
             changes,
-            (e GSharp.LanguageServer.Protocol.TextEdit) -> e
-                .Range
-                .Start
-                .Line == boxInitPos.Line &&
-                e
-                .Range
-                .Start
-                .Character == boxInitPos.Character
+            (e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line == boxInitPos.Line &&
+                e.Range.Start.Character == boxInitPos.Character
         )
         Assert.DoesNotContain(
             changes,
-            (e GSharp.LanguageServer.Protocol.TextEdit) -> e
-                .Range
-                .Start
-                .Line == otherInitPos.Line &&
-                e
-                .Range
-                .Start
-                .Character == otherInitPos.Character
+            (e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line == otherInitPos.Line &&
+                e.Range.Start.Character == otherInitPos.Character
         )
     }
 

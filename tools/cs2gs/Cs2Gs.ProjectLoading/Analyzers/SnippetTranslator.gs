@@ -162,7 +162,13 @@ shared class SnippetTranslator {
     /// re-placed markers.
     /// @param csharpWithMarkers The marked C# snippet (a full compilation unit).
     /// @returns The translation result.
-    func Translate(csharpWithMarkers string) SnippetTranslationResult {
+    func Translate(csharpWithMarkers string) SnippetTranslationResult -> Translate(csharpWithMarkers, false)
+
+    /// Translates a snippet for the destination compiler's capabilities.
+    /// @param csharpWithMarkers The marked C# snippet.
+    /// @param supportsScopedConditionalSymbols Whether the destination supports scoped conditional symbols.
+    /// @returns The translation result.
+    func Translate(csharpWithMarkers string, supportsScopedConditionalSymbols bool) SnippetTranslationResult {
         let markedTexts = List[MarkedText]()
         let cleanSource = StripMarkers(csharpWithMarkers, markedTexts)
         let diagnostics = List[TranslationDiagnostic]()
@@ -200,7 +206,7 @@ shared class SnippetTranslator {
                 packageFilter: package_,
                 includeFileAttributes: unitIndex == 0,
                 includeGlobalNamespace: unitIndex == 0
-            )
+            ){SupportsScopedConditionalSymbols = supportsScopedConditionalSymbols}
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             printedUnits.Add(GSharpPrinter.Print(translator.TranslateDocument(document, context)))
             for reported in context.Diagnostics {
@@ -506,12 +512,12 @@ shared class SnippetTranslator {
         unitIndex int32
     ) int32 {
         var ordinal = 0
-        for var i = renaming.Source.IndexOf(marked.Text, StringComparison.Ordinal);
-            i >= 0 &&
-            i < marked.Start;
-            i = renaming
-            .Source
-            .IndexOf(marked.Text, i + marked.Text.Length, StringComparison.Ordinal) {
+        for var i = renaming.Source.IndexOf(marked.Text, StringComparison.Ordinal); i >= 0 &&
+            i < marked.Start; i = renaming.Source.IndexOf(
+            marked.Text,
+            i + marked.Text.Length,
+            StringComparison.Ordinal
+        ) {
             if BelongsToUnit(document, renaming.OriginalOffset(i), packages, unitIndex) {
                 ordinal++
             }
@@ -554,11 +560,7 @@ shared class SnippetTranslator {
             (
                 expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
             ) -> expression.SpanStart == marked.Start &&
-                expression
-                .Span
-                .Length == marked
-                .Text
-                .Length
+                expression.Span.Length == marked.Text.Length
         )
         if markedExpression == nil {
             return -1
@@ -602,10 +604,7 @@ shared class SnippetTranslator {
             } else if token.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultKeyword) {
                 tokens.Add("default")
             } else if token.Parent is PredefinedTypeSyntax type &&
-                document
-                .SemanticModel
-                .GetTypeInfo(type)
-                .Type is {} symbol &&
+                document.SemanticModel.GetTypeInfo(type).Type is {} symbol &&
                 CSharpTypeMapper.GetPredefinedName(symbol.SpecialType) is {} predefined {
                 tokens.Add(predefined)
             } else {

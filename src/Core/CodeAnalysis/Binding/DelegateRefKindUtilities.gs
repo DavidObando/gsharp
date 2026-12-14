@@ -27,9 +27,8 @@ internal shared class DelegateRefKindUtilities {
         }
         if branch is BoundBlockExpression blockExpr {
             if blockExpr.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
-                resultLocal
-                .Name
-                .StartsWith("<blockResult", StringComparison.Ordinal) && conversions.RewriteCleanupBlockExpression(
+                resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
+                conversions.RewriteCleanupBlockExpression(
                 blockExpr,
                 resultLocal,
                 (initExpr BoundExpression) -> UnwrapSynthesizedRefDelegateBranch(initExpr, conversions)
@@ -91,14 +90,24 @@ internal shared class DelegateRefKindUtilities {
 
     private func IsUnwrappedRefDelegateBranch(branch BoundExpression) bool -> branch.Type == TypeSymbol.Never ||
         branch.Type == TypeSymbol.Null ||
-        branch
-        .Type
-        .StripToBareShape() is FunctionTypeSymbol
+        branch.Type.StripToBareShape() is FunctionTypeSymbol
 
-    private func ReplaceBareShape(original TypeSymbol, bare TypeSymbol) TypeSymbol -> switch original {
-        case NullableTypeSymbol: NullableTypeSymbol.Get(bare)
-        case PlatformTypeSymbol: PlatformTypeSymbol.Get(bare)
-        default: bare
+    private func ReplaceBareShape(original TypeSymbol, bare TypeSymbol) TypeSymbol ->
+    if original.IsStatedNullable {
+        NullableTypeSymbol.Get(bare)
+    } else if original.ReferenceNullability == ReferenceNullabilityKind.Platform {
+        PlatformTypeSymbol.Get(bare)
+    } else {
+        bare
+    }
+
+    private func GetObservableParameterOffset(
+        literal BoundFunctionLiteralExpression
+    ) int32 -> if literal.ClosedFirstArgument != nil &&
+        literal.Function.Parameters.Length > 0 {
+        1
+    } else {
+        0
     }
 
     internal func MaterializeSynthesizedRefDelegateResultType(
@@ -111,8 +120,8 @@ internal shared class DelegateRefKindUtilities {
             return nil
         }
         let materialized = TypeSymbol.MaterializeNeverFunctionReturns(resultType)
-        let isNullable = materialized is NullableTypeSymbol
-        let isPlatform = materialized is PlatformTypeSymbol
+        let isNullable = materialized.IsStatedNullable
+        let isPlatform = materialized.ReferenceNullability == ReferenceNullabilityKind.Platform
         if materialized.StripToBareShape() is not FunctionTypeSymbol resultFnType {
             return resultType
         }
@@ -122,8 +131,14 @@ internal shared class DelegateRefKindUtilities {
         }
         var hasRefKindParameter = false
         for lit in literals {
-            if lit.Function.Parameters.Any((p ParameterSymbol) -> p.RefKind != RefKind.None) {
-                hasRefKindParameter = true
+            let litOffset = GetObservableParameterOffset(lit)
+            for var i = litOffset; i < lit.Function.Parameters.Length; i++ {
+                if lit.Function.Parameters[i].RefKind != RefKind.None {
+                    hasRefKindParameter = true
+                    break
+                }
+            }
+            if hasRefKindParameter {
                 break
             }
         }
@@ -132,18 +147,21 @@ internal shared class DelegateRefKindUtilities {
         }
         let arity = resultFnType.Arity
         var firstMatching BoundFunctionLiteralExpression? = nil
+        var firstOffset = 0
         var allCompatible = true
         for lit in literals {
-            if lit.Function.Parameters.Length != arity {
+            let litOffset = GetObservableParameterOffset(lit)
+            if lit.Function.Parameters.Length - litOffset != arity {
                 allCompatible = false
                 break
             }
             if firstMatching == nil {
                 firstMatching = lit
+                firstOffset = litOffset
             }
             for var i = 0; i < arity; i++ {
-                let refKind = firstMatching.Function.Parameters[i].RefKind
-                let litParam = lit.Function.Parameters[i]
+                let refKind = firstMatching.Function.Parameters[firstOffset + i].RefKind
+                let litParam = lit.Function.Parameters[litOffset + i]
                 if litParam.RefKind != refKind {
                     allCompatible = false
                     break
@@ -182,7 +200,7 @@ internal shared class DelegateRefKindUtilities {
         }
         let synthesizedParams = ImmutableArray.CreateBuilder[ParameterSymbol](arity)
         for var i = 0; i < arity; i++ {
-            let firstParam = firstMatching.Function.Parameters[i]
+            let firstParam = firstMatching.Function.Parameters[firstOffset + i]
             let paramType = if firstParam.RefKind != RefKind.None {
                 firstParam.Type
             } else {
@@ -192,7 +210,8 @@ internal shared class DelegateRefKindUtilities {
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(firstParam.Type, paramType)
             if hasDefault {
                 for lit in literals {
-                    let litParam = lit.Function.Parameters[i]
+                    let litOffset = GetObservableParameterOffset(lit)
+                    let litParam = lit.Function.Parameters[litOffset + i]
                     if !litParam.HasExplicitDefaultValue || !FunctionTypeSymbol.DefaultValuesEqual(
                         litParam.ExplicitDefaultValue,
                         firstParam.ExplicitDefaultValue
@@ -241,9 +260,7 @@ internal shared class DelegateRefKindUtilities {
             }
             if current is BoundBlockExpression blockExpr {
                 if blockExpr.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
-                    resultLocal
-                    .Name
-                    .StartsWith("<blockResult", StringComparison.Ordinal) &&
+                    resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                     TryFindCleanupBlockResultInitializer(blockExpr.Statements, resultLocal) is {} initExpr {
                     current = initExpr
                     continue
@@ -296,9 +313,7 @@ internal shared class DelegateRefKindUtilities {
             }
             if expression is BoundBlockExpression blockExpr {
                 if blockExpr.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
-                    resultLocal
-                    .Name
-                    .StartsWith("<blockResult", StringComparison.Ordinal) &&
+                    resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                     TryFindCleanupBlockResultInitializer(blockExpr.Statements, resultLocal) is {} initExpr {
                     expression = initExpr
                     continue
@@ -310,7 +325,12 @@ internal shared class DelegateRefKindUtilities {
         }
         switch expression {
             case literal is BoundFunctionLiteralExpression {
-                refKinds = GetParameterRefKinds(literal.Function, receiver: nil)
+                let offset = GetObservableParameterOffset(literal)
+                let builder = ImmutableArray.CreateBuilder[RefKind](literal.Function.Parameters.Length - offset)
+                for var i = offset; i < literal.Function.Parameters.Length; i++ {
+                    builder.Add(literal.Function.Parameters[i].RefKind)
+                }
+                refKinds = builder.MoveToImmutable()
                 return true
             }
             case group is BoundMethodGroupExpression {

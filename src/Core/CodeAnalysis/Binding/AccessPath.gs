@@ -30,9 +30,19 @@ import System.Text
 /// symbol and equal member identities. This lets analysis re-derive an equal
 /// key every time it re-binds the same access expression.
 class AccessPath : IEquatable[AccessPath] {
+    private let hashCode int32
+
     private init(root VariableSymbol, members ImmutableArray[PathMember]) {
         Root = root
         Members = members
+        var hash = default(HashCode)
+        hash.Add(root)
+        if !members.IsDefaultOrEmpty {
+            for member in members {
+                hash.Add(member)
+            }
+        }
+        hashCode = hash.ToHashCode()
     }
 
     /// Gets the variable the access chain is rooted at.
@@ -148,16 +158,7 @@ class AccessPath : IEquatable[AccessPath] {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
-    override func GetHashCode() int32 {
-        var hash = default(HashCode)
-        hash.Add(Root)
-        if !Members.IsDefaultOrEmpty {
-            for member in Members {
-                hash.Add(member)
-            }
-        }
-        return hash.ToHashCode()
-    }
+    override func GetHashCode() int32 -> hashCode
 
     /// ```xmldoc
     /// <inheritdoc />
@@ -178,7 +179,9 @@ class AccessPath : IEquatable[AccessPath] {
         /// @returns The access path.
         func ForVariable(variable VariableSymbol) AccessPath {
             ArgumentNullException.ThrowIfNull(variable, paramName: "variable")
-            return AccessPath(variable, ImmutableArray[PathMember].Empty)
+            return variable.GetOrCreateVariableAccessPath(
+                (v VariableSymbol) -> AccessPath(v, ImmutableArray[PathMember].Empty)
+            )
         }
     }
 }

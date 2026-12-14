@@ -30,6 +30,9 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DOTNET_ROLL_FORWARD: Major
+
 jobs:
   select:
     runs-on: ubuntu-latest
@@ -86,6 +89,8 @@ jobs:
         run: npm run typecheck && npm run test:content
       - name: Verify published website examples
         run: python3 website/tests/verify-examples.py
+      - name: Verify Go bridge counterpart
+        run: python3 website/tests/verify-go.py
       - name: Verify downloadable Trail project
         run: python3 website/tests/verify-trail.py
       - name: Verify benchmark snapshot validation

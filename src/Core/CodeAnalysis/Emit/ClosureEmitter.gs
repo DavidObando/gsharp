@@ -109,6 +109,7 @@ internal class ClosureEmitter {
     ) {
         ClosureInfos = Dictionary[BoundFunctionLiteralExpression, ClosureInfo]()
         ClosureInfosByFunction = Dictionary[FunctionSymbol, ClosureInfo](ReferenceEqualityComparer.Instance)
+        ConstructedStaticHostByFunction = Dictionary[FunctionSymbol, StructSymbol](ReferenceEqualityComparer.Instance)
         GenericLocalClosures = Dictionary[FunctionSymbol, (Literal BoundFunctionLiteralExpression, Info ClosureInfo)]()
         GoClosureInfos = Dictionary[BoundGoStatement, ClosureInfo]()
         GoClosureInfosBySyntax = Dictionary[SyntaxNode, ClosureInfo](ReferenceEqualityComparer.Instance)
@@ -131,6 +132,10 @@ internal class ClosureEmitter {
     }
 
     internal prop ClosureInfosByFunction Dictionary[FunctionSymbol, ClosureInfo] {
+        get;
+    }
+
+    internal prop ConstructedStaticHostByFunction Dictionary[FunctionSymbol, StructSymbol] {
         get;
     }
 
@@ -201,18 +206,20 @@ internal class ClosureEmitter {
     // NotSupportedException for that case.
     func SynthesizeClosures(literals List[BoundFunctionLiteralExpression], hostPackage PackageSymbol) {
         for literal in literals {
-            if literal
-                .Function
-                .LocalDeclaration != nil &&
-                literal
-                .CapturedVariables
-                .IsEmpty &&
-                literal
-                .Function
-                .HasNonGenericLexicalOwner &&
-                literal
-                .Function
-                .LexicalEnclosingType is {} localEnclosing {
+            let canHostAsStaticNested = (
+                literal.Function.LocalDeclaration != nil && literal.Function.HasNonGenericLexicalOwner
+            ) ||
+                (
+                (literal.ClosedFirstArgument != nil || literal.CanonicalAdapterKey != nil) &&
+                    !literal.Function.IsGeneric &&
+                    (
+                    literal.Function.LexicalEnclosingType is StructSymbol ||
+                        literal.Function.LexicalEnclosingType is InterfaceSymbol
+                )
+            )
+            if canHostAsStaticNested &&
+                literal.CapturedVariables.IsEmpty &&
+                literal.Function.LexicalEnclosingType is {} localEnclosing {
                 // Keep direct generic MethodDef/MethodSpec identity while sharing the
                 // lexical type's accessibility domain. No delegate or host instance.
                 let host = StructSymbol(
@@ -230,6 +237,15 @@ internal class ClosureEmitter {
                 literal.Function.IsStatic = true
                 literal.Function.StaticOwnerType = host
                 host.SetMethods(ImmutableArray.Create(literal.Function))
+                let requiredOwnerTypeParams = CollectOwnerTypeParameters(localEnclosing)
+                if !requiredOwnerTypeParams.IsDefaultOrEmpty {
+                    let constructedHost = SynthesizedClosureReifier.Reify(
+                        host,
+                        requiredOwnerTypeParams,
+                        this.emitCtx.References.MapClrTypeToReferences
+                    )
+                    this.ConstructedStaticHostByFunction[literal.Function] = constructedHost
+                }
                 this.SynthesizedClosureClasses.Add(host)
                 continue
             }
@@ -295,34 +311,21 @@ internal class ClosureEmitter {
                 // that ALSO needs its lexical owner's accessibility domain
                 // (private/protected member access) remains unsupported
                 // (GS0586) when that owner is itself generic.
-                if literal
-                    .Function
-                    .IsGeneric ||
-                    literal
-                    .Function
-                    .LocalDeclaration != nil ||
-                    literal
-                    .Function
-                    .LexicalEnclosingType is not{} zeroCaptureEnclosing ||
+                if literal.Function.IsGeneric ||
+                    literal.Function.LocalDeclaration != nil ||
+                    literal.Function.LexicalEnclosingType is not{} zeroCaptureEnclosing ||
                     !((zeroCaptureEnclosing is StructSymbol || zeroCaptureEnclosing is InterfaceSymbol)) {
                     continue
                 }
                 let requiredTypeParameters = CollectOwnerTypeParameters(zeroCaptureEnclosing)
                 var cachedDelegateType TypeSymbol? = nil
-                if !literal
-                    .Function
-                    .IsAsyncOrSuspending &&
-                    literal
-                    .Function
-                    .ReturnRefKind == RefKind.None &&
+                if !literal.Function.IsAsyncOrSuspending &&
+                    literal.Function.ReturnRefKind == RefKind.None &&
                     literal
                     .Function
                     .Parameters
                     .All((p ParameterSymbol) -> p.RefKind == RefKind.None && p.Type is not ByRefTypeSymbol) &&
-                    this
-                    .slotPlanner
-                    .LambdaTargetDelegateTypes
-                    .TryGetValue(literal, out var recordedTarget) &&
+                    this.slotPlanner.LambdaTargetDelegateTypes.TryGetValue(literal, out var recordedTarget) &&
                     CanEncodeCachedDelegateFieldType(recordedTarget) {
                     cachedDelegateType = recordedTarget
                 }
@@ -387,13 +390,9 @@ internal class ClosureEmitter {
                 this.ClosureInfosByFunction[literal.Function] = genericInfo
                 this.GenericLocalClosures[literal.Function] = (literal, genericInfo)
                 // Nest inside enclosing type if accessible
-                if literal
-                    .Function
-                    .LexicalEnclosingType is {} genericEnclosing &&
+                if literal.Function.LexicalEnclosingType is {} genericEnclosing &&
                     (genericEnclosing is StructSymbol or InterfaceSymbol) &&
-                    genericInfo
-                    .ClassSym
-                    .ContainingType == nil {
+                    genericInfo.ClassSym.ContainingType == nil {
                     genericInfo.ClassSym.SetContainingType(genericEnclosing)
                 }
                 continue
@@ -438,13 +437,9 @@ internal class ClosureEmitter {
             // single `T`). Without nesting, the reified closure was emitted as a
             // top-level type and its Invoke could not read the generic encloser's
             // private captured field ("Field is not visible").
-            if literal
-                .Function
-                .LexicalEnclosingType is {} enclosing &&
+            if literal.Function.LexicalEnclosingType is {} enclosing &&
                 (enclosing is StructSymbol or InterfaceSymbol) &&
-                info
-                .ClassSym
-                .ContainingType == nil {
+                info.ClassSym.ContainingType == nil {
                 info.ClassSym.SetContainingType(enclosing)
             }
         }
@@ -490,7 +485,9 @@ internal class ClosureEmitter {
                 NullabilityFreeReason.TypeLiteral
             )
             let returnType = valueTaskType
-            let yieldsValueTask = go_.Expression.Type?.ClrType?.FullName == "System.Threading.Tasks.ValueTask"
+            let yieldsValueTask = go_.Expression.Type?.ClrType?.FullName == "System.Threading.Tasks.ValueTask" ||
+                MetadataSymbolEmitter.GetHandleBackedFullName(go_.Expression.Type?.UnwrapAnyNullability()) ==
+            "System.Threading.Tasks.ValueTask"
             let body = if yieldsValueTask {
                 BoundBlockStatement(
                     nil,
@@ -637,7 +634,9 @@ internal class ClosureEmitter {
                 "Synthesized closure '$closureName' captures '${rewriter.UnsupportedCapture!!.Name}' from a kind ('${rewriter.UnsupportedCaptureKind}') the emitter cannot currently rewrite. Run under the interpreter for now."
             )
         }
-        this.lambdaBodies[invokeMethod] = cast[BoundBlockStatement](Lowerer.Lower(rewrittenBody))
+        this.lambdaBodies[invokeMethod] = cast[BoundBlockStatement](
+            Lowerer.Lower(rewrittenBody, this.emitCtx.References)
+        )
         this.SynthesizedClosureClasses.Add(closureClass)
         let info = ClosureInfo(
             closureClass,
@@ -655,18 +654,11 @@ internal class ClosureEmitter {
 
     internal func GetClosureReifiedTypeParameters(fn FunctionSymbol) ImmutableArray[TypeParameterSymbol] {
         if this.GenericLocalClosures.TryGetValue(fn, out var genericLocal) &&
-            !genericLocal
-            .Info
-            .ClassSym
-            .ReifiedFromTypeParameters
-            .IsDefaultOrEmpty {
+            !genericLocal.Info.ClassSym.ReifiedFromTypeParameters.IsDefaultOrEmpty {
             return genericLocal.Info.ClassSym.ReifiedFromTypeParameters
         }
         if this.ClosureInfosByFunction.TryGetValue(fn, out var info) &&
-            !info
-            .ClassSym
-            .ReifiedFromTypeParameters
-            .IsDefaultOrEmpty {
+            !info.ClassSym.ReifiedFromTypeParameters.IsDefaultOrEmpty {
             return info.ClassSym.ReifiedFromTypeParameters
         }
         return ImmutableArray[TypeParameterSymbol].Empty
@@ -724,7 +716,9 @@ internal class ClosureEmitter {
                     )
                 )
                 let rewrittenBody = cast[BoundBlockStatement](rewriter.RewriteStatement(originalBody))
-                this.lambdaBodies[info.InvokeMethod] = cast[BoundBlockStatement](Lowerer.Lower(rewrittenBody))
+                this.lambdaBodies[info.InvokeMethod] = cast[BoundBlockStatement](
+                    Lowerer.Lower(rewrittenBody, this.emitCtx.References)
+                )
                 changed = true
                 anyChanged = true
             }
@@ -947,7 +941,7 @@ internal class ClosureEmitter {
     /// `RegisterConstructedTypeAliases` drives this collector to
     /// alias every constructed type into the same TypeDef / ctor / field
     /// rows as its definition.
-    class ConstructedTypeCollector : BoundTreeRewriter {
+    class ConstructedTypeCollector : BoundRewriterParityWalker {
         init() {
             Constructed = HashSet[StructSymbol]()
         }
@@ -956,7 +950,10 @@ internal class ClosureEmitter {
             get;
         }
 
-        protected override func RewriteExpression(node BoundExpression) BoundExpression {
+        public override func VisitExpression(node BoundExpression?) {
+            if node == nil {
+                return
+            }
             this.TryAdd(node.Type)
             switch node {
                 case sl is BoundStructLiteralExpression {
@@ -988,8 +985,10 @@ internal class ClosureEmitter {
                     this.TryAdd(ve.Variable.Type)
                 }
             }
-            return base.RewriteExpression(node)
+            base.VisitExpression(node)
         }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
 
         private func TryAdd(type TypeSymbol?) {
             if type is StructSymbol s &&
@@ -1039,9 +1038,7 @@ internal class ClosureEmitter {
                 return false
             }
             if type is FunctionTypeSymbol fn {
-                if fn
-                    .ParameterTypes
-                    .Length > 16 ||
+                if fn.ParameterTypes.Length > 16 ||
                     !CanUseInSystemDelegateTypeArgument(fn.ReturnType, allowVoid: true) {
                     return false
                 }
@@ -1068,10 +1065,15 @@ internal class ClosureEmitter {
             if type == TypeSymbol.Void {
                 return allowVoid
             }
-            if type is ByRefTypeSymbol or PointerTypeSymbol or FunctionPointerTypeSymbol {
+            if type is ByRefTypeSymbol or
+                PointerTypeSymbol or
+                FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
                 return false
             }
-            if ClrTypeUtilities.IsByRefLike(type.ClrType) {
+            if MetadataSymbolEmitter.IsHandleBackedByRefLike(type) ||
+                (type is StructSymbol s && s.IsRefStruct) ||
+                ClrTypeUtilities.IsByRefLike(type.ClrType) {
                 return false
             }
             return true

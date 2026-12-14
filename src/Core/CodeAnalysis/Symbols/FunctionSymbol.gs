@@ -164,8 +164,8 @@ class FunctionSymbol : Symbol {
         // ref-capability classifiers (which have no enclosing-function context)
         // can tell the CLR's writable, caller-scoped `ref S` receiver apart
         // from an ordinary by-value parameter slot.
-        if ThisParameter != nil {
-            this.ThisParameter.IsReceiverParameter = true
+        if ThisParameter is {} thisParam {
+            thisParam.IsReceiverParameter = true
         }
         IsOpen = isOpen
         IsOverride = isOverride
@@ -182,6 +182,11 @@ class FunctionSymbol : Symbol {
         internal set;
     }
 
+    internal prop MetadataMember MetadataMethodSymbol? {
+        get;
+        set;
+    }
+
     override prop Kind SymbolKind -> SymbolKind.Function
 
     /// Gets the property this function is an accessor of, or
@@ -192,6 +197,14 @@ class FunctionSymbol : Symbol {
     prop AssociatedSymbol Symbol? {
         get;
         internal set;
+    }
+
+    /// Gets or sets the explicit C# `[CallerMemberName]` value for synthetic
+    /// contexts such as lambdas, local functions, field initializers, event
+    /// accessors, and primary-constructor base initializers (issue #6478).
+    internal prop CallerMemberName string? {
+        get;
+        set;
     }
 
     /// Gets what kind of function this is — the Roslyn
@@ -222,6 +235,7 @@ class FunctionSymbol : Symbol {
     /// Gets the parameters of the function.
     prop Parameters ImmutableArray[ParameterSymbol] {
         get;
+        private set;
     }
 
     /// Gets the hidden leading `Context` parameter a suspending function
@@ -266,10 +280,14 @@ class FunctionSymbol : Symbol {
         private set;
     }
 
+    private var _declaration FunctionDeclarationSyntax?
+
+    internal prop RawDeclaration FunctionDeclarationSyntax? -> _declaration
+
     /// Gets the declaration of the function.
     prop Declaration FunctionDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets the source declaration of a directly callable generic local function.
@@ -278,19 +296,19 @@ class FunctionSymbol : Symbol {
         internal set;
     }
 
+    /// Gets the delegate storage for a local function used as a value.
+    internal prop LocalFunctionValue LocalVariableSymbol? {
+        get;
+        set;
+    }
+
     /// Gets a value indicating whether this direct-call local function
     /// ((cref:LocalDeclaration) non-null; issue #4219 umbrella
     /// remainder) captures outer state. Stamped from
     /// (cref:BoundFunctionLiteralExpression.CapturedVariables) once
     /// the literal's body (and, for a group, the #4221 fixed-point capture
     /// reconciliation) has finished binding — see
-    /// `StatementBinder.BindLocalFunctionLiteralGroup`. Consulted by
-    /// method-group/delegate conversion (`ExpressionBinder.IsMethodGroupCandidateUsable`):
-    /// a NON-capturing direct-call local converts like an ordinary function,
-    /// but a CAPTURING one has no single stable closure instance to bind a
-    /// delegate to (each direct call to it materializes its own), so bare-
-    /// name conversion is not offered — same limitation an existing
-    /// capturing GENERIC local function already has.
+    /// `StatementBinder.BindLocalFunctionLiteralGroup`.
     prop HasCaptures bool {
         get;
         internal set;
@@ -328,6 +346,7 @@ class FunctionSymbol : Symbol {
     /// and static methods.
     prop ReceiverType TypeSymbol? {
         get;
+        private set;
     }
 
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
@@ -337,12 +356,14 @@ class FunctionSymbol : Symbol {
     /// Always at IL parameter slot 0 when emitted.
     prop ThisParameter ParameterSymbol? {
         get;
+        private set;
     }
 
     /// Gets the source receiver parameter for `func (r R) M` methods-with-receivers; `null` for in-body
     /// methods and non-method functions.
     prop ExplicitReceiverParameter ParameterSymbol? {
         get;
+        private set;
     }
 
     /// Gets a value indicating whether this method is declared `open` — overridable per ADR-0017 (Phase
@@ -426,6 +447,9 @@ class FunctionSymbol : Symbol {
     /// Gets or sets the type that owns this static method (ADR-0053 for struct/class owners; ADR-0089 for
     /// interface owners). `null` for non-static or top-level functions.
     prop StaticOwnerType TypeSymbol?
+
+    /// Gets or sets the open declaration this substituted function was constructed from, when any.
+    internal prop OriginalDefinition FunctionSymbol?
 
     /// Gets or sets the nearest enclosing user-defined type whose member body
     /// lexically contains this function (issue #1335). This is set on synthetic
@@ -522,7 +546,114 @@ class FunctionSymbol : Symbol {
     /// (cref:object) to avoid a project-layer cycle (state-machine
     /// types live under `Lowering.Async`); callers cast to
     /// `SynthesizedStateMachineType`.
-    prop StateMachineType object?
+    private var _stateMachineType object?
+    private var _isRuntimeAsyncEmitted bool
+
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal FunctionSymbol?
+
+    /// Gets or sets whether this async function emits via .NET 11 Runtime Async (ADR-0232, #6340).
+    internal prop IsRuntimeAsyncEmitted bool {
+        get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetRuntimeAsyncEmitted(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Value
+                }
+            }
+            return _isRuntimeAsyncEmitted
+        }
+        set {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                overlay.SetRuntimeAsyncEmitted(forkViewOriginal ?? this, value)
+                return
+            }
+            _isRuntimeAsyncEmitted = value
+        }
+    }
+
+    /// Gets or sets the synthesized async/iterator state-machine type for this function.
+    prop StateMachineType object? {
+        get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStateMachineType(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Value
+                }
+            }
+            return _stateMachineType
+        }
+        set {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                overlay.SetStateMachineType(forkViewOriginal ?? this, value)
+                return
+            }
+            _stateMachineType = value
+        }
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FunctionSymbol {
+        let clone = cast[FunctionSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Parameters = overlay.MaterializeParameterArray(Parameters)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        if ReceiverType != nil {
+            clone.ReceiverType = overlay.MaterializeType_Locked(ReceiverType)
+        }
+        if ExplicitReceiverParameter is {} explicitRecv {
+            let materializedRecv = overlay.MaterializeSymbol_Locked(explicitRecv) as ParameterSymbol ?? explicitRecv
+            clone.ExplicitReceiverParameter = materializedRecv
+            clone.ThisParameter = if object.ReferenceEquals(ThisParameter, explicitRecv) {
+                materializedRecv
+            } else if ThisParameter is {} thisParam {
+                overlay.MaterializeSymbol_Locked(thisParam) as ParameterSymbol ?? thisParam
+            } else {
+                nil
+            }
+        } else if ThisParameter is {} thisParam {
+            clone.ThisParameter = overlay.MaterializeSymbol_Locked(thisParam) as ParameterSymbol ?? thisParam
+        }
+        if StaticOwnerType != nil {
+            clone.StaticOwnerType = overlay.MaterializeType_Locked(StaticOwnerType)
+        }
+        if ExtensionReceiverType != nil {
+            clone.ExtensionReceiverType = overlay.MaterializeType_Locked(ExtensionReceiverType)
+        }
+        if AssociatedSymbol is {} associated {
+            clone.AssociatedSymbol = overlay.MaterializeSymbol_Locked(associated)
+        }
+        if OverriddenMethod is {} overridden {
+            clone.OverriddenMethod = overlay.MaterializeSymbol_Locked(overridden) as FunctionSymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as FunctionSymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let sm = overlay.TryGetStateMachineType(this)
+        if sm.HasValue {
+            clone._stateMachineType = sm.Value
+        }
+        let runtimeAsync = overlay.TryGetRuntimeAsyncEmitted(this)
+        if runtimeAsync.HasValue {
+            clone._isRuntimeAsyncEmitted = runtimeAsync.Value
+        }
+        return clone
+    }
 
     /// Gets or sets the by-reference passing mode of this function's return value
     /// (issue #490 / ADR-0060 follow-up). Defaults to (cref:Binding.RefKind.None).
@@ -646,8 +777,7 @@ class FunctionSymbol : Symbol {
             InterfaceSymbol and
             {TypeParameters: {IsEmpty: true}}
     ) &&
-        StructSymbol
-        .CollectEnclosingTypeParameters(owner).IsEmpty
+        StructSymbol.CollectEnclosingTypeParameters(owner).IsEmpty
 
     /// Gets or sets a value indicating whether a function literal's body is bound under this symbol.
     internal prop IsFunctionLiteral bool

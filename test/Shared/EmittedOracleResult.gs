@@ -170,7 +170,7 @@ class EmittedOracleResult {
         if Assembly == nil {
             yield break
         }
-        var types[]Type?
+        var types IReadOnlyList[Type?]
         try {
             types = Assembly.GetTypes()
         } catch (ex ReflectionTypeLoadException) {

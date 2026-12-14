@@ -49,27 +49,13 @@ internal shared class PlatformCoercion {
         boundary string,
         suppressible bool = true
     ) BoundExpression {
-        if expression.Type is not PlatformTypeSymbol platform {
+        if !expression.Type.TryGetPlatformUnderlying(out var platformUnderlying) {
             return expression
         }
-        // `--platform-nil-checks=off` suppresses the CHECK. It must not
-        // suppress the UNWRAP, and the two were coupled here at first: this
-        // helper is also §5's mechanism — replacing a platform receiver with
-        // one typed at the bare underlying is what makes member lookup run
-        // against `T` by construction — so returning the still-wrapped
-        // expression turned working indexer and `for … in` code into GS0116
-        // "not indexable" compile errors under a switch whose entire purpose
-        // is to remove a runtime check for measurement.
-        //
-        // A conversion node carries the unwrap with no IL of its own: the
-        // emitter's second arm tests
-        // `AreRuntimeEquivalentIgnoringReferenceNullability`, which strips a
-        // platform wrapper by design (§1 — `T!` and `T` genuinely are one
-        // runtime type), so this lowers to the operand and nothing else.
         if suppressible && !NullabilityOptions.PlatformNilChecksEnabled {
-            return BoundConversionExpression(expression.Syntax, platform.UnderlyingType, expression)
+            return BoundConversionExpression(expression.Syntax, platformUnderlying, expression)
         }
-        let check BoundUnaryOperator? = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, platform)
+        let check BoundUnaryOperator? = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, expression.Type)
         if check == nil {
             return expression
         }
@@ -78,7 +64,7 @@ internal shared class PlatformCoercion {
             check,
             expression,
             isChecked: false,
-            platformCheckMessage: BuildMessage(expression, platform, location, boundary)
+            platformCheckMessage: BuildMessage(expression, expression.Type, location, boundary)
         )
     }
 
@@ -111,7 +97,7 @@ internal shared class PlatformCoercion {
     /// @returns The exception message.
     private func BuildMessage(
         expression BoundExpression,
-        platform PlatformTypeSymbol,
+        platform TypeSymbol,
         location TextLocation?,
         boundary string
     ) string {
@@ -164,7 +150,7 @@ internal shared class PlatformCoercion {
     /// subset, and the file:line that follows locates the rest.
     /// @param platform The platform type.
     /// @returns The origin phrase.
-    private func DescribeOrigin(platform PlatformTypeSymbol) string -> "a nullability-oblivious ${platform.Name}"
+    private func DescribeOrigin(platform TypeSymbol) string -> "a nullability-oblivious ${platform.Name}"
 
     /// Renders the coercion site as `file:line`.
     /// @param location The coercion site.

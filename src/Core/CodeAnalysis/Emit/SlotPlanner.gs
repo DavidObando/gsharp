@@ -136,14 +136,8 @@ internal class SlotPlanner {
                 }
             }
             for field in type.StaticFields {
-                if !this
-                    .emitCtx
-                    .Program
-                    .Initializers
-                    .ContainsKey((type, true)) &&
-                    type
-                    .StaticFieldInitializers
-                    .TryGetValue(field, out var initializer) {
+                if !this.emitCtx.Program.Initializers.ContainsKey((type, true)) &&
+                    type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
                     collector.Visit(initializer)
                 }
             }
@@ -158,22 +152,14 @@ internal class SlotPlanner {
             // block expressions whose tail is a lambda. These arguments live
             // on constructor symbols rather than in Program.Functions, so they
             // must participate in MethodDef planning explicitly.
-            if !this
-                .emitCtx
-                .Program
-                .Initializers
-                .ContainsKey((type, false)) &&
+            if !this.emitCtx.Program.Initializers.ContainsKey((type, false)) &&
                 type.BaseConstructorInitializer is {} primaryBaseInitializer {
                 for argument in primaryBaseInitializer.Arguments {
                     collector.Visit(argument)
                 }
             }
             for constructor in type.ExplicitConstructors {
-                if this
-                    .emitCtx
-                    .Program
-                    .Initializers
-                    .ContainsKey((constructor.Function, false)) ||
+                if this.emitCtx.Program.Initializers.ContainsKey((constructor.Function, false)) ||
                     constructor.BaseInitializer is not{} baseInitializer {
                     continue
                 }
@@ -189,14 +175,8 @@ internal class SlotPlanner {
             .OrderBy((i InterfaceSymbol) -> i.Declaration?.Span.Start ?? int32.MaxValue)
             .ThenBy((i InterfaceSymbol) -> i.Name, StringComparer.Ordinal) {
             for field in type.StaticFields {
-                if !this
-                    .emitCtx
-                    .Program
-                    .Initializers
-                    .ContainsKey((type, true)) &&
-                    type
-                    .StaticFieldInitializers
-                    .TryGetValue(field, out var initializer) {
+                if !this.emitCtx.Program.Initializers.ContainsKey((type, true)) &&
+                    type.StaticFieldInitializers.TryGetValue(field, out var initializer) {
                     collector.Visit(initializer)
                 }
             }
@@ -442,9 +422,7 @@ internal class SlotPlanner {
             if node.Operand is BoundVariableExpression bve &&
                 bve.Variable is LocalVariableSymbol lvs &&
                 !(lvs is ParameterSymbol) &&
-                !this
-                .locals
-                .ContainsKey(lvs) {
+                !this.locals.ContainsKey(lvs) {
                 this.locals[lvs] = this.localTypes.Count
                 this.localTypes.Add(lvs.Type)
             }
@@ -532,7 +510,11 @@ internal class SlotPlanner {
                     case BoundDiscardPattern{Variable: not nil} varPattern {
                         AllocatePatternLocal(varPattern.Variable!!, locals, localTypes)
                     }
+                    case cp is BoundConstantPattern {
+                        AllocateUnionUnwrapLocals(cp.UnionUnwrap, locals, localTypes)
+                    }
                     case tp is BoundTypePattern {
+                        AllocateUnionUnwrapLocals(tp.UnionUnwrap, locals, localTypes)
                         if !typePatternScratchSlots.ContainsKey(tp) {
                             let scratch = localTypes.Count
                             localTypes.Add(
@@ -566,6 +548,7 @@ internal class SlotPlanner {
                         }
                     }
                     case rp is BoundRelationalPattern {
+                        AllocateUnionUnwrapLocals(rp.UnionUnwrap, locals, localTypes)
                         if rp.InputVariable != nil {
                             AllocatePatternLocal(rp.InputVariable, locals, localTypes)
                         }
@@ -617,6 +600,28 @@ internal class SlotPlanner {
                 if !locals.ContainsKey(variable) {
                     locals[variable] = localTypes.Count
                     localTypes.Add(variable.Type)
+                }
+            }
+
+            private func AllocateUnionUnwrapLocals(
+                unwrap UnionPatternUnwrapPlan?,
+                locals Dictionary[VariableSymbol, int32],
+                localTypes List[TypeSymbol]
+            ) {
+                if unwrap == nil {
+                    return
+                }
+                if unwrap.InputLocal is {} inputLocal {
+                    AllocatePatternLocal(inputLocal, locals, localTypes)
+                }
+                if unwrap.UnwrappedLocal is {} unwrappedLocal {
+                    AllocatePatternLocal(unwrappedLocal, locals, localTypes)
+                }
+                if unwrap.OutLocal is {} outLocal {
+                    AllocatePatternLocal(outLocal, locals, localTypes)
+                }
+                if unwrap.ValueLocal is {} valueLocal {
+                    AllocatePatternLocal(valueLocal, locals, localTypes)
                 }
             }
         }
@@ -724,18 +729,7 @@ internal class SlotPlanner {
             this.targetDelegateTypes[lambda] = targetType
         }
 
-        private func UnwrapDelegateTarget(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                } else if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                } else {
-                    return current
-                }
-            }
-        }
+        private func UnwrapDelegateTarget(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
         private func IsSystemFuncOrAction(clrType Type) bool {
             let def = if clrType.IsGenericType {
@@ -757,6 +751,9 @@ internal class SlotPlanner {
                 return
             }
             this.sink.Add(lambda)
+            if lambda.ClosedFirstArgument != nil {
+                this.VisitExpression(lambda.ClosedFirstArgument)
+            }
             this.VisitStatement(lambda.Body)
         }
 
@@ -784,9 +781,7 @@ internal class SlotPlanner {
         protected override func VisitClrEventSubscriptionExpression(node BoundClrEventSubscriptionExpression) {
             if this.quoteDepth == 0 &&
                 node.Handler is BoundFunctionLiteralExpression literal &&
-                node
-                .Event
-                .EventHandlerType is {} handlerClr {
+                node.Event.EventHandlerType is {} handlerClr {
                 this.VisitExpression(node.Receiver)
                 this.VisitLambdaWithTarget(
                     literal,
@@ -840,6 +835,9 @@ internal class SlotPlanner {
             // BoundFunctionLiteralExpression we encounter — go statements
             // need to discover nested go statements inside lambda bodies too.
             if node is BoundFunctionLiteralExpression lambda {
+                if lambda.ClosedFirstArgument != nil {
+                    this.VisitExpression(lambda.ClosedFirstArgument)
+                }
                 this.VisitStatement(lambda.Body)
                 return
             }
@@ -1141,8 +1139,7 @@ internal class SlotPlanner {
             if receiver is BoundFieldAccessExpression fieldAccess && ReflectionMetadataEmitter.IsValueTypeSymbol(
                 receiver.Type
             ) &&
-                !this
-                .needsRvalueReceiverSpill(receiver, this.function, this.locals, false) {
+                !this.needsRvalueReceiverSpill(receiver, this.function, this.locals, false) {
                 if fieldAccess.Receiver != nil {
                     this.AddIfCompoundReused(fieldAccess.Receiver, value)
                 }
@@ -1330,27 +1327,20 @@ internal class SlotPlanner {
             // Issue #2544: non-identity lifted unary operators need the same
             // Nullable<T>-typed spill slot as `!!` so emit can branch on
             // HasValue and unwrap the present value exactly once.
-            if node
-                .Op
-                .Kind != BoundUnaryOperatorKind.NullAssertion &&
-                node
-                .Op
-                .Kind != BoundUnaryOperatorKind.Identity &&
-                node
-                .Operand
-                .Type is NullableTypeSymbol liftedOperand &&
-                node.Type is NullableTypeSymbol &&
-                NullableLifting.IsValueTypeNullable(liftedOperand) {
+            if node.Op.Kind != BoundUnaryOperatorKind.NullAssertion &&
+                node.Op.Kind != BoundUnaryOperatorKind.Identity &&
+                node.Operand.Type.IsStatedNullable &&
+                node.Type.IsStatedNullable &&
+                NullableLifting.IsValueTypeNullable(node.Operand.Type) {
                 this.sink.Add(node)
             }
             if node.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
                 var needsSlot = false
-                if node.Operand.Type is NullableTypeSymbol n {
-                    needsSlot = n
-                        .UnderlyingType
-                        ?.ClrType is {IsValueType: true} ||
-                        (n.UnderlyingType is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
-                        NullableLifting.RequiresSymbolicNullableGetValue(n)
+                if node.Operand.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
                 } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
                     // Issue #831: smart-cast may narrow `self T?` to bare
                     // `T` after a preceding `if self == nil { return }`
@@ -1404,12 +1394,11 @@ internal class SlotPlanner {
         protected override func VisitBinaryExpression(node BoundBinaryExpression) {
             if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
                 var needsSlot = false
-                if node.Left.Type is NullableTypeSymbol n {
-                    needsSlot = n
-                        .UnderlyingType
-                        ?.ClrType is {IsValueType: true} ||
-                        (n.UnderlyingType is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
-                        NullableLifting.RequiresSymbolicNullableGetValue(n)
+                if node.Left.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Left.Type)
                 } else if SlotPlanner.IsReferenceTypeParameterCoalesceProbe(node, out _) {
                     // Issue #1516: bare reference-typed type-parameter LHS
                     // (e.g. `x as T ?? fallback` where `T : SomeClass`,
@@ -1483,46 +1472,18 @@ internal class SlotPlanner {
                 // Issue #2399: mirror the binder's canonical effective-storage
                 // test. A nullable reference annotation over a same-compilation
                 // class must not allocate Nullable<T> spill/result slots.
-                return node.Left.Type is NullableTypeSymbol left && NullableLifting.IsAnyValueTypeNullable(left) &&
-                    node
-                    .Right
-                    .Type is NullableTypeSymbol right &&
-                    NullableLifting.IsAnyValueTypeNullable(right)
+                return node.Left.Type.IsValueTypeNullable && node.Right.Type.IsValueTypeNullable
             }
 
             private func IsLiftedValueTypeBinary(node BoundBinaryExpression) bool {
-                // Form 1: classic lifted form — both LHS and RHS are
-                // value-type Nullable<T> wrapping the same underlying. The
-                // lifted binder arm enforces this; the mixed-mode binder
-                // lift inserts an implicit `T -> T?` conversion for the
-                // non-nullable side before binding the operator.
-                //
-                // Form 2: `value-type Nullable<T> == nil` / `!= nil` — bound
-                // by the IsNullCompare arm with left=Nullable<T>, right=Null.
-                // Without slot allocation the bottom of EmitBinary would
-                // load the LHS as a struct value and the RHS as `ldnull`
-                // and then emit `ceq` — an `InvalidProgramException` at
-                // runtime. Treating this as a lifted form lets the emitter
-                // spill the LHS once and consult `HasValue`.
-                //
-                // Issue #3626: a bare `ClrType.IsValueType` probe misses a
-                // `Nullable<TupleTypeSymbol>` whose ClrType is symbolic-null
-                // (e.g. a tuple element carries a nullable-reference-type
-                // annotation like `string?`, or was decoded from an imported
-                // signature) — `NullableLifting.IsValueTypeNullable` is the
-                // canonical predicate that already special-cases tuples for
-                // exactly this reason.
-                let leftIsValueNullable = node
-                    .Left
-                    .Type is NullableTypeSymbol left &&
-                    NullableLifting.IsValueTypeNullable(left)
+                let leftIsValueNullable = NullableLifting.IsValueTypeNullable(node.Left.Type)
                 if !leftIsValueNullable {
                     return false
                 }
                 if node.Right.Type == TypeSymbol.Null {
                     return (node.Op.Kind is BoundBinaryOperatorKind.Equals or BoundBinaryOperatorKind.NotEquals)
                 }
-                if node.Right.Type is not NullableTypeSymbol rightNullable {
+                if !node.Right.Type.IsStatedNullable {
                     return false
                 }
                 // Same-type nullable (e.g. int32? + int32?, enum? | enum?) or
@@ -1530,8 +1491,7 @@ internal class SlotPlanner {
                 // enum? + int32?, enum? - enum? → int32?). Both sides must be
                 // value-type nullable; heterogeneous pairs are allowed because
                 // the EnumOperatorTable permits different-typed operands.
-                let leftNullable = cast[NullableTypeSymbol](node.Left.Type)
-                if leftNullable != rightNullable && !NullableLifting.IsValueTypeNullable(rightNullable) {
+                if node.Left.Type != node.Right.Type && !NullableLifting.IsValueTypeNullable(node.Right.Type) {
                     return false
                 }
                 // Exclude operators whose value-type Nullable<T> emit is already
@@ -1592,15 +1552,19 @@ internal class SlotPlanner {
             private func IsLiftedNullableConversion(
                 source TypeSymbol,
                 target TypeSymbol
-            ) bool -> source is NullableTypeSymbol from &&
-                target is NullableTypeSymbol to &&
-                from
-                .UnderlyingType
-                ?.ClrType is {IsValueType: true} &&
-                to
-                .UnderlyingType
-                ?.ClrType is {IsValueType: true} &&
-                from.UnderlyingType != to.UnderlyingType
+            ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
+                target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
+                (
+                fromUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    fromUnderlying
+                )
+            ) &&
+                (
+                toUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
+                    toUnderlying
+                )
+            ) &&
+                fromUnderlying != toUnderlying
         }
     }
 
@@ -1615,6 +1579,9 @@ internal class SlotPlanner {
         internal func ContainsLabel(node BoundNode?) bool {
             if node == nil {
                 return false
+            }
+            if node is BoundStatement statement {
+                return BodyFacts.ContainsLabel(statement)
             }
             let labels = HashSet[BoundLabel]()
             ExpressionBlockLabelCollector(labels).Visit(node)
@@ -1634,12 +1601,8 @@ internal class SlotPlanner {
             node BoundBinaryExpression,
             @NotNullWhen(true) out typeParameter TypeParameterSymbol?
         ) bool {
-            if node
-                .Op
-                .Kind == BoundBinaryOperatorKind.NullCoalesce &&
-                node
-                .Left
-                .Type is TypeParameterSymbol tp &&
+            if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce &&
+                node.Left.Type is TypeParameterSymbol tp &&
                 !tp.HasValueTypeConstraint {
                 typeParameter = tp
                 return true

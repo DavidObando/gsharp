@@ -55,8 +55,9 @@ internal partial class ExpressionBinder {
         }
         var boundOperand = BindExpression(syntax.Operand)
         if boundOperand.Type == TypeSymbol.Error {
-            ReportUnresolvedBareDefaults(boundOperand)
-            return BoundErrorExpression(nil)
+            ReportUnresolvedTargetlessValues(boundOperand)
+            // An operand that is a failed member access keeps its receiver (#6127), as a binary one does.
+            return BoundErrorExpression.WithFailedOperands(boundOperand)
         }
         // Issue #2616 / ECMA-334 §14.2.6.1: char participates in unary numeric
         // promotion as int32. Promote before operator lookup so the bound
@@ -84,7 +85,8 @@ internal partial class ExpressionBinder {
         // `--platform-nil-checks=off` does NOT reach here: the switch governs
         // checks the compiler *inserts*, never one the author wrote — hence
         // `suppressible: false`.
-        if syntax.OperatorToken.Kind == SyntaxKind.BangBangToken && boundOperand.Type is PlatformTypeSymbol {
+        if syntax.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+            boundOperand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return binderCtx.InsertPlatformCheck(
                 boundOperand,
                 syntax.OperatorToken.Location,
@@ -141,14 +143,15 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Text,
                     candidateCount: 2
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(boundOperand)
             }
             Diagnostics.ReportUndefinedUnaryOperator(
                 syntax.OperatorToken.Location,
                 syntax.OperatorToken.Text,
                 boundOperand.Type ?? TypeSymbol.Error
             )
-            return BoundErrorExpression(nil)
+            // The operand keeps its answers in the semantic model (#6187).
+            return BoundErrorExpression.WithFailedOperands(boundOperand)
         }
         // Issue #2023: unary negation on an integral operand bound inside a
         // `checked` context traps on overflow (e.g. `checked(-int.MinValue)`),
@@ -184,8 +187,8 @@ internal partial class ExpressionBinder {
         if operatorToken.Kind == SyntaxKind.BangBangToken &&
             operand.Type != nil &&
             operand.Type != TypeSymbol.Error &&
-            !(operand.Type is NullableTypeSymbol) &&
-            !(operand.Type is PlatformTypeSymbol) &&
+            !operand.Type.IsStatedNullable &&
+            operand.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             !(operand.Type is TypeParameterSymbol tpOperand && !Binder.SatisfiesNotNullConstraint(tpOperand)) {
             Diagnostics.ReportRedundantNullAssertion(operatorToken.Location)
         }
@@ -239,14 +242,14 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Location,
                     "taking the address of a method as a function pointer requires an 'unsafe' context"
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             if methodGroup.Candidates.Length != 1 || methodGroup.Function == nil {
                 Diagnostics.ReportFunctionPointerAddressOfMismatch(
                     syntax.OperatorToken.Location,
                     "the method is overloaded; '&Method' requires a single, unambiguous method"
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             let target = methodGroup.Function
             if methodGroup.Receiver != nil || target.IsInstanceMethod {
@@ -254,14 +257,14 @@ internal partial class ExpressionBinder {
                     syntax.OperatorToken.Location,
                     "only a static or free function can be taken as a function pointer (instance methods are not supported)"
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             if target.IsGeneric {
                 Diagnostics.ReportFunctionPointerAddressOfMismatch(
                     syntax.OperatorToken.Location,
                     "a generic method cannot be taken as a function pointer"
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             // Issue #2067: `&Foo.Private` (method-group-to-delegate /
             // function-pointer conversion) must enforce the declaring
@@ -288,11 +291,12 @@ internal partial class ExpressionBinder {
                 fpParamTypes.MoveToImmutable(),
                 target.Type ?? TypeSymbol.Void
             )
-            return BoundFunctionPointerFromMethodExpression(nil, target, fpType)
+            return BoundFunctionPointerFromMethodExpression(syntax, target, fpType)
         }
         // GS9005: cannot take address of a constant binding. General block
         // expressions preserve the trailing lvalue's mutability contract.
-        if TryGetReadOnlyAddressTarget(operand, out var readOnlyVariable) {
+        let ownReceiver = getCurrentFunction()?.ThisParameter
+        if TryGetReadOnlyAddressTarget(operand, out var readOnlyVariable, ownReceiver) {
             // ADR-0060: address-of an `in` parameter would let callers write
             // through the pointer, defeating the read-only contract. Report
             // GS0237 instead of the generic "cannot take address of constant".
@@ -301,17 +305,20 @@ internal partial class ExpressionBinder {
             } else {
                 Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, readOnlyVariable.Name)
             }
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         // Lvalue check.
-        if RefCapabilities.IsReadOnlyStorage(operand) {
+        if RefCapabilities.IsReadOnlyStorage(operand) || RefCapabilities.IsCapturedValueTypeReceiverStorage(
+            operand,
+            ownReceiver
+        ) {
             Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, syntax.Operand.ToString())
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         if !IsLvalue(operand) {
             let exprText = syntax.Operand.ToString()
             Diagnostics.ReportCannotTakeAddressOfNonLvalue(syntax.OperatorToken.Location, exprText)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundAddressOfExpression(nil, operand, unmanaged: binderCtx.InUnsafeContext)
     }
@@ -379,17 +386,11 @@ internal partial class ExpressionBinder {
         // mistaken for a (rejected) dereference of a `*void` value.
         if binderCtx.InUnsafeContext &&
             syntax.Operand is CallExpressionSyntax voidCast &&
-            voidCast
-            .Identifier
-            .Kind == SyntaxKind.IdentifierToken &&
-            voidCast
-            .Identifier
-            .ValueText == "void" &&
+            voidCast.Identifier.Kind == SyntaxKind.IdentifierToken &&
+            voidCast.Identifier.ValueText == "void" &&
             voidCast.TypeArgumentList == nil &&
             voidCast.NullableQuestionToken == nil &&
-            voidCast
-            .Arguments
-            .Count == 1 {
+            voidCast.Arguments.Count == 1 {
             return conversions.BindConversion(
                 voidCast.Arguments[0],
                 PointerTypeSymbol.Get(TypeSymbol.Void),
@@ -406,31 +407,28 @@ internal partial class ExpressionBinder {
         // argument so an ordinary struct construction `Point(x)` is unaffected.
         if binderCtx.InUnsafeContext &&
             syntax.Operand is CallExpressionSyntax structCast &&
-            structCast
-            .Identifier
-            .Kind == SyntaxKind.IdentifierToken &&
+            structCast.Identifier.Kind == SyntaxKind.IdentifierToken &&
             structCast.TypeArgumentList == nil &&
             structCast.NullableQuestionToken == nil &&
-            structCast
-            .Arguments
-            .Count == 1 &&
+            structCast.Arguments.Count == 1 &&
             lookupType(structCast.Identifier.ValueText) is {} castTarget &&
-            BlittableDetector
-            .IsBlittableValueStructPointee(castTarget) {
+            BlittableDetector.IsBlittableValueStructPointee(castTarget) {
             let castArg = BindExpression(structCast.Arguments[0])
             if castArg.Type is PointerTypeSymbol ||
                 castArg.Type == TypeSymbol.NInt ||
                 castArg.Type == TypeSymbol.NUInt ||
                 castArg.Type == TypeSymbol.Int64 ||
-                castArg.Type == TypeSymbol
-                .UInt64 {
+                castArg.Type == TypeSymbol.UInt64 {
                 binderCtx.RecordPointerEscapedArgument(castArg)
                 return BoundConversionExpression(nil, PointerTypeSymbol.Get(castTarget), castArg)
             }
         }
         let operand = BindExpression(syntax.Operand)
-        if operand is BoundErrorExpression || ReportUnresolvedBareDefaults(operand) {
-            return BoundErrorExpression(nil)
+        if operand is BoundErrorExpression {
+            return operand
+        }
+        if ReportUnresolvedTargetlessValues(operand) {
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         // ADR-0122 / issue #1014: inside an unsafe context, `*<type>(expr)`
         // (e.g. `*uint8(p)`, the form cs2gs emits for a C# `(byte*)p` cast)
@@ -462,7 +460,7 @@ internal partial class ExpressionBinder {
         // typed pointer `*T` (e.g. `*int32(p)`).
         if TypeSymbol.IsVoidPointer(operand.Type) {
             Diagnostics.ReportVoidPointerOperationNotAllowed(syntax.OperatorToken.Location, "dereference")
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         if ManagedReferenceTypes.TryGetElement(operand.Type, out _, out _) {
             let borrow = BorrowManagedReference(operand, syntax)
@@ -478,7 +476,7 @@ internal partial class ExpressionBinder {
                 syntax.OperatorToken.Text,
                 operand.Type
             )
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundDereferenceExpression(nil, operand)
     }
@@ -667,7 +665,7 @@ internal partial class ExpressionBinder {
     /// existing rule ((cref:StatementBinder)).
     private func BindThrowExpression(syntax ThrowExpressionSyntax) BoundExpression {
         let expression = BindExpression(syntax.Expression)
-        if expression is BoundErrorExpression || ReportUnresolvedBareDefaults(expression) {
+        if expression is BoundErrorExpression || ReportUnresolvedTargetlessValues(expression) {
             return BoundErrorExpression(nil)
         }
         let exceptionType TypeSymbol? = ResolveExceptionType()
@@ -690,7 +688,7 @@ internal partial class ExpressionBinder {
                     expression.Type ?? TypeSymbol.Error,
                     exceptionType
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
         }
         return BoundThrowExpression(nil, expression)
@@ -700,7 +698,7 @@ internal partial class ExpressionBinder {
     /// validate the operand of a throw-expression. Mirrors
     /// (cref:StatementBinder.ResolveExceptionType).
     private func ResolveExceptionType() TypeSymbol? {
-        if $scope.References!!.TryResolveType("System.Exception", out var t) {
+        if $scope.TryResolveType("System.Exception", out var t) {
             return TypeSymbol.FromClrTypeWithoutNullability(t, NullabilityFreeReason.TypeLiteral)
         }
         return nil
@@ -724,6 +722,22 @@ internal partial class ExpressionBinder {
             deferOnFailure,
             () -> BindConditionalExpressionCore(syntax, targetType, deferOnFailure)
         )
+    }
+
+    /// Creates the error of a conditional expression that did not bind. The condition and the
+    /// branches keep their answers in the semantic model (#6187).
+    /// @param condition The bound condition.
+    /// @param whenTrue The bound true branch.
+    /// @param whenFalse The bound false branch.
+    /// @returns The error expression.
+    private func FailedConditional(
+        condition BoundExpression,
+        whenTrue BoundExpression,
+        whenFalse BoundExpression
+    ) BoundErrorExpression {
+        let error = BoundErrorExpression.WithFailedOperands(condition, whenTrue)
+        error.KeepOperands(whenFalse)
+        return error
     }
 
     private func BindConditionalExpressionCore(
@@ -825,14 +839,47 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else if trueIsBareDefault && falseIsBareDefault {
+            if deferOnFailure {
+                Diagnostics.TruncateTo(diagMark)
+                Diagnostics.RestoreSuppressionsTo(suppressionMark)
+                return BoundErrorExpression.ForDeferredBranchy(
+                    syntax,
+                    []BoundExpression{
+                        BoundDefaultExpression(syntax.WhenTrue, TypeSymbol.Error),
+                        BoundDefaultExpression(syntax.WhenFalse, TypeSymbol.Error)
+                    }
+                )
+            }
             Diagnostics.ReportBareDefaultNoTargetType(
                 (cast[DefaultExpressionSyntax](syntax.WhenTrue)).DefaultKeyword.Location
             )
-            return BoundErrorExpression(nil)
+            // The condition keeps its answers in the semantic model (#6187).
+            return BoundErrorExpression.WithFailedOperands(condition)
         } else if trueIsBareDefault {
-            whenFalse = bindWhenFalse(nil)
+            var chainedFalse = syntax.WhenFalse
+            while chainedFalse is ParenthesizedExpressionSyntax parenthesizedFalse {
+                chainedFalse = parenthesizedFalse.Expression
+            }
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedFalse) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                whenFalse = bindWhenFalse(nil)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
+            if deferOnFailure && IsDeferredBranchyArgumentPlaceholder(whenFalse, out _) {
+                Diagnostics.TruncateTo(diagMark)
+                Diagnostics.RestoreSuppressionsTo(suppressionMark)
+                return BoundErrorExpression.ForDeferredBranchy(
+                    syntax,
+                    []BoundExpression{BoundDefaultExpression(syntax.WhenTrue, TypeSymbol.Error), whenFalse}
+                )
+            }
             if whenFalse is BoundErrorExpression {
-                return BoundErrorExpression(nil)
+                // The condition and the bound branch keep their answers in the semantic model (#6187).
+                return BoundErrorExpression.WithFailedOperands(condition, whenFalse)
             }
             TruncateBranchSiblingExpressions(afterCondition)
             falseExit = CaptureExpressionNarrowingFrames()
@@ -853,9 +900,30 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else if falseIsBareDefault {
-            whenTrue = bindWhenTrue(nil)
+            var chainedTrue = syntax.WhenTrue
+            while chainedTrue is ParenthesizedExpressionSyntax parenthesizedTrue {
+                chainedTrue = parenthesizedTrue.Expression
+            }
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedTrue) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                whenTrue = bindWhenTrue(nil)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
+            if deferOnFailure && IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) {
+                Diagnostics.TruncateTo(diagMark)
+                Diagnostics.RestoreSuppressionsTo(suppressionMark)
+                return BoundErrorExpression.ForDeferredBranchy(
+                    syntax,
+                    []BoundExpression{whenTrue, BoundDefaultExpression(syntax.WhenFalse, TypeSymbol.Error)}
+                )
+            }
             if whenTrue is BoundErrorExpression {
-                return BoundErrorExpression(nil)
+                // The condition and the bound branch keep their answers in the semantic model (#6187).
+                return BoundErrorExpression.WithFailedOperands(condition, whenTrue)
             }
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
@@ -876,11 +944,35 @@ internal partial class ExpressionBinder {
                 whenFalse.Type != TypeSymbol.Never
             )
         } else {
-            whenTrue = bindWhenTrue(nil)
+            var chainedTrue = syntax.WhenTrue
+            while chainedTrue is ParenthesizedExpressionSyntax parenthesizedTrue {
+                chainedTrue = parenthesizedTrue.Expression
+            }
+            let prevDeferForChainedTrue = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedTrue) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                whenTrue = bindWhenTrue(nil)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDeferForChainedTrue
+            }
             TruncateBranchSiblingExpressions(afterCondition)
             thenExit = CaptureExpressionNarrowingFrames()
             RestoreExpressionNarrowingFrames(afterCondition)
-            whenFalse = bindWhenFalse(nil)
+            var chainedFalse = syntax.WhenFalse
+            while chainedFalse is ParenthesizedExpressionSyntax parenthesizedFalse {
+                chainedFalse = parenthesizedFalse.Expression
+            }
+            let prevDeferForChainedTernary = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && IsTargetTypedBranchyArgumentSyntax(chainedFalse) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                whenFalse = bindWhenFalse(nil)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDeferForChainedTernary
+            }
             TruncateBranchSiblingExpressions(afterCondition)
             falseExit = CaptureExpressionNarrowingFrames()
             JoinConditionalBranchExpressionNarrowingFrames(
@@ -896,8 +988,22 @@ internal partial class ExpressionBinder {
             whenFalse.Type,
             falseExitNarrowing ?? postConditionNarrowing
         )
+        if deferOnFailure &&
+            condition is not BoundErrorExpression &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+        ) &&
+            (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
+            (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
+            Diagnostics.TruncateTo(diagMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+        }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
-            return BoundErrorExpression(nil)
+            let _ = ReportUnresolvedTargetlessValues(whenTrue)
+            let _ = ReportUnresolvedTargetlessValues(whenFalse)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         let thenCompletes = whenTrue.Type != TypeSymbol.Never
         let falseCompletes = whenFalse.Type != TypeSymbol.Never
@@ -915,9 +1021,9 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if targetType == nil {
             resultType = MaterializeSynthesizedRefDelegateResultType(resultType, []BoundExpression{whenTrue, whenFalse})
@@ -926,14 +1032,10 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
-            return BoundErrorExpression(nil)
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
         let convertedTrue = ConvertConditionalBranchWithNarrowing(
@@ -958,9 +1060,9 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         return BoundConditionalExpression(nil, condition, convertedTrue, convertedFalse, resultType)
     }
@@ -995,7 +1097,7 @@ internal partial class ExpressionBinder {
         // exactly as the equivalent block body's if statement is.
         let elseSyntax = syntax.ElseExpression
         if elseSyntax == nil && !canBeVoid {
-            Diagnostics.ReportIfExpressionMissingElse(syntax.IfKeyword.Location)
+            ReportIfExpressionMissingElseAtCut(syntax, syntax.IfKeyword)
             return BoundErrorExpression(nil)
         }
         if syntax.Initializer is not StatementSyntax initializer {
@@ -1021,8 +1123,11 @@ internal partial class ExpressionBinder {
                         syntax,
                         () -> BindIfExpressionBranches(syntax, targetType, canBeVoid, deferOnFailure, diagMark)
                     )
-                    if value is BoundErrorExpression {
-                        return value
+                    if value is BoundErrorExpression error {
+                        if !IsDeferredBranchyArgumentPlaceholder(error, out _) {
+                            error.KeepStatements(statements)
+                        }
+                        return error
                     }
                     return BoundBlockExpression(nil, statements, value)
                 }
@@ -1064,13 +1169,21 @@ internal partial class ExpressionBinder {
         // definitely assigns on that arm.
         let (patternWhenTrue, patternWhenFalse) = PatternVariables.Classify(condition)
         let bindWhenTrue() -> BoundExpression = () -> {
-            return BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindBlockExpressionValue(syntax.ThenBlock, canBeVoid, targetType)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         let bindWhenFalse() -> BoundExpression = () -> {
             return if elseSyntax == nil {
                 cast[BoundExpression](BoundLiteralExpression(syntax, value: 0, TypeSymbol.Void))
             } else {
-                BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType)
+                BindIfExpressionElseBranch(elseSyntax, canBeVoid, targetType, deferOnFailure)
             }
         }
         var thenArmExitFrame Dictionary[AccessPath, TypeSymbol]? = nil
@@ -1099,8 +1212,22 @@ internal partial class ExpressionBinder {
         let falseCompletes = whenFalse.Type != TypeSymbol.Never
         JoinConditionalBranchExpressionNarrowingFrames(thenExit, falseExit, thenCompletes, falseCompletes)
         JoinBranchNarrowingSnapshots(whenTrue.Type, trueExitNarrowing, whenFalse.Type, falseExitNarrowing)
+        if deferOnFailure &&
+            condition is not BoundErrorExpression &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(whenTrue, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)
+        ) &&
+            (whenTrue is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenTrue, out _)) &&
+            (whenFalse is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(whenFalse, out _)) {
+            Diagnostics.TruncateTo(diagMark)
+            Diagnostics.RestoreSuppressionsTo(suppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
+        }
         if condition is BoundErrorExpression || whenTrue is BoundErrorExpression || whenFalse is BoundErrorExpression {
-            return BoundErrorExpression(nil)
+            let _ = ReportUnresolvedTargetlessValues(whenTrue)
+            let _ = ReportUnresolvedTargetlessValues(whenFalse)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if elseSyntax == nil || IsVoidInDiscardedPosition(canBeVoid, []BoundExpression{whenTrue, whenFalse}) {
             // The void `if` (see above and IsVoidInDiscardedPosition): branch
@@ -1127,9 +1254,9 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         if targetType == nil {
             resultType = MaterializeSynthesizedRefDelegateResultType(resultType, []BoundExpression{whenTrue, whenFalse})
@@ -1138,14 +1265,10 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
-            return BoundErrorExpression(nil)
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
         let convertedTrue = ConvertConditionalBranchWithNarrowing(
@@ -1170,9 +1293,9 @@ internal partial class ExpressionBinder {
             if deferOnFailure {
                 Diagnostics.TruncateTo(diagMark)
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{whenTrue, whenFalse})
             }
-            return BoundErrorExpression(nil)
+            return FailedConditional(condition, whenTrue, whenFalse)
         }
         return BoundConditionalExpression(nil, condition, convertedTrue, convertedFalse, resultType)
     }
@@ -1230,41 +1353,10 @@ internal partial class ExpressionBinder {
         type != TypeSymbol.Void &&
         !TypeSymbol.ContainsNeverType(type)
 
-    /// Issue #4966 (ADR-0202): reports GS0362 for each unresolved bare
-    /// `default` placeholder that [`value`](paramref) yields — the value itself,
-    /// a block expression's tail, a conditional's branch or a switch arm, recursively.
-    /// @param value The value of a discarded position.
-    /// @returns `true` when any was reported.
-    private func ReportUnresolvedBareDefaults(value BoundExpression?) bool {
-        switch value {
-            case BoundDefaultExpression{
-                Type: var defaultType,
-                Syntax: DefaultExpressionSyntax bareDefault
-            } when defaultType ==
-            TypeSymbol.Error && bareDefault.TypeClause == nil {
-                Diagnostics.ReportBareDefaultNoTargetType(bareDefault.Location)
-                return true
-            }
-            case block is BoundBlockExpression {
-                return ReportUnresolvedBareDefaults(block.Expression)
-            }
-            case conditional is BoundConditionalExpression {
-                let inTrue = ReportUnresolvedBareDefaults(conditional.WhenTrue)
-                let inFalse = ReportUnresolvedBareDefaults(conditional.WhenFalse)
-                return inTrue || inFalse
-            }
-            case switchExpression is BoundSwitchExpression {
-                var reported = false
-                for arm in switchExpression.Arms {
-                    reported = ReportUnresolvedBareDefaults(arm.Result) || reported
-                }
-                return reported
-            }
-            default {
-                return false
-            }
-        }
-    }
+    private func ReportUnresolvedTargetlessValues(
+        value BoundExpression?,
+        fallbackLocation TextLocation = default(TextLocation)
+    ) bool -> ReportUnresolvedTargetlessValues(Diagnostics, value, fallbackLocation)
 
     /// Issue #4966 (ADR-0202): turns [`value`](paramref) into a void
     /// expression for a position whose value is discarded (the void `if`, a
@@ -1276,7 +1368,7 @@ internal partial class ExpressionBinder {
         // position has none: report it rather than leave the untyped
         // placeholder to the emitter (GS0362, as for any targetless `default`),
         // also when it is the tail of a block or a branch inside the value.
-        if ReportUnresolvedBareDefaults(value) {
+        if ReportUnresolvedTargetlessValues(value) {
             return BoundErrorExpression(nil)
         }
         if value.Type == TypeSymbol.Void || value.Type == TypeSymbol.Never || value.Type == TypeSymbol.Error {
@@ -1316,19 +1408,44 @@ internal partial class ExpressionBinder {
     private func BindIfExpressionElseBranch(
         elseSyntax ExpressionSyntax,
         canBeVoid bool = false,
-        targetType TypeSymbol? = nil
+        targetType TypeSymbol? = nil,
+        deferOnFailure bool = false
     ) BoundExpression {
         if elseSyntax is IfExpressionSyntax nestedIf {
-            return BindIfExpression(nestedIf, targetType, canBeVoid)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindIfExpression(nestedIf, targetType, canBeVoid)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         // ADR-0151: `… else if let a = e { … } else { … }` chains a plain
         // if-expression into the binding form (and vice versa, via
         // BindIfLetElseBranch), so both else-branch binders accept both kinds.
         if elseSyntax is IfLetExpressionSyntax nestedIfLet {
-            return BindIfLetExpression(nestedIfLet, targetType, canBeVoid)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindIfLetExpression(nestedIfLet, targetType, canBeVoid)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         if elseSyntax is BlockExpressionSyntax block {
-            return BindBlockExpressionValue(block, canBeVoid, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            if deferOnFailure && targetType == nil {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                return BindBlockExpressionValue(block, canBeVoid, targetType)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
+            }
         }
         // Should not happen from well-formed parse trees.
         return BoundErrorExpression(nil)
@@ -1403,11 +1520,22 @@ internal partial class ExpressionBinder {
         canBeVoid bool,
         targetType TypeSymbol? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
+        // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
+        // must not consume the outer targetless-conditional deferral flag before
+        // the block's trailing expression binds.
+        let deferTail = targetType == nil && binderCtx.DeferTargetlessConditional
+        this.binderCtx.DeferTargetlessConditional = false
         let BindTrailingExpression = func () BoundExpression {
-            if targetType != nil {
-                return BindExpression(expression, targetType)
+            let prevDefer = binderCtx.DeferTargetlessConditional
+            this.binderCtx.DeferTargetlessConditional = deferTail
+            try {
+                if targetType != nil {
+                    return BindExpression(expression, targetType)
+                }
+                return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevDefer
             }
-            return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
         }
         return BindStatementsBeforeValue(statements, expression, BindTrailingExpression)
     }
@@ -1463,8 +1591,10 @@ internal partial class ExpressionBinder {
             var value = bindValue()
             // Cleanup replaces a tail with a result-local read. Diagnose an
             // unresolved value before that replacement hides its defaults.
-            if value.Type == TypeSymbol.Error && ReportUnresolvedBareDefaults(value) {
-                value = BoundErrorExpression(nil)
+            if value.Type == TypeSymbol.Error && ReportUnresolvedTargetlessValues(value) {
+                if value is not BoundErrorExpression {
+                    value = BoundErrorExpression.WithFailedOperands(value)
+                }
             }
             if value.Type != TypeSymbol.Never && TypeSymbol.ContainsNeverType(
                 TypeSymbol.MaterializeNeverFunctionReturns(value.Type)
@@ -1472,7 +1602,11 @@ internal partial class ExpressionBinder {
                 if (valueSyntax ?? value.Syntax) is {} syntax {
                     Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
                 }
-                value = BoundErrorExpression(nil)
+                value = if value is BoundErrorExpression {
+                    value
+                } else {
+                    BoundErrorExpression.WithFailedOperands(value)
+                }
             }
             boundExpression = value
             // Issue #4965 (ADR-0202): a `never` tail (every path exits) has no
@@ -1548,10 +1682,11 @@ internal partial class ExpressionBinder {
             targetType
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
         }
-        if boundExpression is BoundErrorExpression {
-            return boundExpression
+        if boundExpression is BoundErrorExpression error {
+            error.KeepStatements(boundStatements)
+            return error
         }
         if boundStatements.IsDefaultOrEmpty && !preserveEmptyBlock {
             return boundExpression
@@ -1588,8 +1723,30 @@ internal partial class ExpressionBinder {
         if canBeVoid {
             return BoundBlockExpression(syntax, statements, BoundLiteralExpression(syntax, value: 0, TypeSymbol.Void))
         }
+        // ADR-0225 D3: a trailing expression can follow in a block expression that is open at the cut.
+        let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(syntax), PrefixPremise.RestOfStatement)
         Diagnostics.ReportBlockExpressionMissingTrailingExpression(syntax.CloseBraceToken.Location)
+        Diagnostics.PopPremiseIf(pushed)
         return BoundErrorExpression(nil)
+    }
+
+    // ADR-0225 D3 (#6424): an `else` branch can follow an if-expression or if-let expression that is
+    // open at the cut, is the last construct before the cut, or ends right before a split `else` word.
+    private func ReportIfExpressionMissingElseAtCut(syntax SyntaxNode, ifKeyword SyntaxToken) {
+        let pushed = Diagnostics.PushPremiseIf(
+            PrefixBindingContext.IsOpen(syntax) || PrefixBindingContext.IsLastBeforeCut(syntax) ||
+                PrefixBindingContext.IsFollowedByPartialKeywordAtCut(syntax, "else"),
+            PrefixPremise.RestOfStatement
+        )
+        Diagnostics.ReportIfExpressionMissingElse(ifKeyword.Location)
+        Diagnostics.PopPremiseIf(pushed)
+    }
+
+    // ADR-0225 D3 (#6424): an open else-block or trailing branch can still change its result type.
+    private func ReportConditionalNoCommonResultTypeAtCut(syntax SyntaxNode, trueType string, falseType string) {
+        let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(syntax), PrefixPremise.RestOfStatement)
+        Diagnostics.ReportConditionalNoCommonResultType(syntax.Location, trueType, falseType)
+        Diagnostics.PopPremiseIf(pushed)
     }
 
     private func BindInBlockExpressionScope(bind() -> BoundExpression) BoundExpression {
@@ -1682,13 +1839,13 @@ internal partial class ExpressionBinder {
             !(whenFalse is BoundLiteralExpression) &&
             IsIntegerType(whenFalse.Type) &&
             TryAdaptIntegerLiteral(trueLit.Value, whenFalse.Type, out var adaptedTrue) {
-            whenTrue = BoundLiteralExpression(whenTrue.Syntax, adaptedTrue)
+            whenTrue = BoundLiteralExpression.Adapt(whenTrue.Syntax, adaptedTrue, trueLit)
         } else if whenFalse is BoundLiteralExpression falseLit &&
             IsIntegerLiteralValue(falseLit.Value) &&
             !(whenTrue is BoundLiteralExpression) &&
             IsIntegerType(whenTrue.Type) &&
             TryAdaptIntegerLiteral(falseLit.Value, whenTrue.Type, out var adaptedFalse) {
-            whenFalse = BoundLiteralExpression(whenFalse.Syntax, adaptedFalse)
+            whenFalse = BoundLiteralExpression.Adapt(whenFalse.Syntax, adaptedFalse, falseLit)
         }
     }
 
@@ -1780,7 +1937,7 @@ internal partial class ExpressionBinder {
         // exception. The operand may be any channel-shaped handle (D2's matrix);
         // a send-only `out chan[T]` cannot be received from (GS0550).
         var operand = BindExpression(syntax.Operand)
-        if operand is BoundErrorExpression || ReportUnresolvedBareDefaults(operand) {
+        if operand is BoundErrorExpression || ReportUnresolvedTargetlessValues(operand) {
             return BoundErrorExpression(nil)
         }
         // ADR-0186 §4: a receive requires a non-null channel, so a platform
@@ -1824,9 +1981,7 @@ internal partial class ExpressionBinder {
         // no-common-type failure is parked as a placeholder retaining the syntax
         // rather than reported, then re-bound once the parameter type is known.
         // Consume the flag immediately so nested sub-expressions bind normally.
-        let deferTargetlessCoalesce = syntax
-            .OperatorToken
-            .Kind == SyntaxKind.QuestionQuestionToken &&
+        let deferTargetlessCoalesce = syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken &&
             coalesceTargetType == nil &&
             binderCtx.DeferTargetlessConditional
         if syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
@@ -1848,14 +2003,91 @@ internal partial class ExpressionBinder {
         let coalesceDiagMark = Diagnostics.Count
         let coalesceSuppressionMark = Diagnostics.SuppressionCount
         let leftEntryAliases = GetCurrentExpressionCallableAliases()
-        var boundLeft = if coalesceTargetType != nil &&
-            syntax
-            .OperatorToken
-            .Kind == SyntaxKind.QuestionQuestionToken &&
-            IsTargetDependentExpressionSyntax(syntax.Left) {
-            BindExpression(syntax.Left, coalesceTargetType)
+        var unwrappedCoalesceLeft = syntax.Left
+        while unwrappedCoalesceLeft is ParenthesizedExpressionSyntax parenthesizedLeft {
+            unwrappedCoalesceLeft = parenthesizedLeft.Expression
+        }
+        var unwrappedCoalesceRight = syntax.Right
+        while unwrappedCoalesceRight is ParenthesizedExpressionSyntax parenthesizedRight {
+            unwrappedCoalesceRight = parenthesizedRight.Expression
+        }
+        let isCoalesce = syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken
+        let leftIsBranchy = isCoalesce && IsTargetTypedBranchyArgumentSyntax(unwrappedCoalesceLeft)
+        let rightIsBranchy = isCoalesce && IsTargetTypedBranchyArgumentSyntax(unwrappedCoalesceRight)
+        var boundLeft BoundExpression
+        if isCoalesce && coalesceTargetType != nil && IsTargetDependentExpressionSyntax(syntax.Left) {
+            let leftTarget = if coalesceTargetType.AdmitsNil {
+                coalesceTargetType
+            } else {
+                cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
+            }
+            boundLeft = BindExpression(syntax.Left, leftTarget)
         } else {
-            BindExpression(syntax.Left)
+            let prevLeftDefer = binderCtx.DeferTargetlessConditional
+            let leftSnapshot = if leftIsBranchy && coalesceTargetType != nil {
+                CaptureNarrowingBindSnapshot()
+            } else {
+                default(StatementBinder.NarrowingBindSnapshot?)
+            }
+            let leftExprFrames = if leftIsBranchy && coalesceTargetType != nil {
+                CaptureExpressionNarrowingFrames()
+            } else {
+                default(
+                    List[
+                        (
+                            Id int32,
+                            Frame NarrowingFrame?,
+                            Entries NarrowingFrameSnapshot?,
+                            Aliases HashSet[VariableSymbol]
+                        )
+                    ]?
+                )
+            }
+            let leftDiagMark = Diagnostics.Count
+            let leftSuppressionMark = Diagnostics.SuppressionCount
+            if leftIsBranchy && (deferTargetlessCoalesce || coalesceTargetType != nil) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                boundLeft = BindExpression(syntax.Left)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevLeftDefer
+            }
+            if leftIsBranchy && coalesceTargetType != nil {
+                let leftTarget = if coalesceTargetType.AdmitsNil {
+                    coalesceTargetType
+                } else {
+                    cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
+                }
+                let shouldRebindLeft = (
+                    IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) &&
+                        CanDeferredBranchyArgumentConvertTo(boundLeft, leftTarget, conversions)
+                ) ||
+                    (
+                    boundLeft.Type != TypeSymbol.Error &&
+                        boundLeft.Type.AdmitsNil &&
+                        !conversions.ClassifyArgumentConversion(boundLeft, leftTarget).IsImplicit &&
+                        !conversions.CanApplyUserDefinedImplicitArgumentConversion(boundLeft, leftTarget) &&
+                        CanRebindUnifiedBranchyArgumentTo(boundLeft, leftTarget, conversions)
+                )
+                if shouldRebindLeft {
+                    Diagnostics.TruncateTo(leftDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(leftSuppressionMark)
+                    RestoreExpressionNarrowingFrames(leftExprFrames)
+                    if leftSnapshot is {} savedLeftSnapshot {
+                        RestoreNarrowingBindSnapshot(savedLeftSnapshot)
+                    }
+                    boundLeft = BindExpression(syntax.Left, leftTarget)
+                } else if IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) {
+                    Diagnostics.TruncateTo(leftDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(leftSuppressionMark)
+                    RestoreExpressionNarrowingFrames(leftExprFrames)
+                    if leftSnapshot is {} savedLeftSnapshot {
+                        RestoreNarrowingBindSnapshot(savedLeftSnapshot)
+                    }
+                    boundLeft = BindExpression(syntax.Left)
+                }
+            }
         }
         // ADR-0069 / issue #700: `&&` short-circuits — the right operand is
         // only evaluated when the left operand was true. Thread any
@@ -1919,11 +2151,7 @@ internal partial class ExpressionBinder {
             applyShortCircuitOperandEffects(syntax.Right, boundRight, rightAliases)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             ReportDuplicatePatternVariables(PatternVariables.Classify(boundRight).WhenFalse, leftWhenFalse)
-        } else if syntax
-            .OperatorToken
-            .Kind == SyntaxKind.QuestionQuestionToken &&
-            coalesceTargetType != nil &&
-            IsTargetDependentExpressionSyntax(syntax.Right) {
+        } else if isCoalesce && coalesceTargetType != nil && IsTargetDependentExpressionSyntax(syntax.Right) {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
@@ -1931,11 +2159,41 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             intersectNarrowingWithSnapshot?(preRightSnapshot)
-        } else if syntax.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
+        } else if isCoalesce {
             ApplySubExpressionNarrowingEffects(syntax.Left, boundLeft)
             let beforeRight = CaptureExpressionNarrowingFrames()
             let preRightSnapshot = CaptureNarrowingBindSnapshot()
-            boundRight = BindExpression(syntax.Right)
+            let rightDiagMark = Diagnostics.Count
+            let rightSuppressionMark = Diagnostics.SuppressionCount
+            let prevRightDefer = binderCtx.DeferTargetlessConditional
+            if rightIsBranchy && (deferTargetlessCoalesce || coalesceTargetType != nil) {
+                this.binderCtx.DeferTargetlessConditional = true
+            }
+            try {
+                boundRight = BindExpression(syntax.Right)
+            } finally {
+                this.binderCtx.DeferTargetlessConditional = prevRightDefer
+            }
+            if rightIsBranchy && coalesceTargetType != nil {
+                let isDeferredRight = IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+                let shouldRebindRight = isDeferredRight ||
+                    (
+                    boundRight.Type != TypeSymbol.Error && !conversions.ClassifyArgumentConversion(
+                        boundRight,
+                        coalesceTargetType
+                    )
+                        .IsImplicit &&
+                        !conversions.CanApplyUserDefinedImplicitArgumentConversion(boundRight, coalesceTargetType) &&
+                        CanRebindUnifiedBranchyArgumentTo(boundRight, coalesceTargetType, conversions)
+                )
+                if shouldRebindRight {
+                    Diagnostics.TruncateTo(rightDiagMark)
+                    Diagnostics.RestoreSuppressionsTo(rightSuppressionMark)
+                    RestoreExpressionNarrowingFrames(beforeRight)
+                    RestoreNarrowingBindSnapshot(preRightSnapshot)
+                    boundRight = BindExpression(syntax.Right, coalesceTargetType)
+                }
+            }
             ApplySubExpressionNarrowingEffects(syntax.Right, boundRight)
             MergeBranchExpressionNarrowingFrames(beforeRight)
             intersectNarrowingWithSnapshot?(preRightSnapshot)
@@ -1944,9 +2202,7 @@ internal partial class ExpressionBinder {
             rightEntryAliases = getCallableAliases()
             boundRight = BindExpression(syntax.Right)
         }
-        if syntax
-            .OperatorToken
-            .Kind == SyntaxKind.PlusToken &&
+        if syntax.OperatorToken.Kind == SyntaxKind.PlusToken &&
             boundLeft is BoundUtf8StringExpression leftUtf8 &&
             boundRight is BoundUtf8StringExpression rightUtf8 &&
             SyntaxFacts.IsUtf8LiteralRepresentation(syntax.Left) && SyntaxFacts.IsUtf8LiteralRepresentation(
@@ -1964,6 +2220,17 @@ internal partial class ExpressionBinder {
                 leftUtf8.Slice
             )
         }
+        if deferTargetlessCoalesce &&
+            (
+            IsDeferredBranchyArgumentPlaceholder(boundLeft, out _) ||
+                IsDeferredBranchyArgumentPlaceholder(boundRight, out _)
+        ) &&
+            (boundLeft is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundLeft, out _)) &&
+            (boundRight is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(boundRight, out _)) {
+            Diagnostics.TruncateTo(coalesceDiagMark)
+            Diagnostics.RestoreSuppressionsTo(coalesceSuppressionMark)
+            return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundLeft, boundRight})
+        }
         let operation = BindBinaryOperation(
             syntax,
             syntax.OperatorToken.Kind,
@@ -1979,7 +2246,13 @@ internal partial class ExpressionBinder {
             coalesceDiagMark,
             preLeftEffectsNarrowing
         )
-        if deferTargetlessCoalesce && IsDeferredBranchyArgumentPlaceholder(operation, out _) {
+        let isDeferredPlaceholder = deferTargetlessCoalesce && IsDeferredBranchyArgumentPlaceholder(operation, out _)
+        if operation is BoundErrorExpression failedOperation && !isDeferredPlaceholder {
+            // The operands keep their answers in the semantic model (#6187). A deferred `??` is bound
+            // again with its target type.
+            failedOperation.KeepOperands(boundLeft, boundRight)
+        }
+        if isDeferredPlaceholder {
             Diagnostics.RestoreSuppressionsTo(coalesceSuppressionMark)
         } else if operation is BoundBinaryExpression binOp &&
             binOp
@@ -2064,19 +2337,19 @@ internal partial class ExpressionBinder {
             }
             if deferTargetlessCoalesce {
                 Diagnostics.TruncateTo(coalesceDiagMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundLeft, boundRight})
             }
-            ReportUnresolvedBareDefaults(boundLeft)
-            ReportUnresolvedBareDefaults(boundRight)
+            let _ = ReportUnresolvedTargetlessValues(boundLeft)
+            let _ = ReportUnresolvedTargetlessValues(boundRight)
             return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
-        let nativeEqualityLeftType = if boundLeft.Type is NullableTypeSymbol nullableNativeLeft {
-            nullableNativeLeft.UnderlyingType
+        let nativeEqualityLeftType = if boundLeft.Type.TryGetStatedNullableUnderlying(out var nullableNativeLeft) {
+            nullableNativeLeft
         } else {
             boundLeft.Type
         }
-        let nativeEqualityRightType = if boundRight.Type is NullableTypeSymbol nullableNativeRight {
-            nullableNativeRight.UnderlyingType
+        let nativeEqualityRightType = if boundRight.Type.TryGetStatedNullableUnderlying(out var nullableNativeRight) {
+            nullableNativeRight
         } else {
             boundRight.Type
         }
@@ -2092,12 +2365,11 @@ internal partial class ExpressionBinder {
                 location,
                 "reference the matching Gsharp.Runtime.Values runtime; the managed-reference ABI is incompatible"
             )
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         if (operatorKind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken) &&
             ManagedReferenceTypes.TryGetElement(nativeEqualityLeftType, out _, out var leftReadOnlyManaged) &&
-            ManagedReferenceTypes
-            .TryGetElement(nativeEqualityRightType, out _, out var rightReadOnlyManaged) {
+            ManagedReferenceTypes.TryGetElement(nativeEqualityRightType, out _, out var rightReadOnlyManaged) {
             if leftReadOnlyManaged != rightReadOnlyManaged || ManagedReferenceTypes.HaveIncompatibleElements(
                 nativeEqualityLeftType,
                 nativeEqualityRightType
@@ -2106,7 +2378,7 @@ internal partial class ExpressionBinder {
                     operatorLocation,
                     "location equality requires identical referent permissions and type; use SameLocation to compare permissions"
                 )
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
             }
             let name = if operatorKind == SyntaxKind.EqualsEqualsToken {
                 "op_Equality"
@@ -2134,8 +2406,7 @@ internal partial class ExpressionBinder {
         }
         if (operatorKind is SyntaxKind.EqualsEqualsToken or SyntaxKind.BangEqualsToken) &&
             NativeSliceTypes.TryGetElement(nativeEqualityLeftType, out _, out var leftReadOnly) &&
-            NativeSliceTypes
-            .TryGetElement(nativeEqualityRightType, out _, out var rightReadOnly) {
+            NativeSliceTypes.TryGetElement(nativeEqualityRightType, out _, out var rightReadOnly) {
             if leftReadOnly != rightReadOnly || NativeSliceTypes.HaveIncompatibleElements(
                 nativeEqualityLeftType,
                 nativeEqualityRightType
@@ -2146,7 +2417,7 @@ internal partial class ExpressionBinder {
                     boundLeft.Type,
                     boundRight.Type
                 )
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
             }
             let methodName = if operatorKind == SyntaxKind.EqualsEqualsToken {
                 "op_Equality"
@@ -2206,7 +2477,7 @@ internal partial class ExpressionBinder {
                 (boundLeft.Type == TypeSymbol.Null && IsExplicitlyNonNullImportedResult(boundRight))
         ) {
             Diagnostics.ReportUndefinedBinaryOperator(operatorLocation, operatorText, boundLeft.Type, boundRight.Type)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         // Issue #3501 / ADR-0171: tuple `==` / `!=` desugars to element-wise
         // comparison. Tuples never match the built-in table or a user
@@ -2220,13 +2491,12 @@ internal partial class ExpressionBinder {
         }
         if operatorKind == SyntaxKind.QuestionQuestionToken &&
             boundRight.Type == TypeSymbol.Null &&
-            !binderCtx
-            .ValidateSourceNullableResult(
+            !binderCtx.ValidateSourceNullableResult(
             boundLeft.Type,
             operatorLocation,
             []TypeSymbol{boundLeft.Type, boundRight.Type}
         ) {
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         var boundOperator BoundBinaryOperator? = BindBinaryOperatorWithNumericAdaptation(
             operatorKind,
@@ -2239,17 +2509,21 @@ internal partial class ExpressionBinder {
             boundOperator.Kind == BoundBinaryOperatorKind.NullCoalesce &&
             coalesceTargetType != nil {
             if boundLeft.Type == TypeSymbol.Null &&
-                ConversionClassifier
-                .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundRight, coalesceTargetType) {
+                ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+                boundRight,
+                coalesceTargetType
+            ) {
                 boundOperator = BoundBinaryOperator.MakeNullCoalesce(
                     boundLeft.Type,
                     boundRight.Type,
                     coalesceTargetType
                 )
             } else if boundRight.Type == TypeSymbol.Null &&
-                ConversionClassifier
-                .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundLeft, coalesceTargetType) {
-                let leftTarget = if coalesceTargetType is NullableTypeSymbol {
+                ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+                boundLeft,
+                coalesceTargetType
+            ) {
+                let leftTarget = if coalesceTargetType.IsStatedNullable {
                     coalesceTargetType
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
@@ -2259,41 +2533,35 @@ internal partial class ExpressionBinder {
             }
         }
         if boundOperator == nil && operatorKind == SyntaxKind.QuestionQuestionToken {
-            let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNullable {
-                leftNullable.UnderlyingType
+            let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
+                leftNullable
             } else {
                 boundLeft.Type
             }
-            let rightUnderlying TypeSymbol? = if boundRight.Type is NullableTypeSymbol rightNullable {
-                rightNullable.UnderlyingType
+            let rightUnderlying TypeSymbol = if boundRight.Type.TryGetStatedNullableUnderlying(out var rightNullable) {
+                rightNullable
             } else {
                 boundRight.Type
             }
-            if leftUnderlying != nil &&
-                leftUnderlying != TypeSymbol.Null &&
-                ConversionClassifier
-                .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundRight, leftUnderlying) {
-                let common = if boundRight.Type is NullableTypeSymbol {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(leftUnderlying))
-                } else {
-                    leftUnderlying
-                }
+            if leftUnderlying != TypeSymbol.Null &&
+                ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+                boundRight,
+                leftUnderlying
+            ) {
+                let common = TypeSymbol.CoalesceReferenceNullability(leftUnderlying, boundRight.Type)
                 boundOperator = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, common)
-            } else if rightUnderlying != nil &&
-                rightUnderlying != TypeSymbol.Null &&
-                ConversionClassifier
-                .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundLeft, rightUnderlying) {
-                let leftTarget = if boundLeft.Type is NullableTypeSymbol {
+            } else if rightUnderlying != TypeSymbol.Null &&
+                ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+                boundLeft,
+                rightUnderlying
+            ) {
+                let leftTarget = if boundLeft.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(rightUnderlying))
                 } else {
                     rightUnderlying
                 }
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, leftTarget)
-                let common = if boundRight.Type is NullableTypeSymbol {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(rightUnderlying))
-                } else {
-                    rightUnderlying
-                }
+                let common = TypeSymbol.CoalesceReferenceNullability(rightUnderlying, boundRight.Type)
                 boundOperator = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, common)
             }
         }
@@ -2394,7 +2662,7 @@ internal partial class ExpressionBinder {
             }
             if ambiguous {
                 Diagnostics.ReportAmbiguousOverload(operatorLocation, operatorText, candidateCount: 2)
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
             }
             // Issue #1480: a `??` whose operands share no natural common type and
             // has no contextual target is deferred (rather than reported as
@@ -2404,7 +2672,7 @@ internal partial class ExpressionBinder {
             // the parameter type as its target by FinalizeBranchyArgument.
             if deferTargetlessCoalesce {
                 Diagnostics.TruncateTo(coalesceDiagMark)
-                return BoundErrorExpression(syntax)
+                return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundLeft, boundRight})
             }
             // Issue #2188: reference equality (`==` / `!=`) between two reference
             // types the built-in table's homogeneous arms did not cover — e.g. a
@@ -2419,8 +2687,7 @@ internal partial class ExpressionBinder {
             // `struct`-constrained `T?` still reports GS0129.
             if (operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken) &&
                 BoundBinaryOperator.IsReferenceEqualityOperand(boundLeft.Type) &&
-                BoundBinaryOperator
-                .IsReferenceEqualityOperand(boundRight.Type) {
+                BoundBinaryOperator.IsReferenceEqualityOperand(boundRight.Type) {
                 let referenceOperator = BoundBinaryOperator.MakeReferenceEquality(
                     operatorKind,
                     boundLeft.Type,
@@ -2429,7 +2696,7 @@ internal partial class ExpressionBinder {
                 return BoundBinaryExpression(nil, boundLeft, referenceOperator, boundRight, binderCtx.IsCheckedContext)
             }
             Diagnostics.ReportUndefinedBinaryOperator(operatorLocation, operatorText, boundLeft.Type, boundRight.Type)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
         // Issue #1239 / C# §12.15: when `??` computes a best common type that
         // differs from the right operand's type (a reference upcast / interface
@@ -2441,9 +2708,11 @@ internal partial class ExpressionBinder {
         // `int32? ?? int64` → `int64`); reference upcasts need no IL conversion
         // because they are representation-preserving.
         if boundOperator.Kind == BoundBinaryOperatorKind.NullCoalesce &&
-            ConversionClassifier
-            .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(boundLeft, boundOperator.Type) {
-            let leftTarget = if boundLeft.Type is NullableTypeSymbol && boundOperator.Type is not NullableTypeSymbol {
+            ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+            boundLeft,
+            boundOperator.Type
+        ) {
+            let leftTarget = if boundLeft.Type.IsStatedNullable && !boundOperator.Type.IsStatedNullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(boundOperator.Type))
             } else {
                 boundOperator.Type
@@ -2522,8 +2791,7 @@ internal partial class ExpressionBinder {
                 boundOperator.Kind == BoundBinaryOperatorKind.NotEquals
         ) &&
             boundLeft.Type == TypeSymbol.Null &&
-            boundRight.Type != TypeSymbol
-            .Null {
+            boundRight.Type != TypeSymbol.Null {
             let mirrored BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundRight.Type, boundLeft.Type)
             if mirrored != nil {
                 boundLeft, boundRight = boundRight, boundLeft
@@ -2579,10 +2847,8 @@ internal partial class ExpressionBinder {
         // spill/HasValue pipeline produces invalid metadata/IL. The canonical
         // predicate includes CLR value types, same-compilation value structs,
         // and struct-constrained type parameters while excluding classes.
-        let leftIsNullableValueType = left.Type is NullableTypeSymbol leftNullable &&
-            NullableLifting.IsAnyValueTypeNullable(leftNullable)
-        let rightIsNullableValueType = right.Type is NullableTypeSymbol rightNullable &&
-            NullableLifting.IsAnyValueTypeNullable(rightNullable)
+        let leftIsNullableValueType = left.Type.IsValueTypeNullable
+        let rightIsNullableValueType = right.Type.IsValueTypeNullable
         if !leftIsNullableValueType && !rightIsNullableValueType {
             return false
         }
@@ -2667,9 +2933,7 @@ internal partial class ExpressionBinder {
             return nil
         }
         let parameterType = targetStruct.SubstituteMemberType(op.Parameters[parameterOffset].Type) ??
-            op
-            .Parameters[parameterOffset]
-            .Type
+            op.Parameters[parameterOffset].Type
         if !Conversion.Classify(value.Type, parameterType).Exists {
             return nil
         }
@@ -2716,13 +2980,17 @@ internal partial class ExpressionBinder {
         // through to an "operator undefined" diagnostic (GS0129).
         let userOpName string? = OperatorNames.TryGetBinaryName(opKind)
         if userOpName != nil {
-            let leftStructType StructSymbol? = if left.Type is NullableTypeSymbol leftNullableForStruct {
-                leftNullableForStruct.UnderlyingType as StructSymbol
+            let leftStructType StructSymbol? = if left.Type.TryGetStatedNullableUnderlying(
+                out var leftNullableForStruct
+            ) {
+                leftNullableForStruct as StructSymbol
             } else {
                 left.Type as StructSymbol
             }
-            let rightStructType StructSymbol? = if right.Type is NullableTypeSymbol rightNullableForStruct {
-                rightNullableForStruct.UnderlyingType as StructSymbol
+            let rightStructType StructSymbol? = if right.Type.TryGetStatedNullableUnderlying(
+                out var rightNullableForStruct
+            ) {
+                rightNullableForStruct as StructSymbol
             } else {
                 right.Type as StructSymbol
             }
@@ -2756,13 +3024,9 @@ internal partial class ExpressionBinder {
                 // overload applicability and the bound call use Box[int32],
                 // not the open Box[T] signature.
                 let leftParameterType = userOpOwner?.SubstituteMemberType(userOp.Parameters[0].Type) ??
-                    userOp
-                    .Parameters[0]
-                    .Type
+                    userOp.Parameters[0].Type
                 let rightParameterType = userOpOwner?.SubstituteMemberType(userOp.Parameters[1].Type) ??
-                    userOp
-                    .Parameters[1]
-                    .Type
+                    userOp.Parameters[1].Type
                 let resultType = userOpOwner?.SubstituteMemberType(userOp.Type) ?? userOp.Type
                 let hasByRefSignature = userOp.Parameters.Any((p ParameterSymbol) -> p.RefKind != RefKind.None) ||
                     userOp.ReturnRefKind != RefKind.None
@@ -2809,12 +3073,8 @@ internal partial class ExpressionBinder {
                 ){
                     StaticGenericOwnerType = if userOpOwner != nil &&
                         (
-                        !userOpOwner
-                            .TypeArguments
-                            .IsDefaultOrEmpty ||
-                            !(userOpOwner.Definition ?? userOpOwner)
-                            .TypeParameters
-                            .IsDefaultOrEmpty
+                        !userOpOwner.TypeArguments.IsDefaultOrEmpty ||
+                            !(userOpOwner.Definition ?? userOpOwner).TypeParameters.IsDefaultOrEmpty
                     ) {
                         userOpOwner
                     } else {
@@ -2836,9 +3096,7 @@ internal partial class ExpressionBinder {
             let leftParameterType = ClrNullability.GetParameterTypeSymbol(clrParameters[0])
             let rightParameterType = ClrNullability.GetParameterTypeSymbol(clrParameters[1])
             let hasByRefSignature = clrParameters.Any((p ParameterInfo) -> p.ParameterType.IsByRef) ||
-                clrMethod
-                .ReturnType
-                .IsByRef
+                clrMethod.ReturnType.IsByRef
             // Issue #2388: `ClrOperatorResolution` matches on
             // `TypeSymbol.ClrType`, which for a `NullableTypeSymbol` wrapping
             // a value type is already the UNDERLYING CLR type (see
@@ -2921,13 +3179,10 @@ internal partial class ExpressionBinder {
             converted = conversions.BindConversion(location, operand, parameterType)
             return !(converted is BoundErrorExpression)
         }
-        let sourceIsValueNullable = operand.Type is NullableTypeSymbol sourceNullable &&
-            NullableLifting.IsAnyValueTypeNullable(sourceNullable)
-        let targetIsValueNullable = parameterType is NullableTypeSymbol targetNullable &&
-            NullableLifting.IsAnyValueTypeNullable(targetNullable)
+        let sourceIsValueNullable = operand.Type.IsValueTypeNullable
+        let targetIsValueNullable = parameterType.IsValueTypeNullable
         if (!sourceIsValueNullable || targetIsValueNullable) &&
-            ConversionClassifier
-            .HasUserDefinedImplicitConversionForTypes(operand.Type, parameterType) {
+            ConversionClassifier.HasUserDefinedImplicitConversionForTypes(operand.Type, parameterType) {
             converted = conversions.BindConversion(location, operand, parameterType)
             return !(converted is BoundErrorExpression)
         }
@@ -2963,12 +3218,12 @@ internal partial class ExpressionBinder {
             boundRight.Type == TypeSymbol.Never {
             return false
         }
-        let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNullable {
-            leftNullable.UnderlyingType
+        let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
+            leftNullable
         } else {
             boundLeft.Type
         }
-        if leftUnderlying == nil || leftUnderlying == TypeSymbol.Null {
+        if leftUnderlying == TypeSymbol.Null {
             return false
         }
         let leftConv = Conversion.Classify(leftUnderlying, target)
@@ -3028,13 +3283,11 @@ internal partial class ExpressionBinder {
         // was the one concatenation path that never learned about `T!`.
         if boundOperator == nil && operatorKind == SyntaxKind.PlusToken {
             if GetReferenceNullabilityUnderlying(boundLeft.Type) == TypeSymbol.String &&
-                boundRight.Type == TypeSymbol
-                .Char {
+                boundRight.Type == TypeSymbol.Char {
                 boundRight = ConvertStringConcatCharOperand(boundRight, rightLocation)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if boundLeft.Type == TypeSymbol.Char &&
-                GetReferenceNullabilityUnderlying(boundRight.Type) == TypeSymbol
-                .String {
+                GetReferenceNullabilityUnderlying(boundRight.Type) == TypeSymbol.String {
                 boundLeft = ConvertStringConcatCharOperand(boundLeft, leftLocation)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
@@ -3049,7 +3302,7 @@ internal partial class ExpressionBinder {
                 GetNullableUnderlying(boundRight.Type) == TypeSymbol.Char
         ) {
             if GetNullableUnderlying(boundLeft.Type) == TypeSymbol.Char {
-                let promotedLeftType = if boundLeft.Type is NullableTypeSymbol {
+                let promotedLeftType = if boundLeft.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
                 } else {
                     TypeSymbol.Int32
@@ -3057,7 +3310,7 @@ internal partial class ExpressionBinder {
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, promotedLeftType)
             }
             if GetNullableUnderlying(boundRight.Type) == TypeSymbol.Char {
-                let promotedRightType = if boundRight.Type is NullableTypeSymbol {
+                let promotedRightType = if boundRight.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
                 } else {
                     TypeSymbol.Int32
@@ -3116,8 +3369,7 @@ internal partial class ExpressionBinder {
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if boundRight.Type == TypeSymbol.Object &&
                 boundLeft.Type != TypeSymbol.Object &&
-                Conversion
-                .Classify(boundLeft.Type, TypeSymbol.Object).IsImplicit {
+                Conversion.Classify(boundLeft.Type, TypeSymbol.Object).IsImplicit {
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, TypeSymbol.Object)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
@@ -3142,7 +3394,7 @@ internal partial class ExpressionBinder {
                 EnumOperatorTable.GetUnderlyingType(boundLeft.Type),
                 out var rightZeroValue
             ) {
-                boundRight = BoundLiteralExpression(boundRight.Syntax, rightZeroValue, boundLeft.Type)
+                boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, rightZeroValue, boundLeft.Type, boundRight)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if EnumOperatorTable.IsEnumType(boundRight.Type) && !EnumOperatorTable.IsEnumType(boundLeft.Type) &&
                 TryGetConstantIntegerValue(boundLeft, out var leftZero) &&
@@ -3152,7 +3404,7 @@ internal partial class ExpressionBinder {
                 EnumOperatorTable.GetUnderlyingType(boundRight.Type),
                 out var leftZeroValue
             ) {
-                boundLeft = BoundLiteralExpression(boundLeft.Syntax, leftZeroValue, boundRight.Type)
+                boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, leftZeroValue, boundRight.Type, boundLeft)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
         }
@@ -3164,12 +3416,12 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundLiteralExpression leftLit &&
                 IsIntegerLiteralValue(leftLit.Value) &&
                 TryAdaptIntegerLiteral(leftLit.Value, boundRight.Type, out var adaptedLeftValue) {
-                boundLeft = BoundLiteralExpression(boundLeft.Syntax, adaptedLeftValue)
+                boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, adaptedLeftValue, leftLit)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if boundRight is BoundLiteralExpression rightLit &&
                 IsIntegerLiteralValue(rightLit.Value) &&
                 TryAdaptIntegerLiteral(rightLit.Value, boundLeft.Type, out var adaptedRightValue) {
-                boundRight = BoundLiteralExpression(boundRight.Syntax, adaptedRightValue)
+                boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, adaptedRightValue, rightLit)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
         }
@@ -3181,8 +3433,7 @@ internal partial class ExpressionBinder {
             IsNumericPrimitiveType(boundLeft.Type) &&
             IsNumericPrimitiveType(boundRight.Type) &&
             (IsFloatingOrDecimalType(boundLeft.Type) || IsFloatingOrDecimalType(boundRight.Type)) &&
-            boundLeft.Type != boundRight
-            .Type {
+            boundLeft.Type != boundRight.Type {
             if Conversion.Classify(boundRight.Type, boundLeft.Type).IsImplicit {
                 boundRight = conversions.BindConversion(rightLocation, boundRight, boundLeft.Type)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
@@ -3212,8 +3463,7 @@ internal partial class ExpressionBinder {
             IsIntegerType(boundLeft.Type) &&
             (IsIntegerType(boundRight.Type) || boundRight.Type == TypeSymbol.Char) &&
             boundRight.Type != TypeSymbol.Int32 &&
-            Conversion
-            .Classify(boundRight.Type, TypeSymbol.Int32).IsImplicit {
+            Conversion.Classify(boundRight.Type, TypeSymbol.Int32).IsImplicit {
             boundRight = conversions.BindConversion(rightLocation, boundRight, TypeSymbol.Int32)
             boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
         }
@@ -3228,8 +3478,7 @@ internal partial class ExpressionBinder {
             !(boundRight is BoundLiteralExpression) &&
             IsIntegerType(boundLeft.Type) &&
             IsIntegerType(boundRight.Type) &&
-            boundLeft.Type != boundRight
-            .Type {
+            boundLeft.Type != boundRight.Type {
             if Conversion.Classify(boundLeft.Type, boundRight.Type).IsImplicit {
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, boundRight.Type)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
@@ -3242,37 +3491,31 @@ internal partial class ExpressionBinder {
         // value-type Nullable<T> and the other is its underlying T, lift T to T?
         // and re-bind the homogeneous lifted operator.
         if boundOperator == nil {
-            if boundLeft.Type is NullableTypeSymbol leftNullable && NullableLifting.IsAnyValueTypeNullable(
-                leftNullable
-            ) &&
-                boundRight.Type == leftNullable
-                .UnderlyingType {
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftNullable, leftNullable)
+            if boundLeft.Type.TryGetValueNullableUnderlying(out var leftValueUnderlying) &&
+                boundRight.Type == leftValueUnderlying {
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundLeft.Type)
                 if lifted != nil {
                     boundRight = if boundRight is BoundUnaryExpression{IsNarrowingUnwrap: true} rightUnwrap &&
-                        rightUnwrap
-                        .Operand
-                        .Type == leftNullable {
+                        rightUnwrap.Operand.Type == boundLeft.Type {
                         rightUnwrap.Operand
                     } else {
-                        conversions.BindConversion(rightLocation, boundRight, leftNullable)
+                        conversions.BindConversion(rightLocation, boundRight, boundLeft.Type)
                     }
                     boundOperator = lifted
                 }
-            } else if boundRight.Type is NullableTypeSymbol rightNullable && NullableLifting.IsAnyValueTypeNullable(
-                rightNullable
-            ) &&
-                boundLeft.Type == rightNullable
-                .UnderlyingType {
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, rightNullable, rightNullable)
+            } else if boundRight.Type.TryGetValueNullableUnderlying(out var rightValueUnderlying) &&
+                boundLeft.Type == rightValueUnderlying {
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(
+                    operatorKind,
+                    boundRight.Type,
+                    boundRight.Type
+                )
                 if lifted != nil {
                     boundLeft = if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} leftUnwrap &&
-                        leftUnwrap
-                        .Operand
-                        .Type == rightNullable {
+                        leftUnwrap.Operand.Type == boundRight.Type {
                         leftUnwrap.Operand
                     } else {
-                        conversions.BindConversion(leftLocation, boundLeft, rightNullable)
+                        conversions.BindConversion(leftLocation, boundLeft, boundRight.Type)
                     }
                     boundOperator = lifted
                 }
@@ -3280,24 +3523,20 @@ internal partial class ExpressionBinder {
         }
         // 6.6 / §6.1: mixed-mode lift for heterogeneous nullable operands.
         if boundOperator == nil {
-            if boundLeft.Type is NullableTypeSymbol leftN2 &&
-                !(boundRight.Type is NullableTypeSymbol) &&
-                boundRight
-                .Type
-                ?.ClrType is {IsValueType: true} {
+            if boundLeft.Type.IsStatedNullable &&
+                !boundRight.Type.IsStatedNullable &&
+                boundRight.Type?.ClrType is {IsValueType: true} {
                 let rightLifted = NullableTypeSymbol.Get(boundRight.Type)
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftN2, rightLifted)
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, rightLifted)
                 if lifted != nil {
                     boundRight = conversions.BindConversion(rightLocation, boundRight, rightLifted)
                     boundOperator = lifted
                 }
-            } else if boundRight.Type is NullableTypeSymbol rightN2 &&
-                !(boundLeft.Type is NullableTypeSymbol) &&
-                boundLeft
-                .Type
-                ?.ClrType is {IsValueType: true} {
+            } else if boundRight.Type.IsStatedNullable &&
+                !boundLeft.Type.IsStatedNullable &&
+                boundLeft.Type?.ClrType is {IsValueType: true} {
                 let leftLifted = NullableTypeSymbol.Get(boundLeft.Type)
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftLifted, rightN2)
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftLifted, boundRight.Type)
                 if lifted != nil {
                     boundLeft = conversions.BindConversion(leftLocation, boundLeft, leftLifted)
                     boundOperator = lifted
@@ -3307,14 +3546,14 @@ internal partial class ExpressionBinder {
         // Issue #1236: lifted (nullable) numeric widening + constant-integer-
         // literal adaptation on the UNDERLYING numeric types when at least one
         // operand is a value-type Nullable<T>.
-        if boundOperator == nil && (boundLeft.Type is NullableTypeSymbol || boundRight.Type is NullableTypeSymbol) {
-            let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNum {
-                leftNum.UnderlyingType
+        if boundOperator == nil && (boundLeft.Type.IsStatedNullable || boundRight.Type.IsStatedNullable) {
+            let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNum) {
+                leftNum
             } else {
                 boundLeft.Type
             }
-            let rightUnderlying TypeSymbol? = if boundRight.Type is NullableTypeSymbol rightNum {
-                rightNum.UnderlyingType
+            let rightUnderlying TypeSymbol = if boundRight.Type.TryGetStatedNullableUnderlying(out var rightNum) {
+                rightNum
             } else {
                 boundRight.Type
             }
@@ -3325,14 +3564,14 @@ internal partial class ExpressionBinder {
                     !(boundRight is BoundLiteralExpression) &&
                     IsIntegerType(rightUnderlying) &&
                     TryAdaptIntegerLiteral(leftNumLit.Value, rightUnderlying, out var adaptedLeftNum) {
-                    boundLeft = BoundLiteralExpression(boundLeft.Syntax, adaptedLeftNum)
+                    boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, adaptedLeftNum, leftNumLit)
                     commonUnderlying = rightUnderlying
                 } else if boundRight is BoundLiteralExpression rightNumLit &&
                     IsIntegerLiteralValue(rightNumLit.Value) &&
                     !(boundLeft is BoundLiteralExpression) &&
                     IsIntegerType(leftUnderlying) &&
                     TryAdaptIntegerLiteral(rightNumLit.Value, leftUnderlying, out var adaptedRightNum) {
-                    boundRight = BoundLiteralExpression(boundRight.Syntax, adaptedRightNum)
+                    boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, adaptedRightNum, rightNumLit)
                     commonUnderlying = leftUnderlying
                 } else if IsIntegerType(leftUnderlying) &&
                     IsIntegerType(rightUnderlying) &&
@@ -3389,13 +3628,25 @@ internal partial class ExpressionBinder {
         var leftDelegate TypeSymbol? = GetConcreteDelegateType(left.Type)
         var rightDelegate TypeSymbol? = GetConcreteDelegateType(right.Type)
         var target TypeSymbol? = nil
-        if leftDelegate != nil && IsUnresolvedMethodGroup(right) {
+        if leftDelegate != nil &&
+            (
+            IsUnresolvedMethodGroup(right) || ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(
+                right,
+                leftDelegate
+            )
+        ) {
             right = conversions.BindConversion(rightLocation, right, leftDelegate)
             if right is BoundErrorExpression {
                 return false
             }
             rightDelegate = GetConcreteDelegateType(right.Type)
-        } else if rightDelegate != nil && IsUnresolvedMethodGroup(left) {
+        } else if rightDelegate != nil &&
+            (
+            IsUnresolvedMethodGroup(left) || ConversionClassifier.CanAdaptSynthesizedRefDelegateValue(
+                left,
+                rightDelegate
+            )
+        ) {
             left = conversions.BindConversion(leftLocation, left, rightDelegate)
             if left is BoundErrorExpression {
                 return false
@@ -3407,14 +3658,12 @@ internal partial class ExpressionBinder {
                 target = leftDelegate
             } else if rightDelegate is FunctionTypeSymbol &&
                 !(leftDelegate is FunctionTypeSymbol) &&
-                Conversion
-                .Classify(right.Type, leftDelegate).IsImplicit {
+                Conversion.Classify(right.Type, leftDelegate).IsImplicit {
                 target = leftDelegate
                 right = conversions.BindConversion(rightLocation, right, target)
             } else if leftDelegate is FunctionTypeSymbol &&
                 !(rightDelegate is FunctionTypeSymbol) &&
-                Conversion
-                .Classify(left.Type, rightDelegate).IsImplicit {
+                Conversion.Classify(left.Type, rightDelegate).IsImplicit {
                 target = rightDelegate
                 left = conversions.BindConversion(leftLocation, left, target)
             }
@@ -3439,7 +3688,7 @@ internal partial class ExpressionBinder {
     private func ConvertStringConcatCharOperand(expression BoundExpression, location TextLocation) BoundExpression {
         return switch expression {
             case BoundLiteralExpression{Value: char value}: cast[BoundExpression](
-                BoundLiteralExpression(expression.Syntax, value.ToString())
+                BoundLiteralExpression.Adapt(expression.Syntax, value.ToString(), expression)
             )
             default: ConvertToString(expression, location)
         }
@@ -3555,8 +3804,7 @@ internal partial class ExpressionBinder {
         }
 
         private func CanLowerPointerComparisonOperand(type TypeSymbol) bool -> type == TypeSymbol.Null ||
-            Conversion
-            .Classify(type, TypeSymbol.NInt).Exists
+            Conversion.Classify(type, TypeSymbol.NInt).Exists
 
         private func IsNestedLambdaExpression(syntax ExpressionSyntax) bool {
             var syntax = syntax
@@ -3655,31 +3903,10 @@ internal partial class ExpressionBinder {
         /// @param right The false-arm type.
         /// @returns The result lifted to nullable when either arm is nullable; otherwise [`result`](paramref).
         private func UnionArmNullability(result TypeSymbol?, left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
-            if result == nil ||
-                result == TypeSymbol.Error ||
-                result == TypeSymbol.Never ||
-                result is NullableTypeSymbol {
-                return result
+            if result == nil {
+                return nil
             }
-            if left is NullableTypeSymbol || right is NullableTypeSymbol {
-                return NullableTypeSymbol.Get(result)
-            }
-            // ADR-0186 §3, type unification: lub(`T!`, `T`) is `T!`, lub(`T!`,
-            // `T!`) is `T!`, and lub(`T!`, `T?`) is `T?` — which the arm above
-            // already produced, because it runs first.
-            //
-            // The governing principle is that AN EXPLICIT STATEMENT ALWAYS BEATS
-            // THE ABSENCE OF ONE, and the ADR is emphatic that this is
-            // deliberately NOT symmetric absorption: `T?` wins, `T` does not. A
-            // `T` arm asserts non-nullness for *that* branch only and says nothing
-            // whatever about the platform branch, so promoting the union to `T`
-            // would silently convert an unknown into a guarantee — at a point
-            // where §4 would then insert no check, because no `T! -> T` coercion
-            // would appear anywhere.
-            if !(result is PlatformTypeSymbol) && (left is PlatformTypeSymbol || right is PlatformTypeSymbol) {
-                return PlatformTypeSymbol.Get(result)
-            }
-            return result
+            return TypeSymbol.JoinReferenceNullability(result, left ?? result, right ?? result)
         }
 
         /// ADR-0062: chooses a common result type for two conditional branches
@@ -3767,7 +3994,7 @@ internal partial class ExpressionBinder {
         /// @param type The non-nil arm's type.
         /// @returns The nullable form of [`type`](paramref) when `nil` can join it; otherwise [`type`](paramref).
         private func LiftForNilArm(type TypeSymbol?) TypeSymbol? {
-            if type == nil || type is NullableTypeSymbol || type is PlatformTypeSymbol {
+            if type == nil || type.IsStatedNullable || type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return type
             }
             if type is TupleTypeSymbol tuple {
@@ -3860,33 +4087,8 @@ internal partial class ExpressionBinder {
         }
 
         private func IsExplicitlyNonNullImportedResult(expression BoundExpression) bool {
-            // Issue #3727: the metadata answer describes the DECLARED return type,
-            // which for a generic method is the open type parameter — `T Read<T>(ref
-            // T location)` carries no nullable annotation there, because its
-            // nullability is supplied by the type argument at each call site. The
-            // binder has already substituted it: `Volatile.Read(&x)` over an `x C?`
-            // really does produce a `C?`, and comparing that against `nil` is the
-            // whole point of the call. So an operand the binder itself typed
-            // nullable is never an "explicitly non-null" result, whatever the open
-            // declaration says.
-            if expression.Type is NullableTypeSymbol {
-                return false
-            }
-            // ADR-0186 §6/§7: a platform result is the exact opposite of an
-            // "explicitly non-null" one — nobody stated anything about it, which
-            // is why `x == nil` on a `T!` must be legal and GS0129 must not fire.
-            // This predicate is the reason it otherwise does: it asks "is this a
-            // nullable result?" by testing `is not NullableTypeSymbol`, and a
-            // platform wrapper is not one, so an oblivious result read as `T!`
-            // was classified as explicitly non-null and the comparison rejected
-            // outright — before `BoundBinaryOperator.Bind`'s nil-compare arm was
-            // ever consulted.
-            //
-            // This is the shape ADR-0186's cost estimate warns about: 636
-            // `NullableTypeSymbol` sites, each one a decision about whether
-            // `PlatformTypeSymbol` belongs beside it. Most do not. A site that
-            // asks "does this admit nil?" does.
-            if expression.Type is PlatformTypeSymbol {
+            if expression.Type.IsStatedNullable ||
+                expression.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return false
             }
             let method MethodInfo? = switch expression {
@@ -3894,9 +4096,11 @@ internal partial class ExpressionBinder {
                 case staticCall is BoundImportedCallExpression: staticCall.Function.Method
                 default: default(MethodInfo?)
             }
-            return method?.ReturnType is {IsValueType: false} && ClrNullability.GetReturnTypeSymbol(method!!) is not(
-                NullableTypeSymbol or PlatformTypeSymbol
-            )
+            if method?.ReturnType is not{IsValueType: false} {
+                return false
+            }
+            let returnType = ClrNullability.GetReturnTypeSymbol(method)
+            return !returnType.IsStatedNullable && returnType.ReferenceNullability != ReferenceNullabilityKind.Platform
         }
 
         /// Issue #2388: true for the six comparison operators whose C# lifted
@@ -3916,7 +4120,7 @@ internal partial class ExpressionBinder {
         }
 
         private func IsNonNullableValueTypeOperatorSlot(type TypeSymbol) bool {
-            return !(type is NullableTypeSymbol) &&
+            return !type.IsStatedNullable &&
                 !(type is ByRefTypeSymbol) &&
                 type != TypeSymbol.Void &&
                 !TypeSymbol.IsByRefLike(type) &&
@@ -3933,24 +4137,20 @@ internal partial class ExpressionBinder {
 
         private func CanApplyLiftedUserOperator(operandType TypeSymbol?, parameterType TypeSymbol) bool {
             let underlyingOperand = Invariant.Required(
-                if operandType is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
+                if operandType != nil && operandType.TryGetStatedNullableUnderlying(out var nullable) {
+                    nullable
                 } else {
                     operandType
                 },
                 "an operator operand has a type",
-                expression: `operandType is NullableTypeSymbol nullable
-                ? nullable.UnderlyingType
-                : operandType`
+                expression: "operandType"
             )
             let conversion = Conversion.Classify(underlyingOperand, parameterType)
             return (conversion.Exists && conversion.IsImplicit) ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(underlyingOperand, parameterType)
         }
 
-        private func IsNumericPrimitiveType(type TypeSymbol) bool -> type
-            ?.ClrType
-            ?.FullName is string fullName &&
+        private func IsNumericPrimitiveType(type TypeSymbol) bool -> type?.ClrType?.FullName is string fullName &&
             NumericWideningLattice.IsNumericPrimitive(fullName)
 
         private func IsFloatingOrDecimalType(type TypeSymbol) bool -> type == TypeSymbol.Float32 ||
@@ -3958,8 +4158,8 @@ internal partial class ExpressionBinder {
             type == TypeSymbol.Decimal
 
         private func GetConcreteDelegateType(type TypeSymbol) TypeSymbol? {
-            let candidate = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let candidate = if type.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 type
             }
@@ -3977,14 +4177,67 @@ internal partial class ExpressionBinder {
             }
         }
 
-        private func MayBeNilDelegateOperand(type TypeSymbol) bool -> type == TypeSymbol.Null ||
-            type is NullableTypeSymbol
+        private func MayBeNilDelegateOperand(type TypeSymbol) bool -> type == TypeSymbol.Null || type.IsStatedNullable
 
         private func IsUnresolvedMethodGroup(
             expression BoundExpression
         ) bool -> expression is BoundMethodGroupExpression ||
             expression is BoundClrMethodGroupExpression &&
             expression.ResolvedMethod == nil
+
+        /// Issue #4966 / #6077: reports GS0362 for unresolved bare `default`
+        /// placeholders and GS0582 for targetless method groups that [`value`](paramref)
+        /// yields — directly or through a block tail, conditional branch, or switch arm.
+        /// @param diagnostics The diagnostic bag.
+        /// @param value The bound expression to inspect.
+        /// @param fallbackLocation Location used when an unresolved method group carries no syntax.
+        /// @returns `true` when any diagnostic was reported.
+        internal func ReportUnresolvedTargetlessValues(
+            diagnostics DiagnosticBag,
+            value BoundExpression?,
+            fallbackLocation TextLocation = default(TextLocation)
+        ) bool {
+            if value == nil {
+                return false
+            }
+            switch value {
+                case BoundDefaultExpression{
+                    Type: var defaultType,
+                    Syntax: DefaultExpressionSyntax bareDefault
+                } when defaultType ==
+                TypeSymbol.Error && bareDefault.TypeClause == nil {
+                    diagnostics.ReportBareDefaultNoTargetType(bareDefault.Location)
+                    return true
+                }
+                case _ when MethodGroupDiagnostics.RequiresTarget(value) {
+                    let _ = MethodGroupDiagnostics.ReportRequiresTarget(
+                        diagnostics,
+                        value,
+                        value.Syntax?.Location ?? fallbackLocation
+                    )
+                    return true
+                }
+                case block is BoundBlockExpression {
+                    return ReportUnresolvedTargetlessValues(diagnostics, block.Expression, fallbackLocation)
+                }
+                case conditional is BoundConditionalExpression {
+                    let inTrue = ReportUnresolvedTargetlessValues(diagnostics, conditional.WhenTrue, fallbackLocation)
+                    let inFalse = ReportUnresolvedTargetlessValues(diagnostics, conditional.WhenFalse, fallbackLocation)
+                    return inTrue || inFalse
+                }
+                case switchExpression is BoundSwitchExpression {
+                    var reported = false
+                    for arm in switchExpression.Arms {
+                        reported = ReportUnresolvedTargetlessValues(diagnostics, arm.Result, fallbackLocation) ||
+                            reported
+                    }
+                    return reported
+                }
+                default {
+                    return false
+                }
+            }
+        }
 
         /// Issue #3684: whether a unary minus applies directly to the decimal literal `2147483648`, which the lexer
         /// types as `uint32`; together they are `int32.MinValue`, as in C#. Also read by the #5520 literal
@@ -4007,14 +4260,20 @@ internal partial class ExpressionBinder {
             operandType TypeSymbol,
             out promotedType TypeSymbol?
         ) bool {
-            let nullable NullableTypeSymbol? = operandType as NullableTypeSymbol
-            if (nullable?.UnderlyingType ?? operandType) == TypeSymbol.Char &&
+            let isNullable = operandType.TryGetStatedNullableUnderlying(out var nullableUnderlying)
+            if (
+                if isNullable {
+                    nullableUnderlying!!
+                } else {
+                    operandType
+                }
+            ) == TypeSymbol.Char &&
                 (
                 operatorKind == SyntaxKind.PlusToken ||
                     operatorKind == SyntaxKind.MinusToken ||
                     operatorKind == SyntaxKind.TildeToken
             ) {
-                promotedType = if nullable == nil {
+                promotedType = if !isNullable {
                     TypeSymbol.Int32
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
@@ -4035,10 +4294,18 @@ internal partial class ExpressionBinder {
             if !IsPromotedCharOperator(operatorKind) {
                 return false
             }
-            let leftNullable NullableTypeSymbol? = leftType as NullableTypeSymbol
-            let rightNullable NullableTypeSymbol? = rightType as NullableTypeSymbol
-            let left = leftNullable?.UnderlyingType ?? leftType
-            let right = rightNullable?.UnderlyingType ?? rightType
+            let leftIsNullable = leftType.TryGetStatedNullableUnderlying(out var leftNullableUnderlying)
+            let rightIsNullable = rightType.TryGetStatedNullableUnderlying(out var rightNullableUnderlying)
+            let left = if leftIsNullable {
+                leftNullableUnderlying!!
+            } else {
+                leftType
+            }
+            let right = if rightIsNullable {
+                rightNullableUnderlying!!
+            } else {
+                rightType
+            }
             if left != TypeSymbol.Char && right != TypeSymbol.Char {
                 return false
             }
@@ -4069,7 +4336,7 @@ internal partial class ExpressionBinder {
             } else {
                 return false
             }
-            promotedType = if leftNullable != nil || rightNullable != nil {
+            promotedType = if leftIsNullable || rightIsNullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(target))
             } else {
                 target
@@ -4093,20 +4360,15 @@ internal partial class ExpressionBinder {
             operatorKind == SyntaxKind.GreaterToken ||
             operatorKind == SyntaxKind.GreaterOrEqualsToken
 
-        private func GetNullableUnderlying(type TypeSymbol) TypeSymbol? -> if type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        private func GetNullableUnderlying(type TypeSymbol) TypeSymbol? -> if type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) {
+            underlying
         } else {
             type
         }
 
-        // Issue #4324: strips either reference-nullability wrapper — `T?` or
-        // ADR-0186's platform `T!` — for operand tests that are about the
-        // underlying type rather than about whether the value may be nil.
-        private func GetReferenceNullabilityUnderlying(type TypeSymbol) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol: nullable.UnderlyingType
-            case platform is PlatformTypeSymbol: platform.UnderlyingType
-            default: type
-        }
+        private func GetReferenceNullabilityUnderlying(type TypeSymbol) TypeSymbol? -> type.UnwrapAnyNullability()
 
         // issue #1144: the ten G# integer primitive types (signed + unsigned,
         // including the native-int pair). Membership mirrors the integral sets in
@@ -4160,12 +4422,8 @@ internal partial class ExpressionBinder {
                     value = ToBigInteger(lit.Value)
                     return true
                 }
-                case fieldAccess is BoundFieldAccessExpression when fieldAccess
-                    .Field
-                    .IsConst &&
-                    fieldAccess
-                    .Field
-                    .HasConstantValue &&
+                case fieldAccess is BoundFieldAccessExpression when fieldAccess.Field.IsConst &&
+                    fieldAccess.Field.HasConstantValue &&
                     IsIntegerLiteralValue(fieldAccess.Field.ConstantValue) {
                     value = ToBigInteger(fieldAccess.Field.ConstantValue)
                     return true
@@ -4326,8 +4584,8 @@ internal partial class ExpressionBinder {
             out integerType TypeSymbol
         ) bool {
             converted = nil
-            integerType = if target is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                nullable.UnderlyingType
+            integerType = if target != nil && target.TryGetValueNullableUnderlying(out var targetValueUnderlying) {
+                targetValueUnderlying
             } else {
                 target ?? TypeSymbol.Error
             }
@@ -4399,15 +4657,10 @@ internal partial class ExpressionBinder {
             explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func (type TypeSymbol) bool {
-                var type = type
-                while type is NullableTypeSymbol nullable {
-                    type = nullable.UnderlyingType
-                }
-                return type is StructSymbol owner && owner.StaticMethods.Any(
+                let unwrapped = type.UnwrapAnyNullability()
+                return unwrapped is StructSymbol owner && owner.StaticMethods.Any(
                     (method FunctionSymbol) -> string.Equals(method.Name, "op_Implicit", StringComparison.Ordinal) &&
-                        method
-                        .Parameters
-                        .Length == 1
+                        method.Parameters.Length == 1
                 )
             }
             if boundArguments == nil {
@@ -4438,8 +4691,9 @@ internal partial class ExpressionBinder {
                         hasRefKindOrReadOnlyMismatch = true
                     } else if paramRefKind != RefKind.In && ConversionClassifier.IsPlainValueArgument(argument) &&
                         !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
-                        !InterpolatedStringHandlerInfo
-                        .IsHandlerType(clrParameterType.GetElementType() ?? clrParameterType) {
+                        !InterpolatedStringHandlerInfo.IsHandlerType(
+                        clrParameterType.GetElementType() ?? clrParameterType
+                    ) {
                         hasRefKindOrReadOnlyMismatch = true
                     }
                     // Issue #5558: when a by-reference parameter is substituted from
@@ -4498,9 +4752,21 @@ internal partial class ExpressionBinder {
                     if hasRefKindOrReadOnlyMismatch {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
+                    let inElementType = clrParameterType.GetElementType()
+                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
+                        NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
+                    )
+                    let isInBranchyArgument = parameter.IsIn &&
+                        !parameter.IsOut &&
+                        (
+                        IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
+                            TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
+                    )
                     if !parameter.IsIn ||
                         (
-                        !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
+                        !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
+                            clrParameterType
+                        ) &&
                             !TypeSymbol.ContainsFunctionPointer(boundArguments[argIndex].Type)
                     ) {
                         return nil
@@ -4552,11 +4818,43 @@ internal partial class ExpressionBinder {
                 if clrParameterType.IsByRef && nativeTarget is ByRefTypeSymbol byRefTarget {
                     nativeTarget = byRefTarget.PointeeType
                 }
-                if parameter.ParameterType.IsArray && !ClrTypeUtilities.AreSame(
+                let isExpandedParams = parameter.ParameterType.IsArray && !ClrTypeUtilities.AreSame(
                     parameter.ParameterType,
                     clrParameterType
-                ) {
+                )
+                if isExpandedParams {
                     nativeTarget = nativeTarget.GetElementPositions()[0]
+                } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
+                    nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
+                }
+                if IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) {
+                    return ClassifyDeferredBranchyArgumentForClr(
+                        boundArguments[argIndex],
+                        nativeTarget,
+                        nativeConversions
+                    )
+                }
+                if sourceType != TypeSymbol.Error && TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _) {
+                    let alreadyImplicit = (
+                        if nativeConversions != nil {
+                            nativeConversions.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                                .IsImplicit
+                        } else {
+                            Conversion.Classify(sourceType, nativeTarget).IsImplicit
+                        }
+                    ) ||
+                        IsImplicitConstantNarrowingArgument(boundArguments[argIndex], nativeTarget) ||
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget)
+                    if !alreadyImplicit {
+                        let unifiedBranchKind = ClassifyUnifiedBranchyArgumentForClr(
+                            boundArguments[argIndex],
+                            nativeTarget,
+                            nativeConversions
+                        )
+                        if unifiedBranchKind != ClrOverloadResolution.ImplicitConversionKind.None {
+                            return unifiedBranchKind
+                        }
+                    }
                 }
                 if nativeConversions != nil && NativeProtocolOperations.GetProtocol(nativeTarget) != nil {
                     return if nativeConversions.ClassifyArgumentConversion(sourceType, nativeTarget).IsImplicit {
@@ -4581,17 +4879,17 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.Identity
                     }
                     if fpStandard.IsImplicit {
-                        return if (
-                            sourceType is StructSymbol and {IsClass: false} or EnumSymbol or NullableTypeSymbol
-                        ) {
+                        return if sourceType is StructSymbol and
+                            {IsClass: false} or
+                            EnumSymbol ||
+                            sourceType.IsStatedNullable {
                             ClrOverloadResolution.ImplicitConversionKind.Boxing
                         } else {
                             ClrOverloadResolution.ImplicitConversionKind.Reference
                         }
                     }
                     return if DeclaresImplicitOperator(sourceType) &&
-                        ConversionClassifier
-                        .HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
                         ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.None
@@ -4603,12 +4901,25 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                // Issue #4321 / #6311: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
+                // beat an incompatible invariant container or wrong-result operator overload while still resolving a
+                // sole mismatched overload so argument lowering reports GS0154.
+                if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error {
+                    if ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                    }
+                    if ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
+                        sourceType,
+                        nativeTarget
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
+                    }
+                }
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.
                 if !clrParameterType.IsByRef &&
                     sourceType is not FunctionTypeSymbol &&
-                    TypeSymbol
-                    .ContainsSameCompilationUserType(sourceType) {
+                    TypeSymbol.ContainsSameCompilationUserType(sourceType) {
                     let symbolicConversion = Conversion.ClassifyNonStructural(sourceType, nativeTarget)
                     if TypeSymbol.ContainsSameCompilationUserType(nativeTarget) {
                         if symbolicConversion.IsIdentity ||
@@ -4626,16 +4937,53 @@ internal partial class ExpressionBinder {
                             }
                         }
                     }
+                    let bareNativeTarget = nativeTarget.StripToBareShape()
                     if Conversion.RequiresSymbolicTypeArgumentIdentity(sourceType) &&
-                        !nativeTarget
-                        .StripToBareShape()
-                        .ConstructedTypeArguments
-                        .IsDefaultOrEmpty &&
+                        (
+                        !bareNativeTarget.ConstructedTypeArguments.IsDefaultOrEmpty ||
+                            bareNativeTarget is SliceTypeSymbol or
+                            ArrayTypeSymbol or
+                            RectangularArrayTypeSymbol ||
+                            bareNativeTarget.ClrType?.IsArray == true
+                    ) &&
                         !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
                         !symbolicConversion.IsImplicit &&
                         !Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget) &&
-                        !ConversionClassifier
-                        .HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
+                if sourceType != TypeSymbol.Error && UnionTypeOperations.TryGetUnionType(
+                    nativeTarget,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                ) &&
+                    !Conversion.ClassifyNonStructural(sourceType, nativeTarget).IsImplicit &&
+                    !Conversion.ClassifyNonStructural(sourceType, nativeTarget.StripToBareShape()).IsImplicit {
+                    // Applicable implicit operators take precedence over union conversions, including ambiguous union cases (#6366).
+                    if ConversionClassifier.HasUserDefinedOperatorForTypes(
+                        sourceType,
+                        nativeTarget,
+                        allowExplicit: false
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    if UnionTypeOperations.TryResolveUnionConversion(
+                        sourceType,
+                        nativeTarget,
+                        boundArguments[argIndex],
+                        out _,
+                        out var unionStatus,
+                        out _,
+                        out _,
+                        out _
+                    ) &&
+                        unionStatus == UnionConversionStatus.Unique {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    if unionStatus == UnionConversionStatus.Ambiguous {
                         return ClrOverloadResolution.ImplicitConversionKind.None
                     }
                 }
@@ -4643,14 +4991,18 @@ internal partial class ExpressionBinder {
                     !DeclaresImplicitOperator(sourceType) {
                     return nil
                 }
-                // ADR-0193: applicability compares bare shapes; argument lowering retains declaration nullability.
-                let targetType = nativeTarget.StripToBareShape()
-                let standard = Conversion.ClassifyNonStructural(sourceType, targetType)
+                // Issue #6311: built-in shapes remain bare-checked for CLR applicability,
+                // while user-defined operators validate their result against `nativeTarget`.
+                let bareTarget = nativeTarget.StripToBareShape()
+                let standard = Conversion.ClassifyNonStructural(sourceType, bareTarget)
                 if standard.IsIdentity {
                     return ClrOverloadResolution.ImplicitConversionKind.Identity
                 }
                 if standard.IsImplicit {
-                    return if (sourceType is StructSymbol and {IsClass: false} or EnumSymbol or NullableTypeSymbol) {
+                    return if sourceType is StructSymbol and
+                        {IsClass: false} or
+                        EnumSymbol ||
+                        sourceType.IsStatedNullable {
                         ClrOverloadResolution.ImplicitConversionKind.Boxing
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.Reference
@@ -4658,16 +5010,11 @@ internal partial class ExpressionBinder {
                 }
                 let hasUserDefined = ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
                     sourceType,
-                    targetType
+                    nativeTarget
                 )
                 // Lifted symbolic operators are not yet materialized by CLR
                 // argument lowering, so they must remain inapplicable here.
-                return if sourceType is NullableTypeSymbol sourceNullable &&
-                    targetType is NullableTypeSymbol targetNullable &&
-                    NullableLifting.IsAnyValueTypeNullable(sourceNullable) && NullableLifting.IsAnyValueTypeNullable(
-                    targetNullable
-                ) &&
-                    hasUserDefined {
+                return if sourceType.IsValueTypeNullable && bareTarget.IsValueTypeNullable && hasUserDefined {
                     ClrOverloadResolution.ImplicitConversionKind.None
                 } else {
                     (
@@ -4695,14 +5042,9 @@ internal partial class ExpressionBinder {
                 receiverType != nil &&
                 MemberLookup.GetProjectionReceiverImportedType(receiverType) is ImportedTypeSymbol importedReceiver &&
                 importedReceiver.OpenDefinition != nil &&
-                !importedReceiver
-                .TypeArguments
-                .IsDefaultOrEmpty &&
-                parameter
-                .Member
-                ?.DeclaringType is {} declaringType &&
-                MemberLookup
-                .TryGetSymbolicDeclaringContext(
+                !importedReceiver.TypeArguments.IsDefaultOrEmpty &&
+                parameter.Member?.DeclaringType is {} declaringType &&
+                MemberLookup.TryGetSymbolicDeclaringContext(
                 importedReceiver,
                 declaringType,
                 out var resolvedOpenDef,
@@ -4739,12 +5081,8 @@ internal partial class ExpressionBinder {
                 }
                 let openParams = openMethod.GetParameters()
                 if uint32(parameter.Position) >= uint32(openParams.Length) ||
-                    !openParams[parameter.Position]
-                    .ParameterType
-                    .IsByRef ||
-                    !openParams[parameter.Position]
-                    .ParameterType
-                    .ContainsGenericParameters {
+                    !openParams[parameter.Position].ParameterType.IsByRef ||
+                    !openParams[parameter.Position].ParameterType.ContainsGenericParameters {
                     return nil
                 }
                 if MentionsUnresolvedMethodGenericParameter(
@@ -4783,12 +5121,8 @@ internal partial class ExpressionBinder {
                 }
                 let openParams = openMethod.GetParameters()
                 if uint32(parameter.Position) >= uint32(openParams.Length) ||
-                    !openParams[parameter.Position]
-                    .ParameterType
-                    .IsByRef ||
-                    !openParams[parameter.Position]
-                    .ParameterType
-                    .ContainsGenericParameters ||
+                    !openParams[parameter.Position].ParameterType.IsByRef ||
+                    !openParams[parameter.Position].ParameterType.ContainsGenericParameters ||
                     MentionsUnresolvedMethodGenericParameter(
                     openParams[parameter.Position].ParameterType,
                     nullableMethodTypeArgs
@@ -4866,13 +5200,16 @@ internal partial class ExpressionBinder {
                 if NativeProtocolOperations.GetProtocol(targetType) != nil {
                     return nativeConversions?.ClassifyArgumentConversion(sourceType, targetType).IsImplicit == true
                 }
-                return Conversion.ClassifyNonStructural(sourceType, targetType)
-                    .IsImplicit ||
-                    ConversionClassifier
-                    .CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
+                return Conversion.ClassifyNonStructural(sourceType, targetType).IsImplicit ||
+                    ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
                     boundArguments[argIndex],
                     targetType
                 ) ||
+                    nativeConversions?.RequiresRuntimeDelegateReturnValidation(
+                    boundArguments[argIndex],
+                    targetType,
+                    out _
+                ) == true ||
                     (
                     sourceType is StructSymbol{IsClass: false} userStruct &&
                         clrParameterType.IsInterface &&
@@ -5147,9 +5484,14 @@ internal partial class ExpressionBinder {
             // is produced and the raw value is pushed. Treating "a projection would
             // have been possible" as acceptance here would therefore accept exactly
             // the pairs that emit the invalid IL this check exists to stop.
-            return !Conversion.Classify(sourceType, targetType)
-                .Exists &&
-                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType)
+            // `targetType` was built via `FromClrTypeWithoutNullability`, which strips
+            // inner reference annotations (e.g. `IProvider[string, object?]` -> `IProvider[string, object]`).
+            // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
+            // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
+            // inner nullability against the real explicit/inferred type arguments.
+            return !Conversion.Classify(sourceType, targetType).Exists &&
+                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
+                !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
         }
 
         /// Issue #3989 / #4006: whether [`type`](paramref) carries one of
@@ -5311,11 +5653,12 @@ internal partial class ExpressionBinder {
         internal func IsApplicableIgnoringReferenceNullability(
             sourceType TypeSymbol?,
             targetType TypeSymbol?
-        ) bool -> sourceType is NullableTypeSymbol referenceNullable &&
+        ) bool -> sourceType != nil &&
+            sourceType.TryGetStatedNullableUnderlying(out var referenceNullableUnderlying) &&
             targetType != nil &&
-            !(targetType is NullableTypeSymbol) &&
-            Conversion.IsReferenceLikeTarget(referenceNullable.UnderlyingType) && Conversion.ClassifyNonStructural(
-            referenceNullable.UnderlyingType,
+            !targetType.IsStatedNullable &&
+            Conversion.IsReferenceLikeTarget(referenceNullableUnderlying) && Conversion.ClassifyNonStructural(
+            referenceNullableUnderlying,
             targetType
         )
             .IsImplicit

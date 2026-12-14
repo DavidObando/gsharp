@@ -1,6 +1,6 @@
 # ADR-0193: Nullability queries are type-level and funnelled
 
-- **Status**: Proposed
+- **Status**: Accepted (Phases 1–5 implemented)
 - **Date**: 2026-09-23
 - **Phase**: Phase 9 — null model / CLR interop
 - **Related**: [ADR-0186](0186-platform-types-for-oblivious-clr-interop.md)
@@ -1286,6 +1286,35 @@ something the plan left open:
   lowering+display) so it can be reviewed in those slices without being landed
   in them.
 
+#### Phase 3 implementation note
+
+- **The census.** GSA0008 (`NullabilityRepresentationAnalyzer.gs`, written
+  directly in self-hosted G# against the `GSharpDiagnosticAnalyzer` API)
+  reported **1,302** direct wrapper-type inspection sites across **143** files
+  in `src/Core` (`NullableTypeSymbol`: 949, `PlatformTypeSymbol`: 245,
+  `NullabilityAnnotatedTypeSymbol`: 108). Every site was migrated onto the
+  query API or placed inside one of **31** pinned `[NullabilityRepresentation]`
+  members across six files (`TypeSymbol.NullabilityQueries.gs`,
+  `NullableLifting.gs`, `NullabilityImportRule.gs`, `NullableFlagsBuilder.gs`,
+  `SignatureEncoder.gs`, `SymbolDisplay.gs`), with **zero** GSA0008
+  diagnostics, **zero** suppressions, and **zero** path filters in `src/Core`.
+- **Query API surface.** Kept `internal` (matching Phase 1's
+  `ReferenceNullability` and `GetElementPositions()`), preserving
+  `CorePublicApiSnapshot`. `StripToBareShape()` remains as a one-line alias
+  forwarding to `StripReferenceNullability(deep: false)`, while
+  `StripTopLevelReferenceNullability()` preserves inner
+  `NullabilityAnnotatedTypeSymbol` flags (#4321) and `UnwrapAnyNullability()` /
+  `UnwrapAnyNullabilityAndAnnotation()` provide explicit separately-named
+  helpers where callers genuinely need to peel `Nullable<V>` too.
+- **Byte-identical verification.** Compiling the exact same `src/Core` and
+  `test/Core.Tests` trees with baseline `gsc.dll` (`ffc20e440`) versus the
+  Phase 3 candidate `gsc.dll` produced SHA-256 byte-identical implementation
+  DLL, reference DLL, PDB, XML, and diagnostics on both projects.
+- **Settled decisions preserved.** `CoalesceReferenceNullability` keeps `T! ?? T -> T`
+  and `T ?? T! -> T` (#4364 remains open), and `NullabilityImportRule`'s
+  `Annotated × Unknown` cell remains `Unchanged` (symbolic-projection
+  consumers now peel `PlatformTypeSymbol`, unblocking #4385 and Phase 4).
+
 ### Phase 4 — close the symbolic-return gap
 
 - Make `MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs`
@@ -1313,6 +1342,54 @@ something the plan left open:
   platform wrapper over symbolic generics) but not its gate: it is unblocked by
   Phase 3, not by Phase 4, and neither waits for the other. Its exit criterion
   is in Phase 3.
+
+#### Phase 4 implementation note
+
+- **Gap member and suppression deleted.** Rather than keeping a separate
+  `[NullabilityFunnel]` wrapper, `MemberLookup.MapOpenSignatureWithoutDeclarationMerge`
+  and its `@SuppressDiagnostic("GSA0007")` were deleted outright (zero
+  `GSA0007` and zero `GSA0008` diagnostics or suppressions remain anywhere in
+  `src/Core`, and the pinned `[NullabilityFunnel]` member count is unchanged).
+  All six caller groups now route directly through the Phase 2 canonical merged
+  funnel readers (`NullableFlagsBuilder.MergeDeclarationNullability` +
+  `NullabilityImportRule`):
+  - `MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs` calls
+    `GetClrOpenMethodReturnTypeSymbol` once on every non-void return (covering
+    open type-parameter returns, concrete oblivious containers, managed
+    references, tuples, arrays, and `Task`/`ValueTask`/`IAsyncEnumerable`).
+  - `MemberLookup.ResolveByRefParameterPointeeFromSymbolicTypeArgs` calls
+    `GetClrOpenParameterPointeeTypeSymbol` so inline `out var` locals on
+    generic methods inherit declaration nullability (including `?` and `!`)
+    while preserving Phase 1's open-slot ruling for unconstrained `T`.
+  - `ExpressionBinder.TryBuildSymbolicDelegateTarget`,
+    `ExpressionBinder.TryMapDeferredLambdaTargetsSymbolic`,
+    `ExpressionBinder.TryBuildSymbolicDelegateTargetForMethodParam`, and the
+    symbolic delegate conversion path in `ExpressionBinder.Calls.Invocation`
+    all project open delegate parameters through
+    `GetClrOpenParameterPointeeTypeSymbol` +
+    `TryGetLambdaTargetFunctionTypeFromSymbol`, stripping only top-level
+    reference nullability on the synthesized delegate target while preserving
+    merged inner parameter/return nullability.
+  - `OverloadResolver.ExpandParamsArguments` routes its generic fallback
+    through `GetClrOpenParameterConversionTargetTypeSymbol` +
+    `PeelParamsSliceElement`.
+- **Guard and reader-agreement updated.** `Adr0193SymbolicProjectionGapCallersTests`
+  now pins that `MemberLookup.MapOpenSignatureWithoutDeclarationMerge` is absent
+  and parses `src/Core/CodeAnalysis` through `DiagnosticSuppressionMap` to confirm
+  zero `GSA0007`/`GSA0008` suppressions in any supported annotation form.
+  `ReaderAgreementAllowlist.Entries` is now empty (the final `symbolic-call`
+  exemption is removed), and all four differential corpora (BCL,
+  `netstandard2.0`, `FsCheck`, and `csc-fixture`) agree with zero excused
+  disagreements. Partial symbolic method-type-argument vectors merge unresolved
+  slots from the selected closed method via
+  `MergeSymbolicAndClosedMethodTypeArgs`.
+- **Settled decisions preserved.** `NullabilityImportRule`'s
+  `Annotated × Unknown` cell remains `Unchanged` (`Min()`/`Max()` and `T?`
+  returns/out-vars over unconstrained `T` stay `T`), while `ValueTask<T>`
+  stays unwrapped as a value type and reference containers (`[]!string?`,
+  `Holder[string?]!`, `Task[string?]!`, `IAsyncEnumerable[string?]!`,
+  `List[Func[Src, int32]]!`, `ConvertDelegate[Src]!`) preserve both `!` and
+  their symbolic projections through member lookup, inference, and emit.
 
 ### Phase 5 — consolidate cs2gs onto `NullabilityImportRule`
 
@@ -1387,6 +1464,64 @@ something the plan left open:
   GSA0008, and the analyzer's tests list them. The translator project gains an analyzer reference to
   `InternalAnalyzers` (today only `Cs2Gs.Tests` has one). Verify with the full
   self-migration gate.
+
+#### Phase 5 implementation note
+
+- **The census.** `GSA0009` (`NullabilityImportAdapterAnalyzer.gs` in
+  `src/Analyzers/InternalAnalyzers`, wired into `Cs2Gs.Translator.gsproj` via
+  `OutputItemType="GsharpCodeAnalyzer"`) reported **1,138** direct
+  `NullableAnnotation` sites across **21** files in `tools/cs2gs/Cs2Gs.Translator`
+  (511 enum references, 479 property reads across `NullableAnnotation`,
+  `ElementNullableAnnotation`, `TypeInfo.Nullability.Annotation`,
+  `TypeArgumentNullableAnnotations`, `ConstraintNullableAnnotations`, and
+  `ReferenceTypeConstraintNullableAnnotation`, 146 `WithNullableAnnotation`
+  calls, 1 generic type argument, and 1 parameter). Every site (plus all
+  `TypeInfo.Nullability.FlowState` reads) was migrated onto
+  `NullabilityImportAdapter`, leaving **zero** GSA0009 diagnostics, **zero**
+  suppressions, and **zero** path filters or unfinished-file allowlists in
+  `Cs2Gs.Translator`.
+- **The adapter surface.** `NullabilityImportAdapter` (`Cs2Gs.Translator`)
+  consumes `NullabilityImportRule`, `ClrNullabilityState`, `TypeArgumentKind`,
+  and `ImportedReferenceNullability` through Phase 1's `InternalsVisibleTo`
+  grant without changing `Core.gsproj`. No non-private member exposes raw
+  `ClrNullabilityState` or `Microsoft.CodeAnalysis.NullableAnnotation`. All
+  **35** `[NullabilityImportAdapterMember(reason)]` members are pinned by
+  `Adr0193NullabilityImportAdapterMembersTests` and covered by
+  `Adr0193NullabilityImportAdapterTests`:
+  - *Spelling operations:* `ApplyToDeclaration(GTypeReference, ITypeSymbol)`
+    (delegating concrete positions to `NullabilityImportRule.DecideConcrete` and
+    unknown-kind type parameters to `DecideOpenSlot` per ADR-0224),
+    `ApplyToOpenSlot(GTypeReference, ITypeParameterSymbol, ITypeSymbol)`
+    (delegating to `NullabilityImportRule.DecideOpenSlot`, preserving existing
+    `IsNullable` on `Unchanged`).
+  - *Type/array/flow predicates:* `IsDeclaredOblivious`, `IsDeclaredNullable`,
+    `IsDeclaredNonNull`, `HasSameDeclaredNullability`,
+    `IsElementDeclaredOblivious`, `IsElementDeclaredNullable`,
+    `IsElementDeclaredNonNull`, `IsFlowNullable`, `IsFlowNonNull`,
+    `IsFlowMaybeNull`, `HasFlowState`.
+  - *Symbol/generic/constraint predicates:* `IsLocalDeclaredNullable`,
+    `IsParameterDeclaredNullable`, `IsMethodTypeArgumentDeclaredNullable`,
+    `IsConstraintTypeDeclaredNullable`,
+    `IsReferenceTypeConstraintDeclaredNullable`,
+    `IsReferenceTypeConstraintDeclaredNonNull`.
+  - *Roslyn symbol transformers and builders:* `WithDeclaredNullable`,
+    `WithDeclaredNonNull`, `WithDeclaredOblivious`, `WithAnnotationFrom`,
+    `GetEffectiveMethodTypeArgument`, `GetEffectiveTypeArgument`,
+    `GetEffectiveTupleElementType`, `CreateArrayTypeSymbol`,
+    `CreateArrayTypeSymbolWithNullableElement`,
+    `CreateArrayTypeSymbolPreservingElementNullability`,
+    `ConstructWithArgumentNullability`,
+    `ConstructMethodWithArgumentNullability`,
+    `ConstructPreservingTypeArgumentNullability`, `CreateTupleTypeSymbol`,
+    `FormatDeclaredNullability`, and the private classifier
+    `Classify(NullableAnnotation)`.
+- **Per-member enforcement.** `GSA0009` exempts only members on
+  `Cs2Gs.Translator.NullabilityImportAdapter` carrying
+  `[NullabilityImportAdapterMember]`; unmarked members on the adapter and
+  marked members on any other type are still flagged. Omitted optional
+  parameters synthesized by the binder as `BoundDefaultExpression` (such as
+  Roslyn's `CreateTupleTypeSymbol` optional annotations array) are ignored by
+  requiring explicit `DefaultExpressionSyntax`.
 
 ## Consequences
 

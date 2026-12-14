@@ -148,6 +148,7 @@ shared class SpillSequenceSpiller {
         private let controlFlowInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let includeYieldInBlockExpressions bool
         private let includeControlFlowInBlockExpressions bool
+        private let preserveDirectAwaits bool
 
         // Issue #3592: each spiller pass names its temps in its own domain
         // ("c" = control-flow block lifting, "y" = iterator block lifting,
@@ -159,9 +160,14 @@ shared class SpillSequenceSpiller {
 
         private var spillOrdinal int32
 
-        init(includeYieldInBlockExpressions bool = false, includeControlFlowInBlockExpressions bool = false) {
+        init(
+            includeYieldInBlockExpressions bool = false,
+            includeControlFlowInBlockExpressions bool = false,
+            preserveDirectAwaits bool = false
+        ) {
             this.includeYieldInBlockExpressions = includeYieldInBlockExpressions
             this.includeControlFlowInBlockExpressions = includeControlFlowInBlockExpressions
+            this.preserveDirectAwaits = preserveDirectAwaits
             this.spillTempDomain = if includeControlFlowInBlockExpressions {
                 "c"
             } else {
@@ -263,11 +269,18 @@ shared class SpillSequenceSpiller {
             decl BoundVariableDeclaration,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if decl.Initializer == nil || !HasAwait(decl.Initializer) {
+            let initializer = decl.Initializer
+            if initializer == nil || !HasAwait(initializer) {
                 builder.Add(decl)
                 return false
             }
-            let spilled = SpillExpression(decl.Initializer)
+            if preserveDirectAwaits &&
+                initializer is BoundAwaitExpression directAwait &&
+                !HasAwait(directAwait.Expression) {
+                builder.Add(decl)
+                return false
+            }
+            let spilled = SpillExpression(initializer)
             FlushSideEffects(spilled, builder)
             builder.Add(BoundVariableDeclaration(decl.Syntax, decl.Variable, spilled.Value))
             return true
@@ -309,7 +322,14 @@ shared class SpillSequenceSpiller {
             ret BoundReturnStatement,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if ret.Expression == nil || !HasAwait(ret.Expression) {
+            let returnExpr = ret.Expression
+            if returnExpr == nil || !HasAwait(returnExpr) {
+                builder.Add(ret)
+                return false
+            }
+            if preserveDirectAwaits &&
+                returnExpr is BoundAwaitExpression directAwait &&
+                !HasAwait(directAwait.Expression) {
                 builder.Add(ret)
                 return false
             }
@@ -318,7 +338,7 @@ shared class SpillSequenceSpiller {
             // recognize the await as a top-level variable-declaration shape.
             // Leaving a BoundAwaitExpression as the direct return expression
             // would leak an un-rewritten await to the emitter (issue #132).
-            let spilled = SpillExpression(ret.Expression)
+            let spilled = SpillExpression(returnExpr)
             FlushSideEffects(spilled, builder)
             builder.Add(BoundReturnStatement(ret.Syntax, spilled.Value))
             return true
@@ -752,7 +772,7 @@ shared class SpillSequenceSpiller {
                         tryStmt.CatchClauses
                     },
                     finallyBlock
-                )
+                ){FailedCatchFilters = tryStmt.FailedCatchFilters}
             )
             return true
         }
@@ -787,6 +807,9 @@ shared class SpillSequenceSpiller {
         /// embedded awaits (they've all been lifted out as side-effect statements).
         /// If the expression has no awaits, returns a trivial spill sequence.
         private func SpillExpression(expression BoundExpression) BoundSpillSequenceExpression {
+            if expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+                return Trivial(expression)
+            }
             switch expression {
                 case awaitExpr is BoundAwaitExpression {
                     return SpillAwait(awaitExpr)
@@ -957,38 +980,19 @@ shared class SpillSequenceSpiller {
                         clrConv,
                         clrConv.Source,
                         func (src BoundExpression) BoundExpression {
-                            return if clrConv.Function != nil {
-                                BoundClrConversionCallExpression(
-                                    nil,
-                                    src,
-                                    clrConv.Function,
-                                    clrConv.FunctionOwnerType,
-                                    clrConv.Type
-                                )
-                            } else {
-                                BoundClrConversionCallExpression(
-                                    nil,
-                                    src,
-                                    Invariant.Required(
-                                        clrConv.Method,
-                                        "an imported conversion carries a CLR method",
-                                        expression: "clrConv.Method"
-                                    ),
-                                    clrConv.Type
-                                )
-                            }
+                            return clrConv.WithSource(src)
                         }
                     )
                 }
                 case clrEventSub is BoundClrEventSubscriptionExpression {
-                    if clrEventSub.Receiver == nil {
+                    if clrEventSub.Receiver == nil || clrEventSub.IsNonVirtualBaseCall {
                         return SpillOneOperand(
                             clrEventSub,
                             clrEventSub.Handler,
                             func (handler BoundExpression) BoundExpression {
                                 return BoundClrEventSubscriptionExpression(
                                     nil,
-                                    receiver: nil,
+                                    receiver: clrEventSub.Receiver,
                                     clrEventSub.Event,
                                     handler,
                                     clrEventSub.IsAdd,
@@ -1018,14 +1022,14 @@ shared class SpillSequenceSpiller {
                     )
                 }
                 case eventSub is BoundEventSubscriptionExpression {
-                    if eventSub.Receiver == nil {
+                    if eventSub.Receiver == nil || eventSub.IsNonVirtualBaseCall {
                         return SpillOneOperand(
                             eventSub,
                             eventSub.Handler,
                             func (handler BoundExpression) BoundExpression {
                                 return BoundEventSubscriptionExpression(
                                     nil,
-                                    receiver: nil,
+                                    receiver: eventSub.Receiver,
                                     eventSub.StructType,
                                     eventSub.Event,
                                     handler,
@@ -1224,8 +1228,7 @@ shared class SpillSequenceSpiller {
                         Operand: BoundTupleElementAccessExpression tuple,
                         IsUnmanaged: false
                     } address &&
-                        SideEffectSpiller
-                        .IsInPlaceStorageWriteReceiver(tuple.Receiver) {
+                        SideEffectSpiller.IsInPlaceStorageWriteReceiver(tuple.Receiver) {
                         return SpillTwoOperand(
                             indirectAssign,
                             tuple.Receiver,
@@ -1265,6 +1268,42 @@ shared class SpillSequenceSpiller {
                 case condAddr is BoundConditionalAddressExpression {
                     return SpillConditionalAddress(condAddr)
                 }
+                case literal is BoundFunctionLiteralExpression {
+                    if literal.ClosedFirstArgument is not{} closedArg {
+                        return Trivial(literal)
+                    }
+                    let spilledClosed = SpillExpression(closedArg)
+                    return BoundSpillSequenceExpression(
+                        nil,
+                        spilledClosed.Locals,
+                        spilledClosed.SideEffects,
+                        literal.WithRewritten(literal.Body, literal.CapturedVariables, spilledClosed.Value)
+                    )
+                }
+                case clrGroup is BoundClrMethodGroupExpression {
+                    if clrGroup.Receiver is not{} recv {
+                        return Trivial(clrGroup)
+                    }
+                    let spilledRecv = SpillExpression(recv)
+                    let rebuilt = if clrGroup.ResolvedMethod != nil && clrGroup.DelegateType != nil {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.ResolvedMethod,
+                            clrGroup.DelegateType,
+                            clrGroup.SymbolicMethodTypeArguments
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    } else {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.DeclaringType,
+                            clrGroup.MethodName,
+                            clrGroup.Candidates
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    }
+                    return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
+                }
                 case BoundLiteralExpression,
                 BoundUtf8StringExpression,
                 BoundPatternOperandExpression,
@@ -1275,8 +1314,6 @@ shared class SpillSequenceSpiller {
                 BoundSizeOfExpression,
                 BoundFunctionPointerFromMethodExpression,
                 BoundMethodGroupExpression,
-                BoundClrMethodGroupExpression,
-                BoundFunctionLiteralExpression,
                 BoundErrorExpression,
                 BoundSpillSequenceExpression,
                 BoundStateMachineAwaitOnCompleted,
@@ -1498,7 +1535,7 @@ shared class SpillSequenceSpiller {
             }
             sideEffects.Add(BoundLabelStatement(nil, useLeftLabel))
             var leftValue BoundExpression = BoundVariableExpression(nil, leftLocal)
-            if leftLocal.Type is NullableTypeSymbol {
+            if leftLocal.Type.IsStatedNullable {
                 let unwrapOp = Invariant.Required(
                     BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, leftLocal.Type),
                     "the left operand of null coalescing is nullable and always supports `!!`",
@@ -1637,7 +1674,11 @@ shared class SpillSequenceSpiller {
         /// (cref:SpillBaseInterfaceCall), (cref:SpillBaseClassCall)):
         /// spill the receiver if it (or any argument) contains an await, then
         /// spill the argument list itself.
-        private func SpillReceiverAndArguments(receiver BoundExpression, arguments ImmutableArray[BoundExpression])(
+        private func SpillReceiverAndArguments(
+            receiver BoundExpression,
+            arguments ImmutableArray[BoundExpression],
+            preserveReceiver bool = false
+        )(
             Locals ImmutableArray[LocalVariableSymbol],
             SideEffects ImmutableArray[BoundStatement],
             Receiver BoundExpression,
@@ -1660,7 +1701,7 @@ shared class SpillSequenceSpiller {
                 sideEffects.AddRange(spilledReceiver.SideEffects)
                 receiver = spilledReceiver.Value
             }
-            if argsHaveAwait && !CanDeferAcrossLift(receiver) {
+            if argsHaveAwait && !preserveReceiver && !CanDeferAcrossLift(receiver) {
                 receiver = StoreOperand(receiver, locals, sideEffects)
             }
             let (argLocals, argSideEffects, args) = SpillArgumentList(arguments)
@@ -1670,7 +1711,11 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillImportedInstanceCall(call BoundImportedInstanceCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: call.IsNonVirtualBaseCall
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
@@ -1685,7 +1730,7 @@ shared class SpillSequenceSpiller {
                 call.ConstrainedReceiverTypeParameter,
                 call.ConstrainedInterfaceType,
                 call.IsNonVirtualBaseCall
-            )
+            ){NonVirtualBaseTargetType = call.NonVirtualBaseTargetType, AssociatedProperty = call.AssociatedProperty}
             call.CopySignatureReturnTypeTo(value)
             return BoundSpillSequenceExpression(nil, locals, sideEffects, value)
         }
@@ -1708,16 +1753,35 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillBaseInterfaceCall(call BoundBaseInterfaceCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            // Preserve the canonical `this` receiver so non-virtual base calls emit `ldarg.0` directly.
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: true
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
-            let value = BoundBaseInterfaceCallExpression(nil, receiver, call.Interface, call.Method, args)
+            let value = BoundBaseInterfaceCallExpression(
+                nil,
+                receiver,
+                call.Interface,
+                call.Method,
+                args,
+                call.Type,
+                call.Property,
+                call.IsSetterAccessor
+            ){MethodTypeArguments = call.MethodTypeArguments}
             return BoundSpillSequenceExpression(nil, locals, sideEffects, value)
         }
 
         private func SpillBaseClassCall(call BoundBaseClassCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            // Preserve the canonical `this` receiver so non-virtual base calls emit `ldarg.0` directly.
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: true
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
@@ -2031,17 +2095,23 @@ shared class SpillSequenceSpiller {
                 "int32 equality operator exists for spill dispatch",
                 expression: "BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32)"
             )
+            let lastArmUnconditional = arms.Length > 0 &&
+                (switchExpr.Type != TypeSymbol.Void || arms.Any((arm BoundSwitchExpressionArm) -> arm.IsCatchAll))
             var firstArmResultDeclared = false
             for var i = 0; i < arms.Length; i++ {
                 let arm = arms[i]
-                let nextArmLabel = MakeLabel()
-                let isSelected = BoundBinaryExpression(
-                    nil,
-                    BoundVariableExpression(nil, armIndexLocal),
-                    eqOperator,
-                    BoundLiteralExpression(nil, i)
-                )
-                sideEffects.Add(BoundConditionalGotoStatement(nil, nextArmLabel, isSelected, jumpIfTrue: false))
+                let isUnconditionalLastArm = lastArmUnconditional && i == arms.Length - 1
+                var nextArmLabel BoundLabel? = nil
+                if !isUnconditionalLastArm {
+                    nextArmLabel = MakeLabel()
+                    let isSelected = BoundBinaryExpression(
+                        nil,
+                        BoundVariableExpression(nil, armIndexLocal),
+                        eqOperator,
+                        BoundLiteralExpression(nil, i)
+                    )
+                    sideEffects.Add(BoundConditionalGotoStatement(nil, nextArmLabel, isSelected, jumpIfTrue: false))
+                }
                 AppendSpilledSwitchExpressionArmResult(
                     arm.Result,
                     resultLocal,
@@ -2049,10 +2119,12 @@ shared class SpillSequenceSpiller {
                     locals,
                     sideEffects
                 )
-                if arm.Result.Type != TypeSymbol.Never {
+                if !isUnconditionalLastArm && arm.Result.Type != TypeSymbol.Never {
                     sideEffects.Add(BoundGotoStatement(nil, endLabel))
                 }
-                sideEffects.Add(BoundLabelStatement(nil, nextArmLabel))
+                if nextArmLabel != nil {
+                    sideEffects.Add(BoundLabelStatement(nil, nextArmLabel))
+                }
             }
             sideEffects.Add(BoundLabelStatement(nil, endLabel))
             if resultLocal == nil {
@@ -2462,9 +2534,8 @@ shared class SpillSequenceSpiller {
                 }
                 case pp is BoundPropertyPattern {
                     if pp.InputVariable == nil &&
-                        !(pp.Type is NullableTypeSymbol) &&
-                        ReflectionMetadataEmitter
-                        .IsValueTypeSymbol(pp.Type) {
+                        !pp.Type.IsStatedNullable &&
+                        ReflectionMetadataEmitter.IsValueTypeSymbol(pp.Type) {
                         for field in pp.Fields {
                             EmitSpilledPatternTest(
                                 field.Pattern,
@@ -2490,6 +2561,59 @@ shared class SpillSequenceSpiller {
             }
             switch pattern {
                 case cp is BoundConstantPattern {
+                    if cp.UnionUnwrap is {} unionUnwrap &&
+                        unionUnwrap.Kind != UnionUnwrapKind.NullCheck &&
+                        unionUnwrap.MatchedCaseType is {} matchedCaseType {
+                        // Unwrap the union case before evaluating the awaited constant operand so a failed unwrap
+                        // skips the operand and successful matches run the accessor first (#6366).
+                        let caseLocal = LocalVariableSymbol("<union-const-case>", isReadOnly: true, matchedCaseType)
+                        locals.Add(caseLocal)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType) ??
+                            UnionTypeOperations.CloneWithFreshLocals(unionUnwrap)
+                        let unwrapPattern = BoundTypePattern(
+                            cp.Syntax,
+                            input.Type,
+                            matchedCaseType,
+                            caseLocal,
+                            hasBinding: true,
+                            propertyPattern: nil
+                        ){UnionUnwrap = unwrapPlan}
+                        let isUnwrapped = BoundIsExpression(cp.Syntax, input, unwrapPattern)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(cp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
+                        )
+                        let innerCompareType = if !UnionTypeOperations.SupportsDirectConstantComparison(
+                            matchedCaseType
+                        ) ||
+                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            matchedCaseType,
+                            cp.Value.Type
+                        ) {
+                            TypeSymbol.Object
+                        } else {
+                            matchedCaseType
+                        }
+                        let innerInput = if innerCompareType == TypeSymbol.Object &&
+                            matchedCaseType != TypeSymbol.Object {
+                            cast[BoundExpression](
+                                BoundConversionExpression(
+                                    nil,
+                                    TypeSymbol.Object,
+                                    BoundVariableExpression(nil, caseLocal)
+                                )
+                            )
+                        } else {
+                            cast[BoundExpression](BoundVariableExpression(nil, caseLocal))
+                        }
+                        EmitSpilledPatternTest(
+                            BoundConstantPattern(cp.Syntax, innerCompareType, cp.Value),
+                            innerInput,
+                            locals,
+                            sideEffects,
+                            failLabel
+                        )
+                        return
+                    }
                     if BoundConstantPattern.ClassifyTest(cp.Type, cp.Value) == ConstantPatternTestKind
                         .BoxedFloatEquals {
                         let patternValue = BoundConstantPattern.UnwrapInputConversion(cp.Type, cp.Value)
@@ -2524,7 +2648,9 @@ shared class SpillSequenceSpiller {
                             conversion.IsChecked
                         ){IsPatternInputConversion = conversion.IsPatternInputConversion}
                         conversion.CopyImplicitConversionTo(convertedValue)
-                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue)
+                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue){
+                            UnionUnwrap = cp.UnionUnwrap
+                        }
                         let isMatch = BoundIsExpression(cp.Syntax, input, rebuiltCp)
                         sideEffects.Add(BoundConditionalGotoStatement(cp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                         return
@@ -2532,13 +2658,69 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(cp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value)
+                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value){
+                        UnionUnwrap = cp.UnionUnwrap
+                    }
                     let isConstantMatch = BoundIsExpression(cp.Syntax, input, rebuiltConstant)
                     sideEffects.Add(
                         BoundConditionalGotoStatement(cp.Syntax, failLabel, isConstantMatch, jumpIfTrue: false)
                     )
                 }
                 case rp is BoundRelationalPattern {
+                    if rp.UnionUnwrap is {} unionUnwrap && unionUnwrap.MatchedCaseType is {} matchedCaseType {
+                        // Unwrap the union case before evaluating the awaited RHS, preserving accessor-before-RHS order
+                        // and retaining rp.Test (overloaded == / != operator and operand conversions) (#6366).
+                        let caseLocal = LocalVariableSymbol("<union-rel-case>", isReadOnly: true, matchedCaseType)
+                        locals.Add(caseLocal)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType) ??
+                            UnionTypeOperations.CloneWithFreshLocals(unionUnwrap)
+                        let unwrapPattern = BoundTypePattern(
+                            rp.Syntax,
+                            input.Type,
+                            matchedCaseType,
+                            caseLocal,
+                            hasBinding: true,
+                            propertyPattern: nil
+                        ){UnionUnwrap = unwrapPlan}
+                        let isUnwrapped = BoundIsExpression(rp.Syntax, input, unwrapPattern)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(rp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
+                        )
+                        let unwrappedInput = BoundVariableExpression(nil, caseLocal)
+                        if rp.Test is {} unionTest {
+                            let substitutedTest = PatternOperandSubstituter.Replace(
+                                unionTest,
+                                rp.InputVariable!!,
+                                unwrappedInput
+                            )
+                            let spilledTest = SpillExpression(substitutedTest)
+                            locals.AddRange(spilledTest.Locals)
+                            sideEffects.AddRange(spilledTest.SideEffects)
+                            sideEffects.Add(
+                                BoundConditionalGotoStatement(
+                                    rp.Syntax,
+                                    failLabel,
+                                    spilledTest.Value,
+                                    jumpIfTrue: false
+                                )
+                            )
+                            return
+                        }
+                        let spilledUnionValue = SpillExpression(rp.Value)
+                        locals.AddRange(spilledUnionValue.Locals)
+                        sideEffects.AddRange(spilledUnionValue.SideEffects)
+                        let innerRel = BoundRelationalPattern(
+                            rp.Syntax,
+                            matchedCaseType,
+                            rp.Op,
+                            spilledUnionValue.Value
+                        )
+                        let isInnerMatch = BoundIsExpression(rp.Syntax, unwrappedInput, innerRel)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(rp.Syntax, failLabel, isInnerMatch, jumpIfTrue: false)
+                        )
+                        return
+                    }
                     if rp.Test is {} test {
                         let substitutedTest = PatternOperandSubstituter.Replace(test, rp.InputVariable!!, input)
                         let spilledTest = SpillExpression(substitutedTest)
@@ -2552,7 +2734,9 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(rp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value)
+                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value){
+                        UnionUnwrap = rp.UnionUnwrap
+                    }
                     let isMatch = BoundIsExpression(rp.Syntax, input, rebuiltRp)
                     sideEffects.Add(BoundConditionalGotoStatement(rp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                 }
@@ -2564,7 +2748,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         propertyPattern: nil
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                     let isTypeMatch = BoundIsExpression(tp.Syntax, input, headPattern)
                     sideEffects.Add(BoundConditionalGotoStatement(tp.Syntax, failLabel, isTypeMatch, jumpIfTrue: false))
                     if tp.PropertyPattern is {} propertyPattern {
@@ -2601,7 +2785,7 @@ shared class SpillSequenceSpiller {
         ) {
             var receiver = input
             var receiverType = pp.Type
-            if pp.Type is NullableTypeSymbol nullableType {
+            if pp.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 let nonNullPattern = BoundPropertyPattern(
                     pp.Syntax,
                     pp.Type,
@@ -2609,19 +2793,19 @@ shared class SpillSequenceSpiller {
                 )
                 let isPresent = BoundIsExpression(pp.Syntax, input, nonNullPattern)
                 sideEffects.Add(BoundConditionalGotoStatement(pp.Syntax, failLabel, isPresent, jumpIfTrue: false))
-                if NullableLifting.IsAnyValueTypeNullable(nullableType) {
+                if pp.Type.IsValueTypeNullable {
                     let unwrapOp = Invariant.Required(
-                        BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType),
+                        BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, pp.Type),
                         "a nullable value type binds the `!!` unwrap operator",
-                        expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType)"
+                        expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, pp.Type)"
                     )
                     let unwrapped = BoundUnaryExpression(pp.Syntax, unwrapOp, input)
                     receiver = StoreOperand(unwrapped, locals, sideEffects)
                 } else {
-                    let converted = BoundConversionExpression(pp.Syntax, nullableType.UnderlyingType, input)
+                    let converted = BoundConversionExpression(pp.Syntax, nullableUnderlying, input)
                     receiver = StoreOperand(converted, locals, sideEffects)
                 }
-                receiverType = nullableType.UnderlyingType
+                receiverType = nullableUnderlying
             } else {
                 if !ReflectionMetadataEmitter.IsValueTypeSymbol(pp.Type) {
                     let nonNullPattern = BoundPropertyPattern(
@@ -2820,13 +3004,11 @@ shared class SpillSequenceSpiller {
             }
             if lp.IndexerProperty != nil {
                 if NativeSliceTypes.TryGetElement(lp.Type, out _, out _) {
-                    let clrType = Invariant.Required(
-                        lp.Type.ClrType,
-                        "the enclosing TryGetElement success establishes the native CLR type",
-                        expression: "lp.Type.ClrType"
-                    )
-                    let subslice = clrType.GetMethods().Single(
-                        (method MethodInfo) -> method.Name == "Subslice" && method.GetParameters().Length == 2
+                    let subslice = MetadataTypeSymbolQueries.GetRequiredInstanceMethod(
+                        lp.Type,
+                        "Subslice",
+                        parameterCount: 2,
+                        "the enclosing TryGetElement success establishes the native CLR type"
                     )
                     let sliceEnd = BoundBinaryExpression(nil, lengthInput, subOp, BoundLiteralExpression(nil, suffix))
                     let subsliceCall = BoundImportedInstanceCallExpression(
@@ -2920,10 +3102,8 @@ shared class SpillSequenceSpiller {
             // receiver value. The shared variable emitter routes hoisted
             // captures to state-machine fields (issue #2771), but it cannot
             // reconcile this wrapper/unwrapped type mismatch.
-            let isValueTypeNullableReceiver = nc
-                .Receiver
-                .Type is NullableTypeSymbol ncReceiverNullable &&
-                NullableLifting.IsAnyValueTypeNullable(ncReceiverNullable)
+            let isValueTypeNullableReceiver = nc.Receiver.Type.IsValueTypeNullable
+            let isNonNullableValueTypeReceiver = ReflectionMetadataEmitter.IsNonNullableValueType(nc.Receiver.Type)
             let receiverHasAwait = HasAwait(nc.Receiver)
             let whenNotNullHasAwait = HasAwait(nc.WhenNotNull)
             if !isValueTypeNullableReceiver && !receiverHasAwait && !whenNotNullHasAwait {
@@ -2939,8 +3119,8 @@ shared class SpillSequenceSpiller {
                 receiver = spilledReceiver.Value
             }
             if !isValueTypeNullableReceiver && !whenNotNullHasAwait {
-                // Reference-type (or non-nullable-collapse) receiver, only
-                // the receiver needed spilling — WhenNotNull is still
+                // Reference-type, open type-parameter, or non-nullable value-type
+                // receiver, only the receiver needed spilling — WhenNotNull is still
                 // await-free. The emitter's shared variable load/store path
                 // preserves nc.Capture whether it remains local or is hoisted.
                 let rebuiltNc = BoundNullConditionalAccessExpression(
@@ -2952,6 +3132,37 @@ shared class SpillSequenceSpiller {
                     nc.ResultSlot
                 )
                 return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), rebuiltNc)
+            }
+            // Issue #6248: a non-nullable value-type receiver cannot be nil,
+            // so capture it once and spill WhenNotNull without a null branch.
+            if isNonNullableValueTypeReceiver {
+                locals.Add(cast[LocalVariableSymbol](nc.Capture))
+                sideEffects.Add(BoundVariableDeclaration(nil, cast[LocalVariableSymbol](nc.Capture), receiver))
+                let spilledWhenNotNull = SpillExpression(nc.WhenNotNull)
+                locals.AddRange(spilledWhenNotNull.Locals)
+                sideEffects.AddRange(spilledWhenNotNull.SideEffects)
+                if object.ReferenceEquals(nc.Type, TypeSymbol.Void) {
+                    sideEffects.Add(BoundExpressionStatement(nil, spilledWhenNotNull.Value))
+                    return BoundSpillSequenceExpression(
+                        nil,
+                        locals.ToImmutable(),
+                        sideEffects.ToImmutable(),
+                        BoundLiteralExpression(nil, nil, TypeSymbol.Void)
+                    )
+                }
+                var value = spilledWhenNotNull.Value
+                if nc.ResultSlot != nil && !value.Type.IsStatedNullable {
+                    value = BoundConversionExpression(nil, nc.Type, value)
+                }
+                let resultLocal = MakeSpillTemp(nc.Type)
+                locals.Add(resultLocal)
+                sideEffects.Add(BoundVariableDeclaration(nil, resultLocal, value))
+                return BoundSpillSequenceExpression(
+                    nil,
+                    locals.ToImmutable(),
+                    sideEffects.ToImmutable(),
+                    BoundVariableExpression(nil, resultLocal)
+                )
             }
             // Either WhenNotNull has an await (must run only on the non-nil
             // path, needing explicit if/else control flow) or the receiver
@@ -3037,7 +3248,7 @@ shared class SpillSequenceSpiller {
                 // WhenNotNull sub-tree pushes the raw underlying value, which
                 // must be lifted into the Nullable<T>/nc.Type shape — unless
                 // it's already a Nullable<T> itself (ADR-0073 chained `?.`).
-                if nc.ResultSlot != nil && !(value.Type is NullableTypeSymbol) {
+                if nc.ResultSlot != nil && !value.Type.IsStatedNullable {
                     value = BoundConversionExpression(nil, nc.Type, value)
                 }
                 sideEffects.Add(BoundExpressionStatement(nil, BoundAssignmentExpression(nil, resultLocal, value)))
@@ -3189,14 +3400,7 @@ shared class SpillSequenceSpiller {
             if locals.Count == 0 && sideEffects.Count == 0 {
                 return Trivial(call)
             }
-            let value = BoundClrConstructorCallExpression(
-                call.Syntax,
-                call.ClrType,
-                call.Constructor,
-                args.ToImmutable(),
-                call.Type,
-                call.ArgumentRefKinds
-            )
+            let value = call.WithArguments(args.ToImmutable())
             return BoundSpillSequenceExpression(nil, locals.ToImmutable(), sideEffects.ToImmutable(), value)
         }
 
@@ -3410,17 +3614,10 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillArrayCreation(arrayCreation BoundArrayCreationExpression) BoundSpillSequenceExpression {
-            if arrayCreation
-                .DimensionExpressions
-                .Length > 1 &&
+            if arrayCreation.DimensionExpressions.Length > 1 &&
                 arrayCreation.ContainerType is RectangularArrayTypeSymbol rectangular {
-                if !arrayCreation
-                    .Elements
-                    .IsDefaultOrEmpty &&
-                    arrayCreation
-                    .RectangularLengths
-                    .Length == rectangular
-                    .Rank {
+                if !arrayCreation.Elements.IsDefaultOrEmpty &&
+                    arrayCreation.RectangularLengths.Length == rectangular.Rank {
                     let (initializerLocals, initializerSideEffects, spilledDimensions) = SpillArgumentList(
                         arrayCreation.DimensionExpressions,
                         spillEveryPreAwaitOperand: true
@@ -3612,26 +3809,16 @@ shared class SpillSequenceSpiller {
                         )
                     )
                     for initializer in members {
-                        let assignment BoundExpression = if structLiteral.StructType.ClrType is {} clrType {
-                            let member MemberInfo? = if initializer.Field is {} field {
-                                clrType.GetField(
-                                    field.Name,
-                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-                                )
-                            } else {
-                                clrType.GetProperty(
-                                    initializer.Property!!.Name,
-                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-                                )
-                            }
+                        let assignment BoundExpression = if MetadataTypeSymbolQueries.TryResolveImportedStructMember(
+                            structLiteral.StructType,
+                            initializer.Field,
+                            initializer.Property,
+                            out var member
+                        ) {
                             BoundClrPropertyAssignmentExpression(
                                 nil,
                                 BoundVariableExpression(nil, receiver),
-                                Invariant.Required(
-                                    member,
-                                    "an imported initializer has reflected storage",
-                                    expression: "member"
-                                ),
+                                member,
                                 initializer.Value,
                                 if member is FieldInfo fieldInfo {
                                     MemberLookup.GetClrFieldTypeSymbol(structLiteral.Type, fieldInfo)
@@ -3870,7 +4057,7 @@ shared class SpillSequenceSpiller {
                 field.Receiver.Type
             ): BoundFieldAccessExpression(
                 field.Syntax,
-                PreserveStorageReceiver(field.Receiver!!),
+                PreserveStorageReceiver(field.Receiver),
                 BoundNodeForm.DeclaringType(field),
                 field.Field,
                 field.SubstitutedType,
@@ -3879,7 +4066,7 @@ shared class SpillSequenceSpiller {
             case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
                 clrField.Receiver != nil &&
                 !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type): clrField.WithReceiver(
-                PreserveStorageReceiver(clrField.Receiver!!)
+                PreserveStorageReceiver(clrField.Receiver)
             )
             default: receiver
         }
@@ -3989,8 +4176,7 @@ shared class SpillSequenceSpiller {
             if value is BoundConversionExpression{Type: {} convType, Expression: {} inner} conv &&
                 (convType == TypeSymbol.NInt || convType == TypeSymbol.NUInt) &&
                 inner.Type is PointerTypeSymbol &&
-                ExpressionBinder
-                .ContainsFixedBufferPointer(inner) {
+                ExpressionBinder.ContainsFixedBufferPointer(inner) {
                 let pointerTemp = MakeSpillTemp(inner.Type)
                 pointerTemp.IsManagedPointerSlot = true
                 locals.Add(pointerTemp)
@@ -4087,7 +4273,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         tp.PropertyPattern
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                 }
                 case BoundBinaryPattern{IsConjunction: true} bp:
                 BoundBinaryPattern(
@@ -4163,8 +4349,9 @@ shared class SpillSequenceSpiller {
                 return BoundFieldAccessExpression(field.Syntax, receiver, declaringStruct, memberField, field.Type)
             }
 
-            private func IsRectangularArrayType(type TypeSymbol) bool -> type is RectangularArrayTypeSymbol ||
-                (type.ClrType is {IsArray: true} clrArray && (clrArray.GetArrayRank() > 1 || !clrArray.IsSZArray))
+            private func IsRectangularArrayType(type TypeSymbol) bool -> MetadataTypeSymbolQueries.IsNonVectorArrayType(
+                type
+            )
 
             private func CanDeferAcrossLift(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
                 expression is BoundUtf8StringExpression ||
@@ -4213,6 +4400,20 @@ shared class SpillSequenceSpiller {
             return body
         }
         let spiller = Spiller()
+        let result = spiller.RewriteBlock(body)
+        MarkCrossSuspensionFixedBufferLocals(result)
+        return result
+    }
+
+    /// Rewrites [`body`](paramref) for Runtime Async emission while preserving direct
+    /// statement/declaration/return awaits without extra spill locals (ADR-0232 D3).
+    /// @param body The exception-handler-rewritten Runtime Async method body.
+    /// @returns The spilled body ready for `RefInitializationHoister` and direct IL emission.
+    internal func RewriteForRuntimeAsync(body BoundBlockStatement) BoundBlockStatement {
+        if !AsyncBoundTreeQueries.HasAwait(body) {
+            return body
+        }
+        let spiller = Spiller(preserveDirectAwaits: true)
         let result = spiller.RewriteBlock(body)
         MarkCrossSuspensionFixedBufferLocals(result)
         return result
@@ -4377,6 +4578,9 @@ shared class SpillSequenceSpiller {
     }
 
     private func HasYieldInBlockExpression(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
+        if memo == nil && node is BoundStatement stmt {
+            return BodyFacts.ContainsYieldInBlockExpression(stmt)
+        }
         if memo != nil && memo.TryGetValue(node, out var cached) {
             return cached
         }
@@ -4387,6 +4591,9 @@ shared class SpillSequenceSpiller {
     }
 
     private func HasControlFlowInBlockExpression(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
+        if memo == nil && node is BoundStatement stmt {
+            return BodyFacts.ContainsControlFlowInBlockExpression(stmt)
+        }
         if memo != nil && memo.TryGetValue(node, out var cached) {
             return cached
         }

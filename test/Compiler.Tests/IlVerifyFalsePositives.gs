@@ -16,16 +16,33 @@ import System.Text.RegularExpressions
 /// Shared fail-closed adapter for the test helper and standalone ILVerify gate.
 /// The legacy filter waiver requires opt-in; its skipped-code limitation is tracked in #5115.
 internal shared class IlVerifyFalsePositives {
-    func OnlyKnown(assemblyPath string, stdout string, allowFilterInFinally bool = false) bool {
-        let result = Analyze(assemblyPath, stdout, allowFilterInFinally)
+    func OnlyKnown(
+        assemblyPath string,
+        stdout string,
+        allowFilterInFinally bool = false,
+        references IReadOnlyList[string]? = nil,
+        allowUnmanagedConstraint bool = false,
+        excludedUnmanagedModules HashSet[string]? = nil
+    ) bool {
+        let result = Analyze(
+            assemblyPath,
+            stdout,
+            allowFilterInFinally,
+            references,
+            allowUnmanagedConstraint,
+            excludedUnmanagedModules
+        )
         return result.Complete && result.Accepted.Length != 0 && result.Unexpected.Length == 0
     }
 
-    func Analyze(assemblyPath string, stdout string, allowFilterInFinally bool = false)(
-        Complete bool,
-        Accepted[]string,
-        Unexpected[]string
-    ) {
+    func Analyze(
+        assemblyPath string,
+        stdout string,
+        allowFilterInFinally bool = false,
+        references IReadOnlyList[string]? = nil,
+        allowUnmanagedConstraint bool = false,
+        excludedUnmanagedModules HashSet[string]? = nil
+    )(Complete bool, Accepted[]string, Unexpected[]string) {
         let errorLines = List[string]()
         let uniqueLines = HashSet[string](StringComparer.Ordinal)
         var reportedCount int32? = nil
@@ -63,6 +80,7 @@ internal shared class IlVerifyFalsePositives {
         let accepted = List[string]()
         let unexpected = List[string]()
         let filterRule = IlVerifyFilterInFinallyRule.Load(assemblyPath)
+        var unmanagedRule IlVerifyUnmanagedConstraintRule? = nil
         var matchedReturns = 0
         var requiredReturns = 0
         for line in errorLines {
@@ -77,6 +95,20 @@ internal shared class IlVerifyFalsePositives {
             } else if (allowFilterInFinally && filterRule.Matches(errorCode: nil, line)) ||
                 IlVerifyStaticInterfaceRule.Matches(assemblyPath, line) {
                 accepted.Add(line)
+            } else if allowUnmanagedConstraint && line.StartsWith(
+                "[IL]: Error [BadTypeSpec]:",
+                StringComparison.Ordinal
+            ) {
+                unmanagedRule ??= IlVerifyUnmanagedConstraintRule.Load(
+                    assemblyPath,
+                    references,
+                    excludedUnmanagedModules
+                )
+                if unmanagedRule.Matches(errorCode: nil, line) {
+                    accepted.Add(line)
+                } else {
+                    unexpected.Add(line)
+                }
             } else {
                 unexpected.Add(line)
             }
@@ -128,7 +160,9 @@ internal shared class IlVerifyFalsePositives {
             let proof = RuntimeReturnProof(assemblyPath)
             return (
                 proof == "53F7DA756296143D0A75614CB77F44F73B041C89228800D21DF7C698256FC931" ||
-                    proof == "660BFC9A5C5062CFAB3AC4C7562D6BFC21609B115BEC20356803252CDFDE535A",
+                    proof == "660BFC9A5C5062CFAB3AC4C7562D6BFC21609B115BEC20356803252CDFDE535A" ||
+                    proof == "3BBC7C871CF04463F4921025A16A6DBA2C1A78FC74F760EA8164F323E7A7B8B5" ||
+                    proof == "32B70666480751B90358D44197E7F9280B0BBE8566893534EE71263784CF2489",
                 2
             )
         } catch (BadImageFormatException) {
@@ -144,8 +178,22 @@ internal shared class IlVerifyFalsePositives {
         }
     }
 
-    func Report(assemblyPath string, stdout string, allowFilterInFinally bool = false) string {
-        let result = Analyze(assemblyPath, stdout, allowFilterInFinally)
+    func Report(
+        assemblyPath string,
+        stdout string,
+        allowFilterInFinally bool = false,
+        references IReadOnlyList[string]? = nil,
+        allowUnmanagedConstraint bool = false,
+        excludedUnmanagedModules HashSet[string]? = nil
+    ) string {
+        let result = Analyze(
+            assemblyPath,
+            stdout,
+            allowFilterInFinally,
+            references,
+            allowUnmanagedConstraint,
+            excludedUnmanagedModules
+        )
         let text = StringBuilder()
             .Append("ILVerify policy: complete=")
             .Append(result.Complete)

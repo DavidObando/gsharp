@@ -68,6 +68,7 @@ DefaultExpression
 DefaultKeyword
 DeferKeyword
 DeferStatement
+DefinedExpression
 DeinitDeclaration
 DelegateDeclaration
 DiscardPattern
@@ -175,7 +176,7 @@ NamedDeconstructionStatement
 NamedTupleElement
 NilKeyword
 NotPattern
-NullCoalescingAssignmentStatement
+NullCoalescingAssignmentExpression
 NumberToken
 ObjectCreationExpression
 OpenBraceToken

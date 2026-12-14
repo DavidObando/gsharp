@@ -47,7 +47,10 @@ import System.Collections.Immutable
 /// such cases through a diagnostic rather than dereferencing the null.
 shared class AsyncStateMachineTypeBuilder {
     private class AwaiterTypeCollector : BoundTreeWalker {
-        init() {
+        private let references ReferenceResolver?
+
+        init(references ReferenceResolver? = nil) {
+            this.references = references
             AwaiterTypes = List[(ClrType Type, TypeSymbol TypeSymbol)]()
         }
 
@@ -60,20 +63,16 @@ shared class AsyncStateMachineTypeBuilder {
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let awaitableClrType Type? = node.Expression?.Type?.ClrType
-            if awaitableClrType != nil {
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitableClrType)
-                if shape != nil {
-                    AwaiterTypes.Add(
-                        (
-                            shape.AwaiterType,
-                            node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
-                                shape.AwaiterType,
-                                NullabilityFreeReason.EmitShape
-                            )
-                        )
+            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
+            if shape != nil {
+                AwaiterTypes.Add(
+                    (
+                        shape.AwaiterType,
+                        node.AwaiterTypeSymbol ??
+                            shape.SubstitutedAwaiterType ??
+                            TypeSymbol.FromClrTypeWithoutNullability(shape.AwaiterType, NullabilityFreeReason.EmitShape)
                     )
-                }
+                )
             }
             base.VisitAwaitExpression(node)
         }
@@ -165,8 +164,8 @@ shared class AsyncStateMachineTypeBuilder {
         let builderField = FieldSymbol(GeneratedNames.BuilderField, builderFieldType, Accessibility.Public)
         sm.AddField(builderField)
         sm.BuilderField = builderField
-        if kickoff.ReceiverType != nil {
-            let thisField = FieldSymbol(GeneratedNames.ThisField, kickoff.ReceiverType, Accessibility.Public)
+        if kickoff.ReceiverType is {} receiverType {
+            let thisField = FieldSymbol(GeneratedNames.ThisField, receiverType, Accessibility.Public)
             sm.AddField(thisField)
             sm.ThisField = thisField
         }
@@ -184,7 +183,7 @@ shared class AsyncStateMachineTypeBuilder {
         }
         // Awaiter pool fields: one per distinct awaiter type. Reference-typed
         // awaiters collapse to a single System.Object field.
-        let awaiterFields = CollectAwaiterPoolFields(loweredBody)
+        let awaiterFields = CollectAwaiterPoolFields(loweredBody, references)
         var awaiterOrdinal = 1
         for (poolKey, fieldType) in awaiterFields {
             let fieldName = GeneratedNames.AwaiterField(awaiterOrdinal++)
@@ -195,8 +194,10 @@ shared class AsyncStateMachineTypeBuilder {
         return sm
     }
 
-    private func CollectAwaiterPoolFields(body BoundStatement) List[(PoolKey string, FieldType TypeSymbol)] {
-        let collector = AsyncStateMachineTypeBuilder.AwaiterTypeCollector()
+    private func CollectAwaiterPoolFields(body BoundStatement, references ReferenceResolver?) List[
+        (PoolKey string, FieldType TypeSymbol)
+    ] {
+        let collector = AsyncStateMachineTypeBuilder.AwaiterTypeCollector(references)
         collector.Walk(body)
         let result = List[(PoolKey string, FieldType TypeSymbol)]()
         let seen = HashSet[string](StringComparer.Ordinal)
@@ -261,10 +262,12 @@ shared class AsyncStateMachineTypeBuilder {
         // machine's builder type (`Task<Nullable<int>>`) matches the kickoff's
         // return type produced by WrapAsTask.
         var inner Type?
-        if kickoff.Type is NullableTypeSymbol nullable &&
-            nullable
-            .UnderlyingType
-            ?.ClrType is {IsValueType: true} innerVt {
+        if kickoff.Type.TryGetStatedNullableUnderlying(out var kickoffUnderlying) &&
+            MetadataTypeSymbolQueries.IsValueType(kickoffUnderlying) && MetadataTypeSymbolQueries.TryGetReflectionType(
+            kickoffUnderlying,
+            references,
+            out var innerVt
+        ) {
             if !references.TryResolveType(
                 "System.Nullable`1",
                 requireExternalVisibility: false,
@@ -273,22 +276,13 @@ shared class AsyncStateMachineTypeBuilder {
                 nullableOpen == nil {
                 return nil
             }
-            inner = nullableOpen.MakeGenericType(references.MapClrTypeToReferences(innerVt)!!)
+            inner = nullableOpen.MakeGenericType(
+                MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(innerVt, references)
+            )
         } else {
-            // Issue #2381: an imported generic type closed over a
-            // same-compilation TypeBuilder-backed argument (e.g.
-            // `List[DiagnosticCheck]`, `Dictionary[string, DiagnosticCheck]`,
-            // `List[List[DiagnosticCheck]]`) caches an object-erased
-            // `ClrType` (`List<object>`) from binding time, before the
-            // argument's own CLR type existed. Reconstruct the true closed
-            // shape from the CURRENT state of the type arguments so the
-            // async builder / kickoff signature carry the real generic
-            // instantiation instead of the erased approximation.
-            inner = if kickoff.Type is ImportedTypeSymbol importedKickoffType {
-                importedKickoffType.ReifyClosedClrType()
-            } else {
-                kickoff.Type?.ClrType
-            }
+            // Issue #2381: reconstruct the true closed CLR shape for imported
+            // generics and resolve handle-backed return types through references.
+            inner = MetadataTypeSymbolQueries.TryResolveAsyncInnerReflectionType(kickoff.Type, references)
             if inner == nil {
                 // Issue #1785: a nullable same-compilation user value type
                 // (`UserStruct?`/`UserEnum?`) reaches here too — the
@@ -330,7 +324,7 @@ shared class AsyncStateMachineTypeBuilder {
                 // constructing Task`1. Under the SDK build path Task`1 is loaded via a
                 // MetadataLoadContext, and MakeGenericType requires the type argument to
                 // come from that same context (issues #290 and #291).
-                inner = references.MapClrTypeToReferences(inner)
+                inner = MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(inner, references)
             }
         }
         return if references.TryResolveType(wrapperOpenName, requireExternalVisibility: false, out var open_) {

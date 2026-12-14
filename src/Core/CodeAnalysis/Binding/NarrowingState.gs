@@ -202,12 +202,8 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             return true
         }
         if unreachable != other.unreachable ||
-            paths.Length != other
-            .paths
-            .Length ||
-            callables.Length != other
-            .callables
-            .Length {
+            paths.Length != other.paths.Length ||
+            callables.Length != other.callables.Length {
             return false
         }
         for var i = 0; i < paths.Length; i++ {
@@ -374,7 +370,10 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
             if object.Equals(held, joined) || Conversion.IsRepresentationPreservingImplicit(held, joined) {
                 return true
             }
-            if joined is NullableTypeSymbol nullable && object.Equals(held, nullable.UnderlyingType) {
+            if joined.TryGetStatedNullableUnderlying(out var joinedUnderlying) && object.Equals(
+                held,
+                joinedUnderlying
+            ) {
                 return true
             }
             return IsBoxedSupertype(held, joined)
@@ -549,8 +548,8 @@ internal sealed class NarrowingState : IEquatable[NarrowingState] {
                     return nil
                 }
             }
-            if declared is NullableTypeSymbol nullable {
-                return nullable.UnderlyingType
+            if declared != nil && declared.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                return declaredUnderlying
             }
             return declared
         }

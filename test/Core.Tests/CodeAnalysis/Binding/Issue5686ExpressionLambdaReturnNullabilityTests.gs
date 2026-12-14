@@ -425,7 +425,7 @@ func Run(token Token) {
                 "mixed-class-type-param-to-object-delegate-and-expression-tree-overload",
                 `func Run[T class]() object -> StrictSink5686.PickObject(() -> MaybeRef[T](), 1)`,
                 "MaybeRef[T]()",
-                "GS0155"
+                "GS0156"
             )
             yield Row(
                 "mixed-class-to-object-delegate-and-expression-tree-overload",

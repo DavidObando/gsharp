@@ -50,21 +50,28 @@ shared class AsyncIteratorRewriter {
     }
 
     private class AwaiterTypeCollector : BoundTreeWalker {
-        init() {
-            AwaiterTypes = List[Type]()
+        private let references ReferenceResolver?
+
+        init(references ReferenceResolver? = nil) {
+            this.references = references
+            AwaiterTypes = List[(ClrType Type, TypeSymbol TypeSymbol)]()
         }
 
-        prop AwaiterTypes List[Type] {
+        prop AwaiterTypes List[(ClrType Type, TypeSymbol TypeSymbol)] {
             get;
         }
 
         protected override func VisitAwaitExpression(node BoundAwaitExpression) {
-            let awaitableClrType Type? = node.Expression?.Type?.ClrType
-            if awaitableClrType != nil {
-                let shape AwaitableShape? = AwaitableShape.Resolve(awaitableClrType)
-                if shape != nil {
-                    AwaiterTypes.Add(shape.AwaiterType)
-                }
+            let shape AwaitableShape? = AwaitableShape.Resolve(node.Expression?.Type, references)
+            if shape != nil {
+                AwaiterTypes.Add(
+                    (
+                        shape.AwaiterType,
+                        node.AwaiterTypeSymbol ??
+                            shape.SubstitutedAwaiterType ??
+                            TypeSymbol.FromClrTypeWithoutNullability(shape.AwaiterType, NullabilityFreeReason.EmitShape)
+                    )
+                )
             }
             base.VisitAwaitExpression(node)
         }
@@ -99,7 +106,7 @@ shared class AsyncIteratorRewriter {
             }
             // Issue #2662: lower loops first so synthesized await-for locals
             // and awaits participate in state-machine slot/state allocation.
-            var loweredBody = Lowerer.Lower(body)
+            var loweredBody = Lowerer.Lower(body, references)
             // ADR-0174 D4: channel operations park the state machine, not a thread.
             loweredBody = ChannelOperationRewriter.Rewrite(loweredBody, references)
             // Run async lowering pipeline on the body: exception handler rewrite,
@@ -118,7 +125,7 @@ shared class AsyncIteratorRewriter {
             let hoist = AsyncCaptureWalker.Analyze(refHoisted, function.Parameters)
             let hoistedLocals = hoist.Locals.Concat(hoist.SpillLocals).Cast[VariableSymbol]().ToImmutableArray()
             // Collect awaiter types for pooled awaiter fields.
-            let awaiterTypes = CollectAwaiterTypes(refHoisted)
+            let awaiterTypes = CollectAwaiterTypes(refHoisted, references)
             let plan = AsyncIteratorPlan(
                 function,
                 refHoisted,
@@ -127,7 +134,7 @@ shared class AsyncIteratorRewriter {
                 awaitCollector.States,
                 hoistedLocals,
                 awaiterTypes
-            )
+            ){References = references}
             plans.Add(plan)
         }
         return AsyncIteratorRewriteResult(program, plans.ToImmutable())
@@ -135,32 +142,27 @@ shared class AsyncIteratorRewriter {
 
     private func GetAsyncIteratorElementType(type TypeSymbol) TypeSymbol? -> AsyncIteratorDetection.GetElementType(type)
 
-    private func CollectAwaiterTypes(body BoundStatement) ImmutableArray[(PoolKey Type, FieldType TypeSymbol)] {
-        let collector = AsyncIteratorRewriter.AwaiterTypeCollector()
+    private func CollectAwaiterTypes(body BoundStatement, references ReferenceResolver?) ImmutableArray[
+        (PoolKey Type, FieldType TypeSymbol)
+    ] {
+        let collector = AsyncIteratorRewriter.AwaiterTypeCollector(references)
         collector.Visit(body)
         let result = ImmutableArray.CreateBuilder[(Type, TypeSymbol)]()
-        let seen = HashSet[Type]()
-        var hasReferenceAwaiter = false
-        for awaiterClrType in collector.AwaiterTypes {
+        let seen = HashSet[string](StringComparer.Ordinal)
+        for (awaiterClrType, awaiterTypeSymbol) in collector.AwaiterTypes {
+            let poolKey = SynthesizedStateMachineType.GetAwaiterPoolKey(awaiterClrType, awaiterTypeSymbol)
+            if !seen.Add(poolKey) {
+                continue
+            }
             if awaiterClrType.IsValueType {
-                if seen.Add(awaiterClrType) {
-                    result.Add(
-                        (
-                            awaiterClrType,
-                            TypeSymbol.FromClrTypeWithoutNullability(awaiterClrType, NullabilityFreeReason.EmitShape)
-                        )
-                    )
-                }
+                result.Add((awaiterClrType, awaiterTypeSymbol))
             } else {
-                if !hasReferenceAwaiter {
-                    hasReferenceAwaiter = true
-                    result.Add(
-                        (
-                            typeof(object),
-                            TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
-                        )
+                result.Add(
+                    (
+                        typeof(object),
+                        TypeSymbol.FromClrTypeWithoutNullability(typeof(object), NullabilityFreeReason.TypeLiteral)
                     )
-                }
+                )
             }
         }
         return result.ToImmutable()
@@ -229,6 +231,12 @@ class AsyncIteratorPlan {
 
     prop AwaiterTypes ImmutableArray[(PoolKey Type, FieldType TypeSymbol)] {
         get;
+    }
+
+    /// Gets the compilation reference resolver used when planning this async iterator.
+    internal prop References ReferenceResolver? {
+        get;
+        init;
     }
 
     /// Returns true if the function returns IAsyncEnumerable (vs IAsyncEnumerator).

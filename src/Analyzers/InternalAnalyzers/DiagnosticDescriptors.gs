@@ -57,4 +57,31 @@ shared class DiagnosticDescriptors {
         isEnabledByDefault: true,
         description: "Every Core path from a CLR Type (or its nullability metadata) to a TypeSymbol is a conversion door. Outside the members declared [NullabilityFunnel], a signature position must be read through the funnel readers (ClrNullability.Get*TypeSymbol, MemberLookup.GetClr*TypeSymbol), which merge declaration nullability; a type with no declaration nullability to lose goes through TypeSymbol.FromClrTypeWithoutNullability with a stated NullabilityFreeReason. Two independent paths computing one position's nullability is the most recurring defect class of the ADR-0186 work (ADR-0193, issue #4363)."
     )
+
+    /// ADR-0193 §3: reports direct inspection of `NullableTypeSymbol`,
+    /// `PlatformTypeSymbol`, or `NullabilityAnnotatedTypeSymbol` outside
+    /// `[NullabilityRepresentation]` members and those three wrapper classes.
+    let NullabilityRepresentationBypass DiagnosticDescriptor = DiagnosticDescriptor(
+        "GSA0008",
+        "Query nullability through TypeSymbol instead of testing wrapper types directly",
+        "{0}",
+        "GSharp.InternalAnalyzers",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Nullability wrapper types (NullableTypeSymbol, PlatformTypeSymbol, NullabilityAnnotatedTypeSymbol) are the representation, not the consumer interface. Outside members annotated with [NullabilityRepresentation] (and the three wrapper classes themselves), use the TypeSymbol nullability query API (ReferenceNullability, AdmitsNil, IsStatedNullable, TryGetValueNullableUnderlying, StripReferenceNullability, GetElementPositions, JoinReferenceNullability, CoalesceReferenceNullability) so every consumer shares one source of truth (ADR-0193, issues #4363, #5133)."
+    )
+
+    /// ADR-0193 Phase 5: reports direct reads, comparisons, or references to
+    /// Roslyn's `NullableAnnotation` or `ClrNullabilityState` in
+    /// `Cs2Gs.Translator` outside `[NullabilityImportAdapterMember]` members of
+    /// `NullabilityImportAdapter`.
+    let TranslatorNullabilityImportBypass DiagnosticDescriptor = DiagnosticDescriptor(
+        "GSA0009",
+        "Route translator nullability reads and decisions through NullabilityImportAdapter",
+        "{0}",
+        "GSharp.InternalAnalyzers",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Cs2Gs.Translator must route every Roslyn NullableAnnotation read, comparison, or mutation and every ClrNullabilityState reference through NullabilityImportAdapter (which delegates import decisions to NullabilityImportRule) so cs2gs and gsc cannot disagree about imported nullability (ADR-0193 Phase 5, issue #4363)."
+    )
 }

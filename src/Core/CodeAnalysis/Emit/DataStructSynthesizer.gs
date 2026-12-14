@@ -104,6 +104,7 @@ internal class DataStructSynthesizer {
     private let emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void
     private let resolveImportedConstructorRef(ConstructorInfo, TypeSymbol?) -> MemberReferenceHandle
     private let resolveUserPropertyAccessorToken(StructSymbol, PropertySymbol, bool) -> EntityHandle
+    private let getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)?
     private let equalityContractGetters Dictionary[StructSymbol, MethodDefinitionHandle] = Dictionary[
         StructSymbol,
         MethodDefinitionHandle
@@ -139,7 +140,8 @@ internal class DataStructSynthesizer {
         ) -> void,
         emitTupleElementNamesAttribute(EntityHandle, TypeSymbol) -> void,
         resolveImportedConstructorRef(ConstructorInfo, TypeSymbol?) -> MemberReferenceHandle,
-        resolveUserPropertyAccessorToken(StructSymbol, PropertySymbol, bool) -> EntityHandle
+        resolveUserPropertyAccessorToken(StructSymbol, PropertySymbol, bool) -> EntityHandle,
+        getSymbolEmitter((ReferenceImageSet?) -> MetadataSymbolEmitter?)? = nil
     ) {
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.cache = cache ?? throw ArgumentNullException("cache")
@@ -158,6 +160,7 @@ internal class DataStructSynthesizer {
         this.resolveUserMethodRef = resolveUserMethodRef ?? throw ArgumentNullException("resolveUserMethodRef")
         this.resolveImportedMethodRef = resolveImportedMethodRef ??
             throw ArgumentNullException("resolveImportedMethodRef")
+        this.getSymbolEmitter = getSymbolEmitter
         this.resolveUserInstanceMethodToken = resolveUserInstanceMethodToken ??
             throw ArgumentNullException("resolveUserInstanceMethodToken")
         this.emitMethodNullability = emitMethodNullability ?? throw ArgumentNullException("emitMethodNullability")
@@ -792,10 +795,24 @@ internal class DataStructSynthesizer {
             synthesizedRows.First
         )
         this.StampSynthesized(copyConstructor, synthesizedRows)
-        if this
-            .cache
-            .DataClassCopyConstructorHandles
-            .TryGetValue(structSym, out var plannedCopyConstructor) &&
+        if structSym.IsClass &&
+            structSym.IsSealedHierarchy &&
+            structSym.IsAbstract &&
+            !this.wellKnown.GetIsClosedTypeAttributeCtorRef().IsNil {
+            let featureBlob = BlobBuilder()
+            featureBlob.WriteUInt16(0x0001)
+            featureBlob.WriteSerializedString(ClosedTypeMetadata.ClosedClassesFeatureName)
+            featureBlob.WriteUInt16(0)
+            this
+                .emitCtx
+                .Metadata
+                .AddCustomAttribute(
+                parent: copyConstructor,
+                constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+                value: this.emitCtx.Metadata.GetOrAddBlob(featureBlob)
+            )
+        }
+        if this.cache.DataClassCopyConstructorHandles.TryGetValue(structSym, out var plannedCopyConstructor) &&
             copyConstructor != plannedCopyConstructor {
             throw InvalidOperationException(
                 "Class '${structSym.Name}' copy-constructor MethodDef row ${MetadataTokens.GetRowNumber(copyConstructor)} did not match the planned row ${MetadataTokens.GetRowNumber(plannedCopyConstructor)}."
@@ -844,10 +861,7 @@ internal class DataStructSynthesizer {
             synthesizedRows.First
         )
         this.StampSynthesized(cloneMethod, synthesizedRows)
-        if this
-            .cache
-            .DataClassCloneHandles
-            .TryGetValue(structSym, out var plannedClone) &&
+        if this.cache.DataClassCloneHandles.TryGetValue(structSym, out var plannedClone) &&
             cloneMethod != plannedClone {
             throw InvalidOperationException(
                 "Data class '${structSym.Name}' <Clone>$$ MethodDef row ${MetadataTokens.GetRowNumber(cloneMethod)} did not match the planned row ${MetadataTokens.GetRowNumber(plannedClone)}."
@@ -873,6 +887,11 @@ internal class DataStructSynthesizer {
         cloneToken = default(EntityHandle)
         let baseClass StructSymbol? = structSym.GetDataCloneAncestor()
         if baseClass == nil {
+            if structSym.ImportedBaseType is {} importedBase &&
+                importedBase.ClrType == nil &&
+                MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBase, out var mdBaseDef, out _) {
+                return this.TryResolveMetadataBaseCloneToken(importedBase, mdBaseDef, out cloneToken)
+            }
             return false
         }
         if baseClass.ClrType is {} importedBase {
@@ -881,8 +900,7 @@ internal class DataStructSynthesizer {
                 importedBase,
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
             ) {
-                if method.Name != "<Clone>$$" || method.IsGenericMethod || method.GetParameters()
-                    .Length != 0 ||
+                if method.Name != "<Clone>$$" || method.IsGenericMethod || method.GetParameters().Length != 0 ||
                     !method.IsVirtual ||
                     !ClrTypeUtilities.AreSame(method.ReturnType, importedBase) {
                     continue
@@ -915,6 +933,91 @@ internal class DataStructSynthesizer {
         return true
     }
 
+    private func TryResolveMetadataBaseCloneToken(
+        importedBase TypeSymbol,
+        initialDef MetadataTypeSymbol,
+        out cloneToken EntityHandle
+    ) bool {
+        cloneToken = default(EntityHandle)
+        let set = initialDef.Module.Set
+        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+        var current TypeSymbol? = importedBase
+        while current != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+            current,
+            out var def,
+            out var typeArgs
+        ) {
+            if !visited.Add(def) {
+                break
+            }
+            var cloneMethod MetadataMethodSymbol? = nil
+            for method in def.Methods {
+                if method.Name != "<Clone>$$" ||
+                    !method.GenericParameters.Parameters.IsEmpty ||
+                    !method.Signature.Parameters.IsEmpty ||
+                    (method.Flags & MethodAttributes.Static) != 0 ||
+                    (method.Flags & MethodAttributes.Virtual) == 0 ||
+                    (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                    continue
+                }
+                let sig = if !typeArgs.IsEmpty {
+                    MetadataTypeSubstitution.SubstituteMethodSignature(
+                        set,
+                        method,
+                        typeArgs,
+                        context: this.emitCtx.ImportContext
+                    )
+                } else {
+                    method.Signature
+                }
+                if !MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                    set,
+                    sig.ReturnType,
+                    current,
+                    this.emitCtx.ImportContext
+                ) {
+                    continue
+                }
+                if cloneMethod != nil {
+                    return false
+                }
+                cloneMethod = method
+            }
+            if cloneMethod != nil {
+                cloneToken = this.RequireSymbolEmitter(set).GetMethodReference(cloneMethod, current)
+                return true
+            }
+            let nextBase = def.BaseType
+            if nextBase == nil || nextBase is MissingTypeSymbol {
+                break
+            }
+            current = if typeArgs.IsEmpty {
+                nextBase
+            } else {
+                MetadataTypeSubstitution.Substitute(
+                    set,
+                    nextBase,
+                    MetadataTypeMap.ForType(def, typeArgs),
+                    this.emitCtx.ImportContext
+                )
+            }
+        }
+        return false
+    }
+
+    private func RequireSymbolEmitter(fallbackSet ReferenceImageSet) MetadataSymbolEmitter {
+        if this.getSymbolEmitter?.Invoke(fallbackSet) is {} emitter {
+            return emitter
+        }
+        return MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.cache,
+            this.emitCtx.References.ImageSet ?? fallbackSet,
+            legacyModifierParity: true
+        )
+    }
+
     private func TryResolveBaseCopyConstructorToken(
         structSym StructSymbol,
         out copyConstructorToken EntityHandle
@@ -923,6 +1026,53 @@ internal class DataStructSynthesizer {
         let baseClass StructSymbol? = structSym.BaseClass
         if baseClass == nil {
             if structSym.ImportedBaseType is {} importedBase {
+                if importedBase.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+                    importedBase,
+                    out var mdBaseDef,
+                    out var mdBaseArgs
+                ) {
+                    let set = mdBaseDef.Module.Set
+                    if set.IsWellKnown(mdBaseDef.Module, mdBaseDef.Handle, SpecialType.Object) {
+                        return false
+                    }
+                    let includeInternal = MetadataAccessibility.GrantsInternalAccessTo(
+                        mdBaseDef.Module,
+                        this.emitCtx.ConsumerAssemblyName
+                    )
+                    for ctor in mdBaseDef.Methods {
+                        if ctor.Name != ".ctor" || (ctor.Flags & MethodAttributes.Static) != 0 {
+                            continue
+                        }
+                        if !MetadataAccessibility.IsVisibleFromDerived(ctor, includeInternal) {
+                            continue
+                        }
+                        let sig = if !mdBaseArgs.IsEmpty {
+                            MetadataTypeSubstitution.SubstituteMethodSignature(
+                                set,
+                                ctor,
+                                mdBaseArgs,
+                                context: this.emitCtx.ImportContext
+                            )
+                        } else {
+                            ctor.Signature
+                        }
+                        if sig.Parameters.Length == 1 && MethodInfoHelpers.MetadataTypeMatchesSourceType(
+                            set,
+                            sig.Parameters[0].Type,
+                            importedBase,
+                            this.emitCtx.ImportContext
+                        ) {
+                            copyConstructorToken = this.RequireSymbolEmitter(set).GetMethodReference(ctor, importedBase)
+                            return true
+                        }
+                    }
+                    EmitDiagnosticException.Wrap(
+                        structSym.Declaration,
+                        InvalidOperationException(
+                            "Class '${structSym.Name}' has no accessible copy constructor for imported direct base '${importedBase.Name}'."
+                        )
+                    )
+                }
                 let clrBase = importedBase.ClrType ??
                     throw InvalidOperationException(
                     "Class '${structSym.Name}' imported direct base has no CLR representation."
@@ -937,10 +1087,9 @@ internal class DataStructSynthesizer {
                     let parameters = constructor.GetParameters()
                     if parameters.Length == 1 &&
                         parameters[0].ParameterType == clrBase &&
-                        ClrMemberVisibility
-                        .IsVisibleFromDerived(
+                        ClrMemberVisibility.IsVisibleFromDerived(
                         constructor,
-                        this.emitCtx.References.CanAccessInternalMembers(clrBase.Assembly)
+                        this.emitCtx.CanAccessInternalMembers(clrBase.Assembly)
                     ) {
                         copyConstructorToken = this.resolveImportedConstructorRef(constructor, importedBase)
                         return true
@@ -1283,7 +1432,7 @@ internal class DataStructSynthesizer {
         let directBase = DataEqualityMemberModel.GetDirectBase(owner, out var importedMethod)
         token = switch directBase {
             case nil: default(EntityHandle)
-            case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod!!, directBase!!)
+            case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(sourceBase, sourceBase.DataEqualsSelf)
             default: throw InvalidOperationException(
                 "Data class '${owner.Name}' has an unsupported direct equality owner."
@@ -1593,7 +1742,7 @@ internal class DataStructSynthesizer {
         let directBase = DataPrintMembersModel.GetBase(structSym, out var importedMethod)
         token = switch directBase {
             case nil: default(EntityHandle)
-            case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod!!, directBase!!)
+            case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(
                 sourceBase,
                 GetPrintMembersSlot(sourceBase)
@@ -1639,7 +1788,7 @@ internal class DataStructSynthesizer {
         let printsThroughAddress = !IsPointerOrFunctionPointer(type) && ReflectionMetadataEmitter.IsValueTypeSymbol(
             type
         ) &&
-            !(type is NullableTypeSymbol)
+            !type.IsStatedNullable
         if member.Field is {} field {
             // A readonly field is copied before ToString runs, as C# does: taking
             // its address would let a mutating ToString change the readonly field.
@@ -2330,8 +2479,7 @@ internal class DataStructSynthesizer {
         private func GetPrintMembersSlot(structSym StructSymbol) FunctionSymbol -> DataPrintMembersModel.FindDeclared(
             structSym
         ) ??
-            Invariant
-            .Required(
+            Invariant.Required(
             structSym.DataPrintMembers,
             "a data type owns a print-members slot",
             expression: "structSym.DataPrintMembers"

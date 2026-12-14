@@ -240,8 +240,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             )
         }
 
-        private let Cache ConcurrentDictionary[string, FunctionPointerTypeSymbol] = ConcurrentDictionary[
-            string,
+        private let Cache WeakTypeInternTable[FunctionPointerTypeSymbol] = WeakTypeInternTable[
             FunctionPointerTypeSymbol
         ]()
 
@@ -256,18 +255,19 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             parameterTypes ImmutableArray[TypeSymbol],
             returnType TypeSymbol?
         ) FunctionPointerTypeSymbol {
-            var returnType = returnType
-            returnType ??= TypeSymbol.Void
-            let displayName = BuildDisplayName(callingConvention, parameterTypes, returnType)
-            let key = BuildIdentityKey("u", callingConvention.ToString(), parameterTypes, returnType)
-            return Cache.GetOrAdd(
-                key,
-                (_ string) -> FunctionPointerTypeSymbol(
+            let effectiveReturn = returnType ?? TypeSymbol.Void
+            let displayName = BuildDisplayName(callingConvention, parameterTypes, effectiveReturn)
+            let suffix = BuildCacheSuffix("u", callingConvention.ToString(), parameterTypes, effectiveReturn)
+            return Cache.GetOrAddWithSuffix(
+                effectiveReturn,
+                parameterTypes,
+                suffix,
+                () -> FunctionPointerTypeSymbol(
                     displayName,
                     isManaged: false,
                     callingConvention,
                     parameterTypes,
-                    returnType!!
+                    effectiveReturn
                 )
             )
         }
@@ -290,35 +290,38 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             parameterTypes ImmutableArray[TypeSymbol],
             returnType TypeSymbol?
         ) FunctionPointerTypeSymbol {
-            var conventions = conventions
-            var conventionClrTypes = conventionClrTypes
-            var returnType = returnType
-            returnType ??= TypeSymbol.Void
-            conventions = if conventions.IsDefault {
+            let effectiveReturn = returnType ?? TypeSymbol.Void
+            let normalizedConventions = if conventions.IsDefault {
                 ImmutableArray[string].Empty
             } else {
                 conventions
             }
-            conventionClrTypes = if conventionClrTypes.IsDefault {
+            let normalizedClrTypes = if conventionClrTypes.IsDefault {
                 ImmutableArray[Type].Empty
             } else {
                 conventionClrTypes
             }
-            let displayName = BuildExtendedDisplayName(conventions, parameterTypes, returnType)
-            // Source order is identity (ADR-0095 v2 §Binding): the modopt blob
-            // is order-sensitive, so the key joins the names unsorted.
-            let key = BuildIdentityKey("ux", string.Join(",", conventions), parameterTypes, returnType)
-            return Cache.GetOrAdd(
-                key,
-                (_ string) -> FunctionPointerTypeSymbol(
+            let displayName = BuildExtendedDisplayName(normalizedConventions, parameterTypes, effectiveReturn)
+            let suffix = BuildCacheSuffix(
+                "ux",
+                string.Join(",", normalizedConventions),
+                parameterTypes,
+                effectiveReturn
+            )
+            return Cache.GetOrAddWithSuffix(
+                effectiveReturn,
+                parameterTypes,
+                normalizedClrTypes,
+                suffix,
+                () -> FunctionPointerTypeSymbol(
                     displayName,
                     isManaged: false,
                     CallingConvention.Winapi,
                     parameterTypes,
-                    returnType!!,
+                    effectiveReturn,
                     isUnmanagedExtended: true,
-                    conventions,
-                    conventionClrTypes
+                    normalizedConventions,
+                    normalizedClrTypes
                 )
             )
         }
@@ -331,18 +334,19 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// @param returnType The return type (use (cref:TypeSymbol.Void) for no return).
         /// @returns A cached managed (cref:FunctionPointerTypeSymbol).
         func GetManaged(parameterTypes ImmutableArray[TypeSymbol], returnType TypeSymbol?) FunctionPointerTypeSymbol {
-            var returnType = returnType
-            returnType ??= TypeSymbol.Void
-            let displayName = BuildManagedDisplayName(parameterTypes, returnType)
-            let key = BuildIdentityKey("m", nil, parameterTypes, returnType)
-            return Cache.GetOrAdd(
-                key,
-                (_ string) -> FunctionPointerTypeSymbol(
+            let effectiveReturn = returnType ?? TypeSymbol.Void
+            let displayName = BuildManagedDisplayName(parameterTypes, effectiveReturn)
+            let suffix = BuildCacheSuffix("m", nil, parameterTypes, effectiveReturn)
+            return Cache.GetOrAddWithSuffix(
+                effectiveReturn,
+                parameterTypes,
+                suffix,
+                () -> FunctionPointerTypeSymbol(
                     displayName,
                     isManaged: true,
                     CallingConvention.Winapi,
                     parameterTypes,
-                    returnType!!
+                    effectiveReturn
                 )
             )
         }
@@ -352,6 +356,31 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
         internal func ClearCache() -> Cache.Clear()
+
+        private func BuildCacheSuffix(
+            kindTag string,
+            callingConventionTag string?,
+            parameterTypes ImmutableArray[TypeSymbol],
+            returnType TypeSymbol
+        ) string {
+            var needsStructural = WeakTypeInternTable[FunctionPointerTypeSymbol].NeedsStructuralSuffix(returnType)
+            if !needsStructural && !parameterTypes.IsDefaultOrEmpty {
+                for var i = 0; i < parameterTypes.Length; i++ {
+                    if WeakTypeInternTable[FunctionPointerTypeSymbol].NeedsStructuralSuffix(parameterTypes[i]) {
+                        needsStructural = true
+                        break
+                    }
+                }
+            }
+            if !needsStructural {
+                return if callingConventionTag == nil {
+                    kindTag
+                } else {
+                    kindTag + ":" + callingConventionTag
+                }
+            }
+            return BuildIdentityKey(kindTag, callingConventionTag, parameterTypes, returnType)
+        }
 
         /// Issue #1624: builds an identity-correct cache key using
         /// (cref:FunctionTypeSymbol.AppendIdentityKey) — the same builder
