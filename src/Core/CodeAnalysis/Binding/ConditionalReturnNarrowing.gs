@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Immutable
 import System.Reflection
+import System.Reflection.Metadata
 
 /// Issue #3802: applies the `[return: NotNullIfNotNull(nameof(p))]`
 /// conditional post-condition of an imported (CLR) method at a CALL SITE.
@@ -92,6 +93,68 @@ internal shared class ConditionalReturnNarrowing {
         for name in names {
             if string.Equals(parameters[0].Name, name, StringComparison.Ordinal) {
                 return returnUnderlying
+            }
+        }
+        return declaredReturn
+    }
+
+    /// Applies `[return: NotNullIfNotNull]` for a handle-backed single-parameter imported operator
+    /// when its operand type is statically proven non-null (ADR-0209 PR 6e-i).
+    internal func ApplyForOperandType(
+        method MetadataMethodSymbol?,
+        operandType TypeSymbol,
+        declaredReturn TypeSymbol
+    ) TypeSymbol {
+        if method == nil || !declaredReturn.TryGetReferenceNullableUnderlying(out var returnUnderlying) {
+            return declaredReturn
+        }
+        if !IsKnownNonNullType(operandType) {
+            return declaredReturn
+        }
+        let parameters = method.Signature.Parameters
+        if parameters.Length != 1 {
+            return declaredReturn
+        }
+        let paramName = parameters[0].Name
+        if string.IsNullOrEmpty(paramName) {
+            return declaredReturn
+        }
+        let reader = method.Owner.Module.Reader
+        let methodDef = reader.GetMethodDefinition(method.Handle)
+        var returnParamHandle = default(ParameterHandle)
+        for handle in methodDef.GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == 0 {
+                returnParamHandle = handle
+                break
+            }
+        }
+        if returnParamHandle.IsNil {
+            return declaredReturn
+        }
+        for attrHandle in reader.GetParameter(returnParamHandle).GetCustomAttributes() {
+            let attr = reader.GetCustomAttribute(attrHandle)
+            if !MetadataAttributes.IsAttribute(
+                reader,
+                attr,
+                MetadataAttributes.CodeAnalysisNamespace,
+                "NotNullIfNotNullAttribute"
+            ) {
+                continue
+            }
+            if attr.Value.IsNil {
+                continue
+            }
+            try {
+                var blob = reader.GetBlobReader(attr.Value)
+                if blob.RemainingBytes < 3 || blob.ReadUInt16() != uint16(0x0001) {
+                    continue
+                }
+                let targetParamName = blob.ReadSerializedString()
+                if string.Equals(paramName, targetParamName, StringComparison.Ordinal) {
+                    return returnUnderlying
+                }
+            } catch (BadImageFormatException) {
+                continue
             }
         }
         return declaredReturn

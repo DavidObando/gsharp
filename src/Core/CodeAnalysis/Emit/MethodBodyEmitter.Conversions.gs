@@ -1185,10 +1185,17 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitClrConversionCall(conv BoundClrConversionCallExpression) {
-        if conv.IsLifted && conv.Source.Type.IsStatedNullable && conv.Type.TryGetStatedNullableUnderlying(
-            out var liftedTargetUnderlying
-        ) {
-            this.EmitLiftedNullableClrConversion(conv, conv.Source.Type, conv.Type, liftedTargetUnderlying)
+        if conv.IsLifted && ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+            conv.Source.Type,
+            out var liftedSourceUnderlying
+        ) &&
+            conv.Type.TryGetStatedNullableUnderlying(out var liftedTargetUnderlying) {
+            let sourceNullable = if conv.Source.Type.IsStatedNullable {
+                conv.Source.Type
+            } else {
+                NullableLifting.WrapValueTypeNullable(liftedSourceUnderlying)
+            }
+            this.EmitLiftedNullableClrConversion(conv, sourceNullable, conv.Type, liftedTargetUnderlying)
             return
         }
         // Stream E emit parity: user-defined op_Implicit / op_Explicit is a
@@ -1361,20 +1368,22 @@ internal partial class MethodBodyEmitter {
         /// @returns The unwrapped type, or [`type`](paramref) when no reference-nullable wrapper applies.
         private func UnwrapReferenceNullable(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
-        // Issue #4350: an open imported conversion operator is parented at the
+        // Issue #4350 / ADR-0209: an open imported conversion operator is parented at the
         // symbolic TypeSpec of whichever side declares it — the target for
         // `Memory`1::op_Implicit(!0[])` (#3932), the source for
-        // `Span`1::op_Implicit(Span<!0>) : ReadOnlySpan<!0>`.
+        // `Span`1::op_Implicit(Span<!0>) : ReadOnlySpan<!0>` or `Box[LocalPayload] -> int32`.
         private func SymbolicConversionOwner(method MethodInfo, source TypeSymbol, target TypeSymbol) TypeSymbol {
-            let source = UnwrapNullable(source)
-            let target = UnwrapNullable(target)
+            let source = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(UnwrapNullable(source)) ??
+                UnwrapNullable(source)
+            let target = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(UnwrapNullable(target)) ??
+                UnwrapNullable(target)
             let declaring = if method.DeclaringType is {IsGenericType: true} genericDeclaring {
                 genericDeclaring.GetGenericTypeDefinition()
             } else {
                 method.DeclaringType
             }
-            let sourceMatches = MethodBodyHandleQueries.MatchesOpenGenericDefinition(source, declaring)
-            let targetMatches = MethodBodyHandleQueries.MatchesOpenGenericDefinition(target, declaring)
+            let sourceMatches = MatchesOpenDeclaringType(source, declaring, out var sourceOpenArgs)
+            let targetMatches = MatchesOpenDeclaringType(target, declaring, out _)
             if sourceMatches && !targetMatches {
                 return source
             }
@@ -1391,23 +1400,46 @@ internal partial class MethodBodyEmitter {
                     return target
                 }
             }
-            if source is ImportedTypeSymbol importedSource {
-                return if SymbolicOperatorMatchesOwner(method, importedSource, source, target) {
-                    source
-                } else {
-                    target
-                }
+            return if declaring != nil &&
+                SymbolicOperatorMatchesOwner(method, declaring, sourceOpenArgs, source, target) {
+                source
+            } else {
+                target
             }
-            return target
+        }
+
+        private func MatchesOpenDeclaringType(
+            candidate TypeSymbol,
+            declaring Type?,
+            out ownerTypeArguments ImmutableArray[TypeSymbol]
+        ) bool {
+            ownerTypeArguments = ImmutableArray[TypeSymbol].Empty
+            if declaring == nil {
+                return false
+            }
+            if candidate is ImportedTypeSymbol{OpenDefinition: {} sourceOpen} imported && ClrTypeUtilities.AreSame(
+                sourceOpen,
+                declaring
+            ) {
+                ownerTypeArguments = imported.TypeArguments
+                return true
+            }
+            if candidate is ConstructedMetadataTypeSymbol constructed &&
+                ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(constructed.Definition, declaring) {
+                ownerTypeArguments = constructed.TypeArguments
+                return true
+            }
+            return false
         }
 
         private func SymbolicOperatorMatchesOwner(
             method MethodInfo,
-            owner ImportedTypeSymbol,
+            openDefinition Type,
+            ownerTypeArguments ImmutableArray[TypeSymbol],
             source TypeSymbol,
             target TypeSymbol
         ) bool {
-            if owner.OpenDefinition is not{} openDefinition || owner.TypeArguments.IsDefaultOrEmpty {
+            if ownerTypeArguments.IsDefaultOrEmpty {
                 return false
             }
             if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(openDefinition, method) is not{} openMethod {
@@ -1418,11 +1450,11 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             let mappedParameter = UnwrapNullable(
-                MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameters[0], openDefinition, owner.TypeArguments)
+                MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameters[0], openDefinition, ownerTypeArguments)
                     .StripToBareShape()
             )
             let mappedReturn = UnwrapNullable(
-                MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, openDefinition, owner.TypeArguments)
+                MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, openDefinition, ownerTypeArguments)
                     .StripToBareShape()
             )
             return ConversionClassifier.IsSameSymbolicType(mappedParameter, source) &&
@@ -1436,40 +1468,28 @@ internal partial class MethodBodyEmitter {
             if method.DeclaringType is not{IsGenericType: true} genericDeclaring {
                 return true
             }
-            let unwrappedSource = UnwrapNullable(source)
-            let unwrappedTarget = UnwrapNullable(target)
+            let unwrappedSource = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(UnwrapNullable(source)) ??
+                UnwrapNullable(source)
+            let unwrappedTarget = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(UnwrapNullable(target)) ??
+                UnwrapNullable(target)
             let declaring = if genericDeclaring.IsGenericTypeDefinition {
                 genericDeclaring
             } else {
                 genericDeclaring.GetGenericTypeDefinition()
             }
-            let sourceNeedsSymbolic = unwrappedSource is ImportedTypeSymbol{OpenDefinition: {} sourceOpen} &&
-                ClrTypeUtilities.AreSame(sourceOpen, declaring) && ConversionClassifier.NeedsSymbolicConversion(
-                unwrappedSource
-            )
-            let targetNeedsSymbolic = unwrappedTarget is ImportedTypeSymbol{OpenDefinition: {} targetOpen} &&
-                ClrTypeUtilities.AreSame(targetOpen, declaring) && ConversionClassifier.NeedsSymbolicConversion(
-                unwrappedTarget
-            )
+            let sourceNeedsSymbolic = MatchesOpenDeclaringType(unwrappedSource, declaring, out var sourceArgs) &&
+                ConversionClassifier.NeedsSymbolicConversion(unwrappedSource)
+            let targetNeedsSymbolic = MatchesOpenDeclaringType(unwrappedTarget, declaring, out var targetArgs) &&
+                ConversionClassifier.NeedsSymbolicConversion(unwrappedTarget)
             if !sourceNeedsSymbolic && !targetNeedsSymbolic {
                 return true
             }
             if sourceNeedsSymbolic &&
-                SymbolicOperatorMatchesOwner(
-                method,
-                cast[ImportedTypeSymbol](unwrappedSource),
-                unwrappedSource,
-                unwrappedTarget
-            ) {
+                SymbolicOperatorMatchesOwner(method, declaring, sourceArgs, unwrappedSource, unwrappedTarget) {
                 return true
             }
             return targetNeedsSymbolic &&
-                SymbolicOperatorMatchesOwner(
-                method,
-                cast[ImportedTypeSymbol](unwrappedTarget),
-                unwrappedSource,
-                unwrappedTarget
-            )
+                SymbolicOperatorMatchesOwner(method, declaring, targetArgs, unwrappedSource, unwrappedTarget)
         }
 
         private func TryGetSymbolicConversionReturnType(
@@ -1481,23 +1501,24 @@ internal partial class MethodBodyEmitter {
                 return false
             }
             let owner = SymbolicConversionOwner(method, conversion.Source.Type, conversion.Type)
-            if owner is not ImportedTypeSymbol importedOwner ||
-                importedOwner.OpenDefinition is not{} openDefinition ||
-                importedOwner.TypeArguments.IsDefaultOrEmpty ||
+            let declaring = if method.DeclaringType is {IsGenericType: true} genericDeclaring {
+                genericDeclaring.GetGenericTypeDefinition()
+            } else {
+                method.DeclaringType
+            }
+            if declaring == nil ||
+                !MatchesOpenDeclaringType(owner, declaring, out var ownerTypeArguments) ||
+                ownerTypeArguments.IsDefaultOrEmpty ||
                 (
                 method.DeclaringType is not{IsGenericTypeDefinition: true} &&
-                    !ConversionClassifier.NeedsSymbolicConversion(importedOwner)
+                    !ConversionClassifier.NeedsSymbolicConversion(owner)
             ) {
                 return false
             }
-            if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(openDefinition, method) is not{} openMethod {
+            if ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(declaring, method) is not{} openMethod {
                 return false
             }
-            returnType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openMethod,
-                openDefinition,
-                importedOwner.TypeArguments
-            )
+            returnType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(openMethod, declaring, ownerTypeArguments)
             return true
         }
 
@@ -1508,7 +1529,9 @@ internal partial class MethodBodyEmitter {
                 return resultType.IsValueTypeNullable
             }
             if TryGetSymbolicConversionReturnType(conversion, out var symbolicReturn) {
-                return symbolicReturn.StripReferenceNullability(deep: false).IsValueTypeNullable
+                return ConversionMetadataHelpers.IsValueTypeNullable(
+                    symbolicReturn.StripReferenceNullability(deep: false)
+                )
             }
             return conversion.Method != nil && NullableLifting.IsValueTypeNullableClr(conversion.Method.ReturnType)
         }

@@ -152,14 +152,7 @@ internal class ConversionClassifier {
             ctorCall.Arguments[0] is BoundArrayCreationExpression {
             let resolvedInner = ResolveReboundSibling(ctorCall.Arguments[0])
             if !object.ReferenceEquals(resolvedInner, ctorCall.Arguments[0]) {
-                return BoundClrConstructorCallExpression(
-                    ctorCall.Syntax,
-                    ctorCall.ClrType,
-                    ctorCall.Constructor,
-                    ImmutableArray.Create(resolvedInner),
-                    ctorCall.Type,
-                    ctorCall.ArgumentRefKinds
-                )
+                return ctorCall.WithArguments(ImmutableArray.Create(resolvedInner))
             }
         }
         return expression
@@ -903,6 +896,16 @@ internal class ConversionClassifier {
         trackNarrowing bool
     ) BoundExpression {
         var expression = expression
+        var type = ConversionMetadataHelpers.CanonicalizeValueNullable(type)
+        if expression.Type != nil &&
+            !expression.Type.IsStatedNullable &&
+            ConversionMetadataHelpers.TryGetValueNullableUnderlying(expression.Type, out _) &&
+            type != nil &&
+            type != TypeSymbol.Error &&
+            !Conversion.Classify(expression.Type, type).IsIdentity {
+            let canonicalSource = ConversionMetadataHelpers.CanonicalizeValueNullable(expression.Type)!!
+            expression = BoundConversionExpression(expression.Syntax, canonicalSource, expression)
+        }
         if (callParameter == nil || callParameter.RefKind == RefKind.None) && type is PointerTypeSymbol {
             binderCtx.RecordPointerEscapedArgument(expression)
         }
@@ -1604,9 +1607,23 @@ internal class ConversionClassifier {
             ) {
                 return BoundClrConversionCallExpression(nil, expression, symbolicConvMethod, type!!)
             }
-            if expression.Type?.ClrType != nil &&
-                type?.ClrType != nil &&
-                ClrOperatorResolution.TryResolveConversionForTypes(
+            if TryResolveMetadataImportedConversionMethod(
+                expression.Type,
+                type,
+                allowExplicit,
+                out var metaConvMethod
+            ) &&
+                (
+                allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                    expression.Type,
+                    type!!,
+                    metaConvMethod
+                )
+            ) {
+                return BoundClrConversionCallExpression(nil, expression, metaConvMethod, type!!)
+            }
+            if type != nil && MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(type) && ClrOperatorResolution.TryResolveConversionForTypes(
                 expression.Type,
                 type,
                 allowExplicit,
@@ -1630,7 +1647,8 @@ internal class ConversionClassifier {
                 out var unionStatus,
                 out var targetUnionType,
                 out var unionInfo,
-                out var wrapUnionNullable
+                out var wrapUnionNullable,
+                binderCtx.References
             ) &&
                 unionCase != nil &&
                 unionInfo != nil {
@@ -1642,7 +1660,8 @@ internal class ConversionClassifier {
                     unionCase,
                     targetUnionType,
                     unionInfo,
-                    wrapUnionNullable
+                    wrapUnionNullable,
+                    binderCtx.References
                 )
             }
             if unionStatus == UnionConversionStatus.Ambiguous &&
@@ -1819,9 +1838,23 @@ internal class ConversionClassifier {
             ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionSymbolicConvMethod, type!!)
             }
-            if expression.Type?.ClrType != nil &&
-                type?.ClrType != nil &&
-                ClrOperatorResolution.TryResolveConversionForTypes(
+            if TryResolveMetadataImportedConversionMethod(
+                expression.Type,
+                type,
+                allowExplicit,
+                out var projectionMetaConvMethod
+            ) &&
+                (
+                allowExplicit || BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                    expression.Type,
+                    type!!,
+                    projectionMetaConvMethod
+                )
+            ) {
+                return BoundClrConversionCallExpression(nil, expression, projectionMetaConvMethod, type!!)
+            }
+            if type != nil && MetadataTypeSymbolQueries.HasLegacyClrType(expression.Type) &&
+                MetadataTypeSymbolQueries.HasLegacyClrType(type) && ClrOperatorResolution.TryResolveConversionForTypes(
                 expression.Type,
                 type,
                 allowExplicit,
@@ -1845,7 +1878,8 @@ internal class ConversionClassifier {
                 out _,
                 out var projectionTargetUnionType,
                 out var projectionUnionInfo,
-                out var projectionWrapUnionNullable
+                out var projectionWrapUnionNullable,
+                binderCtx.References
             ) &&
                 projectionUnionCase != nil &&
                 projectionUnionInfo != nil {
@@ -1857,7 +1891,8 @@ internal class ConversionClassifier {
                     projectionUnionCase,
                     projectionTargetUnionType,
                     projectionUnionInfo,
-                    projectionWrapUnionNullable
+                    projectionWrapUnionNullable,
+                    binderCtx.References
                 )
             }
             // Issue #3218: a nullable annotation over a reference-like target
@@ -3011,8 +3046,18 @@ internal class ConversionClassifier {
         ) {
             return true
         }
-        if argument.Type?.ClrType != nil &&
-            expectedType.ClrType != nil &&
+        if argument.Type != TypeSymbol.Error && ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+            argument.Type,
+            expectedType,
+            allowExplicit: false,
+            out var metaArgConv
+        ) &&
+            !metaArgConv.FailsNullabilityContract {
+            return true
+        }
+        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) && MetadataTypeSymbolQueries.HasLegacyClrType(
+            expectedType
+        ) &&
             argument.Type != TypeSymbol.Error &&
             ClrOperatorResolution.TryResolveConversionForTypes(
             argument.Type,
@@ -3084,8 +3129,25 @@ internal class ConversionClassifier {
             recordConvertedArgument?(argument, converted)
             return true
         }
-        if argument.Type?.ClrType != nil &&
-            expectedType!!.ClrType != nil &&
+        if argument.Type != TypeSymbol.Error &&
+            TryResolveMetadataImportedConversionMethod(
+            argument.Type,
+            expectedType,
+            allowExplicit: false,
+            out var metaArgMethod
+        ) &&
+            BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+            argument.Type,
+            expectedType!!,
+            metaArgMethod
+        ) {
+            converted = BoundClrConversionCallExpression(nil, argument, metaArgMethod, expectedType!!)
+            recordConvertedArgument?(argument, converted)
+            return true
+        }
+        if MetadataTypeSymbolQueries.HasLegacyClrType(argument.Type) && MetadataTypeSymbolQueries.HasLegacyClrType(
+            expectedType
+        ) &&
             argument.Type != TypeSymbol.Error &&
             ClrOperatorResolution.TryResolveConversionForTypes(
             argument.Type,
@@ -3155,7 +3217,8 @@ internal class ConversionClassifier {
             out _,
             out var argTargetUnionType,
             out var argUnionInfo,
-            out var argWrapNullable
+            out var argWrapNullable,
+            binderCtx.References
         ) &&
             argUnionCase != nil &&
             argUnionInfo != nil {
@@ -3167,7 +3230,8 @@ internal class ConversionClassifier {
                 argUnionCase,
                 argTargetUnionType,
                 argUnionInfo,
-                argWrapNullable
+                argWrapNullable,
+                binderCtx.References
             )
             recordConvertedArgument?(argument, converted)
             return true
@@ -3191,7 +3255,16 @@ internal class ConversionClassifier {
         group BoundClrMethodGroupExpression,
         targetType TypeSymbol
     ) BoundExpression {
-        let delegateClr Type? = targetType?.ClrType
+        let delegateClr Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
+            targetType,
+            binderCtx.References,
+            out var resolvedDelegateClr,
+            allowSymbolicErasure: true
+        ) {
+            resolvedDelegateClr
+        } else {
+            nil
+        }
         var invokeParameterTypes[]Type
         var invokeReturnType Type
         var targetParameterRefKinds ImmutableArray[RefKind]
@@ -3736,7 +3809,16 @@ internal class ConversionClassifier {
                 t,
                 group.Receiver
             ) == true
-            let methodGroupReceiverClr Type? = group.Receiver?.Type?.ClrType ?? group.DeclaringType
+            let methodGroupReceiverClr Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
+                group.Receiver?.Type,
+                binderCtx.References,
+                out var resolvedGroupRecvClr,
+                allowSymbolicErasure: true
+            ) {
+                resolvedGroupRecvClr
+            } else {
+                group.DeclaringType
+            }
             if resolvedMethod != nil {
                 if !closesExtensionReceiver {
                     if group.DeclaringType != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
@@ -4071,8 +4153,12 @@ internal class ConversionClassifier {
         if MethodGroupDiagnostics.ReportUnsupportedLocalRefReturn(Diagnostics, pick, diagnosticLocation) {
             return BoundErrorExpression(group.Syntax)
         }
-        if group.Receiver != nil &&
-            group.Receiver.Type?.ClrType is {} userExtRecvClr &&
+        if group.Receiver != nil && MetadataTypeSymbolQueries.TryGetReflectionType(
+            group.Receiver.Type,
+            binderCtx.References,
+            out var userExtRecvClr,
+            allowSymbolicErasure: true
+        ) &&
             MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
             userExtRecvClr,
             groupName,
@@ -5008,7 +5094,16 @@ internal class ConversionClassifier {
             return BoundUserInstanceCallExpression(nil, receiver, userDispose, ImmutableArray[BoundExpression].Empty)
         }
         // Extended CLR-type fallback (imported ref struct / duck-typed Dispose, #2148).
-        let clrType Type? = resourceType.ClrType ?? GetNearestImportedBaseClrType(resourceType)
+        let clrType Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
+            resourceType,
+            binderCtx.References,
+            out var directDisposeClr,
+            allowSymbolicErasure: true
+        ) {
+            directDisposeClr
+        } else {
+            GetNearestImportedBaseClrType(resourceType, binderCtx.References)
+        }
         if clrType == nil {
             Diagnostics.ReportTypeNotDisposable(location, variableType)
             return nil
@@ -5084,7 +5179,16 @@ internal class ConversionClassifier {
             return BoundAwaitExpression(awaitSyntax, call, TypeSymbol.Void)
         }
         // Extended CLR-type fallback (imported ref struct / duck-typed DisposeAsync, #2148).
-        let clrType Type? = resourceType.ClrType ?? GetNearestImportedBaseClrType(resourceType)
+        let clrType Type? = if MetadataTypeSymbolQueries.TryGetReflectionType(
+            resourceType,
+            binderCtx.References,
+            out var directDisposeAsyncClr,
+            allowSymbolicErasure: true
+        ) {
+            directDisposeAsyncClr
+        } else {
+            GetNearestImportedBaseClrType(resourceType, binderCtx.References)
+        }
         if clrType == nil {
             Diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
             return nil
@@ -5219,7 +5323,7 @@ internal class ConversionClassifier {
                 }
                 if isAsync {
                     let returnType = getMethodGroupObservableReturnType(candidate, candidate.Type)
-                    if returnType.ClrType?.FullName != "System.Threading.Tasks.ValueTask" {
+                    if !ConversionMetadataHelpers.IsWellKnownValueTaskType(returnType, binderCtx.References) {
                         continue
                     }
                 } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
@@ -5233,6 +5337,27 @@ internal class ConversionClassifier {
         return false
     }
 
+    private func TryResolveMetadataImportedConversionMethod(
+        source TypeSymbol?,
+        target TypeSymbol?,
+        allowExplicit bool,
+        @NotNullWhen(true) out method MethodInfo?
+    ) bool {
+        method = nil
+        return ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+            source,
+            target,
+            allowExplicit,
+            out var resolution
+        ) &&
+            ConversionMetadataHelpers.TryBridgeMetadataMethodToReflection(
+            resolution.OwnerType,
+            resolution.Method,
+            binderCtx.References,
+            out method
+        )
+    }
+
     private func TypeImplementsClrInterface(type TypeSymbol?, targetInterface Type) bool ->
     TypeImplementsClrInterface(type, targetInterface, visited: nil)
 
@@ -5244,14 +5369,16 @@ internal class ConversionClassifier {
         if type == nil {
             return false
         }
-        let bare = type.StripToBareShape()
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type.StripToBareShape()) ??
+            type.StripToBareShape()
         if bare is StructSymbol structSym {
             for current in structSym.GetHierarchy() {
-                if current.ClrType is {} ownClr && ClrMatchesOrImplementsInterface(ownClr, targetInterface) {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var ownClr) &&
+                    ClrMatchesOrImplementsInterface(ownClr, targetInterface) {
                     return true
                 }
                 for iface in current.ImplementedClrInterfaces {
-                    if iface.ClrType is {} ifaceClr && ClrMatchesOrImplementsInterface(ifaceClr, targetInterface) {
+                    if SymbolMatchesOrImplementsClrInterface(iface, targetInterface) {
                         return true
                     }
                 }
@@ -5260,8 +5387,8 @@ internal class ConversionClassifier {
                         return true
                     }
                 }
-                if current.ImportedBaseType?.ClrType is {} importedBaseClr &&
-                    ClrMatchesOrImplementsInterface(importedBaseClr, targetInterface) {
+                if current.ImportedBaseType is {} importedBase &&
+                    SymbolMatchesOrImplementsClrInterface(importedBase, targetInterface) {
                     return true
                 }
             }
@@ -5290,18 +5417,42 @@ internal class ConversionClassifier {
             if tp.TypeParameterBound is {} tpBound && TypeImplementsClrInterface(tpBound, targetInterface, seen) {
                 return true
             }
+            if !tp.MetadataConstraintTypes.IsDefaultOrEmpty {
+                for constraint in tp.MetadataConstraintTypes {
+                    if TypeImplementsClrInterface(constraint, targetInterface, seen) {
+                        return true
+                    }
+                }
+            }
             return false
         }
-        if bare.ClrType is {} clrType {
-            return ClrMatchesOrImplementsInterface(clrType, targetInterface)
+        return SymbolMatchesOrImplementsClrInterface(bare, targetInterface)
+    }
+
+    private func SymbolMatchesOrImplementsClrInterface(candidate TypeSymbol, targetInterface Type) bool {
+        if ConversionMetadataHelpers.TryGetOwnerImageSet(candidate, out var set) &&
+            targetInterface.FullName is {} targetFullName &&
+            set.TryResolveName(targetFullName) is {} resolvedTarget && set.GetTypeSymbol(
+            resolvedTarget
+        ) is {} targetMetaDef {
+            if MetadataAssignability.IsAssignableTo(
+                set,
+                candidate,
+                targetMetaDef,
+                CompilationImportContext(set),
+                allowNullableLift: false
+            ) {
+                return true
+            }
         }
-        return false
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var clrType) &&
+            ClrMatchesOrImplementsInterface(clrType, targetInterface)
     }
 
     private func UserInterfaceImplementsClrInterface(userIface InterfaceSymbol, targetInterface Type) bool {
         for baseIface in userIface.SelfAndAllBaseInterfaces() {
             for clrIface in baseIface.BaseClrInterfaces {
-                if clrIface.ClrType is {} clr && ClrMatchesOrImplementsInterface(clr, targetInterface) {
+                if SymbolMatchesOrImplementsClrInterface(clrIface, targetInterface) {
                     return true
                 }
             }
@@ -6143,9 +6294,13 @@ internal class ConversionClassifier {
             Diagnostics,
             constructionSyntax ?? expression.Syntax,
             getCurrentFunction(),
-            resolvedPlan.Construction.UserType!!.ClrType is {} constructorType && binderCtx.CanAccessInternalMembers(
-                constructorType.Assembly
-            ),
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+                resolvedPlan.Construction.UserType!!,
+                binderCtx.References,
+                out var constructorType,
+                allowSymbolicErasure: true
+            ) &&
+                binderCtx.CanAccessInternalMembers(constructorType.Assembly),
             suppliedPrimaryInputs: resolvedPlan
                 .ConstructorSlots
                 .Where(
@@ -6346,10 +6501,10 @@ internal class ConversionClassifier {
             case StructuralProjectionConstructionKind.ClrConstructor: cast[BoundExpression](
                 BoundClrConstructorCallExpression(
                     expression.Syntax,
-                    Invariant.Required(
-                        targetType.ClrType,
-                        "a CLR projection has a CLR target type",
-                        expression: "targetType.ClrType"
+                    MetadataTypeSymbolQueries.GetRequiredReflectionType(
+                        targetType,
+                        binderCtx.References,
+                        "a CLR projection has a CLR target type"
                     ),
                     Invariant.Required(
                         plan!!.Construction.ClrConstructor,
@@ -7176,8 +7331,10 @@ internal class ConversionClassifier {
                 sourceReturn == TypeSymbol.Error ||
                 targetReturn == TypeSymbol.Void ||
                 targetReturn == TypeSymbol.Error ||
-                targetReturn.ClrType?.ContainsGenericParameters == true ||
-                object.ReferenceEquals(sourceReturn, targetReturn) ||
+                ConversionMetadataHelpers.ContainsOpenGenericParameters(targetReturn) || object.ReferenceEquals(
+                sourceReturn,
+                targetReturn
+            ) ||
                 sourceReturn.IsValueTypeNullable ||
                 targetReturn.IsValueTypeNullable ||
                 targetReturn.IsStatedNullable ||
@@ -7258,8 +7415,17 @@ internal class ConversionClassifier {
             ) {
                 return true
             }
-            return sourceType.ClrType != nil &&
-                targetType.ClrType != nil &&
+            if ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                sourceType,
+                targetType,
+                allowExplicit: false,
+                out var metaConvRejection
+            ) {
+                return metaConvRejection.FailsNullabilityContract
+            }
+            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) && MetadataTypeSymbolQueries.HasLegacyClrType(
+                targetType
+            ) &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                 sourceType,
                 targetType,
@@ -7402,8 +7568,18 @@ internal class ConversionClassifier {
             ) {
                 return true
             }
-            return sourceType?.ClrType != nil &&
-                targetType?.ClrType != nil &&
+            if ConversionMetadataHelpers.TryResolveMetadataConversionOperator(
+                sourceType,
+                targetType,
+                allowExplicit,
+                out var metaOperatorResolution
+            ) &&
+                (allowExplicit || !metaOperatorResolution.FailsNullabilityContract) {
+                return true
+            }
+            return MetadataTypeSymbolQueries.HasLegacyClrType(sourceType) && MetadataTypeSymbolQueries.HasLegacyClrType(
+                targetType
+            ) &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                 sourceType,
                 targetType,
@@ -8140,14 +8316,24 @@ internal class ConversionClassifier {
         /// imported CLR base, that base's reflectible type carries the inherited
         /// members (e.g. `Dispose`/`DisposeAsync`) that duck-typed
         /// protocol probes need to see.
-        private func GetNearestImportedBaseClrType(type TypeSymbol?) Type? {
+        private func GetNearestImportedBaseClrType(type TypeSymbol?, references ReferenceResolver?) Type? {
             if type is StructSymbol structSymbol {
                 for current in structSymbol.GetHierarchy() {
-                    if current.ClrType != nil {
-                        return current.ClrType
+                    if MetadataTypeSymbolQueries.TryGetReflectionType(
+                        current,
+                        references,
+                        out var ownClr,
+                        allowSymbolicErasure: true
+                    ) {
+                        return ownClr
                     }
-                    if current.ImportedBaseType?.ClrType != nil {
-                        return current.ImportedBaseType!!.ClrType!!
+                    if current.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.TryGetReflectionType(
+                        importedBase,
+                        references,
+                        out var baseClr,
+                        allowSymbolicErasure: true
+                    ) {
+                        return baseClr
                     }
                 }
             }
@@ -8229,7 +8415,7 @@ internal class ConversionClassifier {
                 )
             ) &&
                 resolvedOwner != nil &&
-                resolvedOwner.ClrType == nil &&
+                !MetadataTypeSymbolQueries.IsImportedAggregate(resolvedOwner) &&
                 resolvedMethod.Parameters.Length == 1 &&
                 resolvedMethod.Parameters[0].RefKind == RefKind.None &&
                 resolvedMethod.ReturnRefKind == RefKind.None &&
@@ -8398,8 +8584,7 @@ internal class ConversionClassifier {
 
         private func HasDelegateParameterRefKindMismatch(targetType TypeSymbol, expression BoundExpression) bool {
             let bareTarget = targetType.StripToBareShape()
-            if !(bareTarget is DelegateTypeSymbol) &&
-                (bareTarget?.ClrType is not Type targetClrType || !ClrTypeUtilities.IsDelegateType(targetClrType)) {
+            if !(bareTarget is DelegateTypeSymbol) && !ConversionMetadataHelpers.IsDelegateType(bareTarget) {
                 return false
             }
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareTarget, out _) {
@@ -8468,31 +8653,12 @@ internal class ConversionClassifier {
             if from is FunctionPointerTypeSymbol && targetParameterType.IsFunctionPointer {
                 return false
             }
-            // FunctionTypeSymbol carries no ClrType but always needs delegate
-            // materialisation when handed to a CLR delegate parameter.
-            if from.ClrType == nil {
-                return true
+            if MetadataTypeSymbolQueries.TryGetReflectionType(from, references: nil, out var fromClr) {
+                return !ClrTypeUtilities.AreSame(fromClr, targetParameterType)
             }
-            // Issue #2348 (see also #835): a raw reference-equality check here
-            // spuriously requires a conversion whenever `from.ClrType` is a
-            // well-known primitive singleton (`TypeSymbol.String`,
-            // `TypeSymbol.Object`, … — always the host process's real
-            // `typeof(T)`, see e.g. `TypeSymbol.String = new
-            // TypeSymbol("string", typeof(string))`) while `targetParameterType`
-            // was reflected through a `MetadataLoadContext`-backed
-            // ReferenceResolver (the resolver gsc's real compile paths use, via
-            // `ReferenceResolver.WithReferences`): the two `Type` instances
-            // denote the identical logical type but are distinct objects, so
-            // `!=` wrongly returns true. That spurious conversion wraps the
-            // argument in a `BoundConversionExpression`, which in turn defeats
-            // the `[NotNullWhen]`/`[MaybeNullWhen]` narrowing classifiers'
-            // bare-`BoundVariableExpression` check — silently dropping flow
-            // narrowing for every imported-CLR-method guard compiled outside a
-            // real-reflection host (i.e. every real `gsc` build). Use the
-            // existing cross-ReferenceResolver identity helper (already relied
-            // on by `ClrOverloadResolution.ClassifyImplicit`) instead of a raw
-            // reference comparison.
-            return !ClrTypeUtilities.AreSame(from.ClrType, targetParameterType)
+            // FunctionTypeSymbol and source types carry no reflection type and still need
+            // conversion/materialisation when handed to a CLR parameter.
+            return true
         }
 
         private func GetClrParameterTargetType(argumentType TypeSymbol, parameter ParameterInfo) TypeSymbol {
@@ -8510,10 +8676,13 @@ internal class ConversionClassifier {
         // primitives and the conversion classified implicit (i.e. directional
         // widening — narrowing and signed/unsigned same-width pairs are excluded).
         private func IsNumericReturnWideningCore(source TypeSymbol, target TypeSymbol) bool {
-            let sourceClr string? = source?.ClrType?.FullName
-            let targetClr string? = target?.ClrType?.FullName
-            if sourceClr == nil || targetClr == nil || !NumericWideningLattice.IsNumericPrimitive(sourceClr) ||
-                !NumericWideningLattice.IsNumericPrimitive(targetClr) {
+            if ConversionMetadataHelpers.IsValueTypeNullable(source) || ConversionMetadataHelpers.IsValueTypeNullable(
+                target
+            ) {
+                return false
+            }
+            if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(source, out _) ||
+                !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(target, out _) {
                 return false
             }
             let conversion = Conversion.Classify(
@@ -8863,9 +9032,7 @@ internal class ConversionClassifier {
                 return true
             }
             if MemberLookup.TryCanonicalizeStructuralFunctionType(actual, expected, out canonical) &&
-                actual.ClrType != nil &&
-                expected.ClrType != nil &&
-                ClrTypeUtilities.AreSame(actual.ClrType, expected.ClrType) {
+                ConversionMetadataHelpers.AreSameTypeIdentity(actual, expected) {
                 return true
             }
             // Issue #3505: a reference-variant slot canonicalizes to the TARGET's
@@ -8913,7 +9080,24 @@ internal class ConversionClassifier {
             // context closure, here silently degrading a by-ref target signature
             // to all-by-value rather than failing loudly. Both now read the ref
             // kinds through the same load-context-tolerant helper.
-            let delegateClr Type? = bareTarget?.ClrType ?? (bareTarget as ImportedTypeSymbol)?.OpenDefinition
+            if ConversionMetadataHelpers.TryGetMetadataDelegateSignature(
+                bareTarget,
+                out _,
+                out _,
+                out var metaRefKinds,
+                out returnRefKind
+            ) {
+                return if metaRefKinds.Length == parameterCount {
+                    metaRefKinds
+                } else {
+                    ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterCount))
+                }
+            }
+            let delegateClr Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(bareTarget, out var legacyDelClr) {
+                legacyDelClr
+            } else {
+                (bareTarget as ImportedTypeSymbol)?.OpenDefinition
+            }
             if delegateClr == nil || !ClrTypeUtilities.IsDelegateType(delegateClr) {
                 return ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterCount))
             }
@@ -9126,10 +9310,13 @@ internal class ConversionClassifier {
                 reason = "the default value must be a compile-time constant (numeric, bool, char, string, enum, nil, or a value-type default(T))."
                 return false
             }
-            // `nil` is only valid for a reference-compatible or nullable parameter type.
+            // `nil` is only valid for a reference-compatible, pointer, or nullable parameter type.
             if value == nil {
                 if parameterType.IsStatedNullable ||
-                    (parameterType.ClrType is Type ct && !ClrTypeUtilities.SafeIsValueType(ct)) {
+                    parameterType is PointerTypeSymbol ||
+                    parameterType is FunctionPointerTypeSymbol ||
+                    parameterType is MetadataFunctionPointerTypeSymbol ||
+                    ConversionMetadataHelpers.IsImportedReferenceBacking(parameterType) {
                     if expressionType != TypeSymbol.Null && !Conversion.Classify(expressionType, parameterType)
                         .IsImplicit {
                         reason = "the default value of type '${expressionType.Name}' is not implicitly convertible to parameter type '${parameterType.Name}'."
@@ -9179,18 +9366,21 @@ internal class ConversionClassifier {
         }
 
         private func TryGetIntegralMetadataTarget(parameterType TypeSymbol, out target TypeSymbol) bool {
-            target = if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
+            target = if ConversionMetadataHelpers.TryGetValueNullableUnderlying(parameterType, out var valNullable) {
+                valNullable
+            } else if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
                 nullable
             } else {
                 parameterType
             }
-            if target is EnumSymbol enumType {
-                target = enumType.UnderlyingType
-            } else if target.ClrType is Type{IsEnum: true} clrEnum {
-                target = TypeSymbol.FromClrTypeWithoutNullability(
-                    Enum.GetUnderlyingType(clrEnum),
-                    NullabilityFreeReason.TypeStructure
-                )
+            if ConversionMetadataHelpers.TryGetEnumUnderlyingType(target, out var enumUnderlying) {
+                target = enumUnderlying
+            }
+            if target is MetadataTypeSymbol metaTarget && ConversionMetadataHelpers.TryGetBuiltInSymbolForSpecialType(
+                MetadataTypeSubstitution.TryGetSpecialType(metaTarget.Module.Set, metaTarget),
+                out var builtInTarget
+            ) {
+                target = builtInTarget
             }
             // ECMA-335 has no native-int Constant element type; match Roslyn's
             // int32 / uint32 Constant-table encoding and 32-bit range rules.
@@ -9212,7 +9402,12 @@ internal class ConversionClassifier {
         ) bool {
             normalized = nil
             reason = nil
-            let target = if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
+            let target = if ConversionMetadataHelpers.TryGetValueNullableUnderlying(
+                parameterType,
+                out var valNullable
+            ) {
+                valNullable
+            } else if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
                 nullable
             } else {
                 parameterType
@@ -9229,7 +9424,11 @@ internal class ConversionClassifier {
                     out normalized
                 ) {
                     return true
-                } else if target.ClrType is Type clrType && TryNormalizeClrConstant(value, clrType, out normalized) {
+                } else if ConversionMetadataHelpers.IsHandleBackedType(target) &&
+                    ConversionMetadataHelpers.TryNormalizeMetadataConstant(value, target, out normalized) {
+                    return true
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var clrType) &&
+                    TryNormalizeClrConstant(value, clrType, out normalized) {
                     return true
                 } else if target is EnumSymbol {
                     normalized = Convert.ToInt32(value, CultureInfo.InvariantCulture)
@@ -9330,7 +9529,7 @@ internal class ConversionClassifier {
                 value = primitiveZero
                 return true
             }
-            if paramUnderlying.ClrType?.FullName == "System.Decimal" {
+            if ConversionMetadataHelpers.IsDecimalType(paramUnderlying) {
                 value = decimal.Zero
                 return true
             }
@@ -9355,9 +9554,13 @@ internal class ConversionClassifier {
             if object.ReferenceEquals(defType, paramType) || object.Equals(defType, paramType) {
                 return true
             }
-            let defClr Type? = defType.ClrType
-            let paramClr Type? = paramType.ClrType
-            if defClr != nil && paramClr != nil {
+            if ConversionMetadataHelpers.IsHandleBackedType(defType) || ConversionMetadataHelpers.IsHandleBackedType(
+                paramType
+            ) {
+                return ConversionMetadataHelpers.AreSameTypeIdentity(defType, paramType)
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(defType, out var defClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(paramType, out var paramClr) {
                 return string.Equals(defClr.FullName, paramClr.FullName, StringComparison.Ordinal)
             }
             return string.Equals(defType.Name, paramType.Name, StringComparison.Ordinal)
@@ -9500,12 +9703,39 @@ internal class ConversionClassifier {
                 mapped.IsValueTypeNullable == expected.IsValueTypeNullable {
                 return IsSameSymbolicType(mappedUnderlying, expectedUnderlying)
             }
+            if ConversionMetadataHelpers.TryGetMetadataConstructedShape(
+                mapped,
+                out var mappedMetaDef,
+                out var mappedMetaArgs
+            ) &&
+                ConversionMetadataHelpers.TryGetMetadataConstructedShape(
+                expected,
+                out var expectedMetaDef,
+                out var expectedMetaArgs
+            ) {
+                if !MetadataTypeSymbolQueries.AreSameDefinition(mappedMetaDef, expectedMetaDef) ||
+                    mappedMetaArgs.Length != expectedMetaArgs.Length {
+                    return false
+                }
+                for var i = 0; i < mappedMetaArgs.Length; i++ {
+                    if !IsSameSymbolicType(mappedMetaArgs[i], expectedMetaArgs[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if ConversionMetadataHelpers.IsHandleBackedType(mapped) || ConversionMetadataHelpers.IsHandleBackedType(
+                expected
+            ) {
+                return ConversionMetadataHelpers.AreSameTypeIdentity(mapped, expected)
+            }
             if mapped is not ImportedTypeSymbol mappedImported || expected is not ImportedTypeSymbol expectedImported {
                 return false
             }
             let mappedOpen Type? = mappedImported.OpenDefinition ??
                 (
-                if mappedImported.ClrType is {IsGenericType: true} mappedClr {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(mappedImported, out var mappedClr) &&
+                    mappedClr.IsGenericType {
                     mappedClr.GetGenericTypeDefinition()
                 } else {
                     default(Type?)
@@ -9513,7 +9743,8 @@ internal class ConversionClassifier {
             )
             let expectedOpen Type? = expectedImported.OpenDefinition ??
                 (
-                if expectedImported.ClrType is {IsGenericType: true} expectedClr {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(expectedImported, out var expectedClr) &&
+                    expectedClr.IsGenericType {
                     expectedClr.GetGenericTypeDefinition()
                 } else {
                     default(Type?)
