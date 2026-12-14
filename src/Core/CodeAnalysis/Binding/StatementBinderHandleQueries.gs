@@ -879,8 +879,8 @@ internal shared class StatementBinderHandleQueries {
         // 2. Pattern-based async enumerable via MetadataPatternShapes + MetadataNullability.
         if MetadataPatternShapes.TryResolveAsyncEnumerableShape(imageSet, bare!!, out var shape, context) &&
             shape != nil {
-            // If MetadataPatternShapes matched via a spoofed non-authenticated IAsyncEnumerable<T>, reject unless
-            // the stream actually declares a direct pattern GetAsyncEnumerator method on itself/bases.
+            // Reject spoofed non-authenticated IAsyncEnumerable<T> whether matched via interface fallback
+            // or directly when the stream's static type is the spoofed interface itself.
             if shape.AsyncEnumerableInterface != nil {
                 if !TryGetMetadataDefinitionAndArgs(
                     shape.AsyncEnumerableInterface,
@@ -891,6 +891,17 @@ internal shared class StatementBinderHandleQueries {
                     !IsAuthenticatedAsyncInterfaceDefinition(asyncIfaceDef, GenericIAsyncEnumerableFullName) {
                     return false
                 }
+            }
+            if TryGetMetadataDefinitionAndArgs(
+                shape.GetAsyncEnumerator.DeclaringType,
+                out var asyncDeclDef,
+                out _,
+                out _
+            ) &&
+                asyncDeclDef.IsInterface &&
+                string.Equals(asyncDeclDef.FullName, GenericIAsyncEnumerableFullName, StringComparison.Ordinal) &&
+                !IsAuthenticatedAsyncInterfaceDefinition(asyncDeclDef, GenericIAsyncEnumerableFullName) {
+                return false
             }
             elementType = ResolveCurrentMemberNullabilityAppliedType(
                 imageSet,
@@ -2100,9 +2111,9 @@ internal shared class StatementBinderHandleQueries {
 
         // 4. Pattern-based enumerable (`GetEnumerator` -> `MoveNext`/`Current`) with MetadataNullability.
         if MetadataPatternShapes.TryResolveEnumerableShape(imageSet, bare, out var shape, context) && shape != nil {
-            if shape.IsInterfaceFallback &&
-                TryGetMetadataDefinitionAndArgs(shape.GetEnumerator.DeclaringType, out var fallbackDef, out _, out _) &&
-                IsSpoofedFrameworkEnumerableInterface(fallbackDef) {
+            if TryGetMetadataDefinitionAndArgs(shape.GetEnumerator.DeclaringType, out var declDef, out _, out _) &&
+                declDef.IsInterface &&
+                IsSpoofedFrameworkEnumerableInterface(declDef) {
                 return false
             }
             iterationKind = ForRangeKind.PatternEnumerator
@@ -2469,7 +2480,14 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         let bound = [genArgs.Length]TypeSymbol?
-        if !TryUnifyClrTypeWithHandleBackedSymbol(openParams[0].ParameterType, bare, bound) {
+        let isInvariant = [genArgs.Length]bool
+        let receiverParam = openParams[0]
+        let topVariance = if receiverParam.ParameterType.IsByRef && !receiverParam.IsIn {
+            GenericParameterAttributes.None
+        } else {
+            GenericParameterAttributes.Covariant
+        }
+        if !TryUnifyClrTypeWithHandleBackedSymbol(receiverParam.ParameterType, bare, bound, isInvariant, topVariance) {
             return false
         }
         for var i = 0; i < bound.Length; i++ {
@@ -2561,6 +2579,9 @@ internal shared class StatementBinderHandleQueries {
         let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(toStripped) ?? toStripped
         if TryGetArrayShape(fromBare, out var fromElem, out var fromVec, out var fromRank) &&
             TryGetArrayShape(toBare, out var toElem, out var toVec, out var toRank) {
+            if !HaveCompatibleSourceArrayIdentity(fromBare, toBare) {
+                return false
+            }
             return fromVec == toVec && fromRank == toRank && HaveFullNullabilityContractEquality(fromElem, toElem)
         }
         if fromBare is TupleTypeSymbol fromTuple && toBare is TupleTypeSymbol toTuple {
@@ -2585,6 +2606,19 @@ internal shared class StatementBinderHandleQueries {
                 }
             }
             return true
+        }
+        return true
+    }
+
+    /// Preserves source fixed-array lengths (`[3]T != [4]T`) and fixed-array vs slice identity (`[3]T != []T`)
+    /// during contract comparisons, while keeping metadata-recovered `MetadataArrayTypeSymbol` length-lenient.
+    private func HaveCompatibleSourceArrayIdentity(left TypeSymbol, right TypeSymbol) bool {
+        if left is ArrayTypeSymbol lArr && right is ArrayTypeSymbol rArr {
+            return lArr.Length == rArr.Length
+        }
+        if (left is ArrayTypeSymbol && right is SliceTypeSymbol) ||
+            (left is SliceTypeSymbol && right is ArrayTypeSymbol) {
+            return false
         }
         return true
     }
@@ -2680,14 +2714,35 @@ internal shared class StatementBinderHandleQueries {
         }
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(recBare, out var imageSet) {
             let context = CreateImportContext(imageSet, recBare)
+            if HaveSameGenericDefinitionForContractCheck(recBare, tgtBare) && MetadataAssignability.IsAssignableTo(
+                imageSet,
+                recBare,
+                tgtBare,
+                context,
+                allowNullableLift: false
+            ) {
+                return HaveCompatibleConstructedContracts(receiverType, targetType)
+            }
             if MetadataTypeSymbolQueries.IsImportedInterface(tgtBare) {
                 for iface in GetAnnotatedAllInterfaces(imageSet, recBare, context) {
-                    if AreSameImportedRuntimeType(iface, tgtBare) {
+                    if AreSameImportedRuntimeType(iface, tgtBare) ||
+                        (
+                        HaveSameGenericDefinitionForContractCheck(iface, tgtBare) &&
+                            MetadataAssignability.IsAssignableTo(
+                            imageSet,
+                            iface,
+                            tgtBare,
+                            context,
+                            allowNullableLift: false
+                        )
+                    ) {
                         needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare)
                         if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
                             return false
                         }
-                        return HaveCompatibleConstructedContracts(iface, targetType)
+                        if HaveCompatibleConstructedContracts(iface, targetType) {
+                            return true
+                        }
                     }
                 }
                 return false
@@ -3053,16 +3108,16 @@ internal shared class StatementBinderHandleQueries {
         let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
         if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
             TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
-            if fVec != tVec || fRank != tRank {
+            if fVec != tVec || fRank != tRank || !HaveCompatibleSourceArrayIdentity(fBare, tBare) {
                 return false
             }
             if AreSameImportedRuntimeType(fElem, tElem) {
                 return HaveFullNullabilityContractEquality(fElem, tElem)
             }
             // Mutable arrays support both reads (`A -> B`) and `stelem.ref` writes (`B -> cast[A]`):
-            // mirror Conversion.gs bidirectional element-nullability checks so `string[] -> object?[]`
-            // and `List<string>[] -> IEnumerable<string?>[]` are rejected while `string[] -> object[]` succeeds.
-            if !fVec || !IsKnownReferenceTypeForVarianceCheck(fElem, tElem) {
+            // mirror Conversion.gs bidirectional element-nullability checks for matching-rank arrays (both
+            // vectors and rectangular arrays) so `string[] -> object?[]` is rejected while `string[,] -> object[,]` succeeds.
+            if !IsKnownReferenceTypeForVarianceCheck(fElem, tElem) {
                 return false
             }
             let fElemRef = (UnwrapModifiersAndAnnotation(fElem) ?? fElem).ReferenceNullability
@@ -3952,7 +4007,9 @@ internal shared class StatementBinderHandleQueries {
     private func TryUnifyClrTypeWithHandleBackedSymbol(
         openClrType Type,
         actualType TypeSymbol,
-        bound[]TypeSymbol?
+        bound[]TypeSymbol?,
+        isInvariant[]bool,
+        variance GenericParameterAttributes
     ) bool {
         var pattern = openClrType
         if pattern.IsByRef {
@@ -3970,23 +4027,16 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
             if bound[pos] is {} existing {
-                if existing.IsValueTypeNullable != preservedActual.IsValueTypeNullable {
-                    return false
-                }
-                if !object.Equals(existing, preservedActual) && !AreSameImportedRuntimeType(existing, preservedActual) {
-                    return false
-                }
-                // Reject conflicting nested nullability contracts (for example `List[string]` vs `List[string?]`).
-                if !HaveSameInnerNullabilityContracts(existing, preservedActual) {
-                    return false
-                }
-                if !object.Equals(existing, preservedActual) {
-                    let common = existing.StripReferenceNullability(deep: false)
-                    bound[pos] = TypeSymbol.JoinReferenceNullability(common, existing, preservedActual)
-                }
-                return true
+                return TryReconcileRepeatedMethodTypeArgument(
+                    existing,
+                    preservedActual,
+                    variance,
+                    ref isInvariant[pos],
+                    out bound[pos]
+                )
             }
             bound[pos] = preservedActual
+            isInvariant[pos] = variance == GenericParameterAttributes.None
             return true
         }
         // Handle `Nullable<T>` pattern explicitly before structural unwrapping so `int?` matches `Nullable<!!0>`
@@ -3998,7 +4048,13 @@ internal shared class StatementBinderHandleQueries {
         ) {
             if TryGetSymbolicValueNullableUnderlying(preservedActual, out var valueUnderlying) &&
                 valueUnderlying != nil {
-                return TryUnifyClrTypeWithHandleBackedSymbol(pattern.GetGenericArguments()[0], valueUnderlying, bound)
+                return TryUnifyClrTypeWithHandleBackedSymbol(
+                    pattern.GetGenericArguments()[0],
+                    valueUnderlying,
+                    bound,
+                    isInvariant,
+                    GenericParameterAttributes.None
+                )
             }
             return false
         }
@@ -4008,17 +4064,36 @@ internal shared class StatementBinderHandleQueries {
         }
         if pattern.IsArray && pattern.GetElementType() is {} patternElem {
             if TryGetAnyArrayElementType(actual, out var actualElem) && actualElem != nil {
-                return TryUnifyClrTypeWithHandleBackedSymbol(patternElem, actualElem, bound)
+                return TryUnifyClrTypeWithHandleBackedSymbol(
+                    patternElem,
+                    actualElem,
+                    bound,
+                    isInvariant,
+                    GenericParameterAttributes.None
+                )
             }
             return false
         }
         if pattern.IsGenericType {
             let openDef = pattern.GetGenericTypeDefinition()
             let patternArgs = pattern.GetGenericArguments()
+            let openDefParams = openDef.GetGenericArguments()
             if TryGetMatchingGenericArgumentsForClrOpenDef(actual, openDef, out var actualArgs) &&
                 actualArgs.Length == patternArgs.Length {
                 for var i = 0; i < patternArgs.Length; i++ {
-                    if !TryUnifyClrTypeWithHandleBackedSymbol(patternArgs[i], actualArgs[i], bound) {
+                    let paramVar = if i < openDefParams.Length {
+                        openDefParams[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let childVariance = CombineInferenceVariance(variance, paramVar)
+                    if !TryUnifyClrTypeWithHandleBackedSymbol(
+                        patternArgs[i],
+                        actualArgs[i],
+                        bound,
+                        isInvariant,
+                        childVariance
+                    ) {
                         return false
                     }
                 }
@@ -4027,6 +4102,141 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         return MatchesReflectionType(actual, pattern)
+    }
+
+    private func CombineInferenceVariance(
+        outer GenericParameterAttributes,
+        inner GenericParameterAttributes
+    ) GenericParameterAttributes {
+        if outer == GenericParameterAttributes.None || inner == GenericParameterAttributes.None {
+            return GenericParameterAttributes.None
+        }
+        if inner == GenericParameterAttributes.Covariant {
+            return outer
+        }
+        return if outer == GenericParameterAttributes.Covariant {
+            GenericParameterAttributes.Contravariant
+        } else {
+            GenericParameterAttributes.Covariant
+        }
+    }
+
+    /// Reconciles repeated inference bindings of the same generic method type parameter, preserving strict
+    /// invariance and nested-nullability checks for invariant positions while supporting variance-based
+    /// lower/upper-bound widening/narrowing (e.g. `IGrouping<string, object>` -> `T = object` for
+    /// `Deconstruct<T>(this IGrouping<T, T>, ...)`).
+    private func TryReconcileRepeatedMethodTypeArgument(
+        existing TypeSymbol,
+        incoming TypeSymbol,
+        incomingVariance GenericParameterAttributes,
+        ref slotIsInvariant bool,
+        out reconciled TypeSymbol?
+    ) bool {
+        reconciled = existing
+        // 1. Same runtime type: enforce exact inner nullability & source array length identity, joining outer nullability.
+        if object.Equals(existing, incoming) || AreSameImportedRuntimeType(existing, incoming) {
+            if existing.IsValueTypeNullable != incoming.IsValueTypeNullable {
+                return false
+            }
+            if !HaveSameInnerNullabilityContracts(existing, incoming) {
+                return false
+            }
+            if incomingVariance == GenericParameterAttributes.None {
+                slotIsInvariant = true
+            }
+            if !object.Equals(existing, incoming) {
+                let common = existing.StripReferenceNullability(deep: false)
+                reconciled = TypeSymbol.JoinReferenceNullability(common, existing, incoming)
+            }
+            return true
+        }
+        // 2. Different runtime types: only legal when variance admits a lower/upper bound relationship.
+        if slotIsInvariant && incomingVariance == GenericParameterAttributes.None {
+            return false
+        }
+        if slotIsInvariant {
+            // Existing slot is pinned by an invariant position: incoming must convert to/from existing per its variance.
+            if incomingVariance == GenericParameterAttributes.Covariant &&
+                IsVariantBoundCompatible(incoming, existing) {
+                reconciled = existing
+                return true
+            }
+            if incomingVariance == GenericParameterAttributes.Contravariant &&
+                IsVariantBoundCompatible(existing, incoming) {
+                reconciled = existing
+                return true
+            }
+            return false
+        }
+        if incomingVariance == GenericParameterAttributes.None {
+            // Incoming pins the slot invariantly: earlier covariant lower bound must fit incoming.
+            if IsVariantBoundCompatible(existing, incoming) {
+                slotIsInvariant = true
+                reconciled = incoming
+                return true
+            }
+            return false
+        }
+        if incomingVariance == GenericParameterAttributes.Covariant {
+            // Covariant lower bounds: pick the wider upper bound (joining outer nullability if narrower is nullable).
+            if IsVariantBoundCompatible(existing, incoming) {
+                reconciled = JoinVariantBoundNullability(incoming, existing)
+                return true
+            }
+            if IsVariantBoundCompatible(incoming, existing) {
+                reconciled = JoinVariantBoundNullability(existing, incoming)
+                return true
+            }
+            return false
+        }
+        // Contravariant upper bounds: pick the narrower lower bound.
+        if IsVariantBoundCompatible(incoming, existing) {
+            reconciled = incoming
+            return true
+        }
+        if IsVariantBoundCompatible(existing, incoming) {
+            reconciled = existing
+            return true
+        }
+        return false
+    }
+
+    private func IsVariantBoundCompatible(from TypeSymbol, to TypeSymbol) bool {
+        let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(from)
+        let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(to)
+        if fromBare == nil || toBare == nil {
+            return false
+        }
+        var imageSet ReferenceImageSet? = nil
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(fromBare, out var fSet) {
+            imageSet = fSet
+        } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(toBare, out var tSet) {
+            imageSet = tSet
+        }
+        if imageSet == nil {
+            return false
+        }
+        let context = CreateImportContext(imageSet, fromBare)
+        if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, fromBare, context) ||
+            !MetadataAssignability.IsAssignableTo(imageSet, fromBare, toBare, context, allowNullableLift: false) {
+            return false
+        }
+        // Check nested contracts ignoring top-level Nullable->NotNull because JoinVariantBoundNullability lifts
+        // `string? + object` to `object?` (while still rejecting Platform->NotNull and nested mismatches).
+        let toLifted = JoinVariantBoundNullability(to, from)
+        return IsCovariantNullabilityCompatible(from, toLifted, requireReferenceTypeForVariance: true)
+    }
+
+    private func JoinVariantBoundNullability(wider TypeSymbol, narrower TypeSymbol) TypeSymbol {
+        let widerRef = wider.ReferenceNullability
+        let narrowerRef = narrower.ReferenceNullability
+        if widerRef == narrowerRef {
+            return wider
+        }
+        if narrowerRef == ReferenceNullabilityKind.Nullable && widerRef == ReferenceNullabilityKind.NotNull {
+            return TypeSymbol.JoinReferenceNullability(wider.StripReferenceNullability(deep: false), wider, narrower)
+        }
+        return wider
     }
 
     private func TryGetAnyArrayElementType(type TypeSymbol, @NotNullWhen(true) out elementType TypeSymbol?) bool {
