@@ -176,7 +176,9 @@ internal partial class DeclarationBinder {
                             out prerequisite,
                             nominalOnly: true
                         )
-                        if identity is StructSymbol sourceBase && sourceBase.IsClass && sourceBase.ClrType == nil {
+                        if identity is StructSymbol sourceBase &&
+                            sourceBase.IsClass &&
+                            !MetadataTypeSymbolQueries.IsImportedAggregate(sourceBase) {
                             symbol.SetBaseClass(sourceBase)
                         }
                     }
@@ -1180,7 +1182,7 @@ internal partial class DeclarationBinder {
                     // dedicated diagnostic instead of silently dropping it.
                     if !syntax.IsClass {
                         let resolvedIsInterface = resolved is InterfaceSymbol ||
-                            (resolved.ClrType != nil && resolved.ClrType.IsInterface)
+                            MetadataTypeSymbolQueries.IsImportedInterface(resolved)
                         if !resolvedIsInterface {
                             Diagnostics.ReportStructCannotHaveBaseClass(baseLocation, name, baseName)
                             continue
@@ -1201,7 +1203,9 @@ internal partial class DeclarationBinder {
                     }
                     // Imported semantic aggregates still follow CLR inheritance
                     // eligibility and constructor binding, not source `open` policy.
-                    if resolved is StructSymbol baseStruct && baseStruct.IsClass && baseStruct.ClrType == nil {
+                    if resolved is StructSymbol baseStruct &&
+                        baseStruct.IsClass &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(baseStruct) {
                         // Issue #949: reject genuine self-inheritance
                         // (`class A : A`, or the generic `class A[T] : A[T]`)
                         // where the type names itself as its OWN base class.
@@ -1240,10 +1244,9 @@ internal partial class DeclarationBinder {
                         baseClassSymbol = baseStruct
                         continue
                     }
-                    if resolved.ClrType != nil {
-                        let clrType = resolved.ClrType
-                        if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
-                            clrType,
+                    if DeclarationBinderHandleQueries.IsImportedBaseOrInterfaceCandidate(resolved) {
+                        if DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(
+                            resolved,
                             $scope.References,
                             out var missingBaseRef
                         ) {
@@ -1254,21 +1257,16 @@ internal partial class DeclarationBinder {
                             )
                             continue
                         }
-                        if clrType.IsGenericTypeDefinition {
-                            Diagnostics.ReportWrongTypeArgumentCount(
-                                baseLocation,
-                                baseName,
-                                clrType.GetGenericArguments().Length,
-                                0
-                            )
+                        if DeclarationBinderHandleQueries.TryGetOpenGenericArity(resolved, out var openGenericArity) {
+                            Diagnostics.ReportWrongTypeArgumentCount(baseLocation, baseName, openGenericArity, 0)
                             continue
                         }
-                        if clrType.IsInterface {
+                        if MetadataTypeSymbolQueries.IsImportedInterface(resolved) {
                             implementedClrInterfaces.Add(resolved)
                             continue
                         }
-                        if clrType.IsClass && !clrType.IsSealed {
-                            if !ImportedAssemblySemantics.IsInheritableClass(clrType) {
+                        if DeclarationBinderHandleQueries.IsImportedUnsealedClass(resolved) {
+                            if !DeclarationBinderHandleQueries.IsInheritableImportedClass(resolved, $scope.References) {
                                 Diagnostics.ReportBaseClassNotOpen(baseLocation, baseName)
                                 continue
                             }
@@ -2249,7 +2247,9 @@ internal partial class DeclarationBinder {
                                     parameter.Type
                                 )
                             }
-                            if inheritedDeclaringType == nil || inheritedDeclaringType.ClrType != nil {
+                            if inheritedDeclaringType == nil || MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
+                                inheritedDeclaringType
+                            ) {
                                 inheritedPositionalBuilder.Add(resolvedInheritedProperty)
                             }
                         }
@@ -5018,7 +5018,9 @@ internal partial class DeclarationBinder {
     }
 
     private func EnsureStructClosureFieldInitializersBound(type TypeSymbol, visited HashSet[StructSymbol]? = nil) {
-        if type is not StructSymbol structType || structType.IsClass || structType.ClrType != nil {
+        if type is not StructSymbol structType || structType.IsClass || MetadataTypeSymbolQueries.IsImportedAggregate(
+            structType
+        ) {
             return
         }
         let definition = structType.Definition ?? structType
@@ -5327,25 +5329,11 @@ internal partial class DeclarationBinder {
                 }
             }
             for ifaceSymbol in baseBinding.ImplementedClrInterfaces {
-                let declaredInterface = ifaceSymbol.ClrType
-                if declaredInterface?.IsInterface != true {
-                    continue
-                }
-                let interfaces = List[Type]{declaredInterface}
-                interfaces.AddRange(declaredInterface.GetInterfaces())
-                for clrInterface in interfaces {
-                    let containingType = if object.ReferenceEquals(clrInterface, declaredInterface) {
-                        ifaceSymbol
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(clrInterface, NullabilityFreeReason.TypeStructure)
-                    }
-                    for interfaceEvent in clrInterface.GetEvents(
-                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    ) {
-                        if interfaceEvent.Name == eventName {
-                            Consider(MemberLookup.GetClrEventHandlerTypeSymbol(containingType, interfaceEvent))
-                        }
-                    }
+                for handler in DeclarationBinderHandleQueries.EnumerateImportedInterfaceEventHandlerTypes(
+                    ifaceSymbol,
+                    eventName
+                ) {
+                    Consider(handler)
                 }
             }
             return if ambiguous {
@@ -5362,10 +5350,7 @@ internal partial class DeclarationBinder {
             if left is DelegateTypeSymbol && right is DelegateTypeSymbol {
                 return TypeSignaturesEquivalent(left, right)
             }
-            return left?.ClrType != nil && right?.ClrType != nil && ClrTypeUtilities.AreSame(
-                left.ClrType,
-                right.ClrType
-            )
+            return DeclarationBinderHandleQueries.AreSameImportedType(left, right)
         }
 
         /// Issue #2111: builds the synthetic static function used as the

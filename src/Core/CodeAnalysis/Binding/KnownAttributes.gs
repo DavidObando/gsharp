@@ -50,41 +50,57 @@ internal shared class KnownAttributes {
         return clrType?.FullName != nil && ReservedForCompilerNames.Contains(clrType.FullName!!)
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is one of the
+    /// attributes ADR-0047 §6 reserves for compiler synthesis.
+    /// @param attributeType The resolved attribute type symbol, or `null`.
+    /// @returns `true` if the attribute is reserved for the compiler.
+    func IsReservedForCompiler(attributeType TypeSymbol?) bool -> MetadataTypeSymbolQueries.TryGetFullName(
+        attributeType,
+        out var fullName
+    ) &&
+        ReservedForCompilerNames.Contains(fullName)
+
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.ObsoleteAttribute).
+    func IsObsoleteType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(ObsoleteAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.ObsoleteAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[Obsolete]`.
-    func IsObsolete(attribute BoundAttribute?) bool {
-        return attribute?.AttributeType?.ClrType.IsSameAs(typeof(ObsoleteAttribute)) == true
-    }
+    func IsObsolete(attribute BoundAttribute?) bool -> IsObsoleteType(attribute?.AttributeType)
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.CallerLineNumberAttribute).
-    func IsCallerLineNumber(attribute BoundAttribute?) bool -> attribute
-        ?.AttributeType
-        ?.ClrType
-        .IsSameAs(typeof(CallerLineNumberAttribute)) == true
+    func IsCallerLineNumber(attribute BoundAttribute?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attribute?.AttributeType,
+        typeof(CallerLineNumberAttribute)
+    )
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.CallerFilePathAttribute).
-    func IsCallerFilePath(attribute BoundAttribute?) bool -> attribute
-        ?.AttributeType
-        ?.ClrType
-        .IsSameAs(typeof(CallerFilePathAttribute)) == true
+    func IsCallerFilePath(attribute BoundAttribute?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attribute?.AttributeType,
+        typeof(CallerFilePathAttribute)
+    )
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.CallerMemberNameAttribute).
-    func IsCallerMemberName(attribute BoundAttribute?) bool -> attribute
-        ?.AttributeType
-        ?.ClrType
-        .IsSameAs(typeof(CallerMemberNameAttribute)) == true
+    func IsCallerMemberName(attribute BoundAttribute?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attribute?.AttributeType,
+        typeof(CallerMemberNameAttribute)
+    )
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute).
-    func IsCallerArgumentExpression(attribute BoundAttribute?) bool -> attribute
-        ?.AttributeType
-        ?.ClrType
-        .IsSameAs(typeof(CallerArgumentExpressionAttribute)) == true
+    func IsCallerArgumentExpression(attribute BoundAttribute?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attribute?.AttributeType,
+        typeof(CallerArgumentExpressionAttribute)
+    )
 
     /// Extracts the custom indexer name from `@IndexerName("...")`, when present.
     func TryGetIndexerName(attributes ImmutableArray[BoundAttribute], @NotNullWhen(true) out name string?) bool {
@@ -93,7 +109,10 @@ internal shared class KnownAttributes {
             return false
         }
         for attribute in attributes {
-            if attribute.AttributeType?.ClrType.IsSameAs(typeof(IndexerNameAttribute)) == true &&
+            if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                attribute.AttributeType,
+                typeof(IndexerNameAttribute)
+            ) &&
                 attribute.GetConstructorArgument(0, "indexerName")?.Value is string indexerName &&
                 indexerName.Length > 0 {
                 name = indexerName
@@ -116,13 +135,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(DllImportAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.DllImportAttribute).
+    func IsDllImportType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(DllImportAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.DllImportAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[DllImport]`.
-    func IsDllImport(attribute BoundAttribute?) bool {
-        return IsDllImport(attribute?.AttributeType?.ClrType)
-    }
+    func IsDllImport(attribute BoundAttribute?) bool -> IsDllImportType(attribute?.AttributeType)
 
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.NotNullWhenAttribute).
@@ -135,13 +159,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(NotNullWhenAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Diagnostics.CodeAnalysis.NotNullWhenAttribute).
+    func IsNotNullWhenType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(NotNullWhenAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.NotNullWhenAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[NotNullWhen]`.
-    func IsNotNullWhen(attribute BoundAttribute?) bool {
-        return IsNotNullWhen(attribute?.AttributeType?.ClrType)
-    }
+    func IsNotNullWhen(attribute BoundAttribute?) bool -> IsNotNullWhenType(attribute?.AttributeType)
 
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute).
@@ -151,13 +180,17 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(MaybeNullWhenAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute).
+    func IsMaybeNullWhenType(
+        attributeType TypeSymbol?
+    ) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(MaybeNullWhenAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[MaybeNullWhen]`.
-    func IsMaybeNullWhen(attribute BoundAttribute?) bool {
-        return IsMaybeNullWhen(attribute?.AttributeType?.ClrType)
-    }
+    func IsMaybeNullWhen(attribute BoundAttribute?) bool -> IsMaybeNullWhenType(attribute?.AttributeType)
 
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute).
@@ -169,13 +202,17 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(MemberNotNullAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute).
+    func IsMemberNotNullType(
+        attributeType TypeSymbol?
+    ) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(MemberNotNullAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[MemberNotNull]`.
-    func IsMemberNotNull(attribute BoundAttribute?) bool {
-        return IsMemberNotNull(attribute?.AttributeType?.ClrType)
-    }
+    func IsMemberNotNull(attribute BoundAttribute?) bool -> IsMemberNotNullType(attribute?.AttributeType)
 
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute).
@@ -185,13 +222,16 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(MemberNotNullWhenAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute).
+    func IsMemberNotNullWhenType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(MemberNotNullWhenAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[MemberNotNullWhen]`.
-    func IsMemberNotNullWhen(attribute BoundAttribute?) bool {
-        return IsMemberNotNullWhen(attribute?.AttributeType?.ClrType)
-    }
+    func IsMemberNotNullWhen(attribute BoundAttribute?) bool -> IsMemberNotNullWhenType(attribute?.AttributeType)
 
     /// Extracts the `returnValue` boolean from a `[NotNullWhen(...)]`
     /// application. The single positional argument is the boolean trigger
@@ -328,13 +368,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(EnumeratorCancellationAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.EnumeratorCancellationAttribute).
+    func IsEnumeratorCancellationType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(EnumeratorCancellationAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.EnumeratorCancellationAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[EnumeratorCancellation]`.
-    func IsEnumeratorCancellation(attribute BoundAttribute?) bool {
-        return IsEnumeratorCancellation(attribute?.AttributeType?.ClrType)
-    }
+    func IsEnumeratorCancellation(attribute BoundAttribute?) bool -> IsEnumeratorCancellationType(
+        attribute?.AttributeType
+    )
 
     /// Returns the first `[EnumeratorCancellation]` attribute in
     /// [`attributes`](paramref), or `null` if none is present.
@@ -365,13 +410,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(ConditionalAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Diagnostics.ConditionalAttribute).
+    func IsConditionalType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(ConditionalAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Diagnostics.ConditionalAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[Conditional]`.
-    func IsConditional(attribute BoundAttribute?) bool {
-        return IsConditional(attribute?.AttributeType?.ClrType)
-    }
+    func IsConditional(attribute BoundAttribute?) bool -> IsConditionalType(attribute?.AttributeType)
 
     /// Returns `true` when any attribute in [`attributes`](paramref)
     /// is (cref:System.Diagnostics.ConditionalAttribute). Used by the
@@ -471,13 +521,35 @@ internal shared class KnownAttributes {
         default: false
     }
 
+    /// ADR-0184 / issue #376: returns `true` when [`attributeType`](paramref)
+    /// is (cref:System.Diagnostics.CodeAnalysis.UnscopedRefAttribute) from a platform assembly.
+    func IsUnscopedRefType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(UnscopedRefAttribute),
+        requireRuntimeIdentity: true
+    )
+
+    /// Returns whether [`attributeType`](paramref) is the runtime `ScopedRefAttribute`.
+    func IsScopedRefType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(ScopedRefAttribute),
+        requireRuntimeIdentity: true
+    )
+
+    /// Returns whether [`attributeType`](paramref) is the runtime `RefSafetyRulesAttribute`.
+    func IsRefSafetyRulesType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(ScopedRefAttribute),
+        "System.Runtime.CompilerServices.RefSafetyRulesAttribute",
+        requireRuntimeIdentity: true
+    )
+
     /// ADR-0184 / issue #376: returns `true` when [`attribute`](paramref)
     /// is (cref:System.Diagnostics.CodeAnalysis.UnscopedRefAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[UnscopedRef]`.
-    func IsUnscopedRef(attribute BoundAttribute?) bool {
-        return IsUnscopedRef(attribute?.AttributeType?.ClrType)
-    }
+    func IsUnscopedRef(attribute BoundAttribute?) bool -> IsUnscopedRefType(attribute?.AttributeType)
 
     /// ADR-0184 / issue #376: returns `true` when the bound attribute list
     /// carries `@UnscopedRef`, which lifts the implicit `scoped` on a
@@ -523,7 +595,10 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr?.AttributeType?.ClrType.IsSameAs(typeof(AllowNullAttribute)) == true {
+            if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                attr?.AttributeType,
+                typeof(AllowNullAttribute)
+            ) {
                 return true
             }
         }
@@ -744,8 +819,16 @@ internal shared class KnownAttributes {
             }
             return
         }
-        let clr Type? = attributeType.ClrType
-        if clr == nil {
+        if DeclarationBinderHandleQueries.TryReadAttributeUsageFromMetadata(
+            attributeType,
+            out var mdValidOn,
+            out var mdAllowMultiple
+        ) {
+            validOn = mdValidOn
+            allowMultiple = mdAllowMultiple
+            return
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(attributeType, out var clr) {
             return
         }
         // Attribute types may be loaded through a MetadataLoadContext (reference
@@ -822,7 +905,10 @@ internal shared class KnownAttributes {
             return false
         }
         for attr in attributes {
-            if attr?.AttributeType?.ClrType.IsSameAs(typeof(AttributeUsageAttribute)) != true {
+            if !DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                attr?.AttributeType,
+                typeof(AttributeUsageAttribute)
+            ) {
                 continue
             }
             if attr.GetConstructorArgument(0, "validOn") is {} validOnArgument &&
@@ -956,13 +1042,17 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(LibraryImportAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.LibraryImportAttribute).
+    func IsLibraryImportType(
+        attributeType TypeSymbol?
+    ) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(LibraryImportAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.LibraryImportAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[LibraryImport]`.
-    func IsLibraryImport(attribute BoundAttribute?) bool {
-        return IsLibraryImport(attribute?.AttributeType?.ClrType)
-    }
+    func IsLibraryImport(attribute BoundAttribute?) bool -> IsLibraryImportType(attribute?.AttributeType)
 
     /// Returns `true` for a method attribute whose semantics belong on
     /// the hidden native entry point synthesized for `@LibraryImport`.
@@ -970,8 +1060,13 @@ internal shared class KnownAttributes {
     /// @param attribute A bound method attribute.
     /// @returns `true` for an attribute forwarded to the inner P/Invoke.
     func IsLibraryImportInnerMethodAttribute(attribute BoundAttribute?) bool {
-        let clrType Type? = attribute?.AttributeType?.ClrType
-        return clrType.IsSameAs(typeof(SuppressGCTransitionAttribute)) || clrType.IsSameAs(
+        let attrType = attribute?.AttributeType
+        return DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+            attrType,
+            typeof(SuppressGCTransitionAttribute)
+        ) ||
+            DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+            attrType,
             typeof(DefaultDllImportSearchPathsAttribute)
         )
     }
@@ -1004,13 +1099,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(UnmanagedFunctionPointerAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.UnmanagedFunctionPointerAttribute).
+    func IsUnmanagedFunctionPointerType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(attributeType, typeof(UnmanagedFunctionPointerAttribute))
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.UnmanagedFunctionPointerAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[UnmanagedFunctionPointer]`.
-    func IsUnmanagedFunctionPointer(attribute BoundAttribute?) bool {
-        return IsUnmanagedFunctionPointer(attribute?.AttributeType?.ClrType)
-    }
+    func IsUnmanagedFunctionPointer(attribute BoundAttribute?) bool -> IsUnmanagedFunctionPointerType(
+        attribute?.AttributeType
+    )
 
     /// Finds the first `@UnmanagedFunctionPointer(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is
@@ -1042,13 +1142,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(StructLayoutAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.StructLayoutAttribute).
+    func IsStructLayoutType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(StructLayoutAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.StructLayoutAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[StructLayout]`.
-    func IsStructLayout(attribute BoundAttribute?) bool {
-        return IsStructLayout(attribute?.AttributeType?.ClrType)
-    }
+    func IsStructLayout(attribute BoundAttribute?) bool -> IsStructLayoutType(attribute?.AttributeType)
 
     /// Finds the first `@StructLayout(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is present
@@ -1079,13 +1184,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(FieldOffsetAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.FieldOffsetAttribute).
+    func IsFieldOffsetType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(FieldOffsetAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.FieldOffsetAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[FieldOffset]`.
-    func IsFieldOffset(attribute BoundAttribute?) bool {
-        return IsFieldOffset(attribute?.AttributeType?.ClrType)
-    }
+    func IsFieldOffset(attribute BoundAttribute?) bool -> IsFieldOffsetType(attribute?.AttributeType)
 
     /// Finds the first `@FieldOffset(N)` attribute on
     /// [`attributes`](paramref), or `null` when none is present.
@@ -1143,13 +1253,19 @@ internal shared class KnownAttributes {
         return clrType?.FullName == "System.Runtime.CompilerServices.MethodImplAttribute"
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.MethodImplAttribute).
+    func IsMethodImplType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(MethodImplAttribute),
+        "System.Runtime.CompilerServices.MethodImplAttribute"
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.CompilerServices.MethodImplAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[MethodImpl]`.
-    func IsMethodImpl(attribute BoundAttribute?) bool {
-        return IsMethodImpl(attribute?.AttributeType?.ClrType)
-    }
+    func IsMethodImpl(attribute BoundAttribute?) bool -> IsMethodImplType(attribute?.AttributeType)
 
     /// Finds the first `@MethodImpl(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is present.
@@ -1232,13 +1348,18 @@ internal shared class KnownAttributes {
         return clrType.IsSameAs(typeof(MarshalAsAttribute))
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.MarshalAsAttribute).
+    func IsMarshalAsType(attributeType TypeSymbol?) bool -> DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(MarshalAsAttribute)
+    )
+
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.Runtime.InteropServices.MarshalAsAttribute).
     /// @param attribute A bound attribute application.
     /// @returns `true` when the attribute is `[MarshalAs]`.
-    func IsMarshalAs(attribute BoundAttribute?) bool {
-        return IsMarshalAs(attribute?.AttributeType?.ClrType)
-    }
+    func IsMarshalAs(attribute BoundAttribute?) bool -> IsMarshalAsType(attribute?.AttributeType)
 
     /// Finds the first `@MarshalAs(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is present

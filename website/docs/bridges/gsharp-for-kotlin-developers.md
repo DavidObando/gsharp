@@ -10,6 +10,51 @@ G# will look familiar in places: data classes, nullable types, explicit read-onl
 
 Start with [installation](../getting-started/install.md), then use this guide to translate concepts rather than mechanically translating source.
 
+## At a glance: G# vs Kotlin
+
+<Tabs groupId="kotlin-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Greeting.gs"
+package Acme.Greeting
+
+import System
+
+data class Profile(Name string, Bio string?)
+
+func summarize(profile Profile) string {
+    let bio = profile.Bio ?? "No bio yet"
+    return "${profile.Name}: $bio"
+}
+
+let ada = Profile("Ada", nil)
+let updated = ada with{Bio = "Builds compilers on .NET"}
+Console.WriteLine(summarize(updated))
+```
+
+</TabItem>
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin title="Greeting.kt"
+package acme.greeting
+
+data class Profile(val name: String, val bio: String?)
+
+fun summarize(profile: Profile): String {
+    val bio = profile.bio ?: "No bio yet"
+    return "${profile.name}: $bio"
+}
+
+fun main() {
+    val ada = Profile("Ada", null)
+    val updated = ada.copy(bio = "Builds compilers on the JVM")
+    println(summarize(updated))
+}
+```
+
+</TabItem>
+</Tabs>
+
 ## The essentials at a glance
 
 | Kotlin | G# | What to notice |

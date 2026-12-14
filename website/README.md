@@ -114,6 +114,7 @@ Release changes must keep `src/data/release.json`, SDK pins, matching snapshot i
 ```bash
 python3 website/tests/verify-concurrency-patterns.py --race
 python3 website/tests/verify-swift.py
+python3 website/tests/verify-go.py
 python3 -m unittest discover -s website/tests -p test_concurrency_snapshot.py
 ```
 

@@ -2400,7 +2400,10 @@ internal shared class ConversionMetadataHelpers {
         } else {
             bareSource
         }
-        // Check self + base-class chain.
+        // Check self + base-class chain, applying declared `[Nullable]` / `[NullableContext]`
+        // annotations on every inheritance edge (`TypeDef` for base types, `InterfaceImpl` for
+        // interfaces) so e.g. `Rows<T> : List<string?>` and `IStrings : IEnumerable<string?>`
+        // preserve their nullable element contracts (#4321).
         let visitedBases = List[TypeSymbol]()
         var current TypeSymbol? = effectiveSource
         while current != nil {
@@ -2432,25 +2435,180 @@ internal shared class ConversionMetadataHelpers {
                 results.Add(con.TypeArguments)
             }
             if unwrapped is MetadataTypeSymbol || unwrapped is ConstructedMetadataTypeSymbol {
-                current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, unwrapped, context)
+                current = GetAnnotatedSubstitutedBaseType(set, unwrapped, context)
             } else if unwrapped is StructSymbol sourceStruct {
                 current = sourceStruct.BaseClass ?? sourceStruct.ImportedBaseType
             } else {
                 break
             }
         }
-        // Check transitive interface closure when target is an interface.
+        // Check transitive interface closure when target is an interface, preserving declared
+        // nullability on every `InterfaceImpl` row along the hierarchy.
         if targetDefinition.IsInterface {
-            let interfaces = MetadataAssignability.GetAllInterfaces(set, effectiveSource, context)
-            for iface in interfaces {
-                let unwrappedIface = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface)
-                if unwrappedIface is ConstructedMetadataTypeSymbol conIface &&
-                    MetadataTypeSymbolQueries.AreSameDefinition(conIface.Definition, targetDefinition) {
-                    results.Add(conIface.TypeArguments)
+            let visitedIfaces = List[TypeSymbol]()
+            let queue = Queue[TypeSymbol]()
+            for level in visitedBases {
+                queue.Enqueue(level)
+            }
+            while queue.Count > 0 {
+                let node = queue.Dequeue()
+                let directIfaces = GetAnnotatedSubstitutedDirectInterfaces(set, node, context)
+                for iface in directIfaces {
+                    var unwrappedIface = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface)
+                    if unwrappedIface == nil {
+                        continue
+                    }
+                    if unwrappedIface is ImportedTypeSymbol {
+                        if !TryNormalizeForImageSet(set, context, unwrappedIface, out var verifiedIface) {
+                            continue
+                        }
+                        unwrappedIface = verifiedIface
+                    }
+                    var seenIface = false
+                    for prev in visitedIfaces {
+                        if MetadataAssignability.AreStructurallyEqual(set, prev, unwrappedIface, context) &&
+                            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(prev, unwrappedIface) &&
+                            HaveMatchingTopLevelArgNullability(prev, unwrappedIface) {
+                            seenIface = true
+                            break
+                        }
+                    }
+                    if seenIface {
+                        continue
+                    }
+                    visitedIfaces.Add(unwrappedIface)
+                    if unwrappedIface is ConstructedMetadataTypeSymbol conIface &&
+                        MetadataTypeSymbolQueries.AreSameDefinition(conIface.Definition, targetDefinition) {
+                        results.Add(conIface.TypeArguments)
+                    }
+                    queue.Enqueue(unwrappedIface)
                 }
             }
         }
         return results
+    }
+
+    private func HaveMatchingTopLevelArgNullability(left TypeSymbol, right TypeSymbol) bool {
+        if left is ConstructedMetadataTypeSymbol lCon && right is ConstructedMetadataTypeSymbol rCon {
+            if lCon.TypeArguments.Length != rCon.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < lCon.TypeArguments.Length; i++ {
+                if lCon.TypeArguments[i].ReferenceNullability != rCon.TypeArguments[i].ReferenceNullability ||
+                    !HaveMatchingTopLevelArgNullability(lCon.TypeArguments[i], rCon.TypeArguments[i]) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func GetAnnotatedSubstitutedBaseType(
+        set ReferenceImageSet,
+        owner TypeSymbol,
+        context CompilationImportContext
+    ) TypeSymbol? {
+        var def MetadataTypeSymbol? = nil
+        var typeArgs = ImmutableArray[TypeSymbol].Empty
+        if owner is MetadataTypeSymbol md {
+            def = md
+        } else if owner is ConstructedMetadataTypeSymbol con {
+            def = con.Definition
+            typeArgs = con.TypeArguments
+        } else {
+            return nil
+        }
+        let rawBase = def.BaseType
+        if rawBase == nil || rawBase is MissingTypeSymbol {
+            return nil
+        }
+        let holders = MetadataNullability.ContextHolders(def.Module, default(EntityHandle), def.Handle)
+        let baseFlags = MetadataNullability.ReadFlags(def.Module, def.Handle, holders)
+        let typeMap = MetadataTypeMap.ForType(def, typeArgs)
+        return MetadataNullability
+            .ApplyPositionSubstituted(set, rawBase, baseFlags, typeMap, liftNullDefault: false, context)
+            .StripTopLevelPlatform()
+            .StripTopLevelReferenceNullability()
+    }
+
+    private func GetAnnotatedSubstitutedDirectInterfaces(
+        set ReferenceImageSet,
+        owner TypeSymbol,
+        context CompilationImportContext
+    ) List[TypeSymbol] {
+        let result = List[TypeSymbol]()
+        if owner is MetadataTypeSymbol || owner is ConstructedMetadataTypeSymbol {
+            var def MetadataTypeSymbol
+            var typeArgs = ImmutableArray[TypeSymbol].Empty
+            if owner is MetadataTypeSymbol md {
+                def = md
+            } else {
+                let con = cast[ConstructedMetadataTypeSymbol](owner)
+                def = con.Definition
+                typeArgs = con.TypeArguments
+            }
+            let directIfaces = def.Interfaces
+            if directIfaces.IsEmpty {
+                return result
+            }
+            let module = def.Module
+            let implHandles = module.Reader.GetTypeDefinition(def.Handle).GetInterfaceImplementations()
+            let holders = MetadataNullability.ContextHolders(module, default(EntityHandle), def.Handle)
+            let typeMap = MetadataTypeMap.ForType(def, typeArgs)
+            var idx = 0
+            for implHandle in implHandles {
+                if idx >= directIfaces.Length {
+                    break
+                }
+                let rawIface = directIfaces[idx]
+                idx++
+                if rawIface is MissingTypeSymbol {
+                    continue
+                }
+                let ifaceFlags = MetadataNullability.ReadFlags(module, implHandle, holders)
+                let applied = MetadataNullability
+                    .ApplyPositionSubstituted(set, rawIface, ifaceFlags, typeMap, liftNullDefault: false, context)
+                    .StripTopLevelPlatform()
+                    .StripTopLevelReferenceNullability()
+                result.Add(applied)
+            }
+            return result
+        }
+        if owner is StructSymbol srcStruct {
+            if !srcStruct.Interfaces.IsDefaultOrEmpty {
+                for si in srcStruct.Interfaces {
+                    result.Add(si)
+                }
+            }
+            if !srcStruct.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                for ci in srcStruct.ImplementedClrInterfaces {
+                    result.Add(ci)
+                }
+            }
+            return result
+        }
+        if owner is InterfaceSymbol srcIface {
+            if !srcIface.BaseInterfaces.IsDefaultOrEmpty {
+                for bi in srcIface.BaseInterfaces {
+                    result.Add(bi)
+                }
+            }
+            if !srcIface.BaseClrInterfaces.IsDefaultOrEmpty {
+                for bci in srcIface.BaseClrInterfaces {
+                    result.Add(bci)
+                }
+            }
+            return result
+        }
+        if owner is MetadataArrayTypeSymbol ||
+            owner is SliceTypeSymbol ||
+            owner is ArrayTypeSymbol ||
+            owner is RectangularArrayTypeSymbol {
+            for arrIface in MetadataAssignability.GetAllInterfaces(set, owner, context) {
+                result.Add(arrIface)
+            }
+        }
+        return result
     }
 
     /// Extracts the `Invoke` signature and parameter/return `RefKind`s of a handle-backed delegate symbol.

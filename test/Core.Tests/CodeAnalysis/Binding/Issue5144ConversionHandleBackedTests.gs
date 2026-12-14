@@ -2919,6 +2919,92 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 21. Round-13 Copilot review regressions:
+    //     - 4907074767: `map[T, int32]` (in-scope type param T) rejects unrelated external
+    //       `System.Collections.Generic.IDictionary<T, int32>` while accepting corelib `IDictionary<T, int32>`
+    //     - 4907074790: Inherited base & interface nullability preserved across `Rows<T> : List<string?>`,
+    //       `IStrings : IEnumerable<string?>`, and transitive `IStringsChild : IStrings` (#4321)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round13Regressions_MapExternalIDictionary_And_InheritedBaseInterfaceNullability() {
+        using let fixtureA = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace R13Lib {\n" +
+                "    public class Rows<T> : List<string?> {}\n" +
+                "    public interface IStrings : IEnumerable<string?> {}\n" +
+                "    public interface IStringsChild : IStrings {}\n" +
+                "}\n",
+            assemblyName: "R13AsmA"
+        )
+        using let fixtureFakeDict = CSharpFixture(
+            "namespace System.Collections.Generic {\n" + "    public interface IDictionary<TKey, TValue> {}\n" + "}\n",
+            assemblyName: "R13FakeDictAsm"
+        )
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolverA = ReferenceResolver.WithReferences([]string{fixtureA.AssemblyPath})
+        using let resolverFake = ReferenceResolver.WithReferences([]string{fixtureFakeDict.AssemblyPath})
+
+        let setA = resolverA.ImageSet!!
+        let modA = setA.FindModule("R13AsmA")!!
+        let rowsDef = RequireType(modA, "R13Lib.Rows`1")
+        let iStrings = RequireType(modA, "R13Lib.IStrings")
+        let iStringsChild = RequireType(modA, "R13Lib.IStringsChild")
+        let listDef = RequireWellKnown(setA, "System.Collections.Generic.List`1")
+        let ienumDef = RequireWellKnown(setA, "System.Collections.Generic.IEnumerable`1")
+        let idictDef = RequireWellKnown(setA, "System.Collections.Generic.IDictionary`2")
+        let int32Meta = RequireWellKnown(setA, "System.Int32")
+        let stringMeta = RequireWellKnown(setA, "System.String")
+
+        // 4907074767: `map[T, int32]` with in-scope `T` MUST reject external `R13FakeDictAsm::IDictionary<T, int32>`
+        // while accepting core-library `IDictionary<T, int32>`.
+        let tpProgram = BindProgram("package ConsumerR13\npublic func Dummy[T](x T) T -> x\n", resolverA)
+        let tp = tpProgram.Functions.Keys.Single((f FunctionSymbol) -> f.Name == "Dummy").TypeParameters[0]
+        let openMap = MapTypeSymbol.Get(tp, TypeSymbol.Int32)
+        let setFake = resolverFake.ImageSet!!
+        let fakeIDictDef = RequireType(
+            setFake.FindModule("R13FakeDictAsm")!!,
+            "System.Collections.Generic.IDictionary`2"
+        )
+        let fakeCtx = CompilationImportContext(setFake)
+        let fakeIDictOfTInt = fakeCtx.GetConstructed(
+            fakeIDictDef,
+            ImmutableArray.Create[TypeSymbol](tp, TypeSymbol.Int32)
+        )
+        let coreCtx = CompilationImportContext(setA)
+        let coreIDictOfTInt = coreCtx.GetConstructed(idictDef, ImmutableArray.Create[TypeSymbol](tp, TypeSymbol.Int32))
+
+        Assert.False(Conversion.Classify(openMap, fakeIDictOfTInt).IsImplicit)
+        Assert.True(Conversion.Classify(openMap, coreIDictOfTInt).IsImplicit)
+
+        // 4907074790: inherited base (`Rows<T> : List<string?>`) and interface (`IStrings : IEnumerable<string?>`,
+        // `IStringsChild : IStrings`) preserve nullable element annotations during hierarchy projection.
+        let rowsOfInt = setA.GetConstructed(rowsDef, ImmutableArray.Create[TypeSymbol](int32Meta))
+        let metaListStr = setA.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let metaListNullStr = setA.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+        let metaIEnumStr = setA.GetConstructed(ienumDef, ImmutableArray.Create[TypeSymbol](stringMeta))
+        let metaIEnumNullStr = setA.GetConstructed(
+            ienumDef,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringMeta))
+        )
+
+        Assert.False(Conversion.Classify(rowsOfInt, metaListStr).IsImplicit)
+        Assert.True(Conversion.Classify(rowsOfInt, metaListNullStr).IsImplicit)
+        Assert.False(Conversion.Classify(rowsOfInt, metaIEnumStr).IsImplicit)
+        Assert.True(Conversion.Classify(rowsOfInt, metaIEnumNullStr).IsImplicit)
+
+        Assert.False(Conversion.Classify(iStrings, metaIEnumStr).IsImplicit)
+        Assert.True(Conversion.Classify(iStrings, metaIEnumNullStr).IsImplicit)
+        Assert.False(Conversion.Classify(iStringsChild, metaIEnumStr).IsImplicit)
+        Assert.True(Conversion.Classify(iStringsChild, metaIEnumNullStr).IsImplicit)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

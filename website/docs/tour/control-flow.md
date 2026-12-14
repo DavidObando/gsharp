@@ -13,18 +13,12 @@ G# uses `if`, `switch`, `for`, `while`, and `do`-`while` for ordinary control fl
 
 `if` conditions are expressions and blocks use braces.
 
-```gsharp title="If.gs"
-package Tour.ControlFlow.If
-
-import System
-
-func Main() {
-    let n = 7
-    if n > 0 {
-        Console.WriteLine("positive")
-    } else {
-        Console.WriteLine("zero or negative")
-    }
+```gsharp
+let n = 7
+if n > 0 {
+    Console.WriteLine("positive")
+} else {
+    Console.WriteLine("zero or negative")
 }
 ```
 
@@ -377,6 +371,8 @@ switch 1 {
 }
 ```
 
+<CodeOutput>
+
 ```text
 one/two/end
 two/end
@@ -384,6 +380,8 @@ end
 selected
 explicit target
 ```
+
+</CodeOutput>
 
 The constant switch enters `case 99` even though `1` does not match it, then exits because that body has no `fallthrough`. `GS0168` reports invalid placement, `GS0533` reports a final-arm use, and `GS0534` reports a destination with pattern bindings or a guard. This is a switch-statement feature, not a switch-expression arm value.
 

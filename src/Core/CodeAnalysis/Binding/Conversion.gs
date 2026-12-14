@@ -8193,11 +8193,17 @@ class Conversion {
             typeArguments = ImmutableArray[TypeSymbol].Empty
             let unwrapped = ConversionMetadataHelpers.StripModifiers(type?.StripNullabilityAnnotation())
             if unwrapped is ConstructedMetadataTypeSymbol constructedMeta {
+                if !ConversionMetadataHelpers.IsCoreLibrarySymbol(constructedMeta.Definition) {
+                    return false
+                }
                 openDefinitionName = constructedMeta.Definition.FullName
                 typeArguments = constructedMeta.TypeArguments
                 return !string.IsNullOrEmpty(openDefinitionName) && !typeArguments.IsDefaultOrEmpty
             }
             if unwrapped is not ImportedTypeSymbol imported {
+                return false
+            }
+            if !ConversionMetadataHelpers.IsCoreLibrarySymbol(imported) {
                 return false
             }
             var openDefinition Type? = imported.OpenDefinition

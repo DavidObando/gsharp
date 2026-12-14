@@ -16,20 +16,21 @@ async function expectThemeTokensApplied(
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator('body')).toHaveCSS(
     'color',
-    colorScheme === 'dark' ? 'rgb(242, 237, 232)' : 'rgb(36, 33, 38)',
+    colorScheme === 'dark' ? 'rgb(241, 245, 249)' : 'rgb(15, 23, 42)',
   );
   // Linux WebKit can leave the article or dialog subtree styled with the other
   // theme's tokens for a couple of seconds after load or theme switch, even
   // though data-theme and <body> are already correct (the CI trace shows the
-  // article text painted #242126 on #19181c and the search dialog painted
-  // #aa3024 on #222126, then correcting itself).
+  // article text painted the light text color on the dark canvas and the search
+  // dialog painted the light primary color on the dark surface, then correcting
+  // itself).
   // axe must not sample that window, so wait until no text-bearing element
   // rendered on the page reads (as axe does) the other theme's text or primary
   // colour, and the article/dialog roots resolve the root's theme tokens.
   const staleColors =
     colorScheme === 'dark'
-      ? ['rgb(36, 33, 38)', 'rgb(170, 48, 36)']
-      : ['rgb(242, 237, 232)'];
+      ? ['rgb(15, 23, 42)', 'rgb(201, 51, 22)']
+      : ['rgb(241, 245, 249)'];
   await expect
     .poll(
       () =>
@@ -94,9 +95,40 @@ test('home, examples, and primary navigation', async ({page}) => {
     'href',
     '/gsharp/docs/getting-started/install',
   );
+  await expect(page.locator('header')).toContainText('release.gs');
+  await expect(page.locator('header')).toContainText('G# (v1.0)');
+  await page.getByRole('tab', {name: 'Useful data', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('point.gs');
+  await expect(page.getByRole('tabpanel')).not.toContainText('release.gs');
   await page.getByRole('tab', {name: 'Structured concurrency', exact: true}).click();
   await expect(page.getByRole('tabpanel')).toContainText('Start together. Finish together.');
   await expect(page.getByRole('tabpanel')).toContainText('42');
+  const vsCSharp = page.getByRole('tabpanel').getByRole('button', {name: 'vs C#', exact: true});
+  await vsCSharp.click();
+  await vsCSharp.hover();
+  await expect(vsCSharp).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(page.getByRole('tabpanel')).toContainText('Channel.CreateBounded');
+  await expect(page.getByRole('tabpanel')).toContainText('Expected G# output');
+  await page.getByRole('tabpanel').getByRole('button', {name: 'vs Go', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).toContainText('sync.WaitGroup');
+  await page.getByRole('tabpanel').getByRole('button', {name: 'G#', exact: true}).click();
+  await expect(page.getByRole('tabpanel')).not.toContainText('sync.WaitGroup');
+  await expect(page.getByRole('link', {name: 'Tour', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/docs/tour',
+  );
+  await expect(page.getByRole('link', {name: 'Showcase', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/showcase',
+  );
+  await expect(page.getByRole('link', {name: 'Concurrency', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/concurrency',
+  );
+  await expect(page.getByRole('link', {name: 'Explore the showcase', exact: true})).toHaveAttribute(
+    'href',
+    '/gsharp/showcase',
+  );
   await page.getByRole('tab', {name: '.NET libraries', exact: true}).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', {name: 'Structured concurrency', exact: true})).toBeFocused();
@@ -201,11 +233,11 @@ test('released, archived, and Next routes retain their own installation guidance
     if (sdk) await expect(page.locator('article')).toContainText(`Gsharp.NET.Sdk/${sdk}`);
   }
   await page.goto('trail');
-  await expect(page.getByText('Historical capture:', {exact: false})).toContainText(
-    'extension gsharplang.vscode-gsharp 0.4.591',
+  await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
+    `gsharplang.vscode-gsharp ${release.version}`,
   );
-  await expect(page.getByText('Historical capture:', {exact: false})).toContainText(
-    `independently executed with G# SDK ${release.version}`,
+  await expect(page.getByText('Captured in Visual Studio Code', {exact: false})).toContainText(
+    `G# SDK ${release.version}`,
   );
 });
 
@@ -259,6 +291,7 @@ test('local search is lazy, version-aware, and keyboard accessible', async ({pag
 test('search failures provide a usable fallback', async ({page}) => {
   await page.route('**/pagefind/**', (route) => route.abort());
   await page.goto('./');
+  await expectHydrated(page);
   await page.getByRole('button', {name: 'Search documentation', exact: true}).click();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Search is unavailable');
   await expect(page.getByRole('dialog').getByRole('link', {name: 'Browse Learn'})).toBeVisible();
@@ -310,7 +343,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(emphasizedCode).toHaveCount(1);
         await expect(emphasizedCode).toHaveCSS(
           'color',
-          colorScheme === 'dark' ? 'rgb(242, 237, 232)' : 'rgb(36, 33, 38)',
+          colorScheme === 'dark' ? 'rgb(241, 245, 249)' : 'rgb(15, 23, 42)',
         );
       }
       const results = await new AxeBuilder({page})
@@ -382,6 +415,8 @@ test('narrow navigation and command copying stay usable', async ({page}) => {
   await page.goto('./');
   await page.getByRole('button', {name: 'Toggle navigation bar'}).click();
   await expect(page.locator('.navbar-sidebar')).toBeVisible();
+  const sidebarBox = await page.locator('.navbar-sidebar').boundingBox();
+  expect(sidebarBox?.height ?? 0).toBeGreaterThanOrEqual(800);
   await page.locator('.navbar-sidebar').getByRole('link', {name: 'Learn', exact: true}).click();
   await expect(page).toHaveURL(/\/learn$/);
   await page.goto('./');

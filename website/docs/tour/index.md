@@ -7,30 +7,45 @@ slug: /tour
 
 # A Tour of G#
 
-Get a feel for G# through small programs and focused explanations. Read in order for an introduction, or choose the chapter that answers your question.
+Explore G# through small, runnable programs—one idea per chapter. Read sequentially for a 15-minute overview, or jump straight to the topic you care about.
 
-The Tour is a reading guide with code you can run locally, not an online execution service. Start with [installation](../getting-started/install.md) and [your first program](../getting-started/quickstart.md) if you want to try each example.
+To run the examples locally as you read, start with [installation](../getting-started/install.md) and [your first program](../getting-started/quickstart.md).
 
 ## Chapters
 
-| Chapter | What you will learn |
-| --- | --- |
-| [1. Basics](basics.md) | Variables, functions, primitive types, and printing values. |
-| [2. Types and values](types.md) | Data models, classes, collections, and nullable values. |
-| [3. Control flow](control-flow.md) | Conditions, loops, nullable bindings, and pattern matching. |
-| [4. Concurrency](concurrency.md) | Structured scopes, async functions, and asynchronous sequences. |
-| [5. .NET interop](dotnet-interop.md) | Imports, library types, LINQ, delegates, events, and native interop. |
+<DocCards>
+  <DocCard eyebrow="Chapter 01">
+    ### [Basics](basics.md)
 
-Each chapter links to the language guide or reference when you need more detail. The examples follow the documentation version selected in the header.
+    Variables, `let` vs `var`, functions, primitive types, and printing values.
+  </DocCard>
+  <DocCard eyebrow="Chapter 02">
+    ### [Types and values](types.md)
+
+    Data classes, structs, collections, native slices, and nullable values.
+  </DocCard>
+  <DocCard eyebrow="Chapter 03">
+    ### [Control flow](control-flow.md)
+
+    Conditions, loops, `if let` nullable bindings, pattern matching, and `switch`.
+  </DocCard>
+  <DocCard eyebrow="Chapter 04">
+    ### [Concurrency](concurrency.md)
+
+    Structured `scope`, channels, `select`, `async` functions, and sequences.
+  </DocCard>
+  <DocCard eyebrow="Chapter 05">
+    ### [.NET interop](dotnet-interop.md)
+
+    Imports, CLR library types, LINQ, delegates, events, and native interop.
+  </DocCard>
+</DocCards>
 
 ## Choose a different path
 
-- Already know C#? Start with [G# for C# developers](../bridges/gsharp-for-csharp-developers.md).
-- Coming from Go? Compare the runtime and language choices in [G# for Go developers](../bridges/gsharp-for-go-developers.md).
-- Coming from Kotlin? Use the [Kotlin bridge](../bridges/gsharp-for-kotlin-developers.md) to compare familiar concepts.
-- Coming from Swift? Compare [optionals, values, and runtime behavior](../bridges/gsharp-for-swift-developers.md).
-- Exploring concurrent programs? Read the [ten Go/G# pattern pairs](/concurrency); that page identifies its own example and measurement versions.
-- Prefer to build something? Follow [Trail's complete project walkthrough](../tutorials/trail.md).
-- Need a formal rule? Open the [language specification](../ref/spec.md).
+- **Coming from another language:** Read the [C#](../bridges/gsharp-for-csharp-developers.md), [Go](../bridges/gsharp-for-go-developers.md), [Kotlin](../bridges/gsharp-for-kotlin-developers.md), or [Swift](../bridges/gsharp-for-swift-developers.md) developer guide.
+- **Compare concurrency patterns:** Explore [ten runnable Go/G# pattern pairs](/concurrency).
+- **Build a complete app:** Follow [Trail's step-by-step walkthrough](../tutorials/trail.md).
+- **Need exact rules:** Open the [language specification](../ref/spec.md).
 
 Next: [Tour: Basics](basics.md).

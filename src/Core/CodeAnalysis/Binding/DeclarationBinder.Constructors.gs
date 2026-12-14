@@ -25,7 +25,12 @@ internal partial class DeclarationBinder {
         substituteCallerInfo bool = true
     ) BaseConstructorInitializer? {
         let builder = arguments.ToBuilder()
-        if structSymbol.ImportedBaseType?.ClrType is Type clrBase {
+        if DeclarationBinderHandleQueries.TryGetImportedReflectionType(
+            structSymbol.ImportedBaseType,
+            $scope.References,
+            out var clrBase,
+            allowSymbolicErasure: true
+        ) {
             return ResolveClrBaseConstructor(
                 (_ int32) -> location,
                 clrBase,
@@ -123,7 +128,12 @@ internal partial class DeclarationBinder {
         let location = syntax.Identifier?.Location ?? syntax.Location
         let arguments = ImmutableArray.CreateBuilder[BoundExpression]()
         var initializer BaseConstructorInitializer?
-        if importedBaseType?.ClrType is Type clrBase {
+        if DeclarationBinderHandleQueries.TryGetImportedReflectionType(
+            importedBaseType,
+            $scope.References,
+            out var clrBase,
+            allowSymbolicErasure: true
+        ) {
             initializer = ResolveClrBaseConstructor(
                 (_ int32) -> location,
                 clrBase,
@@ -218,7 +228,12 @@ internal partial class DeclarationBinder {
                 // See the matching comment in BindConstructorBaseInitializerCore.
                 let argumentLocation(int32) -> TextLocation = (i int32) -> baseArguments[i].Location
                 let argumentSyntax(int32) -> ExpressionSyntax = (i int32) -> baseArguments[i]
-                if importedBaseType?.ClrType is Type clrBase {
+                if DeclarationBinderHandleQueries.TryGetImportedReflectionType(
+                    importedBaseType,
+                    $scope.References,
+                    out var clrBase,
+                    allowSymbolicErasure: true
+                ) {
                     clrInit = ResolveClrBaseConstructor(
                         argumentLocation,
                         clrBase,
@@ -812,7 +827,11 @@ internal partial class DeclarationBinder {
             // carries the exact CLR type of the parameter (SliceTypeSymbol(T)
             // → T[]), skip the rebinding so the emitter sees the original
             // array-creation expression without an extra conversion wrapper.
-            if symbolicTarget == nil && orderedArg.Type?.ClrType != nil && orderedArg.Type.ClrType == clrParamType {
+            if symbolicTarget == nil && DeclarationBinderHandleQueries.MatchesReflectionType(
+                orderedArg.Type,
+                clrParamType,
+                $scope.References
+            ) {
                 convertedArgs.Add(orderedArg)
             } else if orderedArg.Type == targetType {
                 convertedArgs.Add(orderedArg)
@@ -1666,7 +1685,12 @@ internal partial class DeclarationBinder {
                 // mid-call the way this deferred base-initializer pass does).
                 if baseClassSymbol == nil && importedBaseType == nil {
                     Diagnostics.ReportBaseConstructorArgumentsWithoutBase(location)
-                } else if importedBaseType?.ClrType is Type clrBase {
+                } else if DeclarationBinderHandleQueries.TryGetImportedReflectionType(
+                    importedBaseType,
+                    $scope.References,
+                    out var clrBase,
+                    allowSymbolicErasure: true
+                ) {
                     let argumentLocation(int32) -> TextLocation = (i int32) -> if hasExplicitBaseInitializer {
                         ctorSyntax.BaseArguments[i].Location
                     } else {

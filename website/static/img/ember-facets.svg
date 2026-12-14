@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800" fill="none">
   <defs>
-    <linearGradient id="ember" x1="80" y1="100" x2="700" y2="700" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFB347"/><stop offset=".55" stop-color="#E05B32"/><stop offset="1" stop-color="#C0392B" stop-opacity=".05"/>
+    <linearGradient id="spark-stroke" x1="80" y1="80" x2="720" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB020"/>
+      <stop offset="50%" stop-color="#FF5A36"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
     </linearGradient>
   </defs>
-  <path d="M400 50 700 223V570L400 743 100 570V223Z" stroke="url(#ember)" stroke-width="2"/>
-  <path d="M400 135 625 265V525L400 655 175 525V265Z" fill="url(#ember)" opacity=".14"/>
-  <path d="M400 135 625 265 400 395 175 265Z" fill="url(#ember)" opacity=".25"/>
-  <path d="M400 395 625 265V525L400 655Z" fill="url(#ember)" opacity=".3"/>
-  <path d="M400 135V395L175 525M400 395 625 525M400 50V135M625 265 700 223M625 525 700 570M400 655V743M175 525 100 570M175 265 100 223" stroke="url(#ember)" stroke-width="1.5"/>
+  <path d="M400 56 696 227V569L400 740 104 569V227Z" stroke="url(#spark-stroke)" stroke-width="2" opacity="0.45"/>
+  <path d="M400 144 620 271V525L400 652 180 525V271Z" stroke="url(#spark-stroke)" stroke-width="1.5" opacity="0.32"/>
+  <path d="M400 232 544 315V481L400 564 256 481V315Z" fill="url(#spark-stroke)" opacity="0.1"/>
 </svg>

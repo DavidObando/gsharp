@@ -10,6 +10,55 @@ G# offers familiar ideas: `let` and `var`, value and reference types, explicit n
 
 Start with [installation](../getting-started/install.md), then compare concepts rather than treating similar syntax as an identical contract.
 
+## At a glance: G# vs Swift
+
+<Tabs groupId="swift-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Point.gs"
+package Acme.Geometry
+
+import System
+
+data struct Point(X int32, Y int32)
+
+func describe(point Point?) string {
+    if let p = point {
+        return "(${p.X}, ${p.Y})"
+    }
+    return "none"
+}
+
+let origin = Point(0, 0)
+let moved = origin with{X = 3}
+Console.WriteLine(describe(moved))
+```
+
+</TabItem>
+<TabItem value="swift" label="Swift">
+
+```swift title="Point.swift"
+struct Point: Equatable {
+    var x: Int32
+    var y: Int32
+}
+
+func describe(_ point: Point?) -> String {
+    if let p = point {
+        return "(\(p.x), \(p.y))"
+    }
+    return "none"
+}
+
+let origin = Point(x: 0, y: 0)
+var moved = origin
+moved.x = 3
+print(describe(moved))
+```
+
+</TabItem>
+</Tabs>
+
 ## Familiar syntax, important differences
 
 | Swift | G# | Important distinction |

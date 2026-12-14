@@ -900,7 +900,7 @@ internal partial class DeclarationBinder {
         if ecAttr == nil {
             return
         }
-        if parameterSymbol.Type?.ClrType.IsSameAs(typeof(CancellationToken)) != true {
+        if !DeclarationBinderHandleQueries.IsCancellationToken(parameterSymbol.Type) {
             Diagnostics.ReportEnumeratorCancellationWrongType(
                 parameterSyntax.Location,
                 parameterSymbol.Name,
@@ -1492,7 +1492,7 @@ internal partial class DeclarationBinder {
             symbol.HasNullableInterfaceConstraint = resolved.IsStatedNullable
             return
         }
-        if unwrappedResolved.ClrType is {IsInterface: true} {
+        if MetadataTypeSymbolQueries.IsImportedInterface(unwrappedResolved) {
             symbol.ClrInterfaceConstraint = resolved
             return
         }
@@ -1501,7 +1501,7 @@ internal partial class DeclarationBinder {
             symbol.HasNullableClassBound = resolved.IsStatedNullable
             return
         }
-        if unwrappedResolved.ClrType is {IsClass: true, IsValueType: false} {
+        if DeclarationBinderHandleQueries.IsImportedReferenceClassConstraint(unwrappedResolved) {
             symbol.ClassConstraint = resolved
             symbol.HasNullableClassBound = resolved.IsStatedNullable
             return
@@ -1857,19 +1857,19 @@ internal partial class DeclarationBinder {
             )
             return nil
         }
-        if boundType?.ClrType?.IsInterface == true {
+        if boundType is {} nonNullBoundType && MetadataTypeSymbolQueries.IsImportedInterface(nonNullBoundType) {
             for candidateIface in structSymbol.ImplementedClrInterfaces {
-                if TypeSignaturesEquivalent(candidateIface, boundType) {
+                if TypeSignaturesEquivalent(candidateIface, nonNullBoundType) {
                     return candidateIface
                 }
-                if ClrTypeImplementsInterface(candidateIface, boundType) {
-                    return boundType
+                if ClrTypeImplementsInterface(candidateIface, nonNullBoundType) {
+                    return nonNullBoundType
                 }
             }
             Diagnostics.ReportExplicitInterfaceClauseNotImplemented(
                 clauseTypeSyntax.Location,
                 structSymbol.Name,
-                boundType.Name,
+                nonNullBoundType.Name,
                 memberName
             )
             return nil
@@ -3137,7 +3137,11 @@ internal partial class DeclarationBinder {
             implementation != nil &&
             ConformanceSignaturesEquivalent(
             interfaceEvent.Type,
-            declaringType?.SubstituteMemberType(implementation.Type) ?? implementation.Type,
+            if declaringType != nil {
+                DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(declaringType, implementation.Type)
+            } else {
+                implementation.Type
+            },
             BuildInterfaceTypeParameterMap(iface)
         )
 
@@ -3202,50 +3206,103 @@ internal partial class DeclarationBinder {
             if b.TryGetStatedNullableUnderlying(out var referenceNullableB) && !a.IsStatedNullable {
                 return TypeSignaturesEquivalent(a, referenceNullableB, typeParamMap)
             }
+            if a is MetadataModifiedTypeSymbol || b is MetadataModifiedTypeSymbol {
+                return TypeSignaturesEquivalent(MetadataModifiers.Strip(a), MetadataModifiers.Strip(b), typeParamMap)
+            }
             if a is PointerTypeSymbol || b is PointerTypeSymbol {
                 return a is PointerTypeSymbol leftPointer &&
                     b is PointerTypeSymbol rightPointer &&
                     TypeSignaturesEquivalent(leftPointer.PointeeType, rightPointer.PointeeType, typeParamMap)
             }
-            if a is FunctionPointerTypeSymbol || b is FunctionPointerTypeSymbol {
-                return a is FunctionPointerTypeSymbol leftPointer &&
-                    b is FunctionPointerTypeSymbol rightPointer &&
-                    leftPointer.SignatureEquals(
-                    rightPointer,
+            if a is ByRefTypeSymbol || b is ByRefTypeSymbol {
+                return a is ByRefTypeSymbol leftByRef &&
+                    b is ByRefTypeSymbol rightByRef &&
+                    TypeSignaturesEquivalent(
+                    MetadataModifiers.Strip(leftByRef.PointeeType),
+                    MetadataModifiers.Strip(rightByRef.PointeeType),
+                    typeParamMap
+                )
+            }
+            if a is FunctionPointerTypeSymbol ||
+                b is FunctionPointerTypeSymbol ||
+                a is MetadataFunctionPointerTypeSymbol ||
+                b is MetadataFunctionPointerTypeSymbol {
+                return DeclarationBinderHandleQueries.FunctionPointersEquivalent(
+                    a,
+                    b,
                     (left TypeSymbol, right TypeSymbol) -> TypeSignaturesEquivalent(left, right, typeParamMap)
                 )
             }
-            let aIsSequence = SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
+            let aIsSequence = DeclarationBinderHandleQueries.TryGetEnumerableInterfaceShape(
                 a,
-                out var aSequenceDefinition,
+                out var aSequenceIsAsync,
                 out var aSequenceElement
             )
-            let bIsSequence = SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
+            let bIsSequence = DeclarationBinderHandleQueries.TryGetEnumerableInterfaceShape(
                 b,
-                out var bSequenceDefinition,
+                out var bSequenceIsAsync,
                 out var bSequenceElement
             )
             if aIsSequence || bIsSequence {
                 return aIsSequence &&
                     bIsSequence &&
-                    aSequenceDefinition != nil &&
-                    bSequenceDefinition != nil &&
-                    ClrTypeUtilities.AreSame(aSequenceDefinition, bSequenceDefinition) &&
-                    TypeSignaturesEquivalent(aSequenceElement, bSequenceElement, typeParamMap)
+                    aSequenceIsAsync == bSequenceIsAsync &&
+                    TypeSignaturesEquivalent(aSequenceElement!!, bSequenceElement!!, typeParamMap)
             }
-            let aIsTuple = TupleTypeSymbol.TryGetTupleShape(a, out var aTupleElements)
-            let bIsTuple = TupleTypeSymbol.TryGetTupleShape(b, out var bTupleElements)
+            let aIsTuple = DeclarationBinderHandleQueries.TryGetTupleShape(a, out var aTupleElements)
+            let bIsTuple = DeclarationBinderHandleQueries.TryGetTupleShape(b, out var bTupleElements)
             if aIsTuple || bIsTuple {
                 return aIsTuple && bIsTuple && TypeArgumentsEquivalent(aTupleElements, bTupleElements, typeParamMap)
             }
             if conformanceMatchingDepth > 0 {
-                let aIsMap = MapTypeSymbol.TryGetMapShape(a, out var aKeyType, out var aValueType)
-                let bIsMap = MapTypeSymbol.TryGetMapShape(b, out var bKeyType, out var bValueType)
+                let aIsMap = DeclarationBinderHandleQueries.TryGetMapShape(a, out var aKeyType, out var aValueType)
+                let bIsMap = DeclarationBinderHandleQueries.TryGetMapShape(b, out var bKeyType, out var bValueType)
                 if aIsMap || bIsMap {
                     return aIsMap &&
                         bIsMap &&
-                        TypeSignaturesEquivalent(aKeyType, bKeyType, typeParamMap) &&
-                        TypeSignaturesEquivalent(aValueType, bValueType, typeParamMap)
+                        TypeSignaturesEquivalent(aKeyType!!, bKeyType!!, typeParamMap) &&
+                        TypeSignaturesEquivalent(aValueType!!, bValueType!!, typeParamMap)
+                }
+                if (a is ChannelTypeSymbol || b is ChannelTypeSymbol) &&
+                    (
+                    MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var chSetA) ||
+                        MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var chSetB)
+                ) {
+                    let chSet = if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var saSet) {
+                        saSet
+                    } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var sbSet) {
+                        sbSet
+                    } else {
+                        default(ReferenceImageSet?)
+                    }
+                    if chSet != nil {
+                        let chCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(chSet, a)
+                        let projA = if a is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
+                            chSet,
+                            a,
+                            out var pa,
+                            chCtx
+                        ) &&
+                            pa != nil {
+                            pa
+                        } else {
+                            a
+                        }
+                        let projB = if b is ChannelTypeSymbol && MetadataTypeSubstitution.TryProjectToMetadataShape(
+                            chSet,
+                            b,
+                            out var pb,
+                            chCtx
+                        ) &&
+                            pb != nil {
+                            pb
+                        } else {
+                            b
+                        }
+                        if !object.ReferenceEquals(projA, a) || !object.ReferenceEquals(projB, b) {
+                            return TypeSignaturesEquivalent(projA, projB, typeParamMap)
+                        }
+                    }
                 }
                 let aIsFunction = TryGetNaturalFunctionShape(
                     a,
@@ -3348,8 +3405,38 @@ internal partial class DeclarationBinder {
                     return aIsSlice && bIsSlice && TypeSignaturesEquivalent(aSliceElement, bSliceElement, typeParamMap)
                 }
             }
+            if a is MetadataModifiedTypeSymbol modA || b is MetadataModifiedTypeSymbol modB {
+                let unwrappedA = if a is MetadataModifiedTypeSymbol ma {
+                    ma.Unmodified
+                } else {
+                    a
+                }
+                let unwrappedB = if b is MetadataModifiedTypeSymbol mb {
+                    mb.Unmodified
+                } else {
+                    b
+                }
+                return TypeSignaturesEquivalent(unwrappedA, unwrappedB, typeParamMap)
+            }
+            if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
+                return MetadataTypeSymbolQueries.AreSameDefinition(conA.Definition, conB.Definition) &&
+                    TypeArgumentsEquivalent(conA.TypeArguments, conB.TypeArguments, typeParamMap)
+            }
+            if a is MetadataTypeSymbol mdA && b is MetadataTypeSymbol mdB {
+                return MetadataTypeSymbolQueries.AreSameDefinition(mdA, mdB)
+            }
             if a is ImportedTypeSymbol pa && b is ImportedTypeSymbol pb {
-                if pa.ClrType?.IsSZArray == true || pb.ClrType?.IsSZArray == true {
+                let paClr = if MetadataTypeSymbolQueries.TryGetLegacyClrType(pa, out var paLegacy) {
+                    paLegacy
+                } else {
+                    default(Type?)
+                }
+                let pbClr = if MetadataTypeSymbolQueries.TryGetLegacyClrType(pb, out var pbLegacy) {
+                    pbLegacy
+                } else {
+                    default(Type?)
+                }
+                if paClr?.IsSZArray == true || pbClr?.IsSZArray == true {
                     return TryGetSliceElementType(pa, out var paSliceElem) &&
                         TryGetSliceElementType(pb, out var pbSliceElem) &&
                         TypeSignaturesEquivalent(paSliceElem, pbSliceElem, typeParamMap)
@@ -3371,13 +3458,13 @@ internal partial class DeclarationBinder {
                     !TypeSymbol.ContainsSameCompilationUserType(pa) && !TypeSymbol.ContainsSameCompilationUserType(
                     pb
                 ) &&
-                    pa.ClrType?.ContainsGenericParameters != true &&
-                    pb.ClrType?.ContainsGenericParameters != true &&
+                    paClr?.ContainsGenericParameters != true &&
+                    pbClr?.ContainsGenericParameters != true &&
                     (
                     conformanceMatchingDepth == 0 ||
                         (!TypeSymbol.ContainsFixedLengthArray(pa) && !TypeSymbol.ContainsFixedLengthArray(pb))
                 ) {
-                    return pa.ClrType != nil && pb.ClrType != nil && ClrTypeUtilities.AreSame(pa.ClrType, pb.ClrType)
+                    return paClr != nil && pbClr != nil && ClrTypeUtilities.AreSame(paClr, pbClr)
                 }
                 return false
             }
@@ -3394,19 +3481,25 @@ internal partial class DeclarationBinder {
                 return ca.Direction == cb.Direction &&
                     TypeSignaturesEquivalent(ca.ElementType, cb.ElementType, typeParamMap)
             }
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out _) || MetadataTypeSymbolQueries.TryGetOwnerImageSet(
+                b,
+                out _
+            ) {
+                if !TypeSymbol.ContainsTypeParameter(a) && !TypeSymbol.ContainsTypeParameter(b) {
+                    return DeclarationBinderHandleQueries.AreSameImportedType(a, b)
+                }
+                return false
+            }
             // Leaf fallback for non-generic types that are not reference-interned
             // (e.g. a primitive supplied as a concrete type argument such as the
             // `int32` in `ISeq[int32]`). Type parameters keep an absent ClrType so
             // distinct parameters are never wrongly equated here.
             // Conformance spans runtime and metadata-load contexts. Exact storage checks keep their existing identity rule.
-            return a.ClrType != nil &&
-                b.ClrType != nil &&
-                !a.ClrType.ContainsGenericParameters &&
-                !b.ClrType.ContainsGenericParameters &&
-                (
-                a.ClrType == b.ClrType ||
-                    (conformanceMatchingDepth > 0 && ClrTypeUtilities.AreSame(a.ClrType, b.ClrType))
-            )
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(a, out var aClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(b, out var bClr) &&
+                !aClr.ContainsGenericParameters &&
+                !bClr.ContainsGenericParameters &&
+                (aClr == bClr || (conformanceMatchingDepth > 0 && ClrTypeUtilities.AreSame(aClr, bClr)))
         }
 
         internal func TryGetImportedConstructedGenericParts(
@@ -3414,10 +3507,15 @@ internal partial class DeclarationBinder {
             @NotNullWhen(true) out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
+            let importedClr = if MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var legacyClr) {
+                legacyClr
+            } else {
+                default(Type?)
+            }
             if !imported.TypeArguments.IsDefaultOrEmpty {
                 openDefinition = imported.OpenDefinition ??
                     (
-                    if imported.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} closedType {
+                    if importedClr is {IsGenericType: true, IsGenericTypeDefinition: false} closedType {
                         closedType.GetGenericTypeDefinition()
                     } else {
                         default(Type?)
@@ -3430,7 +3528,7 @@ internal partial class DeclarationBinder {
             }
             if imported.OpenDefinition == nil &&
                 imported.TypeArguments.IsDefaultOrEmpty &&
-                imported.ClrType is {
+                importedClr is {
                 IsGenericType: true,
                 IsGenericTypeDefinition: false,
                 ContainsGenericParameters: false
@@ -3463,15 +3561,30 @@ internal partial class DeclarationBinder {
             type TypeSymbol,
             @NotNullWhen(true) out elementType TypeSymbol?
         ) bool {
-            if type.HasNullabilityAnnotation &&
-                type.ClrType is {IsArray: true, IsSZArray: false} annotatedArrayClr &&
+            let stripped = if type is MetadataModifiedTypeSymbol mod {
+                mod.Unmodified
+            } else {
+                type
+            }
+            if stripped is MetadataArrayTypeSymbol metaArr && !metaArr.IsVector {
+                elementType = metaArr.ElementType
+                return true
+            }
+            if type.HasNullabilityAnnotation && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                type,
+                out var annotatedArrayClr
+            ) &&
+                annotatedArrayClr is {IsArray: true, IsSZArray: false} &&
                 annotatedArrayClr.GetArrayRank() == 1 && annotatedArrayClr.GetElementType() is {} annotatedClrElement &&
                 type.TryGetAnnotatedTypeArgumentForClrType(annotatedClrElement, out var annotatedArg) {
                 elementType = ByRefStorageMatching.PreserveReferenceTupleIdentity(annotatedClrElement, annotatedArg)
                 return true
             }
-            if type is ImportedTypeSymbol imported &&
-                imported.ClrType is {IsArray: true, IsSZArray: false} arrayClr &&
+            if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                imported,
+                out var arrayClr
+            ) &&
+                arrayClr is {IsArray: true, IsSZArray: false} &&
                 arrayClr.GetArrayRank() == 1 {
                 if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
                     elementType = imported.TypeArguments[0]
@@ -3499,17 +3612,30 @@ internal partial class DeclarationBinder {
         }
 
         internal func TryGetSliceElementType(type TypeSymbol, @NotNullWhen(true) out elementType TypeSymbol?) bool {
-            switch type {
+            let stripped = if type is MetadataModifiedTypeSymbol mod {
+                mod.Unmodified
+            } else {
+                type
+            }
+            switch stripped {
                 case slice is SliceTypeSymbol {
                     elementType = slice.ElementType
                     return true
                 }
-                case imported is ImportedTypeSymbol when imported.ClrType?.IsSZArray == true {
+                case metaArr is MetadataArrayTypeSymbol when metaArr.IsVector {
+                    elementType = metaArr.ElementType
+                    return true
+                }
+                case imported is ImportedTypeSymbol when MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                    imported,
+                    out var importedClr
+                ) &&
+                    importedClr.IsSZArray {
                     if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
                         elementType = imported.TypeArguments[0]
                         return true
                     }
-                    let clrElement = imported.ClrType!!.GetElementType()
+                    let clrElement = importedClr.GetElementType()
                     if clrElement == nil {
                         elementType = nil
                         return false
@@ -3554,10 +3680,22 @@ internal partial class DeclarationBinder {
                 }
                 return true
             }
+            if DeclarationBinderHandleQueries.TryGetMetadataNaturalFunctionShape(
+                type,
+                out parameterTypes,
+                out returnType
+            ) {
+                return true
+            }
             if type is not ImportedTypeSymbol imported {
                 return false
             }
-            let clrType Type? = imported.OpenDefinition ?? imported.ClrType
+            let legacyClr = if MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var impClr) {
+                impClr
+            } else {
+                default(Type?)
+            }
+            let clrType Type? = imported.OpenDefinition ?? legacyClr
             if clrType == nil {
                 return false
             }
@@ -3588,7 +3726,7 @@ internal partial class DeclarationBinder {
             }
             var typeArguments = imported.TypeArguments
             if typeArguments.IsDefaultOrEmpty {
-                if imported.ClrType is not{IsGenericType: true} closed || closed.IsGenericTypeDefinition {
+                if legacyClr is not{IsGenericType: true} closed || closed.IsGenericTypeDefinition {
                     return false
                 }
                 let clrArguments = closed.GetGenericArguments()
