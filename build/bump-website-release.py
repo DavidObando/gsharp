@@ -12,11 +12,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 VER = r"\d+(?:\.\d+){2,3}(?:-[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?"
@@ -38,6 +41,41 @@ def parse_version(tag: str) -> tuple[str, str]:
     parts = version.split(".")
     docs_version = f"{parts[0]}.{parts[1]}"
     return version, docs_version
+
+
+def version_key(version: str) -> tuple[tuple[int, ...], int, str]:
+    """Comparable key for NuGet semver strings (stable > prerelease for same numeric core)."""
+    core, sep, pre = version.partition("-")
+    nums = tuple(int(part) for part in core.split("."))
+    # Pad 3-part versions to 4 parts for consistent comparison.
+    if len(nums) == 3:
+        nums = (*nums, 0)
+    return (nums, 0 if sep else 1, pre)
+
+
+def sanitize_mdx_markdown(markdown: str) -> str:
+    """Escape bare MDX expression/JSX delimiters outside fenced and inline code spans."""
+    out_lines: list[str] = []
+    in_fence = False
+    for line in markdown.replace("\r\n", "\n").splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+        # Split line on inline backtick code spans (preserving them verbatim).
+        parts = re.split(r"(`+[^`]*`+)", line)
+        for idx in range(0, len(parts), 2):
+            seg = parts[idx]
+            seg = seg.replace("{", r"\{").replace("}", r"\}")
+            # Escape `<` unless it opens an http(s) Markdown autolink like <https://...>.
+            seg = re.sub(r"<(?!https?://)", "&lt;", seg)
+            parts[idx] = seg
+        out_lines.append("".join(parts))
+    return "\n".join(out_lines)
 
 
 def format_utc_date(iso_timestamp: str) -> tuple[str, str, str]:
@@ -129,7 +167,7 @@ def build_release_section(
     highlights_md: str,
 ) -> str:
     _, human_date, hms = format_utc_date(published_at)
-    body = highlights_md.strip()
+    body = sanitize_mdx_markdown(highlights_md).strip()
     if not body:
         body = "### Highlights\n\n- Published release. See GitHub Releases for full details."
     return (
@@ -188,8 +226,8 @@ def upsert_release_notes(
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def export_sidebars_json(root: Path, output_path: Path) -> None:
-    """Transpile website/sidebars.ts to Docusaurus versioned sidebar JSON."""
+def export_sidebars_json(root: Path, sidebars_ts: Path, output_path: Path) -> None:
+    """Transpile a sidebars.ts file to Docusaurus versioned sidebar JSON."""
     script = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -203,24 +241,80 @@ vm.runInNewContext(js, { module: mod, exports: mod.exports });
 fs.writeFileSync(process.argv[2], JSON.stringify(mod.exports.default, null, 2) + '\n', 'utf8');
 """
     subprocess.run(
-        ["node", "-e", script, str(root / "website/sidebars.ts"), str(output_path)],
+        ["node", "-e", script, str(sidebars_ts), str(output_path)],
         cwd=root / "website",
         check=True,
     )
 
 
-def cut_or_refresh_snapshot(root: Path, new_docs_version: str, *, refresh_existing: bool = False) -> bool:
-    """Create website/versioned_docs/version-<D> if absent (or when refresh_existing is True)."""
+def extract_tag_docs(root: Path, canonical_tag: str, dest: Path) -> bool:
+    """Extract website/docs and website/sidebars.ts from canonical_tag via git archive."""
+    proc = subprocess.run(
+        ["git", "archive", "--format=tar", canonical_tag, "website/docs", "website/sidebars.ts"],
+        cwd=root,
+        capture_output=True,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        return False
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as archive:
+        archive.extractall(dest, filter="data")
+    return (dest / "website/docs").is_dir() and (dest / "website/sidebars.ts").is_file()
+
+
+def cut_or_refresh_snapshot(
+    root: Path,
+    new_docs_version: str,
+    canonical_tag: str,
+    *,
+    from_working_tree: bool = False,
+) -> bool:
+    """Refresh website/versioned_docs/version-<D> and its sidebar from canonical_tag."""
     snapshot_dir = root / f"website/versioned_docs/version-{new_docs_version}"
     sidebar_file = root / f"website/versioned_sidebars/version-{new_docs_version}-sidebars.json"
-    if snapshot_dir.exists() and not refresh_existing:
-        return False
-    if snapshot_dir.exists():
-        shutil.rmtree(snapshot_dir)
-    shutil.copytree(root / "website/docs", snapshot_dir)
-    sidebar_file.parent.mkdir(parents=True, exist_ok=True)
-    export_sidebars_json(root, sidebar_file)
+    prior_notes = (
+        (snapshot_dir / "release-notes.md").read_text(encoding="utf-8")
+        if (snapshot_dir / "release-notes.md").is_file()
+        else None
+    )
+
+    with tempfile.TemporaryDirectory(prefix="gsharp-tag-docs-") as tmp:
+        tmp_path = Path(tmp)
+        if not from_working_tree and extract_tag_docs(root, canonical_tag, tmp_path):
+            docs_src = tmp_path / "website/docs"
+            sidebars_src = tmp_path / "website/sidebars.ts"
+        elif from_working_tree:
+            docs_src = root / "website/docs"
+            sidebars_src = root / "website/sidebars.ts"
+        else:
+            raise RuntimeError(
+                f"Could not extract website/docs and website/sidebars.ts from tag {canonical_tag!r}; "
+                "fetch tags or pass --from-working-tree explicitly."
+            )
+
+        if snapshot_dir.exists():
+            shutil.rmtree(snapshot_dir)
+        shutil.copytree(docs_src, snapshot_dir)
+        # Preserve prior snapshot release-notes history when refreshing within the same docsVersion.
+        if prior_notes is not None and (snapshot_dir / "release-notes.md").is_file():
+            (snapshot_dir / "release-notes.md").write_text(prior_notes, encoding="utf-8", newline="\n")
+        sidebar_file.parent.mkdir(parents=True, exist_ok=True)
+        export_sidebars_json(root, sidebars_src, sidebar_file)
     return True
+
+
+def stage_new_release_artifacts(root: Path, new_version: str, new_docs_version: str) -> None:
+    """Stage newly generated downloads and snapshot files so git ls-files checks see them."""
+    if not (root / ".git").exists():
+        return
+    candidates = [
+        f"website/static/downloads/trail-{new_version}.zip",
+        f"website/static/downloads/concurrency-patterns-{new_version}.zip",
+        f"website/versioned_docs/version-{new_docs_version}",
+        f"website/versioned_sidebars/version-{new_docs_version}-sidebars.json",
+    ]
+    existing = [rel for rel in candidates if (root / rel).exists()]
+    if existing:
+        subprocess.run(["git", "add", "--", *existing], cwd=root, check=True)
 
 
 def bump_website_release(
@@ -231,8 +325,9 @@ def bump_website_release(
     published_at: str | None = None,
     highlights_md: str = "",
     force: bool = False,
+    allow_downgrade: bool = False,
     skip_exec: bool = False,
-    refresh_snapshot: bool = False,
+    from_working_tree: bool = False,
 ) -> dict[str, object]:
     new_version, new_docs_version = parse_version(tag)
     canonical_tag = f"v{new_version}"
@@ -243,7 +338,13 @@ def bump_website_release(
     old_docs_version = str(release["docsVersion"])
 
     if old_version == new_version and not force:
-        return {"changed": False, "version": new_version, "docsVersion": new_docs_version}
+        return {"changed": False, "reason": "same-version", "version": new_version, "docsVersion": new_docs_version}
+
+    if version_key(new_version) < version_key(old_version) and not allow_downgrade:
+        raise ValueError(
+            f"Refusing to downgrade website release from {old_version} to {new_version}; "
+            "pass --allow-downgrade to override intentionally."
+        )
 
     if commit is None or published_at is None:
         tag_commit, tag_iso = resolve_tag_metadata(root, canonical_tag)
@@ -255,7 +356,7 @@ def bump_website_release(
     # 1. Archive outgoing downloads before generating new ones.
     archived = archive_outgoing_downloads(root, old_version)
 
-    # 2. Update release.json and versions.json (and cut a new docs snapshot on minor bump).
+    # 2. Update release.json, versions.json, and refresh the default docs snapshot from canonical_tag.
     release["version"] = new_version
     release["docsVersion"] = new_docs_version
     release["tag"] = canonical_tag
@@ -265,13 +366,16 @@ def bump_website_release(
 
     versions_path = root / "website/versions.json"
     versions = json.loads(versions_path.read_text(encoding="utf-8"))
-    created_snapshot = False
     if new_docs_version != old_docs_version:
         versions = [new_docs_version, *[v for v in versions if v != new_docs_version]]
         versions_path.write_text(json.dumps(versions, indent=2) + "\n", encoding="utf-8", newline="\n")
-        created_snapshot = cut_or_refresh_snapshot(root, new_docs_version, refresh_existing=True)
-    elif refresh_snapshot:
-        created_snapshot = cut_or_refresh_snapshot(root, new_docs_version, refresh_existing=True)
+
+    refreshed_snapshot = cut_or_refresh_snapshot(
+        root,
+        new_docs_version,
+        canonical_tag,
+        from_working_tree=from_working_tree,
+    )
 
     # 3. Update tracked docs and default snapshot references.
     update_doc_tree_refs(root / "website/docs", old_version, new_version)
@@ -337,7 +441,7 @@ def bump_website_release(
             is_snapshot=True,
         )
 
-    # 6. Regenerate downloads and verify concurrency patterns + release refs.
+    # 6. Regenerate downloads, stage new tracked artifacts, and verify concurrency + refs.
     if not skip_exec:
         subprocess.run([sys.executable, str(root / "website/scripts/prepare-showcase.py")], cwd=root, check=True)
         subprocess.run(
@@ -345,6 +449,7 @@ def bump_website_release(
             cwd=root,
             check=True,
         )
+        stage_new_release_artifacts(root, new_version, new_docs_version)
         subprocess.run([sys.executable, str(root / "build/check-release-version-refs.py")], cwd=root, check=True)
 
     return {
@@ -353,7 +458,7 @@ def bump_website_release(
         "version": new_version,
         "docsVersion": new_docs_version,
         "archivedDownloads": archived,
-        "createdSnapshot": created_snapshot,
+        "refreshedSnapshot": refreshed_snapshot,
     }
 
 
@@ -365,20 +470,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--highlights-file", default=None, help="Path to Markdown highlights from generate-release-highlights.py")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent, help="Repository root")
     parser.add_argument("--force", action="store_true", help="Re-apply even if release.json already matches --tag")
-    parser.add_argument("--refresh-snapshot", action="store_true", help="Rebuild default versioned_docs snapshot from website/docs")
+    parser.add_argument("--allow-downgrade", action="store_true", help="Permit downgrading to a version older than release.json")
+    parser.add_argument("--check-upgrade", action="store_true", help="Exit 0 iff --tag is strictly newer than release.json, else exit 1")
+    parser.add_argument("--from-working-tree", action="store_true", help="Copy snapshot docs/sidebars from working tree instead of git archive <tag>")
     parser.add_argument("--skip-exec", action="store_true", help="Skip prepare-showcase, concurrency verifier, and check script")
     args = parser.parse_args(argv)
 
+    root = args.root.resolve()
+    if args.check_upgrade:
+        new_version, _ = parse_version(args.tag)
+        current = json.loads((root / "website/src/data/release.json").read_text(encoding="utf-8"))["version"]
+        if version_key(new_version) > version_key(current):
+            print(f"upgrade: {current} -> {new_version}")
+            return 0
+        print(f"skip: target {new_version} is not newer than current {current}")
+        return 1
+
     highlights = Path(args.highlights_file).read_text(encoding="utf-8") if args.highlights_file else ""
     result = bump_website_release(
-        args.root.resolve(),
+        root,
         tag=args.tag,
         commit=args.commit,
         published_at=args.published_at,
         highlights_md=highlights,
         force=args.force,
+        allow_downgrade=args.allow_downgrade,
         skip_exec=args.skip_exec,
-        refresh_snapshot=args.refresh_snapshot,
+        from_working_tree=args.from_working_tree,
     )
     print(json.dumps(result, indent=2))
     return 0

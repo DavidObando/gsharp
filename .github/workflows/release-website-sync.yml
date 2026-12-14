@@ -87,8 +87,8 @@ jobs:
           fi
 
           CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
-          if [ "$CURRENT_TAG" = "$TAG" ]; then
-            echo "Website already targets $TAG; nothing to do."
+          if ! python3 build/bump-website-release.py --check-upgrade --tag "$TAG"; then
+            echo "Website ($CURRENT_TAG) is already at or newer than $TAG; skipping."
             echo "should_sync=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

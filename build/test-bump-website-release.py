@@ -83,15 +83,22 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
     def test_patch_bump_updates_refs_archives_downloads_and_upserts_notes(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = self._make_mini_repo(Path(folder))
-            result = bumper.bump_website_release(
-                root,
-                tag="v0.5.812",
-                commit="1111111111111111111111111111111111111111",
-                published_at="2026-11-27T00:11:17Z",
-                highlights_md="### Highlights\n\n- Faster builds.",
-                skip_exec=True,
-            )
+            orig_export = bumper.export_sidebars_json
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": []}\n')
+            try:
+                result = bumper.bump_website_release(
+                    root,
+                    tag="v0.5.812",
+                    commit="1111111111111111111111111111111111111111",
+                    published_at="2026-11-27T00:11:17Z",
+                    highlights_md="### Highlights\n\n- Faster builds.",
+                    skip_exec=True,
+                    from_working_tree=True,
+                )
+            finally:
+                bumper.export_sidebars_json = orig_export
             self.assertTrue(result["changed"])
+            self.assertTrue(result["refreshedSnapshot"])
             self.assertEqual(result["version"], "0.5.812")
             self.assertEqual(sorted(result["archivedDownloads"]), ["concurrency-patterns-0.5.767.zip", "trail-0.5.767.zip"])
             self.assertIn("trail-0.5.767.zip", (root / "build/check-release-version-refs.py").read_text())
@@ -108,14 +115,30 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
 
             snap_notes = (root / "website/versioned_docs/version-0.5/release-notes.md").read_text()
             self.assertIn("## 0.5.812 (November 27, 2026)", snap_notes)
+            self.assertIn("## 0.5.767 (November 21, 2026)", snap_notes)
             self.assertNotIn("## Unreleased", snap_notes)
 
-    def test_minor_bump_cuts_new_snapshot_and_prepends_versions_json(self) -> None:
+    def test_minor_bump_cuts_new_snapshot_from_git_tag_and_prepends_versions_json(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = self._make_mini_repo(Path(folder))
-            # Provide a minimal sidebars.ts and stub export_sidebars_json to avoid needing node_modules in tmp.
+            # Create a real git repo with a tagged docs tree distinct from later main edits.
+            (root / "website/sidebars.ts").write_text("export default { learnSidebar: ['intro'] };\n")
+            (root / "website/docs/tag-only.md").write_text("# From tag v0.6.85\n")
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "tag commit"],
+                ["git", "tag", "v0.6.85"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            # Add an unreleased file on main after tagging; the 0.6 snapshot must NOT include it.
+            (root / "website/docs/unreleased-only.md").write_text("# Next only\n")
+
             orig_export = bumper.export_sidebars_json
-            bumper.export_sidebars_json = lambda _r, out: out.write_text('{"learnSidebar": []}\n')
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": ["intro"]}\n')
             try:
                 result = bumper.bump_website_release(
                     root,
@@ -128,13 +151,60 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             finally:
                 bumper.export_sidebars_json = orig_export
 
-            self.assertTrue(result["createdSnapshot"])
+            self.assertTrue(result["refreshedSnapshot"])
             self.assertEqual(json.loads((root / "website/versions.json").read_text())[0], "0.6")
-            self.assertTrue((root / "website/versioned_docs/version-0.6/getting-started/install.md").is_file())
+            self.assertTrue((root / "website/versioned_docs/version-0.6/tag-only.md").is_file())
+            self.assertFalse((root / "website/versioned_docs/version-0.6/unreleased-only.md").exists())
             self.assertTrue((root / "website/versioned_sidebars/version-0.6-sidebars.json").is_file())
             self.assertIn("published **0.6.85**", (root / "website/versioned_docs/version-0.6/getting-started/install.md").read_text())
             # Prior 0.5 snapshot remains untouched at 0.5.767.
             self.assertIn("published **0.5.767**", (root / "website/versioned_docs/version-0.5/getting-started/install.md").read_text())
+
+    def test_downgrade_is_rejected_without_explicit_opt_in(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            with self.assertRaises(ValueError):
+                bumper.bump_website_release(
+                    root,
+                    tag="v0.5.212",
+                    commit="3333333333333333333333333333333333333333",
+                    published_at="2026-10-01T00:00:00Z",
+                    skip_exec=True,
+                    from_working_tree=True,
+                )
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.5.212"]), 1)
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.5.767"]), 1)
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.85"]), 0)
+
+    def test_sanitize_mdx_markdown_escapes_bare_braces_and_angles_but_preserves_code(self) -> None:
+        raw = (
+            "- Support List<T> and Type{ expr } in `List<T>` and `Type{ a }` (<https://example.com>)\n"
+            "```gsharp\nlet x = List<int>{ 1 }\n```\n"
+        )
+        out = bumper.sanitize_mdx_markdown(raw)
+        self.assertIn(r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` (<https://example.com>)", out)
+        self.assertIn("let x = List<int>{ 1 }", out)
+
+    def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "init"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            (root / "website/static/downloads/trail-0.5.812.zip").write_bytes(b"PK-new")
+            (root / "website/static/downloads/concurrency-patterns-0.5.812.zip").write_bytes(b"PK-new2")
+            bumper.stage_new_release_artifacts(root, "0.5.812", "0.5")
+            listed = subprocess.run(
+                ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+            ).stdout.splitlines()
+            self.assertIn("website/static/downloads/trail-0.5.812.zip", listed)
+            self.assertIn("website/static/downloads/concurrency-patterns-0.5.812.zip", listed)
 
     def test_replace_package_pins_does_not_match_prefix_of_longer_version(self) -> None:
         src = "Gsharp.NET.Sdk/0.5.767 and Gsharp.NET.Sdk/0.5.7671"
