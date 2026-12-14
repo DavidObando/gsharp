@@ -117,6 +117,8 @@ type in the return slot of an `async (T) -> ...` clause is diagnosed —
 the `async` marker already supplies the task shape.
 
 ```gsharp
+// hide-next-line
+import System.Threading.Tasks
 // Field that holds an async callback.
 var onReady (string) -> Task = (msg string) -> Task.CompletedTask
 var publish async (string) -> void = async (msg string) -> Console.WriteLine(msg)
@@ -424,6 +426,8 @@ with `await for`. The compiler lowers it to `IAsyncEnumerable[T]`, so
 it interoperates directly with .NET async streams.
 
 ```gsharp
+// hide-next-line
+import System.Threading.Tasks
 async func pulses() sequence[int32] {
     for i in 1 ... 4 {
         await Task.Delay(5)
@@ -448,6 +452,14 @@ does not automatically register the iterator's internal tasks.
 `scope`:
 
 ```gsharp
+// hide-start
+import System.IO
+import System.Threading.Tasks
+async func ProcessAsync(stream Stream) Task[int64] {
+    return stream.Length
+}
+let path = Environment.ProcessPath!!
+// hide-end
 scope {
     using let stream = File.OpenRead(path)
     let total = await ProcessAsync(stream)
@@ -480,6 +492,8 @@ When sharing is unavoidable, the toolbox is, in order:
    .NET monitor:
 
    ```gsharp
+   // hide-next-line
+   let gate = Object()
    lock gate {
        // critical section
    }

@@ -233,6 +233,9 @@ policy and exception details.
 Use `value.DecodeUtf8Scalars(policy)` for lazy scalar iteration:
 
 ```gsharp
+// hide-start
+import Gsharp.Values
+// hide-end
 for item in b"Aé😀".DecodeUtf8Scalars(Utf8Decoding.Strict) {
     Console.WriteLine("${item.ByteOffset}:${item.Value}:${item.ByteLength}")
 }

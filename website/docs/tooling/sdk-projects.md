@@ -259,7 +259,7 @@ The manifest records owned files, not task success. The SDK stages each request'
 
 A generator that implements a partial method, such as the Regex generator, pairs with a G# declaring part. Write a static one inside a `shared` block; `private shared partial func` is not valid G#:
 
-```gsharp
+```gsharp nocheck
 partial class Patterns {
     shared {
         @GeneratedRegex("\\d+", RegexOptions.IgnoreCase)

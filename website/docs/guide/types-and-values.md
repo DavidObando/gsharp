@@ -138,6 +138,9 @@ unsafe func bytesFor[T unmanaged](count int32) int32 {
 Any CLR collection type can be constructed and populated in a single expression with a brace-enclosed element list after the construction target. This is G#'s equivalent of C# collection initializers (`new List<int>{1, 2, 3}`) and the named-type counterpart to Swift's `[…]` literals.
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 let xs = List[int32]{ 1, 2, 3 }                              // sequence
 let hs = HashSet[int32]{ 1, 2, 2, 3 }                        // set — duplicates collapse
 let scores = Dictionary[string, int32]{ "alice": 90, "bob": 85 }   // key: value pairs
@@ -147,6 +150,9 @@ let ages = Dictionary[string, int32]{ ["carol"] = 31 }       // [key] = value en
 The no-parentheses form `List[T]{…}` is shorthand for `List[T](){…}`. To pass constructor arguments — for example a comparer — use the explicit form, mirroring C#'s `new(StringComparer.OrdinalIgnoreCase){ … }`:
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 let headers = Dictionary[string, int32](StringComparer.OrdinalIgnoreCase){ "Content-Length": 42 }
 Console.WriteLine(headers["content-length"])   // case-insensitive: prints 42
 ```

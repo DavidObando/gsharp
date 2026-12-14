@@ -18,6 +18,9 @@ Imported .NET positions follow nullable metadata: `T` is annotated non-null, `T?
 `?.` accesses a member only when its receiver is present:
 
 ```gsharp
+// hide-start
+let name string? = "Ada"
+// hide-end
 let length = name?.Length ?? 0
 ```
 
