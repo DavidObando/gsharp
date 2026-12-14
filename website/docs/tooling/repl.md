@@ -64,10 +64,10 @@ or diagnostics). Because the session state carries forward, you can build
 up definitions incrementally:
 
 ```gsharp
-» let xs = []int32{1, 2, 3}
-» import System.Linq
-» xs.Select((x int32) -> x * 2).Sum()
-= 12
+/* » */ let xs = []int32{1, 2, 3}
+/* » */ import System.Linq
+/* » */ xs.Select((x int32) -> x * 2).Sum()
+/* = 12 */
 ```
 
 The default SharpTUI interface is organised into six keyboard-selectable

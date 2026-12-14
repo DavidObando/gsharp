@@ -83,6 +83,8 @@ without the ceremony — capturing the enclosing locals, per iteration for a
 `for … in` variable:
 
 ```gsharp
+// hide-next-line
+let results = chan[int32](5)
 scope {
     for v in 1 ... 6 {
         go {

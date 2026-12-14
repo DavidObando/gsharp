@@ -218,6 +218,14 @@ G# uses an interface qualifier clause to implement a CLR interface member
 without exposing it as an ordinary class member:
 
 ```gsharp
+// hide-start
+interface IText {
+    func Format() string;
+}
+interface IDebugText {
+    func Format() string;
+}
+// hide-end
 class Formatter : IText, IDebugText {
     func (IText) Format() string -> "text"
     func (IDebugText) Format() string -> "debug"

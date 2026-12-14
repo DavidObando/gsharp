@@ -84,6 +84,13 @@ Note that `/gsanalyzer:` is distinct from `/analyzer:`, which loads Roslyn *sour
 Library hosts that check a `Compilation` in memory (without invoking `gsc`) can run a project's configured analyzers with build-equivalent severity settings through `CompilationWithAnalyzers`, `DiagnosticSeverityOptions`, `ProjectAnalyzerConfiguration`, and `AnalyzerAssemblyLoader`:
 
 ```gsharp
+// hide-start
+import System.Threading
+import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Compilation
+
+func CheckProject(compilation Compilation, rspPath string, cancellationToken CancellationToken) {
+// hide-end
 using let loader = AnalyzerAssemblyLoader()
 let config = ProjectAnalyzerConfiguration.FromResponseFile(rspPath)
 let withAnalyzers = CompilationWithAnalyzers.FromProjectConfiguration(
@@ -94,6 +101,8 @@ let withAnalyzers = CompilationWithAnalyzers.FromProjectConfiguration(
 )
 let analyzerDiagnostics = withAnalyzers.GetAnalyzerDiagnostics(cancellationToken)
 let allDiagnostics = withAnalyzers.GetAllDiagnostics(cancellationToken)
+// hide-next-line
+}
 ```
 
 Hosts without a `.rsp` file can build severity options directly with `DiagnosticSeverityOptions.FromEditorConfig(projectDir)` and `.WithTreatWarningsAsErrors(...)`, `.WithNoWarn(...)`, `.WithWarningsAsErrors(...)`, `.WithWarningsNotAsErrors(...)`, and `.WithDiagnosticOption(...)`, then bind analyzers with `compilation.WithAnalyzers(analyzers, CompilationWithAnalyzersOptions(severityOptions: severity))`.

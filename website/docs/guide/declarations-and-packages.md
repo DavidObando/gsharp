@@ -57,6 +57,23 @@ Deconstruction is available in `let` forms. Multi-target assignment accepts
 writable storage targets and either one value per target or one matching tuple.
 
 ```gsharp
+// hide-start
+data struct Person {
+    var Name string
+    var Age int32
+}
+class Box {
+    var Value int32
+}
+func Pair() (int32, int32) -> (3, 4)
+let pair = (1, 2)
+let person = Person{Name: "Ada", Age: 36}
+var left = 1
+var right = 2
+var values = []int32{0, 0}
+let i = 0
+let box = Box()
+// hide-end
 let (x, y) = pair
 let { Name = n, Age = a } = person
 left, right = right, left
@@ -252,6 +269,14 @@ the interface type in a qualifier clause immediately after `func`, `prop`, or
 `event`:
 
 ```gsharp
+// hide-start
+interface ILeft {
+    func Name() string;
+}
+interface IRight {
+    func Name() string;
+}
+// hide-end
 class Both : ILeft, IRight {
     func (ILeft) Name() string -> "left"
     func (IRight) Name() string -> "right"
