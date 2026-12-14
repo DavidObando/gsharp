@@ -10,11 +10,28 @@ G# is pre-1.0 and evolving rapidly. Each release below summarizes the user-facin
 
 ## Reading these notes
 
-The published **0.5** documentation snapshot and all current installation/download examples target **0.5.767**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
+The published **0.6** documentation snapshot and all current installation/download examples target **0.6.85**. Older **0.4** and **0.3** snapshots retain their own commands. Select **Next** only for development features.
 
 ## Unreleased
 
 In-development changes on `main` are tracked directly through [merged pull requests](https://github.com/DavidObando/gsharp/pulls?q=is%3Apr+is%3Amerged) and [GitHub Releases](https://github.com/DavidObando/gsharp/releases). Editorial highlights for each release are generated automatically when a tag is published.
+
+## 0.6.85 (December 10, 2026)
+
+This snapshot is grounded in [`v0.6.85`](https://github.com/DavidObando/gsharp/releases/tag/v0.6.85), commit `7f51679f823a84550e312543c46c6c6ed11a7783`, published December 10, 2026 at 00:48:23 UTC.
+
+### Highlights
+
+- fix(cs2gs): preserve non-null anonymous projected storage under #nullable enable
+- test(cs2gs): verify params method-group conversions (#6001)
+- ADR-0225 follow-ups: overload/argument finality (#6078), prefix-bind reuse and library-host queries (#6079)
+- docs: publish the v0.5.767 documentation snapshot
+- build: pin bootstrap compiler to published SDK 0.5.767
+- ADR-0227 follow-ups: bind-order-independent call-effect summaries, body-local analyzers, plain placeholders
+- Semantic model: answers in function literal bodies, and for the arguments and receiver of a call that fails to bind
+- Lower interpolated-string-handler arguments in cs2gs (#5965)
+
+Full categorized changelog: [GitHub Release `v0.6.85`](https://github.com/DavidObando/gsharp/releases/tag/v0.6.85).
 
 ## 0.5.767 (November 21, 2026)
 

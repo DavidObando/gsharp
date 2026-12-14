@@ -1,8 +1,8 @@
 {
-  "version": "0.5.767",
-  "docsVersion": "0.5",
-  "tag": "v0.5.767",
-  "sourceCommit": "30dcc01a948ce5f876e73f715461a6896bc950d3",
-  "publishedAt": "2026-11-21T20:36:46Z",
+  "version": "0.6.85",
+  "docsVersion": "0.6",
+  "tag": "v0.6.85",
+  "sourceCommit": "7f51679f823a84550e312543c46c6c6ed11a7783",
+  "publishedAt": "2026-12-10T00:48:23Z",
   "sdk": ".NET 10 SDK"
 }
