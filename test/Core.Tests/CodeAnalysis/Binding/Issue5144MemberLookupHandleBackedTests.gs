@@ -21,7 +21,9 @@ import System.Linq
 import System.Linq.Expressions
 import System.Reflection
 import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Security.Cryptography
 import System.Text
 import System.Text.RegularExpressions
 import System.Threading
@@ -483,39 +485,459 @@ open class Issue5144MemberLookupHandleBackedTests {
 
         var mlcBytes = Array.Empty[uint8]()
         var handlesBytes = Array.Empty[uint8]()
+        var compareBytes = Array.Empty[uint8]()
 
         {
             using let mlcMode = MetadataModel.Override(MetadataModelMode.Mlc)
             using let mlcResolver = ReferenceResolver.WithReferences([]string{libFixture.AssemblyPath})
-            let mlcProgram = BindProgram(source, mlcResolver, assemblyName: "ParityConsumer5144")
-            Assert.Empty(mlcProgram.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
-            using let ms = MemoryStream()
-            ReflectionMetadataEmitter.Emit(mlcProgram, ms, references: mlcResolver, assemblyName: "ParityConsumer5144")
-            mlcBytes = ms.ToArray()
+            mlcBytes = EmitDeterministicBytes(source, mlcResolver, assemblyName: "ParityConsumer5144")
         }
         {
             using let handlesMode = MetadataModel.Override(MetadataModelMode.Handles)
             using let handlesResolver = ReferenceResolver.WithReferences([]string{libFixture.AssemblyPath})
             Assert.NotNull(handlesResolver.ImageSet)
-            let handlesProgram = BindProgram(source, handlesResolver, assemblyName: "ParityConsumer5144")
-            Assert.Empty(handlesProgram.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
-            using let ms = MemoryStream()
-            ReflectionMetadataEmitter.Emit(
-                handlesProgram,
-                ms,
-                references: handlesResolver,
-                assemblyName: "ParityConsumer5144"
-            )
-            handlesBytes = ms.ToArray()
+            handlesBytes = EmitDeterministicBytes(source, handlesResolver, assemblyName: "ParityConsumer5144")
+        }
+        {
+            using let compareMode = MetadataModel.Override(MetadataModelMode.Compare)
+            using let measurements = CompilationMeasurements.Start("parity-6eiv")
+            using let compareResolver = ReferenceResolver.WithReferences([]string{libFixture.AssemblyPath})
+            Assert.NotNull(compareResolver.ImageSet)
+            compareBytes = EmitDeterministicBytes(source, compareResolver, assemblyName: "ParityConsumer5144")
+            Assert.Equal(0, measurements.GetCounter(MetadataModelComparison.CounterName))
         }
 
         Assert.NotEmpty(mlcBytes)
-        Assert.Equal(mlcBytes.Length, handlesBytes.Length)
+        Assert.Equal(mlcBytes, handlesBytes)
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
+        Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(compareBytes))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Round-1 Copilot review & fixpoint regression tests
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func FixpointRegression_SliceOfNamedTuplesWithSourceTypes_BindsLinqWhereAndAll() {
+        let source = "package FixpointLinq5144\n" +
+            "import System\n" +
+            "import System.Collections.Generic\n" +
+            "import System.Linq\n" +
+            "public interface IOwner {\n" +
+            "    func Id() int32;\n" +
+            "}\n" +
+            "public class SlotInfo {\n" +
+            "    public var Name string = \"\"\n" +
+            "}\n" +
+            "public func FilterSlots(items List[(Owner IOwner, Slot SlotInfo)]) int32 {\n" +
+            "    let conflicts = items.Where((c (Owner IOwner, Slot SlotInfo)) -> c.Slot.Name == \"x\").ToArray()\n" +
+            "    let best = conflicts.Where(\n" +
+            "        (c (Owner IOwner, Slot SlotInfo)) -> conflicts.All(\n" +
+            "            (o (Owner IOwner, Slot SlotInfo)) -> object.ReferenceEquals(c.Owner, o.Owner)\n" +
+            "        )\n" +
+            "    ).ToArray()\n" +
+            "    return best.Length\n" +
+            "}\n"
+
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = SampleReferences.CreateResolver()
+            let program = BindProgram(source, resolver, assemblyName: "FixpointLinq5144")
+            let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.True(
+                errors.Length == 0,
+                "Mode $mode failed: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+            )
+
+            // Verify MemberLookup.TryProjectErasedClrType preserves ValueTuple<object, object>[] (never object[]).
+            let ownerIface = program.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IOwner")
+            let slotClass = program.Structs.Single((s StructSymbol) -> s.Name == "SlotInfo")
+            let tupleType = TupleTypeSymbol.Get(
+                ImmutableArray.Create[TypeSymbol](ownerIface, slotClass),
+                ImmutableArray.Create[string?]("Owner", "Slot")
+            )
+            let sliceOfTuple = SliceTypeSymbol.Get(tupleType)
+            Assert.Null(
+                MemberLookupHandleQueries.GetReflectionTypeOrNull(sliceOfTuple, resolver, allowSymbolicErasure: true)
+            )
+            let projectedOk = MemberLookup.TryProjectErasedClrType(sliceOfTuple, out var erased)
+            Assert.True(projectedOk)
+            Assert.NotNull(erased)
+            Assert.True(erased.IsSZArray)
+            Assert.Equal("System.ValueTuple`2", erased.GetElementType()!!.GetGenericTypeDefinition().FullName)
+        }
+    }
+
+    @Fact
+    func Round1_Finding1_HandleBackedStructWithUnsupportedCompilerFeatureCtor_RejectsNewConstraint() {
+        let customBytes = BuildStructWithUnsupportedCtorFeatureImage("CtorFeat5144Lib")
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let hostResolver = SampleReferences.CreateResolver()
+        let hostSet = hostResolver.ImageSet!!
+        let images = ImmutableArray.CreateBuilder[ReferenceImage](hostSet.Modules.Length + 1)
+        images.Add(ReferenceImage(customBytes, nil, true))
+        for m in hostSet.Modules {
+            images.Add(ReferenceImage(m.Image, m.Path, m.IsSearched))
+        }
+        let set = ReferenceImageSet(images.MoveToImmutable())
+        let mod_ = set.FindModule("CtorFeat5144Lib")!!
+        let unsupportedStruct = RequireType(mod_, "CtorFeat5144.UnsupportedCtorStruct")
+        let plainStruct = RequireType(mod_, "CtorFeat5144.PlainStruct")
+        Assert.Null(unsupportedStruct.ClrType)
+        Assert.Null(plainStruct.ClrType)
+        Assert.True(unsupportedStruct.Kinds.IsValueType)
+        Assert.True(plainStruct.Kinds.IsValueType)
+
+        Assert.True(MemberLookupHandleQueries.HasUnsupportedMetadataDefaultConstructorFeature(unsupportedStruct))
+        Assert.False(GSharpBinder.HasDefaultConstructorForConstraint(unsupportedStruct))
+        Assert.True(GSharpBinder.HasDefaultConstructorForConstraint(plainStruct))
+    }
+
+    @Fact
+    func Round1_Finding2_ClosedGenericMethod_OmittedSymbolicArgs_SubstitutesFromReflectedMethod() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace ClosedGenMethod5144 {\n" +
+                "    public class Helper {\n" +
+                "        public T Echo<T>(T value) => value;\n" +
+                "        public T? EchoNullable<T>(T? value) => value;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "ClosedGenMethod5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("ClosedGenMethod5144Lib")!!
+        let helperDef = RequireType(mod_, "ClosedGenMethod5144.Helper")
+        Assert.Null(helperDef.ClrType)
+
+        let helperRefl = ResolveRefl(resolver, "ClosedGenMethod5144.Helper")
+        let reflString = ResolveRefl(resolver, "System.String")
+        let openEcho = helperRefl.GetMethod("Echo")!!
+        let closedEchoStr = openEcho.MakeGenericMethod(reflString)
+        let closedEchoNullableStr = helperRefl.GetMethod("EchoNullable")!!.MakeGenericMethod(reflString)
+
+        // Omitted symbolic args: must substitute T -> string from closedEchoStr (never leave open T).
+        let retStr = MemberLookup.GetClrMethodReturnTypeSymbol(helperDef, closedEchoStr)
+        let paramStr = MemberLookup.GetClrMethodParameterTypeSymbol(helperDef, closedEchoStr, 0)
+        Assert.Equal(TypeSymbol.String, retStr)
+        Assert.Equal(TypeSymbol.String, paramStr)
+
+        let retNullableStr = MemberLookup.GetClrMethodReturnTypeSymbol(helperDef, closedEchoNullableStr)
+        Assert.True(retNullableStr.IsStatedNullable)
+        let hasInner = retNullableStr.TryGetReferenceNullableUnderlying(out var innerStr)
+        Assert.True(hasInner)
+        Assert.Equal(TypeSymbol.String, innerStr)
+
+        // Explicitly supplied symbolic arg overrides reflected arg.
+        let explicitNullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let explicitRet = MemberLookup.GetClrMethodReturnTypeSymbol(
+            helperDef,
+            closedEchoStr,
+            ImmutableArray.Create[TypeSymbol?](explicitNullableStr)
+        )
+        Assert.True(explicitRet.IsStatedNullable)
+
+        // Genuinely open generic method keeps its open TypeParameterSymbol.
+        let openRet = MemberLookup.GetClrMethodReturnTypeSymbol(helperDef, openEcho)
+        Assert.IsType[TypeParameterSymbol](openRet)
+    }
+
+    @Fact
+    func Round1_Finding3_DiamondHierarchy_DeduplicatesTraversalWide_WhileKeepingDistinctNullability() {
+        let sb = StringBuilder()
+        sb.AppendLine("#nullable enable")
+        sb.AppendLine("namespace Diamond5144 {")
+        sb.AppendLine("    public interface IRoot<T> {}")
+        sb.AppendLine("    public interface IL0<T> : IRoot<T> {}")
+        sb.AppendLine("    public interface IR0<T> : IRoot<T> {}")
+        for var i = 1; i <= 18; i++ {
+            sb.AppendLine("    public interface IL$i<T> : IL${i - 1}<T>, IR${i - 1}<T> {}")
+            sb.AppendLine("    public interface IR$i<T> : IL${i - 1}<T>, IR${i - 1}<T> {}")
+        }
+        sb.AppendLine("    public class DeepDiamond : IL18<int>, IR18<int> {}")
+        sb.AppendLine("    public class DualNullDiamond : IL4<string>, IR4<string?> {}")
+        sb.AppendLine("}")
+
+        using let fixture = CSharpFixture(sb.ToString(), assemblyName: "Diamond5144Lib")
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("Diamond5144Lib")!!
+        let deepDiamond = RequireType(mod_, "Diamond5144.DeepDiamond")
+        let dualNullDiamond = RequireType(mod_, "Diamond5144.DualNullDiamond")
+        let iRootOpen = ResolveRefl(resolver, "Diamond5144.IRoot`1")
+
+        // Without traversal-wide deduplication, 18-level diamond has 2^19 = 524,288 paths.
+        // With deduplication, it finishes immediately and returns exactly 1 projection.
+        let deepResults = MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(deepDiamond, iRootOpen)
+            .ToArray()
+        Assert.Single(deepResults)
+        Assert.Equal(TypeSymbol.Int32, deepResults[0][0])
+
+        // Distinct nullability instantiations (IRoot<string> vs IRoot<string?>) are both preserved.
+        let dualResults = MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(dualNullDiamond, iRootOpen)
+            .ToArray()
+        Assert.Equal(2, dualResults.Length)
+        Assert.Contains(dualResults, (args ImmutableArray[TypeSymbol]) -> !args[0].IsStatedNullable)
+        Assert.Contains(dualResults, (args ImmutableArray[TypeSymbol]) -> args[0].IsStatedNullable)
+    }
+
+    @Fact
+    func Round1_Finding4_HandleBackedGenericConstraints_EnforceNullabilityAwareVariance() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let iListDef = RequireWellKnown(set, "System.Collections.Generic.IList`1")
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let iCompDef = RequireWellKnown(set, "System.Collections.Generic.IComparer`1")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+
+        let listStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let listNullStr = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+        let iListStr = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iListNullStr = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+        let iEnumStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iEnumNullStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+        let iCompStr = set.GetConstructed(iCompDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iCompNullStr = set.GetConstructed(iCompDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+
+        // Invariant List<T> / IList<T>: List[string?] must NOT satisfy List[string] or IList[string].
+        Assert.True(GSharpBinder.SatisfiesClassConstraint(listStr, listStr))
+        Assert.False(GSharpBinder.SatisfiesClassConstraint(listNullStr, listStr))
+        Assert.False(GSharpBinder.SatisfiesClassConstraint(listStr, listNullStr))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(listStr, iListStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(listNullStr, iListStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(listStr, iListNullStr, tp: nil))
+
+        // Covariant IEnumerable<out T>: IEnumerable[string] -> IEnumerable[string?] ok, reverse rejected.
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(iEnumStr, iEnumNullStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(iEnumNullStr, iEnumStr, tp: nil))
+
+        // Contravariant IComparer<in T>: IComparer[string?] -> IComparer[string] ok, reverse rejected.
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(iCompNullStr, iCompStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(iCompStr, iCompNullStr, tp: nil))
+    }
+
+    @Fact
+    func Round1_Finding5_InheritedMetadataImplicitArrayConversion_WalksBaseTypes() {
+        using let fixture = CSharpFixture(
+            "namespace BaseOp5144 {\n" +
+                "    public class BaseBox<T> {\n" +
+                "        public static implicit operator T[](BaseBox<T> b) => System.Array.Empty<T>();\n" +
+                "    }\n" +
+                "    public class DerivedBox : BaseBox<int> {}\n" +
+                "    public class UnrelatedBox {}\n" +
+                "}\n",
+            assemblyName: "BaseOp5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("BaseOp5144Lib")!!
+        let derivedBox = RequireType(mod_, "BaseOp5144.DerivedBox")
+        let unrelatedBox = RequireType(mod_, "BaseOp5144.UnrelatedBox")
+        Assert.Null(derivedBox.ClrType)
+
+        Assert.True(
+            MemberLookupHandleQueries.HasMetadataImplicitArrayConversion(derivedBox, isSzArray: true, expectedRank: 1)
+        )
+        Assert.False(
+            MemberLookupHandleQueries.HasMetadataImplicitArrayConversion(derivedBox, isSzArray: false, expectedRank: 2)
+        )
+        Assert.False(
+            MemberLookupHandleQueries.HasMetadataImplicitArrayConversion(unrelatedBox, isSzArray: true, expectedRank: 1)
+        )
+    }
+
+    @Fact
+    func Round1_Finding6_HandleBackedSignatureReaders_PreserveTupleElementNames() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace TupleNames5144 {\n" +
+                "    public class NamedEnumerator {\n" +
+                "        public bool MoveNext() => false;\n" +
+                "        public (int Row, string Label) Current => default;\n" +
+                "    }\n" +
+                "    public class NamedHolder {\n" +
+                "        public (int X, int Y) Point => default;\n" +
+                "        public (string Key, int Count) PairField;\n" +
+                "        public event EventHandler<(int Left, int Right)>? BoundsChanged;\n" +
+                "        public List<(string Name, int Score)> GetScores((int Min, int Max) range) => new();\n" +
+                "        public int this[(int Col, int Row) pos] => pos.Col + pos.Row;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "TupleNames5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("TupleNames5144Lib")!!
+        let holderDef = RequireType(mod_, "TupleNames5144.NamedHolder")
+        let enumDef = RequireType(mod_, "TupleNames5144.NamedEnumerator")
+        let holderRefl = ResolveRefl(resolver, "TupleNames5144.NamedHolder")
+        Assert.Null(holderDef.ClrType)
+        Assert.Null(enumDef.ClrType)
+
+        // Property: (int X, int Y)
+        let propType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("Point")!!)
+        let propTuple = Assert.IsType[TupleTypeSymbol](propType)
+        Assert.Equal([]string? {"X", "Y"}, propTuple.ElementNames)
+
+        // Field: (string Key, int Count)
+        let fieldType = MemberLookup.GetClrFieldTypeSymbol(holderDef, holderRefl.GetField("PairField")!!)
+        let fieldTuple = Assert.IsType[TupleTypeSymbol](fieldType)
+        Assert.Equal([]string? {"Key", "Count"}, fieldTuple.ElementNames)
+
+        // Event: EventHandler<(int Left, int Right)>
+        let evtType = MemberLookup.GetClrEventHandlerTypeSymbol(holderDef, holderRefl.GetEvent("BoundsChanged")!!)
+        let evtCon = Assert.IsType[ConstructedMetadataTypeSymbol](evtType)
+        let evtTuple = Assert.IsType[TupleTypeSymbol](evtCon.TypeArguments[0])
+        Assert.Equal([]string? {"Left", "Right"}, evtTuple.ElementNames)
+
+        // Method return: List<(string Name, int Score)> & parameter: (int Min, int Max)
+        let getScoresMethod = holderRefl.GetMethod("GetScores")!!
+        let retType = MemberLookup.GetClrMethodReturnTypeSymbol(holderDef, getScoresMethod)
+        let retCon = Assert.IsType[ConstructedMetadataTypeSymbol](retType)
+        let retTuple = Assert.IsType[TupleTypeSymbol](retCon.TypeArguments[0])
+        Assert.Equal([]string? {"Name", "Score"}, retTuple.ElementNames)
+
+        let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(holderDef, getScoresMethod, 0)
+        let paramTuple = Assert.IsType[TupleTypeSymbol](paramType)
+        Assert.Equal([]string? {"Min", "Max"}, paramTuple.ElementNames)
+
+        // Indexer parameter: (int Col, int Row)
+        let idxProp = holderRefl.GetProperty("Item")!!
+        let idxParamType = MemberLookup.GetIndexerParameterTypeSymbol(holderDef, idxProp, 0)
+        let idxTuple = Assert.IsType[TupleTypeSymbol](idxParamType)
+        Assert.Equal([]string? {"Col", "Row"}, idxTuple.ElementNames)
+
+        // Enumerator Current: (int Row, string Label)
+        let hasCurr = MemberLookupHandleQueries.TryGetMetadataEnumeratorElementType(enumDef, out var currType)
+        Assert.True(hasCurr)
+        let currTuple = Assert.IsType[TupleTypeSymbol](currType)
+        Assert.Equal([]string? {"Row", "Label"}, currTuple.ElementNames)
     }
 
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func BuildStructWithUnsupportedCtorFeatureImage(assemblyName string)[]uint8 {
+        let mb = MetadataBuilder()
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString(assemblyName + ".dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let valueTypeRef = mb.AddTypeReference(runtimeRef, mb.GetOrAddString("System"), mb.GetOrAddString("ValueType"))
+        let cfrRef = mb.AddTypeReference(
+            runtimeRef,
+            mb.GetOrAddString("System.Runtime.CompilerServices"),
+            mb.GetOrAddString("CompilerFeatureRequiredAttribute")
+        )
+        let strCtorSig = BlobBuilder()
+        BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().String()
+        )
+        let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(strCtorSig))
+
+        let emptyCtorSig = BlobBuilder()
+        BlobEncoder(emptyCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (_ ParametersEncoder) -> { }
+        )
+        let emptyCtorSigHandle = mb.GetOrAddBlob(emptyCtorSig)
+
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let unsupportedCtor = mb.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString(".ctor"),
+            emptyCtorSigHandle,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+            mb.GetOrAddString("CtorFeat5144"),
+            mb.GetOrAddString("UnsupportedCtorStruct"),
+            valueTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            unsupportedCtor
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+            mb.GetOrAddString("CtorFeat5144"),
+            mb.GetOrAddString("PlainStruct"),
+            valueTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        let cfrBlob = BlobBuilder()
+        cfrBlob.WriteUInt16(0x0001)
+        cfrBlob.WriteSerializedString("UnsupportedFutureCtorFeature")
+        cfrBlob.WriteUInt16(0)
+        let _ = mb.AddCustomAttribute(unsupportedCtor, cfrCtorRef, mb.GetOrAddBlob(cfrBlob))
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    private func EmitDeterministicBytes(source string, references ReferenceResolver, assemblyName string)[]uint8 {
+        let tree = SyntaxTree.Parse(SourceText.From(source, "Parity5144.gs"))
+        using let compilation = Compilation(references, ownsReferences: false, tree){
+            IsLibrary = true,
+            AssemblyName = assemblyName,
+            DebugInformation = DebugInformationOptions{Deterministic: true}
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(
+            peStream: stream,
+            pdbStream: nil,
+            refStream: nil,
+            assemblyName: assemblyName,
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.True(
+            result.Success,
+            string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+        return stream.ToArray()
+    }
 
     private func ResolveRefl(resolver ReferenceResolver, fullName string) Type {
         let found = resolver.TryResolveType(fullName, requireExternalVisibility: false, out var resolved)

@@ -4542,22 +4542,18 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-            stripped,
-            out var srcDef,
-            out var srcArgs,
-            out var srcSet
-        ) {
-            let srcCtx = MetadataTypeSymbolQueries.GetOrCreateImportContext(srcSet, stripped)
-            for op in srcDef.MemberIndex.GetMethods("op_Implicit") {
-                if (op.Flags & MethodAttributes.Static) != 0 &&
-                    (op.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                    op.Signature.Parameters.Length == 1 {
-                    let retType = MetadataNullability.ApplyMethodReturnType(op, srcArgs, srcCtx)
-                    if MatchesTargetArray(retType) {
-                        return true
-                    }
-                }
+        if DeclarationBinderHandleQueries.TryGetMetadataDefinition(stripped, out _) {
+            let expectedRank = if openParamClr.IsSZArray {
+                1
+            } else {
+                openParamClr.GetArrayRank()
+            }
+            if MemberLookupHandleQueries.HasMetadataImplicitArrayConversion(
+                stripped,
+                openParamClr.IsSZArray,
+                expectedRank
+            ) {
+                return true
             }
         } else if MemberLookupHandleQueries.GetReflectionTypeOrNull(stripped, $scope.References) is {} srcClr {
             let ops = List[MethodInfo]()

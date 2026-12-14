@@ -16845,7 +16845,8 @@ partial class Binder {
                 if typeArgument != nil && MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
                     typeArgument,
                     effectiveClassConstraint,
-                    out var metaAssignable
+                    out var metaAssignable,
+                    requireBaseOnly: true
                 ) {
                     return metaAssignable
                 }
@@ -16897,7 +16898,8 @@ partial class Binder {
             if MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
                 candidate,
                 classConstraint,
-                out var metaAssignable
+                out var metaAssignable,
+                requireBaseOnly: true
             ) {
                 return metaAssignable
             }
@@ -17159,6 +17161,9 @@ partial class Binder {
                 }
                 return HasDefaultConstructorForConstraint(nullableUnderlying)
             }
+            if MemberLookupHandleQueries.HasUnsupportedMetadataDefaultConstructorFeature(type) {
+                return false
+            }
             if type is ImportedTypeSymbol importedCandidate && MemberLookupHandleQueries.TryGetLegacyClrType(
                 importedCandidate,
                 out var importedClr
@@ -17336,7 +17341,7 @@ partial class Binder {
             return true
         }
 
-        private func IsConstraintArgumentCompatible(
+        internal func IsConstraintArgumentCompatible(
             actualArg TypeSymbol,
             expectedArg TypeSymbol,
             variance GenericParameterAttributes
@@ -17717,7 +17722,10 @@ partial class Binder {
                 MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
                 typeArgument,
                 effectiveConstraint,
-                out var metaIfaceOk
+                out var metaIfaceOk,
+                requireBaseOnly: false,
+                tp: tp,
+                originalTypeArgument: typeArgument
             ) &&
                 metaIfaceOk {
                 return true
@@ -17781,7 +17789,10 @@ partial class Binder {
             if MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(
                 typeArgument,
                 constraint,
-                out var metaConstraintOk
+                out var metaConstraintOk,
+                requireBaseOnly: false,
+                tp: tp,
+                originalTypeArgument: typeArgument
             ) {
                 return metaConstraintOk
             }
@@ -18006,7 +18017,7 @@ partial class Binder {
         /// @param tp The constrained parameter, or `null`.
         /// @param typeArgument The argument it stands for, or `null`.
         /// @returns The argument with the self-reference substituted.
-        private func SubstituteSelfReference(
+        internal func SubstituteSelfReference(
             expected TypeSymbol,
             tp TypeParameterSymbol?,
             typeArgument TypeSymbol?

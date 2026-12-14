@@ -4556,15 +4556,6 @@ internal class MemberLookup {
                 erased = directClr
                 return true
             }
-            if !NullableLifting.IsValueTypeNullable(t) && MemberLookupHandleQueries.TryGetReflectionType(
-                t,
-                references: nil,
-                out var metadataErased,
-                allowSymbolicErasure: true
-            ) {
-                erased = metadataErased
-                return true
-            }
             if t == TypeSymbol.Null {
                 // A nil literal nested inside a symbolic tuple/array has no CLR
                 // type of its own. Erase it to object for overload gating; the
@@ -4576,6 +4567,17 @@ internal class MemberLookup {
                 case TypeParameterSymbol {
                     erased = typeof(object)
                     return true
+                }
+                case metaArr is MetadataArrayTypeSymbol {
+                    if TryProjectErasedClrType(metaArr.ElementType, out var metaElem) && metaElem != nil {
+                        erased = if metaArr.IsVector {
+                            metaElem.MakeArrayType()
+                        } else {
+                            metaElem.MakeArrayType(1)
+                        }
+                        return true
+                    }
+                    return false
                 }
                 case slice is SliceTypeSymbol {
                     if TryProjectErasedClrType(slice.ElementType, out var sliceElement) && sliceElement != nil {
@@ -4872,6 +4874,16 @@ internal class MemberLookup {
                     return true
                 }
                 default {
+                    if !NullableLifting.IsValueTypeNullable(t) && ConversionMetadataHelpers.IsHandleBackedType(t) &&
+                        MemberLookupHandleQueries.TryGetReflectionType(
+                        t,
+                        references: nil,
+                        out var metadataErased,
+                        allowSymbolicErasure: true
+                    ) {
+                        erased = metadataErased
+                        return true
+                    }
                     return false
                 }
             }
