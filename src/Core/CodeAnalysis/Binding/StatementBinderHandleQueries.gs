@@ -4422,7 +4422,105 @@ internal shared class StatementBinderHandleQueries {
             }
             return false
         }
-        return MatchesReflectionType(actual, pattern)
+        if MatchesReflectionType(actual, pattern) {
+            return true
+        }
+        if variance == GenericParameterAttributes.None {
+            return false
+        }
+        // Apply directional reference compatibility at concrete leaves (e.g. `IGrouping<string, string>`
+        // matching `IGrouping<T, object>` covariantly, or `Action<int, object>` matching `Action<T, string>`
+        // contravariantly) while keeping invariant leaves strictly runtime-identical above.
+        var effectiveSet = receiverImageSet
+        if effectiveSet == nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(actual, out var actualSet) {
+            effectiveSet = actualSet
+        }
+        if effectiveSet == nil ||
+            !TryResolveConcreteReflectionTypeInImageSet(effectiveSet, pattern, out var patternSym) ||
+            patternSym == nil {
+            return false
+        }
+        let ctx = CreateImportContext(effectiveSet, actual)
+        if variance == GenericParameterAttributes.Covariant {
+            return MetadataAssignability.IsReferenceTypeForVariance(effectiveSet, actual, ctx) &&
+                MetadataAssignability.IsAssignableTo(effectiveSet, actual, patternSym, ctx, allowNullableLift: false)
+        }
+        if variance == GenericParameterAttributes.Contravariant {
+            return MetadataAssignability.IsReferenceTypeForVariance(effectiveSet, patternSym, ctx) &&
+                MetadataAssignability.IsAssignableTo(effectiveSet, patternSym, actual, ctx, allowNullableLift: false)
+        }
+        return false
+    }
+
+    private func TryResolveConcreteReflectionTypeInImageSet(
+        set ReferenceImageSet,
+        clrType Type,
+        @NotNullWhen(true) out symbol TypeSymbol?
+    ) bool {
+        symbol = nil
+        if clrType.IsByRef || clrType.IsPointer || clrType.IsGenericParameter || clrType.ContainsGenericParameters {
+            return false
+        }
+        if clrType.IsArray && clrType.GetElementType() is {} elemClr {
+            if !TryResolveConcreteReflectionTypeInImageSet(set, elemClr, out var elemSym) || elemSym == nil {
+                return false
+            }
+            if clrType.IsSZArray {
+                symbol = MetadataArrayTypeSymbol(elemSym, isVector: true, ownerImageSet: set)
+                return true
+            }
+            let rank = clrType.GetArrayRank()
+            if rank == 1 {
+                symbol = MetadataArrayTypeSymbol(elemSym, isVector: false, ownerImageSet: set)
+                return true
+            }
+            symbol = RectangularArrayTypeSymbol.Get(elemSym, rank)
+            return true
+        }
+        if clrType.IsGenericType {
+            let openDef = clrType.GetGenericTypeDefinition()
+            if !TryResolveOpenMetadataDefInImageSet(set, openDef, out var mdDef) || mdDef == nil {
+                return false
+            }
+            let clrArgs = clrType.GetGenericArguments()
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for clrArg in clrArgs {
+                if !TryResolveConcreteReflectionTypeInImageSet(set, clrArg, out var argSym) || argSym == nil {
+                    return false
+                }
+                argBuilder.Add(argSym)
+            }
+            let ctx = CompilationImportContext(set)
+            return MetadataTypeSubstitution.TryConstruct(set, mdDef, argBuilder.MoveToImmutable(), out symbol, ctx) &&
+                symbol != nil
+        }
+        if TryResolveOpenMetadataDefInImageSet(set, clrType, out var nonGenDef) && nonGenDef != nil {
+            symbol = nonGenDef
+            return true
+        }
+        return false
+    }
+
+    private func TryResolveOpenMetadataDefInImageSet(
+        set ReferenceImageSet,
+        clrDef Type,
+        @NotNullWhen(true) out mdDef MetadataTypeSymbol?
+    ) bool {
+        mdDef = nil
+        let fullName = clrDef.FullName
+        if string.IsNullOrEmpty(fullName) {
+            return false
+        }
+        for mod in set.Modules {
+            if mod.TryGetDefinition(fullName, out var handle) {
+                let candidate = mod.GetTypeSymbol(handle)
+                if MetadataDefinitionMatchesReflection(candidate, clrDef) {
+                    mdDef = candidate
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func CombineInferenceVariance(
@@ -4478,82 +4576,99 @@ internal shared class StatementBinderHandleQueries {
             resolved = candidate
             return true
         }
-        if lowerBounds.Count > 0 {
-            var candidate TypeSymbol? = nil
-            for var i = 0; i < lowerBounds.Count; i++ {
-                var proposed = lowerBounds[i]
-                var allSatisfied = true
-                for var j = 0; j < lowerBounds.Count; j++ {
-                    if i == j {
-                        continue
-                    }
-                    let other = lowerBounds[j]
-                    if object.Equals(other, proposed) || AreSameImportedRuntimeType(other, proposed) {
-                        if TryJoinSameRuntimeBound(proposed, other, out var joined) && joined != nil {
-                            proposed = joined
-                        } else if SatisfiesDirectedBound(
-                            other,
-                            proposed,
-                            receiverImageSet,
-                            allowLiftTargetNullability: true
-                        ) {
-                            proposed = JoinVariantBoundNullability(proposed, other)
-                        } else {
-                            allSatisfied = false
-                            break
-                        }
+        // Search both lower and upper bounds as candidate solutions (mirroring `ClrOverloadResolution.TryFixClrInferenceBound`)
+        // so receivers like `IGrouping<Action<object>, IGrouping<string, StringBuilder>>` find `T = object`,
+        // while still validating every lower and upper bound and preserving nested nullability contracts.
+        let candidates = List[TypeSymbol](lowerBounds.Count + upperBounds.Count)
+        for b in lowerBounds {
+            candidates.Add(b)
+        }
+        for b in upperBounds {
+            candidates.Add(b)
+        }
+        var best TypeSymbol? = nil
+        for var i = 0; i < candidates.Count; i++ {
+            var proposed = candidates[i]
+            var allSatisfied = true
+            for lower in lowerBounds {
+                if object.ReferenceEquals(lower, proposed) {
+                    continue
+                }
+                if object.Equals(lower, proposed) || AreSameImportedRuntimeType(lower, proposed) {
+                    if TryJoinSameRuntimeBound(proposed, lower, out var joined) && joined != nil {
+                        proposed = joined
                     } else if SatisfiesDirectedBound(
-                        other,
+                        lower,
                         proposed,
                         receiverImageSet,
                         allowLiftTargetNullability: true
                     ) {
-                        proposed = JoinVariantBoundNullability(proposed, other)
+                        proposed = JoinVariantBoundNullability(proposed, lower)
                     } else {
                         allSatisfied = false
                         break
                     }
-                }
-                if allSatisfied {
-                    candidate = proposed
-                    break
-                }
-            }
-            if candidate == nil {
-                return false
-            }
-            for upper in upperBounds {
-                if !SatisfiesDirectedBound(candidate, upper, receiverImageSet, allowLiftTargetNullability: false) {
-                    return false
-                }
-            }
-            resolved = candidate
-            return true
-        }
-        // Purely contravariant upper bounds: pick a candidate that converts to every upper bound.
-        for var i = 0; i < upperBounds.Count; i++ {
-            let proposed = upperBounds[i]
-            var allSatisfied = true
-            for var j = 0; j < upperBounds.Count; j++ {
-                if i == j {
-                    continue
-                }
-                if !SatisfiesDirectedBound(
-                    proposed,
-                    upperBounds[j],
-                    receiverImageSet,
-                    allowLiftTargetNullability: false
-                ) {
+                } else if SatisfiesDirectedBound(lower, proposed, receiverImageSet, allowLiftTargetNullability: true) {
+                    proposed = JoinVariantBoundNullability(proposed, lower)
+                } else {
                     allSatisfied = false
                     break
                 }
             }
-            if allSatisfied {
-                resolved = proposed
-                return true
+            if !allSatisfied {
+                continue
+            }
+            for upper in upperBounds {
+                if object.ReferenceEquals(upper, proposed) {
+                    continue
+                }
+                if !SatisfiesDirectedBound(proposed, upper, receiverImageSet, allowLiftTargetNullability: false) {
+                    allSatisfied = false
+                    break
+                }
+            }
+            if !allSatisfied {
+                continue
+            }
+            if best is not{} currentBest {
+                best = proposed
+                continue
+            }
+            if object.Equals(currentBest, proposed) {
+                continue
+            }
+            let bestToProposed = SatisfiesDirectedBound(
+                currentBest,
+                proposed,
+                receiverImageSet,
+                allowLiftTargetNullability: false
+            )
+            let proposedToBest = SatisfiesDirectedBound(
+                proposed,
+                currentBest,
+                receiverImageSet,
+                allowLiftTargetNullability: false
+            )
+            if bestToProposed && !proposedToBest {
+                best = proposed
+            } else if proposedToBest && !bestToProposed {
+                // `currentBest` already absorbs `proposed`; keep it.
+
+            } else if AreSameImportedRuntimeType(currentBest, proposed) {
+                if TryJoinSameRuntimeBound(currentBest, proposed, out var joinedBest) && joinedBest != nil {
+                    best = joinedBest
+                } else {
+                    return false
+                }
+            } else {
+                return false
             }
         }
-        return false
+        if best == nil {
+            return false
+        }
+        resolved = best
+        return true
     }
 
     private func TryJoinSameRuntimeBound(
@@ -5781,26 +5896,51 @@ internal shared class StatementBinderHandleQueries {
                 }
             }
         }
-        for (curDef, curArgs) in levels {
-            let fields = curDef.GetFields(memberName)
-            if !fields.IsEmpty {
-                memberType = MetadataNullability.ApplyFieldType(fields[0], curArgs, context)
+        for var levelIndex = 0; levelIndex < levels.Count; levelIndex++ {
+            let (curDef, curArgs) = levels[levelIndex]
+            let isDirect = levelIndex == 0
+            for field in curDef.GetFields(memberName) {
+                if !isDirect && !IsInheritedFieldVisible(field) {
+                    continue
+                }
+                memberType = MetadataNullability.ApplyFieldType(field, curArgs, context)
                 return true
             }
             for prop in curDef.GetProperties(memberName) {
-                if prop.Signature.Parameters.IsEmpty {
-                    let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
-                    memberType = if pType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        pType
-                    }
-                    return true
+                if !prop.Signature.Parameters.IsEmpty {
+                    continue
                 }
+                if !isDirect && !IsInheritedPropertyVisible(curDef, prop) {
+                    continue
+                }
+                let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
+                memberType = if pType is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    pType
+                }
+                return true
             }
         }
         return false
     }
+
+    private func IsInheritedFieldVisible(field MetadataFieldSymbol) bool {
+        let access = field.Flags & FieldAttributes.FieldAccessMask
+        return access != FieldAttributes.Private && access != FieldAttributes.PrivateScope
+    }
+
+    private func IsInheritedMethodVisible(def MetadataTypeSymbol, handle MethodDefinitionHandle) bool {
+        if handle.IsNil {
+            return false
+        }
+        let flags = def.Module.Reader.GetMethodDefinition(handle).Attributes
+        let access = flags & MethodAttributes.MemberAccessMask
+        return access != MethodAttributes.Private && access != MethodAttributes.PrivateScope
+    }
+
+    private func IsInheritedPropertyVisible(def MetadataTypeSymbol, prop MetadataPropertySymbol) bool ->
+    IsInheritedMethodVisible(def, prop.Getter) || IsInheritedMethodVisible(def, prop.Setter)
 
     /// Resolves a handle-backed indexer element type when [`receiverType`](paramref) is handle-backed.
     /// Resolves the element type of well-known BCL generic collection/dictionary definitions using positional
