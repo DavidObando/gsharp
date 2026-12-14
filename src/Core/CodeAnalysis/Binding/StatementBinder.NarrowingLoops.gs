@@ -17252,30 +17252,8 @@ internal partial class StatementBinder {
             }
             default {
                 if (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
-                    StatementBinderHandleQueries.TryGetImportedGenericArguments(stripped, out var genArgs) &&
-                    !genArgs.IsDefaultOrEmpty {
-                    let openName = if StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var name) {
-                        name
-                    } else {
-                        ""
-                    }
-                    if openName.StartsWith("System.Collections.Generic.Dictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith("System.Collections.Generic.IDictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith(
-                        "System.Collections.Generic.IReadOnlyDictionary`",
-                        StringComparison.Ordinal
-                    ) ||
-                        openName.StartsWith("System.Collections.Generic.SortedDictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith("System.Collections.Generic.SortedList`", StringComparison.Ordinal) ||
-                        openName.StartsWith(
-                        "System.Collections.Concurrent.ConcurrentDictionary`",
-                        StringComparison.Ordinal
-                    ) {
-                        if genArgs.Length >= 2 {
-                            return genArgs[1]
-                        }
-                    }
-                    return genArgs[0]
+                    StatementBinderHandleQueries.TryGetKnownCollectionElementType(stripped, out var knownElem) {
+                    return knownElem
                 }
             }
         }

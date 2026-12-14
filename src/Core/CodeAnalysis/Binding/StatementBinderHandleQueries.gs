@@ -2676,6 +2676,9 @@ internal shared class StatementBinderHandleQueries {
                 for iface in GetAnnotatedAllInterfaces(imageSet, recBare, context) {
                     if AreSameImportedRuntimeType(iface, tgtBare) {
                         needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare)
+                        if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
+                            return false
+                        }
                         return HaveCompatibleConstructedContracts(iface, targetType)
                     }
                 }
@@ -2687,6 +2690,9 @@ internal shared class StatementBinderHandleQueries {
                 if AreSameImportedRuntimeType(curBare, tgtBare) {
                     needsBoxing = MetadataTypeSymbolQueries.IsValueType(recBare) &&
                         !MetadataTypeSymbolQueries.IsValueType(tgtBare)
+                    if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
+                        return false
+                    }
                     return HaveCompatibleConstructedContracts(curBare, targetType)
                 }
             }
@@ -2890,7 +2896,9 @@ internal shared class StatementBinderHandleQueries {
 
     private func HaveCompatibleConstructedContracts(sourceType TypeSymbol, targetType TypeSymbol) bool {
         let sourceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType) ?? sourceType
+        let targetBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetType) ?? targetType
         if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
+            HaveSameGenericDefinitionForContractCheck(sourceBare, targetBare) &&
             TryGetGenericArgumentsForContractCheck(targetType, out var tgtArgs) &&
             srcCon.TypeArguments.Length == tgtArgs.Length {
             let genParams = srcCon.Definition.GenericParameters
@@ -2997,7 +3005,11 @@ internal shared class StatementBinderHandleQueries {
         return AreSameImportedRuntimeType(left, right)
     }
 
-    private func IsCovariantNullabilityCompatible(from TypeSymbol, to TypeSymbol) bool {
+    private func IsCovariantNullabilityCompatible(
+        from TypeSymbol,
+        to TypeSymbol,
+        requireReferenceTypeForVariance bool = true
+    ) bool {
         if !IsPlatformArgumentPairCompatible(from, to) {
             return false
         }
@@ -3043,7 +3055,11 @@ internal shared class StatementBinderHandleQueries {
         if tBare is ConstructedMetadataTypeSymbol targetCon {
             let imageSet = targetCon.Definition.Module.Set
             let context = CreateImportContext(imageSet, fBare)
-            if !MetadataAssignability.IsReferenceTypeForVariance(imageSet, fBare, context) {
+            if requireReferenceTypeForVariance && !MetadataAssignability.IsReferenceTypeForVariance(
+                imageSet,
+                fBare,
+                context
+            ) {
                 return false
             }
             let candidates = if targetCon.Definition.IsInterface {
@@ -3064,7 +3080,9 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if !TryGetGenericArgumentsForContractCheck(to, out _) {
-            return AreSameImportedRuntimeType(fBare, tBare) || IsKnownReferenceTypeForVarianceCheck(fBare, tBare)
+            return !requireReferenceTypeForVariance ||
+                AreSameImportedRuntimeType(fBare, tBare) ||
+                IsKnownReferenceTypeForVarianceCheck(fBare, tBare)
         }
         return HaveSameInnerNullabilityContracts(from, to)
     }
@@ -3415,42 +3433,25 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if rawConstraint.IsGenericParameter {
-            return HaveCompatibleConstructedContracts(argSymbol, constraintSymbol)
+            // Normalize G# alias bounds (seq[T], map[K, V], etc.) to metadata shape when applicable, then
+            // validate through the shared annotation-aware hierarchy projection + variance/array contract check.
+            let projectedBound = if MetadataTypeSubstitution.TryProjectToMetadataShape(
+                imageSet,
+                constraintBare,
+                out var normalizedBound,
+                context
+            ) &&
+                normalizedBound != nil {
+                normalizedBound
+            } else {
+                constraintSymbol
+            }
+            return IsCovariantNullabilityCompatible(argSymbol, projectedBound, requireReferenceTypeForVariance: false)
         }
         if !rawConstraint.IsGenericType {
             return true
         }
-        if constraintBare is ConstructedMetadataTypeSymbol targetCon {
-            if argBare is ConstructedMetadataTypeSymbol argCon && MetadataTypeSymbolQueries.AreSameDefinition(
-                argCon.Definition,
-                targetCon.Definition
-            ) {
-                return HaveCompatibleConstructedContracts(argSymbol, constraintSymbol)
-            }
-            let candidates = if targetCon.Definition.IsInterface {
-                GetAnnotatedAllInterfaces(imageSet, argBare, context)
-            } else {
-                GetAnnotatedBaseTypes(imageSet, argBare, context)
-            }
-            for cand in candidates {
-                if cand is ConstructedMetadataTypeSymbol candCon && MetadataTypeSymbolQueries.AreSameDefinition(
-                    candCon.Definition,
-                    targetCon.Definition
-                ) &&
-                    MetadataAssignability.IsAssignableTo(
-                    imageSet,
-                    cand,
-                    constraintBare,
-                    context,
-                    allowNullableLift: false
-                ) &&
-                    HaveCompatibleConstructedContracts(cand, constraintSymbol) {
-                    return true
-                }
-            }
-            return false
-        }
-        return true
+        return IsCovariantNullabilityCompatible(argSymbol, constraintSymbol, requireReferenceTypeForVariance: false)
     }
 
     private func TryProjectAnnotatedConstraintViaMetadataNullability(
@@ -5077,35 +5078,127 @@ internal shared class StatementBinderHandleQueries {
     }
 
     /// Resolves a handle-backed indexer element type when [`receiverType`](paramref) is handle-backed.
+    /// Resolves the element type of well-known BCL generic collection/dictionary definitions using positional
+    /// generic arguments. Arbitrary generic collections (such as `KeyedCollection<TKey, TItem>`) are NOT
+    /// matched here so callers resolve their substituted indexer or enumerable element type instead.
+    internal func TryGetKnownCollectionElementType(
+        type TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if type == nil || !TryGetImportedGenericArguments(type, out var genArgs) || genArgs.IsDefaultOrEmpty {
+            return false
+        }
+        if !TryGetOpenOrSimpleFullName(type, out var openName) {
+            return false
+        }
+        // Require trusted framework/corelib provenance for handle-backed symbols so non-BCL namesakes
+        // fall through to indexer lookup.
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out _, out _) &&
+            !def.Module.IsCoreLibrary &&
+            !HasTrustedFrameworkPublicKeyToken(def.Module.Identity.PublicKeyToken.AsSpan()) {
+            return false
+        }
+        switch openName {
+            case "System.Collections.Generic.Dictionary`2" or
+                "System.Collections.Generic.IDictionary`2" or
+                "System.Collections.Generic.IReadOnlyDictionary`2" or
+                "System.Collections.Generic.SortedDictionary`2" or
+                "System.Collections.Generic.SortedList`2" or
+                "System.Collections.Concurrent.ConcurrentDictionary`2" or
+                "System.Collections.Immutable.ImmutableDictionary`2" or
+                "System.Collections.Immutable.IImmutableDictionary`2" or
+                "System.Collections.Immutable.ImmutableSortedDictionary`2" {
+                if genArgs.Length >= 2 {
+                    elementType = genArgs[1]
+                    return true
+                }
+                return false
+            }
+            case "System.Collections.Generic.List`1" or
+                "System.Collections.Generic.IList`1" or
+                "System.Collections.Generic.IReadOnlyList`1" or
+                "System.Collections.Generic.ICollection`1" or
+                "System.Collections.Generic.IReadOnlyCollection`1" or
+                "System.Collections.Generic.IEnumerable`1" or
+                "System.Collections.ObjectModel.Collection`1" or
+                "System.Collections.ObjectModel.ReadOnlyCollection`1" or
+                "System.Collections.ObjectModel.ObservableCollection`1" or
+                "System.Collections.Immutable.ImmutableArray`1" or
+                "System.Collections.Immutable.ImmutableList`1" or
+                "System.Collections.Immutable.IImmutableList`1" or
+                "System.Span`1" or
+                "System.ReadOnlySpan`1" or
+                "System.Memory`1" or
+                "System.ReadOnlyMemory`1" or
+                "System.ArraySegment`1" {
+                elementType = genArgs[0]
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     internal func TryGetMetadataIndexerElementType(
         receiverType TypeSymbol?,
         @NotNullWhen(true) out elementType TypeSymbol?
     ) bool {
         elementType = nil
-        if !TryGetMetadataDefinitionAndArgs(receiverType, out _, out _, out var imageSet) {
+        if !TryGetMetadataDefinitionAndArgs(receiverType, out var rootDef, out var rootArgs, out var imageSet) {
             return false
         }
-        let context = CreateImportContext(imageSet, receiverType)
-        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
-        while current != nil {
-            let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-            if curBare == nil || !visited.Add(curBare) ||
-                !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
-                break
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)!!
+        let context = CreateImportContext(imageSet, bare)
+        let candidateLevels = List[TypeSymbol]()
+        for level in GetAnnotatedBaseTypes(imageSet, bare, context) {
+            candidateLevels.Add(level)
+        }
+        for iface in GetAnnotatedAllInterfaces(imageSet, bare, context) {
+            candidateLevels.Add(iface)
+        }
+        for curBare in candidateLevels {
+            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                continue
             }
             for prop in curDef.Indexers {
-                if !prop.Signature.Parameters.IsEmpty {
-                    let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
-                    elementType = if pType is ByRefTypeSymbol byRef {
-                        byRef.PointeeType
-                    } else {
-                        pType
-                    }
-                    return true
+                if prop.Signature.Parameters.IsEmpty {
+                    continue
                 }
+                let getter = prop.Getter
+                let setter = prop.Setter
+                let reader = curDef.Module.Reader
+                var isPublicInstance = false
+                if !getter.IsNil {
+                    let gFlags = reader.GetMethodDefinition(getter).Attributes
+                    if (gFlags & MethodAttributes.Static) == 0 &&
+                        (gFlags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public {
+                        isPublicInstance = true
+                    }
+                }
+                if !isPublicInstance && !setter.IsNil {
+                    let sFlags = reader.GetMethodDefinition(setter).Attributes
+                    if (sFlags & MethodAttributes.Static) == 0 &&
+                        (sFlags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public {
+                        isPublicInstance = true
+                    }
+                }
+                if !isPublicInstance {
+                    continue
+                }
+                let pType = MetadataNullability.ApplyPropertyType(prop, curArgs, context)
+                elementType = if pType is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    pType
+                }
+                return true
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+        }
+        if TryGetCoreEnumerableElementType(imageSet, bare, rootDef, rootArgs, context, out var enumElem) {
+            elementType = MetadataModifiers.Strip(enumElem)
+            return true
         }
         return false
     }

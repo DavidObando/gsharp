@@ -12011,7 +12011,8 @@ internal partial class StatementBinder {
                     receiver.Type,
                     receiverTargetType,
                     out var needsBoxing
-                ) {
+                ) &&
+                    !(needsBoxing && TypeSymbol.IsByRefLike(receiver.Type)) {
                     if needsBoxing {
                         arguments.Add(BoundConversionExpression(nil, receiverTargetType, receiver))
                     } else {
