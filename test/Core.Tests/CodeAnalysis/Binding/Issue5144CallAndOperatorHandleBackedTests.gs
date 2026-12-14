@@ -1722,12 +1722,12 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             openListClr,
             ImmutableArray.Create[TypeSymbol](nullableWidget)
         )
-        for var i = 0; i < 64; i++ {
+        for var i = 0; i < MetadataTypeSymbolQueries.MaxExactProjectionDepth; i++ {
             wrapped = SliceTypeSymbol.Get(wrapped)
         }
         Assert.NotNull(wrapped.ClrType)
 
-        // At depth exhaustion (>= 64), ContainsHandleBackedSymbol must fail closed (true) so
+        // At depth exhaustion (>= MaxExactProjectionDepth), ContainsHandleBackedSymbol must fail closed (true) so
         // exact argument & receiver projection reject cached erased `List<object>` array backing.
         Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(wrapped))
         Assert.False(
@@ -1746,6 +1746,20 @@ open class Issue5144CallAndOperatorHandleBackedTests {
                 allowSymbolicErasure: false
             )
         )
+
+        // Legitimately deep non-handle-backed generic types within G#'s fixed-array ABI budget (e.g. 100 levels)
+        // must NOT trigger false-positive depth exhaustion.
+        var deepNonHandle TypeSymbol = TypeSymbol.Int32
+        for var i = 0; i < 100; i++ {
+            deepNonHandle = ImportedTypeSymbol.GetConstructed(
+                erasedListClr,
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](deepNonHandle)
+            )
+        }
+        Assert.False(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(deepNonHandle))
+        Assert.True(MemberLookupHandleQueries.TryGetReflectionType(deepNonHandle, resolver, out var deepClr))
+        Assert.NotNull(deepClr)
     }
 
     @Fact

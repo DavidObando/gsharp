@@ -18,7 +18,7 @@ internal shared class MetadataTypeSymbolQueries {
     BindingFlags.NonPublic |
     BindingFlags.Static |
     BindingFlags.FlattenHierarchy
-    private const MaxExactProjectionDepth int32 = 64
+    internal const MaxExactProjectionDepth int32 = 512
 
     /// Unwraps custom modifiers, lazy nullability annotations, platform wrappers,
     /// and reference-type nullable wrappers while keeping value-type `Nullable<V>` intact.
@@ -437,9 +437,18 @@ internal shared class MetadataTypeSymbolQueries {
 
     /// Zero-allocation check for whether [`type`](paramref) or any nested composite/symbolic
     /// argument reaches a handle-backed metadata symbol.
-    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool -> ContainsHandleBackedSymbolCore(type, depth: 0)
+    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool {
+        var branchVisits = 0
+        var visited HashSet[TypeSymbol]? = nil
+        return ContainsHandleBackedSymbolCore(type, depth: 0, &branchVisits, &visited)
+    }
 
-    private func ContainsHandleBackedSymbolCore(type TypeSymbol?, depth int32) bool {
+    private func ContainsHandleBackedSymbolCore(
+        type TypeSymbol?,
+        depth int32,
+        ref branchVisits int32,
+        ref visited HashSet[TypeSymbol]?
+    ) bool {
         var current = type
         var steps = depth
         while current != nil && steps < MaxExactProjectionDepth {
@@ -449,6 +458,9 @@ internal shared class MetadataTypeSymbolQueries {
                 current is MetadataFunctionPointerTypeSymbol ||
                 (current is TypeParameterSymbol tp && tp.OwnerImageSet != nil) {
                 return true
+            }
+            if visited != nil && !visited.Add(current) {
+                return false
             }
             if current is MetadataModifiedTypeSymbol modified {
                 current = modified.Unmodified
@@ -510,36 +522,65 @@ internal shared class MetadataTypeSymbolQueries {
                 steps++
                 continue
             }
-            if current is MapTypeSymbol map_ {
+            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+                if imp.TypeArguments.Length == 1 {
+                    current = imp.TypeArguments[0]
+                    steps++
+                    continue
+                }
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
                 let nextDepth = steps + 1
-                return ContainsHandleBackedSymbolCore(map_.KeyType, nextDepth) ||
-                    ContainsHandleBackedSymbolCore(map_.ValueType, nextDepth)
+                for arg in imp.TypeArguments {
+                    if ContainsHandleBackedSymbolCore(arg, nextDepth, &branchVisits, &visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is MapTypeSymbol map_ {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
+                let nextDepth = steps + 1
+                return ContainsHandleBackedSymbolCore(map_.KeyType, nextDepth, &branchVisits, &visited) ||
+                    ContainsHandleBackedSymbolCore(map_.ValueType, nextDepth, &branchVisits, &visited)
             }
             if current is TupleTypeSymbol tuple {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
                 let nextDepth = steps + 1
                 for elem in tuple.ElementTypes {
-                    if ContainsHandleBackedSymbolCore(elem, nextDepth) {
+                    if ContainsHandleBackedSymbolCore(elem, nextDepth, &branchVisits, &visited) {
                         return true
                     }
                 }
                 return false
             }
             if current is FunctionTypeSymbol fn {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
                 let nextDepth = steps + 1
-                if ContainsHandleBackedSymbolCore(fn.ReturnType, nextDepth) {
+                if ContainsHandleBackedSymbolCore(fn.ReturnType, nextDepth, &branchVisits, &visited) {
                     return true
                 }
                 for p in fn.ParameterTypes {
-                    if ContainsHandleBackedSymbolCore(p, nextDepth) {
-                        return true
-                    }
-                }
-                return false
-            }
-            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
-                let nextDepth = steps + 1
-                for arg in imp.TypeArguments {
-                    if ContainsHandleBackedSymbolCore(arg, nextDepth) {
+                    if ContainsHandleBackedSymbolCore(p, nextDepth, &branchVisits, &visited) {
                         return true
                     }
                 }
