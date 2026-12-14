@@ -5914,10 +5914,10 @@ internal partial class ExpressionBinder {
                     let unboxesToValueType = bve.NarrowedType != nil && !ReflectionMetadataEmitter.IsValueTypeSymbol(
                         declaredType
                     ) &&
-                        !ConversionMetadataHelpers.IsValueType(declaredType) &&
+                        !MemberLookupHandleQueries.IsImportedValueType(declaredType) &&
                         (
                         ReflectionMetadataEmitter.IsValueTypeSymbol(effectiveType) ||
-                            ConversionMetadataHelpers.IsValueType(effectiveType)
+                            MemberLookupHandleQueries.IsImportedValueType(effectiveType)
                     )
                     return if unboxesToValueType {
                         effectiveType
@@ -7230,7 +7230,7 @@ internal partial class ExpressionBinder {
                 return true
             }
             // CLR value types resolved via imports.
-            if ConversionMetadataHelpers.IsValueType(type) {
+            if MemberLookupHandleQueries.IsImportedValueType(type) {
                 return true
             }
             return false

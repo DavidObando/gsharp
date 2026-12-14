@@ -1403,6 +1403,34 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Equal(SHA256.HashData(mlcBytes), SHA256.HashData(handlesBytes))
     }
 
+    @Fact
+    func CiRegression_AsOperator_AllowsStructConstrainedTypeParameter_AndRejectsImportedValueType() {
+        let source = "package AsStructTp5144\n" +
+            "import System\n" +
+            "public class Box[T struct] {\n" +
+            "    public func Cast(x T?) T? -> x as T\n" +
+            "}\n"
+
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = SampleReferences.CreateResolver()
+            let bound = BindProgram(source, resolver, assemblyName: "AsStructTp5144")
+            let errors = bound.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+            Assert.Empty(errors)
+        }
+
+        // Imported non-nullable value types (e.g. DateTime) still report GS0270.
+        let badSource = "package AsDateTime5144\n" +
+            "import System\n" +
+            "public func Bad(o object) DateTime? -> o as DateTime\n"
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let modeOverride = MetadataModel.Override(mode)
+            using let resolver = SampleReferences.CreateResolver()
+            let bound = BindProgram(badSource, resolver, assemblyName: "AsDateTime5144")
+            Assert.Contains(bound.Diagnostics, (d Diagnostic) -> d.Id == "GS0270")
+        }
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return
