@@ -1,0 +1,243 @@
+name: Sync website for release
+
+# Runs automatically after a tagged `build` workflow finishes publishing a
+# stable release, and can also be triggered manually for any published tag.
+# Generates editorial highlights (via GitHub Models with deterministic fallback),
+# prepends them to the GitHub Release, bumps the website/downloads/docs snapshot,
+# verifies the site against nuget.org, opens a PR, and enables squash auto-merge.
+
+on:
+  workflow_run:
+    workflows: ["build"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag (e.g. v0.6.85); defaults to latest stable GitHub release"
+        required: false
+        type: string
+      skip_release_edit:
+        description: "Skip updating the GitHub Release body with editorial highlights"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  models: read
+
+concurrency:
+  group: release-website-sync
+  cancel-in-progress: false
+
+env:
+  DOTNET_ROLL_FORWARD: Major
+
+jobs:
+  sync:
+    # Do not require overall workflow_run success: build.yml allows an advisory
+    # r2r-compiler-smoke failure while publish-finalize still publishes the release.
+    # The target step below verifies the GitHub Release is published (draft == false).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion != 'cancelled' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
+
+      - name: Resolve target published release tag
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$RUN_TAG" ]; then
+            TAG="$RUN_TAG"
+          else
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          fi
+
+          # Confirm a published, non-prerelease GitHub Release exists for TAG.
+          INFO=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '{draft, prerelease, published_at, tag_name}' 2>/dev/null || true)
+          if [ -z "$INFO" ]; then
+            echo "No GitHub Release found for $TAG; skipping."
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          IS_DRAFT=$(echo "$INFO" | jq -r '.draft')
+          IS_PRE=$(echo "$INFO" | jq -r '.prerelease')
+          PUBLISHED_AT=$(echo "$INFO" | jq -r '.published_at')
+
+          if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRE" = "true" ]; then
+            echo "Skipping $TAG (draft=$IS_DRAFT, prerelease=$IS_PRE)."
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CURRENT_TAG=$(jq -r '.tag' website/src/data/release.json)
+          CHECK_ARGS=(--check-upgrade --tag "$TAG")
+          OPEN_SYNC_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "chore/website-release" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN_SYNC_PR" ] && git fetch --quiet origin chore/website-release 2>/dev/null; then
+            CHECK_ARGS+=(--against-ref FETCH_HEAD)
+          fi
+          if ! python3 build/bump-website-release.py "${CHECK_ARGS[@]}"; then
+            echo "Website ($CURRENT_TAG / open sync PR #${OPEN_SYNC_PR:-none}) is already at or newer than $TAG; skipping."
+            echo "should_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_sync=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=$CURRENT_TAG" >> "$GITHUB_OUTPUT"
+          echo "published_at=$PUBLISHED_AT" >> "$GITHUB_OUTPUT"
+          echo "Syncing website from $CURRENT_TAG to $TAG (published $PUBLISHED_AT)."
+
+      - name: Setup .NET
+        if: steps.target.outputs.should_sync == 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Setup .NET 10 SDK (for published website examples)
+        if: steps.target.outputs.should_sync == 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Go
+        if: steps.target.outputs.should_sync == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: bench/concurrency/go/go.mod
+
+      - name: Setup Node.js
+        if: steps.target.outputs.should_sync == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install website dependencies
+        if: steps.target.outputs.should_sync == 'true'
+        working-directory: website
+        run: npm ci
+
+      - name: Generate editorial release highlights
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_MODELS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+          SKIP_RELEASE_EDIT: ${{ inputs.skip_release_edit || false }}
+        run: |
+          args=(--tag "$TAG" --prev-tag "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/highlights.md")
+          if [ "$SKIP_RELEASE_EDIT" != "true" ]; then
+            args+=(--update-release)
+          fi
+          python3 build/generate-release-highlights.py "${args[@]}"
+          cat "$RUNNER_TEMP/highlights.md"
+
+      - name: Bump website release metadata, downloads, snapshot, and concurrency evidence
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+          PUBLISHED_AT: ${{ steps.target.outputs.published_at }}
+        run: |
+          python3 build/bump-website-release.py \
+            --tag "$TAG" \
+            --published-at "$PUBLISHED_AT" \
+            --highlights-file "$RUNNER_TEMP/highlights.md"
+
+      - name: Verify website examples, Trail download, types, content, and build
+        if: steps.target.outputs.should_sync == 'true'
+        run: |
+          python3 build/check-release-version-refs.py
+          python3 website/tests/verify-examples.py
+          python3 website/tests/verify-trail.py
+          python3 website/tests/verify-go.py
+          cd website
+          npm run typecheck
+          npm run test:content
+          npm run build
+
+      - name: Open or update rolling PR and enable squash auto-merge
+        if: steps.target.outputs.should_sync == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN || github.token }}
+          HAS_CUSTOM_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN != '' }}
+          TAG: ${{ steps.target.outputs.tag }}
+          PREV_TAG: ${{ steps.target.outputs.prev_tag }}
+        run: |
+          set -euo pipefail
+          # Use one rolling branch so back-to-back releases update the open sync PR
+          # cleanly instead of creating conflicting parallel version-bump PRs.
+          BRANCH="chore/website-release"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Update website for G# ${TAG}"
+          git push --force origin "$BRANCH"
+
+          BODY_FILE="$RUNNER_TEMP/pr-body.md"
+          cat > "$BODY_FILE" <<EOF
+          ## Summary
+
+          Automated post-release website sync from \`${PREV_TAG}\` to \`${TAG}\`:
+
+          - Update \`website/src/data/release.json\`, tracked release references, and historical download hashes.
+          - Refresh downloadable bundles (\`trail-${TAG#v}.zip\`, \`concurrency-patterns-${TAG#v}.zip\`) and \`concurrency-checks.json\`.
+          - Update docs snapshot and prepend editorial release highlights to \`release-notes.md\`.
+
+          ### Editorial highlights
+
+          $(cat "$RUNNER_TEMP/highlights.md")
+
+          ## Verification
+
+          - \`python3 build/check-release-version-refs.py\` — passed
+          - \`python3 website/tests/verify-examples.py\` — passed
+          - \`python3 website/tests/verify-trail.py\` — passed
+          - \`python3 website/tests/verify-go.py\` — passed
+          - \`website/tests/verify-concurrency-patterns.py --race\` — passed
+          - \`cd website && npm run typecheck && npm run test:content && npm run build\` — passed
+          EOF
+
+          EXISTING=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$EXISTING" -X PATCH \
+              -f "title=Update website for G# ${TAG}" \
+              -F "body=@$BODY_FILE" > /dev/null
+            PR_NUMBER="$EXISTING"
+          else
+            PR_URL=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "Update website for G# ${TAG}" --body-file "$BODY_FILE")
+            PR_NUMBER=$(basename "$PR_URL")
+          fi
+
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash || \
+            echo "Note: could not enable auto-merge automatically (configure WEBSITE_SYNC_TOKEN secret for full auto-CI + auto-merge)."
+          if [ "$HAS_CUSTOM_TOKEN" != "true" ]; then
+            echo "Reminder: PR #${PR_NUMBER} was opened with GITHUB_TOKEN; configure WEBSITE_SYNC_TOKEN so future release PRs trigger CI and auto-merge automatically."
+          fi

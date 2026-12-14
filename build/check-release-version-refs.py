@@ -214,6 +214,8 @@ ALLOWED: tuple[Allowed, ...] = (
             "synthetic versions in cs2gs project-transformer test data"),
     Allowed("build/test-selfhost-pack-stage1.py", frozenset(),
             "synthetic versions in the stage-1 SDK pack script's unit-test fixtures"),
+    Allowed("build/test-bump-website-release.py", frozenset(),
+            "synthetic versions in the website release bumper's unit-test fixtures"),
     Allowed("build/test-selfhost-stage2.py", frozenset({"0.4.591"}),
             "fixed published pin and override-rejection inputs in the stage-2 controller's "
             "isolated test fixtures, not the SDK used to build the repository"),

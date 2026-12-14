@@ -60,9 +60,9 @@ gh api repos/DavidObando/gsharp/pulls/N -X PATCH -F body=@file
 
 The command `gh pr edit --body-file` can fail without a useful error.
 
-Add release notes in the "Unreleased" section of `website/docs/release-notes.md`.
-After each rebase, read the complete file.
-Keep all entries when you resolve conflicts.
+Do not edit `website/docs/release-notes.md` in ordinary PRs.
+GitHub Releases generate categorized PR changelogs from `.github/release.yml`.
+Editorial highlights and website version bumps are automated by the post-release `sync-website` job.
 Make an issue for a defect or architecture change that is not in the PR scope.
 Add the issue link to the PR.
 

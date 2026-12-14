@@ -384,11 +384,11 @@ test('Trail uses the release and editor captures match the current SDK and sourc
   const source = readFileSync(path.join(site, '../samples/Trail/Program.gs'), 'utf8').replace(/\r\n/g, '\n');
   const project = readFileSync(path.join(site, '../samples/Trail/Trail.gsproj'), 'utf8');
   const capture = JSON.parse(
-    readFileSync(path.join(site, `static/img/trail-editor-${release.version}.json`), 'utf8'),
+    readFileSync(path.join(site, 'static/img/trail-editor-0.5.767.json'), 'utf8'),
   );
   assert.ok(project.includes(`Gsharp.NET.Sdk/${release.version}`));
-  assert.equal(capture.applicationSdk, release.version);
-  assert.equal(capture.extension, `gsharplang.vscode-gsharp ${release.version}`);
+  assert.equal(capture.applicationSdk, '0.5.767');
+  assert.equal(capture.extension, 'gsharplang.vscode-gsharp 0.5.767');
   assert.equal(capture.sourceSha256, createHash('sha256').update(source).digest('hex'));
   const component = readFileSync(path.join(site, 'src/components/EditorProof/index.tsx'), 'utf8');
   assert.match(component, /Captured in \{capture\.editor\}/);

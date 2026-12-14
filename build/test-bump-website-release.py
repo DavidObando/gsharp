@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Unit tests for build/bump-website-release.py (ADR-0154)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location(
+    "bump_website_release",
+    REPO / "build" / "bump-website-release.py",
+)
+assert SPEC is not None and SPEC.loader is not None
+bumper = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = bumper
+SPEC.loader.exec_module(bumper)
+
+
+class BumpWebsiteReleaseTests(unittest.TestCase):
+    def _make_mini_repo(self, tmp: Path) -> Path:
+        for rel in (
+            "website/src/data",
+            "website/static/downloads",
+            "website/docs/getting-started",
+            "website/docs/tutorials",
+            "website/docs/tooling",
+            "website/versioned_docs/version-0.5/getting-started",
+            "website/versioned_docs/version-0.5/tutorials",
+            "website/versioned_docs/version-0.5/tooling",
+            "website/versioned_sidebars",
+            "samples/Trail",
+            "samples/ConcurrencyPatterns/gsharp",
+            "docs",
+            ".devcontainer",
+            "build",
+        ):
+            (tmp / rel).mkdir(parents=True, exist_ok=True)
+
+        (tmp / "website/src/data/release.json").write_text(json.dumps({
+            "version": "0.5.767",
+            "docsVersion": "0.5",
+            "tag": "v0.5.767",
+            "sourceCommit": "30dcc01a948ce5f876e73f715461a6896bc950d3",
+            "publishedAt": "2026-11-21T20:36:46Z",
+            "sdk": ".NET 10 SDK",
+        }, indent=2) + "\n")
+        (tmp / "website/versions.json").write_text('["0.5", "0.4"]\n')
+        (tmp / "website/static/downloads/trail-0.5.767.zip").write_bytes(b"PK-trail")
+        (tmp / "website/static/downloads/concurrency-patterns-0.5.767.zip").write_bytes(b"PK-conc")
+        (tmp / "build/check-release-version-refs.py").write_text(
+            'HISTORICAL_FILES = {\n    DOWNLOADS + "trail-0.4.591.zip":\n        "abc",\n}\n'
+        )
+        for root in ("website/docs", "website/versioned_docs/version-0.5"):
+            (tmp / root / "getting-started/install.md").write_text(
+                "published **0.5.767**\nGsharp.Templates::0.5.767\nGsharp.NET.Sdk/0.5.767\n"
+            )
+            (tmp / root / "tutorials/trail.md").write_text(
+                "G# SDK 0.5.767\nTrail for SDK 0.5.767\n/downloads/trail-0.5.767.zip\n"
+            )
+            (tmp / root / "tooling/sdk-projects.md").write_text('"Gsharp.NET.Sdk": "0.5.767"\n')
+            (tmp / root / "release-notes.md").write_text(
+                "# Release notes\n\n"
+                "The published **0.5** documentation snapshot and all current installation/download examples target **0.5.767**.\n\n"
+                "## Unreleased\n\nTracked on GitHub.\n\n"
+                "## 0.5.767 (November 21, 2026)\n\n"
+                "This snapshot is grounded in [`v0.5.767`](https://github.com/DavidObando/gsharp/releases/tag/v0.5.767), commit `30dcc01a948ce5f876e73f715461a6896bc950d3`.\n"
+            )
+        (tmp / "samples/Trail/Trail.gsproj").write_text('<Project Sdk="Gsharp.NET.Sdk/0.5.767" />\n')
+        (tmp / "samples/ConcurrencyPatterns/gsharp/Patterns.gsproj").write_text('<Project Sdk="Gsharp.NET.Sdk/0.5.767" />\n')
+        (tmp / "samples/ConcurrencyPatterns/README.md").write_text("`Gsharp.NET.Sdk/0.5.767`\n")
+        (tmp / "docs/sdk-usage.md").write_text('"Gsharp.NET.Sdk": "0.5.767"\n')
+        (tmp / "docs/docs-authoring.md").write_text("The 0.5 snapshot is based on `v0.5.767` (`30dcc01`).\n")
+        (tmp / "website/README.md").write_text("refreshed from `v0.5.767`\n")
+        (tmp / ".devcontainer/devcontainer.json").write_text('{"postCreateCommand": "dotnet new install Gsharp.Templates::0.5.767"}\n')
+        return tmp
+
+    def test_patch_bump_updates_refs_archives_downloads_and_upserts_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            orig_export = bumper.export_sidebars_json
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": []}\n')
+            try:
+                result = bumper.bump_website_release(
+                    root,
+                    tag="v0.5.812",
+                    commit="1111111111111111111111111111111111111111",
+                    published_at="2026-11-27T00:11:17Z",
+                    highlights_md="### Highlights\n\n- Faster builds.",
+                    skip_exec=True,
+                    from_working_tree=True,
+                )
+            finally:
+                bumper.export_sidebars_json = orig_export
+            self.assertTrue(result["changed"])
+            self.assertTrue(result["refreshedSnapshot"])
+            self.assertEqual(result["version"], "0.5.812")
+            self.assertEqual(sorted(result["archivedDownloads"]), ["concurrency-patterns-0.5.767.zip", "trail-0.5.767.zip"])
+            self.assertIn("trail-0.5.767.zip", (root / "build/check-release-version-refs.py").read_text())
+            self.assertIn("Gsharp.NET.Sdk/0.5.812", (root / "samples/Trail/Trail.gsproj").read_text())
+            self.assertIn("Gsharp.Templates::0.5.812", (root / ".devcontainer/devcontainer.json").read_text())
+            self.assertIn("snapshot is based on `v0.5.812`", (root / "docs/docs-authoring.md").read_text())
+            self.assertIn("refreshed from `v0.5.812`", (root / "website/README.md").read_text())
+
+            docs_notes = (root / "website/docs/release-notes.md").read_text()
+            self.assertIn("## 0.5.812 (November 27, 2026)", docs_notes)
+            self.assertIn("- Faster builds.", docs_notes)
+            self.assertIn("## 0.5.767 (November 21, 2026)", docs_notes)
+            self.assertIn("## Unreleased", docs_notes)
+
+            snap_notes = (root / "website/versioned_docs/version-0.5/release-notes.md").read_text()
+            self.assertIn("## 0.5.812 (November 27, 2026)", snap_notes)
+            self.assertIn("## 0.5.767 (November 21, 2026)", snap_notes)
+            self.assertNotIn("## Unreleased", snap_notes)
+
+    def test_minor_bump_cuts_new_snapshot_from_git_tag_and_prepends_versions_json(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            # Create a real git repo with a tagged docs tree distinct from later main edits.
+            (root / "website/sidebars.ts").write_text("export default { learnSidebar: ['intro'] };\n")
+            (root / "website/docs/tag-only.md").write_text("# From tag v0.6.85\n")
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "tag commit"],
+                ["git", "tag", "v0.6.85"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            # Add an unreleased file on main after tagging; the 0.6 snapshot must NOT include it.
+            (root / "website/docs/unreleased-only.md").write_text("# Next only\n")
+
+            orig_export = bumper.export_sidebars_json
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": ["intro"]}\n')
+            try:
+                result = bumper.bump_website_release(
+                    root,
+                    tag="v0.6.85",
+                    commit="2222222222222222222222222222222222222222",
+                    published_at="2026-12-10T00:48:23Z",
+                    highlights_md="### Highlights\n\n- .NET 11 support.",
+                    skip_exec=True,
+                )
+            finally:
+                bumper.export_sidebars_json = orig_export
+
+            self.assertTrue(result["refreshedSnapshot"])
+            self.assertEqual(json.loads((root / "website/versions.json").read_text())[0], "0.6")
+            self.assertTrue((root / "website/versioned_docs/version-0.6/tag-only.md").is_file())
+            self.assertFalse((root / "website/versioned_docs/version-0.6/unreleased-only.md").exists())
+            self.assertTrue((root / "website/versioned_sidebars/version-0.6-sidebars.json").is_file())
+            self.assertIn("published **0.6.85**", (root / "website/versioned_docs/version-0.6/getting-started/install.md").read_text())
+            # Prior 0.5 snapshot remains untouched at 0.5.767.
+            self.assertIn("published **0.5.767**", (root / "website/versioned_docs/version-0.5/getting-started/install.md").read_text())
+
+    def test_downgrade_is_rejected_without_explicit_opt_in(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            with self.assertRaises(ValueError):
+                bumper.bump_website_release(
+                    root,
+                    tag="v0.5.212",
+                    commit="3333333333333333333333333333333333333333",
+                    published_at="2026-10-01T00:00:00Z",
+                    skip_exec=True,
+                    from_working_tree=True,
+                )
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.5.212"]), 1)
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.5.767"]), 1)
+            self.assertEqual(bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.85"]), 0)
+
+    def test_check_upgrade_against_pending_rolling_pr_ref_blocks_older_release(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "main at 0.5.767"],
+                ["git", "checkout", "-qb", "chore/website-release"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.6.86",
+                "docsVersion": "0.6",
+                "tag": "v0.6.86",
+                "sourceCommit": "5555555555555555555555555555555555555555",
+                "publishedAt": "2026-12-11T00:00:00Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            for cmd in (
+                ["git", "add", "website/src/data/release.json"],
+                ["git", "commit", "-qm", "pending PR for 0.6.86"],
+                ["git", "checkout", "-q", "-"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            # main is at 0.5.767, rolling PR is at 0.6.86: 0.6.85 and 0.6.86 must skip, 0.6.87 must pass.
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.85", "--against-ref", "chore/website-release"]),
+                1,
+            )
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.86", "--against-ref", "chore/website-release"]),
+                1,
+            )
+            self.assertEqual(
+                bumper.main(["--check-upgrade", "--root", str(root), "--tag", "v0.6.87", "--against-ref", "chore/website-release"]),
+                0,
+            )
+
+    def test_sanitize_mdx_markdown_escapes_bare_braces_and_angles_but_preserves_code(self) -> None:
+        raw = (
+            "- Support List<T> and Type{ expr } in `List<T>` and `Type{ a }` (<https://example.com>)\n"
+            "```gsharp\nlet x = List<int>{ 1 }\n```\n"
+        )
+        out = bumper.sanitize_mdx_markdown(raw)
+        self.assertIn(
+            r"Support List&lt;T> and Type\{ expr \} in `List<T>` and `Type{ a }` ([https://example.com](https://example.com))",
+            out,
+        )
+        self.assertNotIn("<https://example.com>", out)
+        self.assertIn("let x = List<int>{ 1 }", out)
+
+    def test_stage_new_release_artifacts_tracks_untracked_zips(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "init"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+            (root / "website/static/downloads/trail-0.5.812.zip").write_bytes(b"PK-new")
+            (root / "website/static/downloads/concurrency-patterns-0.5.812.zip").write_bytes(b"PK-new2")
+            bumper.stage_new_release_artifacts(root, "0.5.812", "0.5")
+            listed = subprocess.run(
+                ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+            ).stdout.splitlines()
+            self.assertIn("website/static/downloads/trail-0.5.812.zip", listed)
+            self.assertIn("website/static/downloads/concurrency-patterns-0.5.812.zip", listed)
+
+    def test_back_to_back_tag_with_older_baseline_updates_stale_snapshot_pins(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = self._make_mini_repo(Path(folder))
+            import subprocess
+            # Commit tag v0.5.812 while website/docs still has pre-A pins (0.5.212).
+            (root / "website/sidebars.ts").write_text("export default { learnSidebar: ['intro'] };\n")
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.5.212",
+                "docsVersion": "0.5",
+                "tag": "v0.5.212",
+                "sourceCommit": "0000000000000000000000000000000000000000",
+                "publishedAt": "2026-10-01T00:00:00Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            (root / "website/docs/getting-started/install.md").write_text(
+                "published **0.5.212**\nGsharp.Templates::0.5.212\nGsharp.NET.Sdk/0.5.212\n"
+            )
+            (root / "website/docs/tutorials/trail.md").write_text(
+                "G# SDK 0.5.212\nTrail for SDK 0.5.212\n/downloads/trail-0.5.212.zip\n"
+            )
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "tag B while website at 0.5.212"],
+                ["git", "tag", "v0.5.812"],
+            ):
+                subprocess.run(cmd, cwd=root, check=True)
+
+            # Now advance main's website to release A (0.5.767) before B's sync runs.
+            (root / "website/src/data/release.json").write_text(json.dumps({
+                "version": "0.5.767",
+                "docsVersion": "0.5",
+                "tag": "v0.5.767",
+                "sourceCommit": "30dcc01a948ce5f876e73f715461a6896bc950d3",
+                "publishedAt": "2026-11-21T20:36:46Z",
+                "sdk": ".NET 10 SDK",
+            }, indent=2) + "\n")
+            (root / "website/docs/getting-started/install.md").write_text(
+                "published **0.5.767**\nGsharp.Templates::0.5.767\nGsharp.NET.Sdk/0.5.767\n"
+            )
+            (root / "website/docs/tutorials/trail.md").write_text(
+                "G# SDK 0.5.767\nTrail for SDK 0.5.767\n/downloads/trail-0.5.767.zip\n"
+            )
+
+            orig_export = bumper.export_sidebars_json
+            bumper.export_sidebars_json = lambda _r, _src, out: out.write_text('{"learnSidebar": ["intro"]}\n')
+            try:
+                bumper.bump_website_release(
+                    root,
+                    tag="v0.5.812",
+                    commit="4444444444444444444444444444444444444444",
+                    published_at="2026-11-27T00:11:17Z",
+                    highlights_md="### Highlights\n\n- Back-to-back release.",
+                    skip_exec=True,
+                )
+            finally:
+                bumper.export_sidebars_json = orig_export
+
+            snap_install = (root / "website/versioned_docs/version-0.5/getting-started/install.md").read_text()
+            self.assertIn("published **0.5.812**", snap_install)
+            self.assertIn("Gsharp.NET.Sdk/0.5.812", snap_install)
+            self.assertNotIn("0.5.212", snap_install)
+            snap_trail = (root / "website/versioned_docs/version-0.5/tutorials/trail.md").read_text()
+            self.assertIn("/downloads/trail-0.5.812.zip", snap_trail)
+            self.assertNotIn("0.5.212", snap_trail)
+            # Preserved snapshot release-notes keeps main's 0.5.767 entry and updates its banner to 0.5.812.
+            snap_notes = (root / "website/versioned_docs/version-0.5/release-notes.md").read_text()
+            self.assertIn("installation/download examples target **0.5.812**", snap_notes)
+            self.assertIn("## 0.5.812 (November 27, 2026)", snap_notes)
+            self.assertIn("## 0.5.767 (November 21, 2026)", snap_notes)
+
+    def test_replace_package_pins_does_not_match_prefix_of_longer_version(self) -> None:
+        src = "Gsharp.NET.Sdk/0.5.767 and Gsharp.NET.Sdk/0.5.7671"
+        out = bumper.replace_package_pins(src, "0.5.767", "0.6.85")
+        self.assertEqual(out, "Gsharp.NET.Sdk/0.6.85 and Gsharp.NET.Sdk/0.5.7671")
+
+
+if __name__ == "__main__":
+    unittest.main()
