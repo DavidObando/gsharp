@@ -3272,6 +3272,167 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 25. Round-17 regression: MetadataFunctionPointerTypeSymbol exposes its
+    //     parameter and return signature positions so direct, nested generic/array,
+    //     modified-return (`CallConv*`), and cross-representation function-pointer
+    //     contract checks reject mismatched nullability (`delegate*<string?>` vs `delegate*<string>`).
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round17Regression_MetadataFunctionPointer_NullabilityContractsAndCrossRepresentation() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let callConvCdecl = RequireWellKnown(set, "System.Runtime.CompilerServices.CallConvCdecl")
+        let callConvStdcall = RequireWellKnown(set, "System.Runtime.CompilerServices.CallConvStdcall")
+
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let managedHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Default,
+            SignatureAttributes.None
+        )
+        let unmanagedExtHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Unmanaged,
+            SignatureAttributes.None
+        )
+
+        // Direct managed handle-backed function pointers: return & parameter nullability mismatches.
+        let fpRetNullable = MetadataFunctionPointerTypeSymbol(
+            managedHeader,
+            requiredParameterCount: 0,
+            returnType: nullableString,
+            parameterTypes: ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let fpRetNonNull = MetadataFunctionPointerTypeSymbol(
+            managedHeader,
+            requiredParameterCount: 0,
+            returnType: TypeSymbol.String,
+            parameterTypes: ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let fpParamNonNull = MetadataFunctionPointerTypeSymbol(
+            managedHeader,
+            requiredParameterCount: 1,
+            returnType: TypeSymbol.Void,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+            ownerImageSet: set
+        )
+        let fpParamNullable = MetadataFunctionPointerTypeSymbol(
+            managedHeader,
+            requiredParameterCount: 1,
+            returnType: TypeSymbol.Void,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](nullableString),
+            ownerImageSet: set
+        )
+
+        // Unmanaged extended CallConvCdecl pointers where ReturnType is wrapped in MetadataModifiedTypeSymbol.
+        let cdeclMods = ImmutableArray.Create(MetadataCustomModifier(callConvCdecl, isRequired: false))
+        let stdcallMods = ImmutableArray.Create(MetadataCustomModifier(callConvStdcall, isRequired: false))
+        let fpCdeclRetNullable = MetadataFunctionPointerTypeSymbol(
+            unmanagedExtHeader,
+            requiredParameterCount: 0,
+            returnType: MetadataModifiedTypeSymbol(nullableString, cdeclMods, ownerImageSet: set),
+            parameterTypes: ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let fpCdeclRetNonNull = MetadataFunctionPointerTypeSymbol(
+            unmanagedExtHeader,
+            requiredParameterCount: 0,
+            returnType: MetadataModifiedTypeSymbol(TypeSymbol.String, cdeclMods, ownerImageSet: set),
+            parameterTypes: ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+        let fpStdcallRetNonNull = MetadataFunctionPointerTypeSymbol(
+            unmanagedExtHeader,
+            requiredParameterCount: 0,
+            returnType: MetadataModifiedTypeSymbol(TypeSymbol.String, stdcallMods, ownerImageSet: set),
+            parameterTypes: ImmutableArray[TypeSymbol].Empty,
+            ownerImageSet: set
+        )
+
+        // 1. GetElementPositions exposes parameter and return positions (unwrapping CallConv* modopts).
+        let paramPositions = ConversionMetadataHelpers.GetElementPositions(fpParamNullable)
+        Assert.Equal(2, paramPositions.Length)
+        Assert.Equal(nullableString, paramPositions[0])
+        Assert.Equal(TypeSymbol.Void, paramPositions[1])
+        let cdeclPositions = ConversionMetadataHelpers.GetElementPositions(fpCdeclRetNullable)
+        Assert.Single(cdeclPositions)
+        Assert.Equal(nullableString, cdeclPositions[0])
+
+        // 2. Direct identity & contract checks reject return, parameter, and modified-return nullability mismatches.
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(fpRetNullable, fpRetNonNull))
+        let retConv = Conversion.Classify(fpRetNullable, fpRetNonNull)
+        Assert.False(retConv.IsIdentity)
+        Assert.False(retConv.IsImplicit)
+        Assert.True(retConv.IsExplicit)
+
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(fpParamNonNull, fpParamNullable))
+        let paramConv = Conversion.Classify(fpParamNonNull, fpParamNullable)
+        Assert.False(paramConv.IsIdentity)
+        Assert.False(paramConv.IsImplicit)
+        Assert.True(paramConv.IsExplicit)
+
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(fpCdeclRetNullable, fpCdeclRetNonNull))
+        let cdeclConv = Conversion.Classify(fpCdeclRetNullable, fpCdeclRetNonNull)
+        Assert.False(cdeclConv.IsIdentity)
+        Assert.False(cdeclConv.IsImplicit)
+        Assert.True(cdeclConv.IsExplicit)
+
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(fpCdeclRetNonNull, fpStdcallRetNonNull))
+        Assert.True(Conversion.HaveIdenticalTypeArgumentContracts(fpRetNullable, fpRetNullable))
+        Assert.True(Conversion.Classify(fpRetNullable, fpRetNullable).IsIdentity)
+
+        // 3. Nested inside generic containers & arrays: mismatches are completely rejected (Conversion.None).
+        let listRetNullable = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](fpRetNullable))
+        let listRetNonNull = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](fpRetNonNull))
+        Assert.False(Conversion.Classify(listRetNullable, listRetNonNull).Exists)
+        Assert.True(Conversion.Classify(listRetNullable, listRetNullable).IsIdentity)
+
+        let listParamNonNull = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](fpParamNonNull))
+        let listParamNullable = ConstructedMetadataTypeSymbol(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](fpParamNullable)
+        )
+        Assert.False(Conversion.Classify(listParamNonNull, listParamNullable).Exists)
+
+        let listCdeclNullable = ConstructedMetadataTypeSymbol(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](fpCdeclRetNullable)
+        )
+        let listCdeclNonNull = ConstructedMetadataTypeSymbol(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](fpCdeclRetNonNull)
+        )
+        Assert.False(Conversion.Classify(listCdeclNullable, listCdeclNonNull).Exists)
+
+        let arrRetNullable = MetadataArrayTypeSymbol(fpRetNullable, isVector: true)
+        let arrRetNonNull = MetadataArrayTypeSymbol(fpRetNonNull, isVector: true)
+        Assert.False(Conversion.Classify(arrRetNullable, arrRetNonNull).Exists)
+
+        // 4. Cross-representation (FunctionPointerTypeSymbol <-> MetadataFunctionPointerTypeSymbol).
+        let srcFpRetNullable = FunctionPointerTypeSymbol.GetManaged(ImmutableArray[TypeSymbol].Empty, nullableString)
+        let srcFpRetNonNull = FunctionPointerTypeSymbol.GetManaged(ImmutableArray[TypeSymbol].Empty, TypeSymbol.String)
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(srcFpRetNullable, fpRetNonNull))
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(fpRetNullable, srcFpRetNonNull))
+        Assert.True(Conversion.HaveIdenticalTypeArgumentContracts(srcFpRetNonNull, fpRetNonNull))
+        Assert.True(Conversion.Classify(srcFpRetNonNull, fpRetNonNull).IsIdentity)
+        Assert.False(Conversion.Classify(srcFpRetNullable, fpRetNonNull).IsImplicit)
+        Assert.True(Conversion.Classify(srcFpRetNullable, fpRetNonNull).IsExplicit)
+
+        let listSrcNonNull = ConstructedMetadataTypeSymbol(listDef, ImmutableArray.Create[TypeSymbol](srcFpRetNonNull))
+        let listSrcNullable = ConstructedMetadataTypeSymbol(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](srcFpRetNullable)
+        )
+        Assert.True(Conversion.Classify(listSrcNonNull, listRetNonNull).IsIdentity)
+        Assert.False(Conversion.Classify(listSrcNullable, listRetNonNull).Exists)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

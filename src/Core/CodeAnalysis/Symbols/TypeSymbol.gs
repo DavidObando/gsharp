@@ -1689,7 +1689,7 @@ open partial class TypeSymbol : Symbol {
         }
 
         private func ContainsFunctionPointerCore(type TypeSymbol, ref visited HashSet[TypeSymbol]?) bool {
-            if type is FunctionPointerTypeSymbol {
+            if type is FunctionPointerTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
                 return true
             }
             let aggregateArgs = switch type {

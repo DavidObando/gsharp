@@ -862,9 +862,15 @@ class Conversion {
                 }
             }
             // Handle-backed primitive/well-known type vs built-in TypeSymbol singleton (e.g. MetadataTypeSymbol(System.Int32) vs int32).
+            // Direct function pointers flow through the dedicated function-pointer rules below so signature/nullability
+            // mismatches classify as explicit reinterpretations rather than identity or invariant-argument errors.
             if (
                 ConversionMetadataHelpers.IsHandleBackedType(from) || ConversionMetadataHelpers.IsHandleBackedType(to)
             ) &&
+                from is not MetadataFunctionPointerTypeSymbol &&
+                to is not MetadataFunctionPointerTypeSymbol &&
+                from is not FunctionPointerTypeSymbol &&
+                to is not FunctionPointerTypeSymbol &&
                 !from.IsStatedNullable &&
                 !to.IsStatedNullable &&
                 !ConversionMetadataHelpers.IsValueTypeNullable(from) && !ConversionMetadataHelpers.IsValueTypeNullable(
@@ -1112,26 +1118,43 @@ class Conversion {
             // * fnptr <-> nint/nuint/IntPtr/integer: explicit round-trip (an
             //   unmanaged function pointer is just an address-sized integer).
             // * nil -> fnptr: implicit null pointer.
-            if from is FunctionPointerTypeSymbol || to is FunctionPointerTypeSymbol {
-                if from == TypeSymbol.Null && to is FunctionPointerTypeSymbol {
+            if from is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol ||
+                to is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
+                if from == TypeSymbol.Null && to is FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
                     return Conversion.Implicit
                 }
-                if from is FunctionPointerTypeSymbol fromFp && to.TryGetStatedNullableUnderlying(
-                    out var toFpUnderlying
-                ) &&
-                    toFpUnderlying is FunctionPointerTypeSymbol toNullableFp &&
-                    fromFp.SignatureEquals(toNullableFp, HaveIdenticalTypeArgumentContracts) {
+                if from is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    to.TryGetStatedNullableUnderlying(out var toFpUnderlying) &&
+                    toFpUnderlying is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    ConversionMetadataHelpers.AreFunctionPointerContractsIdentical(
+                    from,
+                    toFpUnderlying,
+                    HaveIdenticalTypeArgumentContracts
+                ) {
                     return Conversion.Implicit
                 }
-                if from is FunctionPointerTypeSymbol fromFp &&
-                    to is FunctionPointerTypeSymbol toFp &&
-                    fromFp.SignatureEquals(toFp, HaveIdenticalTypeArgumentContracts) {
+                if from is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    to is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    ConversionMetadataHelpers.AreFunctionPointerContractsIdentical(
+                    from,
+                    to,
+                    HaveIdenticalTypeArgumentContracts
+                ) {
                     return Conversion.Identity
                 }
-                if from is FunctionPointerTypeSymbol && to is FunctionPointerTypeSymbol {
+                if from is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    to is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol {
                     return Conversion.Explicit
                 }
-                let fpPartner = if to is FunctionPointerTypeSymbol {
+                let fpPartner = if to is FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
                     from
                 } else {
                     to
@@ -1142,7 +1165,16 @@ class Conversion {
                     fpPartner == TypeSymbol.UInt32 ||
                     fpPartner == TypeSymbol.Int64 ||
                     fpPartner == TypeSymbol.UInt64 ||
-                    fpPartner is PointerTypeSymbol {
+                    fpPartner is PointerTypeSymbol ||
+                    ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(fpPartner, out var fpPartnerNum) &&
+                    (
+                    fpPartnerNum == "System.IntPtr" ||
+                        fpPartnerNum == "System.UIntPtr" ||
+                        fpPartnerNum == "System.Int32" ||
+                        fpPartnerNum == "System.UInt32" ||
+                        fpPartnerNum == "System.Int64" ||
+                        fpPartnerNum == "System.UInt64"
+                ) {
                     return Conversion.Explicit
                 }
                 return Conversion.None
@@ -4592,6 +4624,8 @@ class Conversion {
         ConversionMetadataHelpers.TryGetValueNullableUnderlying(type, out underlying)
 
         internal func HaveIdenticalTypeArgumentContracts(from TypeSymbol, to TypeSymbol) bool {
+            let from = ConversionMetadataHelpers.StripModifiers(from) ?? from
+            let to = ConversionMetadataHelpers.StripModifiers(to) ?? to
             if (from is ByRefTypeSymbol) != (to is ByRefTypeSymbol) {
                 return false
             }
@@ -4607,22 +4641,31 @@ class Conversion {
             }
             let fromBare = from.StripReferenceNullability(deep: false)
             let toBare = to.StripReferenceNullability(deep: false)
-            if fromBare is FunctionPointerTypeSymbol || toBare is FunctionPointerTypeSymbol {
+            if fromBare is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol ||
+                toBare is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
                 let fromFpCandidate = if fromBare.TryGetStatedNullableUnderlying(out var fromFpUnderlying) {
-                    fromFpUnderlying as FunctionPointerTypeSymbol
+                    fromFpUnderlying
                 } else {
-                    fromBare as FunctionPointerTypeSymbol
+                    fromBare
                 }
                 let toFpCandidate = if toBare.TryGetStatedNullableUnderlying(out var toFpUnderlying) {
-                    toFpUnderlying as FunctionPointerTypeSymbol
+                    toFpUnderlying
                 } else {
-                    toBare as FunctionPointerTypeSymbol
+                    toBare
                 }
                 return from.ReferenceNullability == to.ReferenceNullability &&
                     fromBare.IsValueTypeNullable == toBare.IsValueTypeNullable &&
-                    fromFpCandidate is {} fromFp &&
-                    toFpCandidate is {} toFp &&
-                    fromFp.SignatureEquals(toFp, HaveIdenticalTypeArgumentContracts)
+                    fromFpCandidate is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    toFpCandidate is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    ConversionMetadataHelpers.AreFunctionPointerContractsIdentical(
+                    fromFpCandidate,
+                    toFpCandidate,
+                    HaveIdenticalTypeArgumentContracts
+                )
             }
             if fromBare is PointerTypeSymbol || toBare is PointerTypeSymbol {
                 let fromPtrCandidate = if fromBare.TryGetStatedNullableUnderlying(out var fromPtrUnderlying) {
@@ -7218,9 +7261,13 @@ class Conversion {
             }
             a = a.StripToBareShape()
             b = b.StripToBareShape()
-            if a is FunctionPointerTypeSymbol || b is FunctionPointerTypeSymbol {
-                return a is FunctionPointerTypeSymbol fpA && b is FunctionPointerTypeSymbol fpB && fpA.SignatureEquals(
-                    fpB,
+            if a is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol ||
+                b is FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol {
+                return ConversionMetadataHelpers.AreFunctionPointerContractsIdentical(
+                    a,
+                    b,
                     HaveIdenticalTypeArgumentContracts
                 )
             }
@@ -7851,7 +7898,6 @@ class Conversion {
             type is MetadataTypeSymbol ||
             type is ConstructedMetadataTypeSymbol ||
             type is MetadataArrayTypeSymbol ||
-            type is MetadataFunctionPointerTypeSymbol ||
             (type is StructSymbol structType && MetadataTypeSymbolQueries.IsImportedAggregate(structType))
 
         // Issue #3962: true when a fixed-length array is involved AND both sides

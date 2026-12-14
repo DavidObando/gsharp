@@ -14,6 +14,7 @@ import System.Globalization
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
+import System.Runtime.InteropServices
 
 /// Result of resolving a handle-backed user-defined conversion operator (`op_Implicit` / `op_Explicit`).
 internal class MetadataConversionOperatorResolution {
@@ -935,10 +936,143 @@ internal shared class ConversionMetadataHelpers {
         if type is MetadataArrayTypeSymbol metaArr {
             return ImmutableArray.Create(metaArr.ElementType)
         }
-        if type is MetadataFunctionPointerTypeSymbol {
-            return ImmutableArray[TypeSymbol].Empty
+        if type is MetadataFunctionPointerTypeSymbol metaFp {
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](metaFp.ParameterTypes.Length + 1)
+            for paramType in metaFp.ParameterTypes {
+                builder.Add(StripModifiers(paramType) ?? paramType)
+            }
+            builder.Add(StripModifiers(metaFp.ReturnType) ?? metaFp.ReturnType)
+            return builder.MoveToImmutable()
+        }
+        if type is FunctionPointerTypeSymbol fp {
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](fp.ParameterTypes.Length + 1)
+            for paramType in fp.ParameterTypes {
+                builder.Add(paramType)
+            }
+            builder.Add(fp.ReturnType)
+            return builder.MoveToImmutable()
         }
         return type.GetElementPositions()
+    }
+
+    /// Compares two function-pointer types (handle-backed, source, or cross-representation) for identical
+    /// calling-convention ABI and signature positions using [`equivalent`](paramref).
+    internal func AreFunctionPointerContractsIdentical(
+        left TypeSymbol,
+        right TypeSymbol,
+        equivalent(TypeSymbol, TypeSymbol) -> bool
+    ) bool {
+        let a = StripModifiers(left) ?? left
+        let b = StripModifiers(right) ?? right
+        if a is FunctionPointerTypeSymbol srcA && b is FunctionPointerTypeSymbol srcB {
+            return srcA.SignatureEquals(srcB, equivalent)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaA && b is MetadataFunctionPointerTypeSymbol metaB {
+            if metaA.Header.RawValue != metaB.Header.RawValue ||
+                metaA.RequiredParameterCount != metaB.RequiredParameterCount ||
+                metaA.ParameterTypes.Length != metaB.ParameterTypes.Length {
+                return false
+            }
+            let convsA = metaA.UnmanagedConventions
+            let convsB = metaB.UnmanagedConventions
+            if convsA.Length != convsB.Length {
+                return false
+            }
+            for var i = 0; i < convsA.Length; i++ {
+                if !AreSameTypeIdentity(convsA[i], convsB[i]) {
+                    return false
+                }
+            }
+            if !equivalent(
+                StripModifiers(metaA.ReturnType) ?? metaA.ReturnType,
+                StripModifiers(metaB.ReturnType) ?? metaB.ReturnType
+            ) {
+                return false
+            }
+            for var i = 0; i < metaA.ParameterTypes.Length; i++ {
+                if !equivalent(
+                    StripModifiers(metaA.ParameterTypes[i]) ?? metaA.ParameterTypes[i],
+                    StripModifiers(metaB.ParameterTypes[i]) ?? metaB.ParameterTypes[i]
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is FunctionPointerTypeSymbol srcL && b is MetadataFunctionPointerTypeSymbol metaR {
+            return SourceAndMetadataFunctionPointerContractsMatch(srcL, metaR, equivalent)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaL && b is FunctionPointerTypeSymbol srcR {
+            return SourceAndMetadataFunctionPointerContractsMatch(srcR, metaL, equivalent)
+        }
+        return false
+    }
+
+    private func SourceAndMetadataFunctionPointerContractsMatch(
+        sourceFp FunctionPointerTypeSymbol,
+        metaFp MetadataFunctionPointerTypeSymbol,
+        equivalent(TypeSymbol, TypeSymbol) -> bool
+    ) bool {
+        if metaFp.Header.IsInstance ||
+            metaFp.RequiredParameterCount != metaFp.ParameterTypes.Length ||
+            sourceFp.ParameterTypes.Length != metaFp.ParameterTypes.Length {
+            return false
+        }
+        let cc = metaFp.Header.CallingConvention
+        let metaConvs = metaFp.UnmanagedConventions
+        if sourceFp.IsManaged {
+            if cc != SignatureCallingConvention.Default || !metaConvs.IsEmpty {
+                return false
+            }
+        } else if sourceFp.IsUnmanagedExtended {
+            if cc != SignatureCallingConvention.Unmanaged || metaConvs.Length != sourceFp.UnmanagedConventions.Length {
+                return false
+            }
+            for var i = 0; i < metaConvs.Length; i++ {
+                if !CallingConventionModifierMatchesShortName(metaConvs[i], sourceFp.UnmanagedConventions[i]) {
+                    return false
+                }
+            }
+        } else {
+            let expectedCc = switch sourceFp.CallingConvention {
+                case CallingConvention.Cdecl: SignatureCallingConvention.CDecl
+                case CallingConvention.StdCall: SignatureCallingConvention.StdCall
+                case CallingConvention.ThisCall: SignatureCallingConvention.ThisCall
+                case CallingConvention.FastCall: SignatureCallingConvention.FastCall
+                default: SignatureCallingConvention.Default
+            }
+            if expectedCc == SignatureCallingConvention.Default || cc != expectedCc || !metaConvs.IsEmpty {
+                return false
+            }
+        }
+        if !equivalent(sourceFp.ReturnType, StripModifiers(metaFp.ReturnType) ?? metaFp.ReturnType) {
+            return false
+        }
+        for var i = 0; i < sourceFp.ParameterTypes.Length; i++ {
+            if !equivalent(
+                sourceFp.ParameterTypes[i],
+                StripModifiers(metaFp.ParameterTypes[i]) ?? metaFp.ParameterTypes[i]
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func CallingConventionModifierMatchesShortName(modifierType TypeSymbol, expectedShortName string) bool {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        let key = MetadataTypeKeys.Of(modifierType)
+        let separator = key.IndexOf('!')
+        let fullName = if separator >= 0 {
+            key.Substring(separator + 1)
+        } else {
+            key
+        }
+        return fullName.StartsWith(prefix, StringComparison.Ordinal) && string.Equals(
+            fullName.Substring(prefix.Length),
+            expectedShortName,
+            StringComparison.Ordinal
+        )
     }
 
     private func SpliceMetadataValueTupleRest(constructed ConstructedMetadataTypeSymbol) ImmutableArray[TypeSymbol] {
