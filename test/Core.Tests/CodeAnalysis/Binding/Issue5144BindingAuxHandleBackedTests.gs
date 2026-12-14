@@ -1783,6 +1783,215 @@ open class Issue5144BindingAuxHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-4 Copilot review regression tests (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round4_Finding1_Finding3_Finding4_And_Finding5_CovariantReturn_Variance_EdgeCases() {
+        using let fixture = CSharpFixture(`
+            using System;
+            using System.Collections.Generic;
+
+            namespace Round4Variance5144 {
+                public abstract class ComparableEnumBase {
+                    public abstract IEnumerable<IComparable> Items { get; }
+                }
+
+                public abstract class ObjectEnumBase {
+                    public abstract IEnumerable<object> Items { get; }
+                }
+
+                public abstract class StringArrayComparerBase {
+                    public abstract IComparer<string[]> Comp { get; }
+                }
+
+                public class ObjectArrayComparer : IComparer<object[]> {
+                    public int Compare(object[] x, object[] y) => 0;
+                }
+
+                public abstract class EnumStringComparerBase {
+                    public abstract IComparer<IEnumerable<string>> Comp { get; }
+                }
+
+                public class EnumObjectComparer : IComparer<IEnumerable<object>> {
+                    public int Compare(IEnumerable<object> x, IEnumerable<object> y) => 0;
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let icompDef = RequireType(coreLib, "System.IComparable")
+        let idispDef = RequireType(coreLib, "System.IDisposable")
+
+        // Finding 1: `[T IComparable]` (without reference-type proof) MUST be rejected for `IEnumerable[IComparable]`;
+        // `[T class, IComparable]` MUST be accepted.
+        let compEnumBase = RequireType(mod, "Round4Variance5144.ComparableEnumBase")
+        let compEnumHolder = MakeSourceClass("CompEnumHolder5144", importedBase: compEnumBase)
+
+        let tpUnproven = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        tpUnproven.ClrInterfaceConstraint = icompDef
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](tpUnproven),
+                out var listOfUnprovenT,
+                ctx
+            )
+        )
+        let derivedUnproven = MakeSourceClass("DerivedUnproven5144", importedBase: listOfUnprovenT)
+        let unprovenMatch = ExternalClrOverrideResolver.FindProperty(
+            compEnumHolder,
+            "Items",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedUnproven,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.Null(unprovenMatch.Member)
+
+        let tpRef = TypeParameterSymbol("TRef", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        tpRef.HasReferenceTypeConstraint = true
+        tpRef.ClrInterfaceConstraint = icompDef
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](tpRef),
+                out var listOfRefT,
+                ctx
+            )
+        )
+        let derivedRef = MakeSourceClass("DerivedRef5144", importedBase: listOfRefT)
+        let refMatch = ExternalClrOverrideResolver.FindProperty(
+            compEnumHolder,
+            "Items",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedRef,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(refMatch.Member)
+        Assert.Equal("Items", refMatch.Member!!.Name)
+
+        // Finding 3: handle-backed interface `IDisposable` has no BaseType; `List[IDisposable]` MUST override `IEnumerable[object]`.
+        let objEnumBase = RequireType(mod, "Round4Variance5144.ObjectEnumBase")
+        let objEnumHolder = MakeSourceClass("ObjEnumHolder5144", importedBase: objEnumBase)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](idispDef),
+                out var listOfIDisp,
+                ctx
+            )
+        )
+        let derivedDispList = MakeSourceClass("DerivedDispList5144", importedBase: listOfIDisp)
+        let dispMatch = ExternalClrOverrideResolver.FindProperty(
+            objEnumHolder,
+            "Items",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedDispList,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(dispMatch.Member)
+        Assert.Equal("Items", dispMatch.Member!!.Name)
+
+        // Finding 4: `ObjectArrayComparer : IComparer<object[]>` overrides `IComparer<string[]>` via array covariance in contravariant slot.
+        let strArrCompBase = RequireType(mod, "Round4Variance5144.StringArrayComparerBase")
+        let objArrComp = RequireType(mod, "Round4Variance5144.ObjectArrayComparer")
+        let strArrHolder = MakeSourceClass("StrArrHolder5144", importedBase: strArrCompBase)
+        let derivedArrComp = MakeSourceClass("DerivedArrComp5144", importedBase: objArrComp)
+        let arrCompMatch = ExternalClrOverrideResolver.FindProperty(
+            strArrHolder,
+            "Comp",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedArrComp,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(arrCompMatch.Member)
+        Assert.Equal("Comp", arrCompMatch.Member!!.Name)
+
+        // Finding 5: `EnumObjectComparer : IComparer<IEnumerable<object>>` overrides `IComparer<IEnumerable<string>>` (same-definition variance).
+        let enumStrCompBase = RequireType(mod, "Round4Variance5144.EnumStringComparerBase")
+        let enumObjComp = RequireType(mod, "Round4Variance5144.EnumObjectComparer")
+        let enumStrHolder = MakeSourceClass("EnumStrHolder5144", importedBase: enumStrCompBase)
+        let derivedEnumComp = MakeSourceClass("DerivedEnumComp5144", importedBase: enumObjComp)
+        let enumCompMatch = ExternalClrOverrideResolver.FindProperty(
+            enumStrHolder,
+            "Comp",
+            ImmutableArray[ParameterSymbol].Empty,
+            derivedEnumComp,
+            hasGetter: true,
+            hasSetter: false,
+            isInitOnly: false,
+            Accessibility.Public,
+            Accessibility.Public,
+            resolver
+        )
+        Assert.NotNull(enumCompMatch.Member)
+        Assert.Equal("Comp", enumCompMatch.Member!!.Name)
+    }
+
+    @Fact
+    func Round4_Finding2_MetadataArray_GetElementPositions_Preserves_GS0612_And_RecursiveQueries() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let metaNullableStrArr = MetadataArrayTypeSymbol(nullableString, isVector: true, set)
+        let sliceNonNullStr = SliceTypeSymbol.Get(TypeSymbol.String)
+
+        // GetElementPositions must expose MetadataArrayTypeSymbol.ElementType.
+        let positions = metaNullableStrArr.GetElementPositions()
+        Assert.Single(positions)
+        Assert.Equal(nullableString, positions[0])
+
+        // ByRefStorageMatching must report nestedMismatch = true for `[]string` passed to `ref string?[]` (GS0612).
+        Assert.True(
+            ByRefStorageMatching.AreSameStorageType(
+                sliceNonNullStr,
+                metaNullableStrArr,
+                out _,
+                out _,
+                out var nestedMismatch
+            )
+        )
+        Assert.True(nestedMismatch)
+
+        // Recursive queries in BindingAuxHandleQueries must also traverse MetadataArrayTypeSymbol elements.
+        let localSource = MakeSourceClass("LocalArrayElem5144")
+        let metaLocalArr = MetadataArrayTypeSymbol(localSource, isVector: true, set)
+        Assert.True(BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(metaLocalArr))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

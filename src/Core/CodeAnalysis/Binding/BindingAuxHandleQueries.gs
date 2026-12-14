@@ -1908,8 +1908,11 @@ internal shared class BindingAuxHandleQueries {
                 "System.Runtime.Serialization.ISerializable"
         }
         if bareSource is TypeParameterSymbol tp {
-            if tp.HasValueTypeConstraint {
+            if !ConversionMetadataHelpers.IsReferenceTypeForVariance(tp) {
                 return false
+            }
+            if ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) {
+                return true
             }
             if tp.ClassConstraint is {} cc &&
                 IsImportedBaseAssignableToReflectionType(cc, targetReflectionType, depth + 1) {
@@ -1919,10 +1922,7 @@ internal shared class BindingAuxHandleQueries {
                 IsImportedBaseAssignableToReflectionType(ic, targetReflectionType, depth + 1) {
                 return true
             }
-            return (tp.HasReferenceTypeConstraint || tp.ClassConstraint != nil) && ClrTypeUtilities.AreSame(
-                targetReflectionType,
-                typeof(object)
-            )
+            return false
         }
         if ConversionMetadataHelpers.TryGetArrayShape(bareSource, out var arrRank, out var arrIsSz, out var arrElem) &&
             arrElem != nil {
@@ -1983,6 +1983,9 @@ internal shared class BindingAuxHandleQueries {
         ) ||
             startDef.Kinds.IsValueType {
             return false
+        }
+        if ClrTypeUtilities.AreSame(targetReflectionType, typeof(object)) {
+            return true
         }
         let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bareSource)
         let targetIsInterface = targetReflectionType.IsInterface
@@ -2098,6 +2101,48 @@ internal shared class BindingAuxHandleQueries {
         if ConversionMetadataHelpers.IsObjectType(bareTarget) {
             return true
         }
+        if sourceClr.IsArray {
+            if ConversionMetadataHelpers.IsArrayBaseType(bareTarget) {
+                return true
+            }
+            if ConversionMetadataHelpers.TryGetArrayShape(
+                bareTarget,
+                out var tgtRank,
+                out var tgtIsSz,
+                out var tgtElem
+            ) &&
+                tgtElem != nil {
+                return sourceClr.GetArrayRank() == tgtRank &&
+                    sourceClr.IsSZArray == tgtIsSz &&
+                    sourceClr.GetElementType() is {} srcElemClr &&
+                    (
+                    ConversionMetadataHelpers.SymbolMatchesReflectionType(tgtElem, srcElemClr) ||
+                        (
+                        !srcElemClr.IsValueType && !MetadataTypeSymbolQueries.IsValueType(tgtElem) &&
+                            IsReflectionTypeAssignableToTypeSymbol(srcElemClr, tgtElem, depth + 1)
+                    )
+                )
+            }
+            if ConversionMetadataHelpers.IsElementIndependentArrayInterface(bareTarget) {
+                return true
+            }
+            if sourceClr.IsSZArray && sourceClr.GetArrayRank() == 1 && sourceClr.GetElementType() is {} srcSzElem &&
+                StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                bareTarget,
+                out var tgtArrIfaceDef,
+                out var tgtArrIfaceArgs,
+                out _
+            ) &&
+                ConversionMetadataHelpers.IsSzArrayGenericInterfaceDefinition(tgtArrIfaceDef) &&
+                tgtArrIfaceArgs.Length == 1 {
+                let tgtArrElem = tgtArrIfaceArgs[0]
+                return ConversionMetadataHelpers.SymbolMatchesReflectionType(tgtArrElem, srcSzElem) ||
+                    (
+                    !srcSzElem.IsValueType && !MetadataTypeSymbolQueries.IsValueType(tgtArrElem) &&
+                        IsReflectionTypeAssignableToTypeSymbol(srcSzElem, tgtArrElem, depth + 1)
+                )
+            }
+        }
         if !ConversionMetadataHelpers.IsHandleBackedType(bareTarget) {
             return MetadataTypeSymbolQueries.TryGetLegacyClrType(bareTarget, out var targetClr) &&
                 !targetClr.IsValueType &&
@@ -2119,26 +2164,55 @@ internal shared class BindingAuxHandleQueries {
                 out var tgtArgs,
                 out _
             )
+            if sourceClr.IsInterface &&
+                MatchesReflectionInterfaceToMetadataTarget(
+                sourceClr,
+                bareTarget,
+                hasMetaTarget,
+                tgtDef,
+                tgtArgs,
+                depth
+            ) {
+                return true
+            }
             for iface in ClrTypeUtilities.SafeGetInterfaces(sourceClr) {
-                if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareTarget, iface) {
-                    return true
-                }
-                if hasMetaTarget &&
-                    tgtDef != nil &&
-                    tgtDef.IsInterface &&
-                    iface.IsGenericType &&
-                    !iface.IsGenericTypeDefinition &&
-                    SafeGetGenericDefinition(iface) is {} ifaceOpen &&
-                    iface.GetGenericArguments() is var ifaceArgs &&
-                    ifaceArgs.Length == tgtArgs.Length &&
-                    ifaceArgs.Length > 0 &&
-                    ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(tgtDef, ifaceOpen) &&
-                    AreReflectionInterfaceArgsCompatibleWithMetadata(tgtDef, ifaceArgs, tgtArgs, depth) {
+                if MatchesReflectionInterfaceToMetadataTarget(
+                    iface,
+                    bareTarget,
+                    hasMetaTarget,
+                    tgtDef,
+                    tgtArgs,
+                    depth
+                ) {
                     return true
                 }
             }
         }
         return false
+    }
+
+    private func MatchesReflectionInterfaceToMetadataTarget(
+        iface Type,
+        bareTarget TypeSymbol,
+        hasMetaTarget bool,
+        tgtDef MetadataTypeSymbol?,
+        tgtArgs ImmutableArray[TypeSymbol],
+        depth int32
+    ) bool {
+        if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareTarget, iface) {
+            return true
+        }
+        return hasMetaTarget &&
+            tgtDef != nil &&
+            tgtDef.IsInterface &&
+            iface.IsGenericType &&
+            !iface.IsGenericTypeDefinition &&
+            SafeGetGenericDefinition(iface) is {} ifaceOpen &&
+            iface.GetGenericArguments() is var ifaceArgs &&
+            ifaceArgs.Length == tgtArgs.Length &&
+            ifaceArgs.Length > 0 &&
+            ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(tgtDef, ifaceOpen) &&
+            AreReflectionInterfaceArgsCompatibleWithMetadata(tgtDef, ifaceArgs, tgtArgs, depth)
     }
 
     private func AreReflectionInterfaceArgsCompatibleWithMetadata(
