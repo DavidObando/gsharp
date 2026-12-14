@@ -927,20 +927,11 @@ internal partial class StatementBinder {
         expression = binderCtx.InsertPlatformCheck(expression, syntax.Expression.Location, "a 'throw' operand")
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            var argClr Type? = expression.Type?.ClrType
-            // Issue #319: a GSharp class that inherits an imported CLR Exception
-            // type has no concrete ClrType until emit time, but its
-            // ImportedBaseType (walked transitively) is what determines
-            // assignability to System.Exception.
-            if argClr == nil && expression.Type is StructSymbol throwStruct {
-                for t in throwStruct.GetHierarchy() {
-                    if t.ImportedBaseType?.ClrType is Type clrBase {
-                        argClr = clrBase
-                        break
-                    }
-                }
-            }
-            if argClr == nil || !ClrTypeUtilities.IsAssignableByName(exceptionType.ClrType, argClr) {
+            if !StatementBinderHandleQueries.IsAssignableToExceptionType(
+                expression.Type,
+                exceptionType,
+                binderCtx.References
+            ) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -1122,10 +1113,16 @@ internal partial class StatementBinder {
         ErrorStatement BoundStatement?
     ) {
         let declaration = cast[BoundVariableDeclaration](BindVariableDeclaration(syntax.Declaration))
-        let disposeCall BoundExpression? = conversions.TryBuildDisposeCall(
+        var disposeCall BoundExpression? = nil
+        if !StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
             declaration.Variable,
-            syntax.UsingKeyword.Location
-        )
+            syntax.UsingKeyword.Location,
+            binderCtx.References,
+            Diagnostics,
+            out disposeCall
+        ) {
+            disposeCall = conversions.TryBuildDisposeCall(declaration.Variable, syntax.UsingKeyword.Location)
+        }
         if disposeCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
@@ -1192,11 +1189,21 @@ internal partial class StatementBinder {
             return (nil, nil, nil, nil, BindErrorStatement())
         }
         let declaration = cast[BoundVariableDeclaration](BindVariableDeclaration(syntax.Declaration))
-        let disposeAsyncCall BoundExpression? = conversions.TryBuildDisposeAsyncCall(
+        var disposeAsyncCall BoundExpression? = nil
+        if !StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
             declaration.Variable,
             syntax.AwaitKeyword.Location,
-            syntax
-        )
+            syntax,
+            binderCtx.References,
+            Diagnostics,
+            out disposeAsyncCall
+        ) {
+            disposeAsyncCall = conversions.TryBuildDisposeAsyncCall(
+                declaration.Variable,
+                syntax.AwaitKeyword.Location,
+                syntax
+            )
+        }
         if disposeAsyncCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
@@ -2302,7 +2309,7 @@ internal partial class StatementBinder {
         var result TypeSymbol? = nil
         var recognized = task is BoundErrorExpression
         if !(task is BoundErrorExpression) {
-            if task.Type?.ClrType?.FullName == "System.Threading.Tasks.Task" {
+            if StatementBinderHandleQueries.IsNonGenericTaskType(task.Type) {
                 recognized = true
             } else if AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
                 task.Type ?? TypeSymbol.Error,
@@ -2895,7 +2902,7 @@ internal partial class StatementBinder {
                 pinKind = FixedPinKind.String
                 elementType = TypeSymbol.Char
                 pinnedUnderlying = TypeSymbol.String
-            } else if TryGetPinnableReference(source.Type, out _, out var pinnableElementClr) {
+            } else if StatementBinderHandleQueries.TryResolvePinnableElementType(source.Type, out var pinnableElement) {
                 // ADR-0125 / issue #1043: span-like pin form — any type exposing a
                 // public instance `ref T GetPinnableReference()` (canonically
                 // `System.Span[T]` / `System.ReadOnlySpan[T]`). Pin the `T&`
@@ -2905,14 +2912,7 @@ internal partial class StatementBinder {
                 // (a `modreq(InAttribute)` ref-return); the method-reference
                 // encoder reproduces that modreq (see EncodeReturnClr).
                 pinKind = FixedPinKind.PinnableReference
-                elementType = ResolvePinnableElementType(
-                    source.Type,
-                    Invariant.Required(
-                        pinnableElementClr,
-                        "a successful pinnable lookup has an element type",
-                        expression: "pinnableElementClr"
-                    )
-                )
+                elementType = pinnableElement
                 pinnedUnderlying = ByRefTypeSymbol.Get(elementType)
             } else {
                 Diagnostics.ReportFixedSourceNotPinnable(syntax.PinnedSource.Location, source.Type?.Name ?? "?")
@@ -2941,13 +2941,13 @@ internal partial class StatementBinder {
             // (both are 16-bit), matching C#'s `char*`. On mismatch, fall back
             // to the buffer's element type and report it as not pinnable.
             var resolvedElementType = elementType
-            if pointerType is PointerTypeSymbol declaredPtr && declaredPtr.PointeeType?.ClrType != nil {
+            if pointerType is PointerTypeSymbol declaredPtr && StatementBinderHandleQueries.TryMatchFixedPointerPointee(
+                declaredPtr,
+                elementType,
+                pinKind,
+                out var matches
+            ) {
                 let declaredPointee = declaredPtr.PointeeType
-                let matches = elementType.ClrType != nil &&
-                    (
-                    declaredPointee.ClrType.IsSameAs(elementType.ClrType) ||
-                        (pinKind == FixedPinKind.String && declaredPointee.ClrType.IsSameAs(typeof(uint16)))
-                )
                 if matches {
                     resolvedElementType = declaredPointee
                 } else {
@@ -3033,7 +3033,11 @@ internal partial class StatementBinder {
         // (StatementBinder.Loops). A nil oblivious stream otherwise fails
         // inside the lowered `GetAsyncEnumerator` call, unattributed.
         stream = binderCtx.InsertPlatformCheck(stream, syntax.Stream.Location, "an 'await for' source")
-        if !MemberLookup.TryGetAsyncEnumerableElementType(stream.Type, out var elementType) {
+        if !StatementBinderHandleQueries.TryGetHandleBackedAsyncEnumerableElementType(
+            stream.Type,
+            out var elementType
+        ) &&
+            !MemberLookup.TryGetAsyncEnumerableElementType(stream.Type, out elementType) {
             Diagnostics.ReportTypeIsNotAsyncEnumerable(syntax.Stream.Location, stream.Type ?? TypeSymbol.Error)
             return BindAwaitForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, stream)
         }
@@ -3207,14 +3211,10 @@ internal partial class StatementBinder {
         /// @param thrown The exception type named by the later clause.
         /// @param handler The exception type caught by the earlier clause.
         /// @returns `true` when the later clause can never run.
-        private func IsCaughtBy(thrown TypeSymbol, handler TypeSymbol) bool {
-            for var type TypeSymbol? = thrown; type != nil; type = type!!.BaseType {
-                if object.ReferenceEquals(type, handler) || (type.ClrType != nil && type.ClrType == handler.ClrType) {
-                    return true
-                }
-            }
-            return false
-        }
+        private func IsCaughtBy(thrown TypeSymbol, handler TypeSymbol) bool -> StatementBinderHandleQueries.IsCaughtBy(
+            thrown,
+            handler
+        )
 
         private func UnwrapNormalizedCallBlock(
             expression BoundExpression,
@@ -3363,77 +3363,5 @@ internal partial class StatementBinder {
 
         private func IsUnboxedValueType(type TypeSymbol) bool -> type is TupleTypeSymbol ||
             Binder.IsNonNullableValueTypeForConstraint(type)
-
-        // ADR-0125 / issue #1043: detect a span-like pin source — a type exposing a
-        // public instance `ref T GetPinnableReference()` (canonically `System.Span[T]`
-        // / `System.ReadOnlySpan[T]`). Returns the resolved method and the ref-return
-        // element CLR type (`T`). Used to enable the `GetPinnableReference` pin kind.
-        private func TryGetPinnableReference(
-            sourceType TypeSymbol,
-            out method MethodInfo?,
-            out elementClrType Type?
-        ) bool {
-            method = nil
-            elementClrType = nil
-            let clrType Type? = sourceType?.ClrType
-            if clrType == nil {
-                return false
-            }
-            var found MethodInfo?
-            try {
-                found = clrType.GetMethod(
-                    "GetPinnableReference",
-                    BindingFlags.Public | BindingFlags.Instance,
-                    binder: nil,
-                    types: Type.EmptyTypes,
-                    modifiers: nil
-                )
-            } catch (AmbiguousMatchException) {
-                return false
-            }
-            if found == nil || !found.ReturnType.IsByRef {
-                return false
-            }
-            method = found
-            elementClrType = found.ReturnType.GetElementType()
-            return elementClrType != nil
-        }
-
-        // Issue #2838: recover the SYMBOLIC element type of a span-like pin source.
-        // `TryGetPinnableReference` resolves through `sourceType.ClrType`, which for
-        // a `Span[T]` inside a generic method is the type-erased `Span<object>` — so
-        // its ref-return element is `System.Object`, not `T`. Binding the pointer as
-        // `*object` produced a `pinned object&` local and, because an erased pointee
-        // is not recognized as a value type, an 8-byte pointer-arithmetic stride for
-        // every instantiation. Re-resolve the method on the OPEN definition (whose
-        // ref-return is `!0`) and map that back through the receiver's real type
-        // arguments. Falls back to the CLR element type for non-generic and fully
-        // closed sources, preserving existing behavior.
-        private func ResolvePinnableElementType(sourceType TypeSymbol, pinnableElementClr Type) TypeSymbol {
-            if sourceType is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
-                !imported.TypeArguments.IsDefaultOrEmpty {
-                var openMethod MethodInfo? = nil
-                try {
-                    openMethod = imported.OpenDefinition!!.GetMethod(
-                        "GetPinnableReference",
-                        BindingFlags.Public | BindingFlags.Instance,
-                        binder: nil,
-                        types: Type.EmptyTypes,
-                        modifiers: nil
-                    )
-                } catch (AmbiguousMatchException) {
-                    openMethod = nil
-                }
-                if openMethod?.ReturnType.IsByRef == true && MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                    openMethod,
-                    imported.OpenDefinition,
-                    imported.TypeArguments
-                ) is ByRefTypeSymbol pinned {
-                    return pinned.PointeeType
-                }
-            }
-            // The pinned element only types the pinned pointer local.
-            return TypeSymbol.FromClrTypeWithoutNullability(pinnableElementClr, NullabilityFreeReason.EmitShape)
-        }
     }
 }

@@ -274,7 +274,9 @@ internal partial class MethodBodyEmitter {
                         )
                     }
                     this.EmitImportedCallArguments(instCall.Arguments, instCall.ArgumentRefKinds)
-                    let containerType = instCall.NonVirtualBaseTargetType ?? receiverType
+                    let containerType = instCall.ConstrainedInterfaceType ??
+                        instCall.NonVirtualBaseTargetType ??
+                        receiverType
                     let instCallHandle = this
                         .outer
                         .memberRefs

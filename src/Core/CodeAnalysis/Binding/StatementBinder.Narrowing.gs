@@ -10033,7 +10033,7 @@ internal partial class StatementBinder {
             )
 
             private func IsCallableType(type TypeSymbol?) bool -> (type is FunctionTypeSymbol or DelegateTypeSymbol) ||
-                (type?.ClrType is {} clrType && ClrTypeUtilities.IsDelegateType(clrType))
+                StatementBinderHandleQueries.IsImportedDelegateType(type)
 
             private func UnwrapCallable(expression BoundExpression) BoundExpression {
                 var expression = expression
@@ -10726,11 +10726,10 @@ internal partial class StatementBinder {
         // value on their symbol so every separately emitted body can inline it.
         var constValue object? = nil
         if syntax.Keyword?.Kind == SyntaxKind.ConstKeyword && convertedInitializer != nil {
-            if TypeSymbol.IsByRefLike(convertedInitializer.Type) && ClrSpanTypes.TryResolveUtf8Type(
-                $scope.References!!,
-                out var utf8Type
-            ) &&
-                ClrTypeUtilities.AreSame(convertedInitializer.Type.ClrType, utf8Type) {
+            if TypeSymbol.IsByRefLike(convertedInitializer.Type) && StatementBinderHandleQueries.IsReadOnlyByteSpanType(
+                convertedInitializer.Type,
+                $scope.References!!
+            ) {
                 Diagnostics.ReportInvalidUtf8StringLiteral(
                     syntax.Initializer?.Location ?? syntax.Identifier.Location,
                     "A readonly byte span is not a constant."
@@ -11852,7 +11851,7 @@ internal partial class StatementBinder {
         return true
     }
 
-    private func TryBindImportedDeconstruct(
+    internal func TryBindImportedDeconstruct(
         receiver BoundExpression,
         identifiers GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[SyntaxToken],
         location TextLocation,
@@ -11862,18 +11861,13 @@ internal partial class StatementBinder {
         includeExtensions bool = true
     ) bool {
         statements = default(ImmutableArray[BoundStatement])
-        var receiverClrType Type? = receiver.Type?.ClrType
-        if receiverClrType == nil && !MemberLookup.TryProjectErasedClrType(
-            Invariant.Required(receiver.Type, "a deconstruction receiver has a type", expression: "receiver.Type"),
-            out receiverClrType
+        if !StatementBinderHandleQueries.TryGetDeconstructReceiverReflectionType(
+            receiver.Type,
+            binderCtx.References,
+            out var receiverClrType
         ) {
             return false
         }
-        receiverClrType = Invariant.Required(
-            receiverClrType,
-            "a deconstruction receiver has a CLR type",
-            expression: "receiverClrType"
-        )
         if receiver.Type is ImportedTypeSymbol symbolicReceiver &&
             symbolicReceiver.OpenDefinition != nil &&
             !symbolicReceiver.TypeArguments.IsDefaultOrEmpty {
@@ -11912,6 +11906,9 @@ internal partial class StatementBinder {
                 inferenceTypes[0] = receiverClrType!!
             }
             let closedCandidates = List[MethodInfo]()
+            let isHandleBackedExtension = receiverOffset == 1 && StatementBinderHandleQueries.IsHandleBacked(
+                receiver.Type
+            )
             for candidate in candidates {
                 if !candidate.IsGenericMethodDefinition {
                     closedCandidates.Add(candidate)
@@ -11919,6 +11916,25 @@ internal partial class StatementBinder {
                 }
                 if !ClrOverloadResolution.TryInferTypeArguments(candidate, inferenceTypes, out var typeArguments) {
                     continue
+                }
+                if isHandleBackedExtension {
+                    if !StatementBinderHandleQueries.TryInferHandleBackedExtensionDeconstructTypeArguments(
+                        receiver.Type,
+                        candidate,
+                        identifiers.Count,
+                        out _,
+                        out var symbolicCandidateArgs
+                    ) {
+                        continue
+                    }
+                    if !StatementBinderHandleQueries.SatisfiesExtensionDeconstructGenericConstraints(
+                        candidate,
+                        typeArguments,
+                        symbolicCandidateArgs,
+                        $scope.References
+                    ) {
+                        continue
+                    }
                 }
                 try {
                     for var i = 0; i < typeArguments.Length; i++ {
@@ -11969,14 +11985,42 @@ internal partial class StatementBinder {
             let arguments = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
             let refKinds = ImmutableArray.CreateBuilder[RefKind](parameters.Length)
             let declarations = ImmutableArray.CreateBuilder[BoundStatement](identifiers.Count)
+            var symbolicExtMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
+            var openExtMethod MethodInfo? = nil
             if receiverOffset == 1 {
-                arguments.Add(
-                    conversions.BindConversion(
-                        location,
-                        receiver,
-                        ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
-                    )
+                let hasSymbolicExtArgs = StatementBinderHandleQueries
+                    .TryInferHandleBackedExtensionDeconstructTypeArguments(
+                    receiver.Type,
+                    method,
+                    identifiers.Count,
+                    out openExtMethod,
+                    out symbolicExtMethodTypeArgs
                 )
+                let receiverTargetType = if hasSymbolicExtArgs && openExtMethod != nil {
+                    StatementBinderHandleQueries.GetHandleBackedExtensionParameterPointeeTypeSymbol(
+                        openExtMethod.GetParameters()[0],
+                        openExtMethod,
+                        symbolicExtMethodTypeArgs
+                    )
+                        .StripToBareShape()
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
+                }
+                if isHandleBackedExtension &&
+                    StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                    receiver.Type,
+                    receiverTargetType,
+                    out var needsBoxing
+                ) &&
+                    !(needsBoxing && TypeSymbol.IsByRefLike(receiver.Type)) {
+                    if needsBoxing {
+                        arguments.Add(BoundConversionExpression(nil, receiverTargetType, receiver))
+                    } else {
+                        arguments.Add(receiver)
+                    }
+                } else {
+                    arguments.Add(conversions.BindConversion(location, receiver, receiverTargetType))
+                }
                 refKinds.Add(RefKind.None)
             }
             let bareReceiverType = receiver.Type.StripToBareShape()
@@ -12001,7 +12045,24 @@ internal partial class StatementBinder {
                 // `[Nullable]` metadata dropped — while the instance arm reads it
                 // through MemberLookup. `GetParameterTypeSymbol` peels `ByRef`
                 // itself, so the element type falls out of both arms directly.
-                let parameterType = if receiverOffset == 0 {
+                let parameterType = if receiverOffset == 1 &&
+                    openExtMethod != nil &&
+                    !symbolicExtMethodTypeArgs.IsDefaultOrEmpty {
+                    StatementBinderHandleQueries.GetHandleBackedExtensionParameterPointeeTypeSymbol(
+                        openExtMethod.GetParameters()[i + 1],
+                        openExtMethod,
+                        symbolicExtMethodTypeArgs
+                    )
+                } else if StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                    receiver.Type,
+                    method,
+                    receiverOffset,
+                    i,
+                    identifiers.Count,
+                    out var handleOutType
+                ) {
+                    handleOutType
+                } else if receiverOffset == 0 {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         Invariant.Required(
                             receiver.Type,
@@ -12041,15 +12102,29 @@ internal partial class StatementBinder {
                 }
             }
             let call BoundExpression = if receiverOffset == 1 {
-                cast[BoundExpression](
-                    BoundClrStaticCallExpression(
-                        nil,
-                        method,
-                        TypeSymbol.Void,
-                        arguments.MoveToImmutable(),
-                        refKinds.MoveToImmutable()
+                if !symbolicExtMethodTypeArgs.IsDefaultOrEmpty && method.DeclaringType is {} extDeclaringType {
+                    let importedOwner = $scope.CreateImportedClassSymbol(extDeclaringType, declaration: nil)
+                    let importedFn = ImportedFunctionSymbol(method.Name, importedOwner, method, declaration: nil)
+                    cast[BoundExpression](
+                        BoundImportedCallExpression(
+                            nil,
+                            importedFn,
+                            arguments.MoveToImmutable(),
+                            refKinds.MoveToImmutable(),
+                            typeArgumentSymbols: symbolicExtMethodTypeArgs
+                        )
                     )
-                )
+                } else {
+                    cast[BoundExpression](
+                        BoundClrStaticCallExpression(
+                            nil,
+                            method,
+                            TypeSymbol.Void,
+                            arguments.MoveToImmutable(),
+                            refKinds.MoveToImmutable()
+                        )
+                    )
+                }
             } else {
                 cast[BoundExpression](
                     BoundImportedInstanceCallExpression(
@@ -12167,10 +12242,12 @@ internal partial class StatementBinder {
             return false
         }
         structType = type.StripNullabilityAnnotation() as StructSymbol
-        if structType == nil && type.ClrType is {} clrType && $scope.TryCreateSemanticAggregate(
-            clrType,
-            out var importedAggregate
-        ) {
+        if structType == nil && StatementBinderHandleQueries.TryGetSemanticAggregateReflectionType(
+            type,
+            binderCtx.References,
+            out var clrType
+        ) &&
+            $scope.TryCreateSemanticAggregate(clrType, out var importedAggregate) {
             structType = importedAggregate
         }
         return structType != nil && (structType.IsData || structType.IsInline)
@@ -12203,7 +12280,7 @@ internal partial class StatementBinder {
         if prefixStatement != nil {
             statements.Add(prefixStatement)
         }
-        if aggregate.ClrType != nil &&
+        if MetadataTypeSymbolQueries.IsImportedAggregate(aggregate) &&
             TryBindImportedDeconstruct(
             receiver,
             identifiers,
@@ -13057,24 +13134,7 @@ internal partial class StatementBinder {
                     !structure.IsConstructedNestedType &&
                     !TypeSymbol.IsUnboundGenericDefinition(structure)
             }
-            let clr = type.ClrType
-            if clr == nil || type is TypeParameterSymbol or InterfaceSymbol {
-                return false
-            }
-            if clr.IsPrimitive || ClrTypeInspector.IsSameAs(clr, typeof(string)) || ClrTypeInspector.IsSameAs(
-                clr,
-                typeof(object)
-            ) {
-                return true
-            }
-            // An imported non-generic class, interface or `object`: a by-reference argument has the exact type of
-            // its parameter, so a different reference type is a different storage.
-            return type is ImportedTypeSymbol &&
-                !clr.IsValueType &&
-                !clr.IsGenericType &&
-                !clr.IsArray &&
-                !clr.IsByRef &&
-                !clr.IsPointer
+            return StatementBinderHandleQueries.IsImportedPlainClassOrScalar(type)
         }
 
         // ADR-0208 R5 (#5843): whether every link of [`path`](paramref) is declared in a type whose layout is known
@@ -13239,8 +13299,9 @@ internal partial class StatementBinder {
             }
             if location is EnumSymbol ||
                 (
-                location.ClrType is Type clr && !TypeSymbol.ContainsTypeParameter(location) &&
-                    (clr.IsPrimitive || clr.IsEnum || clr.IsPointer)
+                !TypeSymbol.ContainsTypeParameter(location) && StatementBinderHandleQueries.IsPrimitiveEnumOrPointer(
+                    location
+                )
             ) {
                 return false
             }
@@ -13255,7 +13316,7 @@ internal partial class StatementBinder {
             if locationType == nil || root == nil || locationType.ContainsGenericParameters || locationType.IsByRef {
                 return true
             }
-            if root.ClrType is Type rootClr && ClrTypeInspector.IsSameAs(locationType, rootClr) {
+            if StatementBinderHandleQueries.MatchesReflectionType(root, locationType) {
                 return true
             }
             if locationType.IsPrimitive || locationType.IsEnum || locationType.IsPointer {
@@ -13399,8 +13460,7 @@ internal partial class StatementBinder {
         /// (so not a `Span<T>`), and only one index argument. A write is always emitted on the concrete setter.
         private func ClrIndexReadIsErasedInterfaceCall(node BoundClrIndexExpression) bool {
             if node.Target.Type is not ImportedTypeSymbol{HasTypeParameterArgument: true} erased ||
-                erased.ClrType is not{} clrType ||
-                node.Arguments.Length != 1 {
+                !MetadataTypeSymbolQueries.TryGetLegacyClrType(erased, out var clrType) || node.Arguments.Length != 1 {
                 return false
             }
             return (ClrLoadContext.Satisfies(clrType, typeof(IList)) && node.Arguments[0].Type == TypeSymbol.Int32) ||
@@ -13528,8 +13588,7 @@ internal partial class StatementBinder {
             if underlying is EnumSymbol {
                 return false
             }
-            return underlying.ClrType is not{} clr ||
-                !(clr.IsPrimitive || clr.IsEnum || ClrTypeInspector.IsSameAs(clr, typeof(decimal)))
+            return !StatementBinderHandleQueries.IsPrimitiveEnumOrDecimal(underlying)
         }
 
         /// ADR-0208 R16 and R17 (#5231, #5532): the explicit list of imported accessors that run no user code. An
@@ -13786,8 +13845,9 @@ internal partial class StatementBinder {
             (function.Name == "op_Implicit" || function.Name == "op_Explicit")
 
         internal func IsStableSystemIndexOperation(node BoundExpression) bool -> switch node {
-            case ctor is BoundClrConstructorCallExpression: ClrTypeInspector.IsSameAs(ctor.ClrType, typeof(Index)) ||
-                ClrTypeInspector.IsSameAs(ctor.ClrType, typeof(Range))
+            case ctor is BoundClrConstructorCallExpression: StatementBinderHandleQueries.IsCoreIndexOrRangeType(
+                ctor.Type
+            )
             case call is BoundImportedInstanceCallExpression: call.Method.Name == "GetOffset" &&
                 call.Method.DeclaringType is {} declaring &&
                 ClrTypeInspector.IsSameAs(declaring, typeof(Index))
@@ -14358,7 +14418,7 @@ internal partial class StatementBinder {
                 aggregate.HasPrimaryConstructor &&
                 index >= 0 &&
                 index < aggregate.PrimaryConstructorParameters.Length {
-                if aggregate.ClrType is not{} aggregateClrType {
+                if !MetadataTypeSymbolQueries.TryGetLegacyClrType(aggregate, out var aggregateClrType) {
                     let positionalType = aggregate.PrimaryConstructorParameters[index].Type
                     return if TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(memberType, positionalType) {
                         positionalType
@@ -14410,7 +14470,9 @@ internal partial class StatementBinder {
             } else {
                 field.Type
             }
-            case property is PropertySymbol: if receiverType is not StructSymbol{ClrType: nil} &&
+            case property is PropertySymbol: if !(
+                receiverType is StructSymbol srcStruct && !MetadataTypeSymbolQueries.IsImportedAggregate(srcStruct)
+            ) &&
                 property.ImportedMember is PropertyInfo importedProperty {
                 let projected = MemberLookup.GetClrPropertyTypeSymbol(receiverType, importedProperty)
                 let pointee = if projected is ByRefTypeSymbol byRefProperty {

@@ -239,7 +239,11 @@ internal partial class StatementBinder {
                     .IsDefaultOrEmpty {
                     return false
                 }
-                if TypeMemberModel.GetNearestImportedBase(match)?.ClrType is {} baseClr &&
+                if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                    TypeMemberModel.GetNearestImportedBase(match),
+                    binderCtx.References,
+                    out var baseClr
+                ) &&
                     TryResolveClrStaticMemberByBareName(
                     baseClr,
                     name,
@@ -1221,6 +1225,12 @@ internal partial class StatementBinder {
                 }
                 return AddClrStepTypes(typeof(Array), step, ImmutableArray[TypeSymbol].Empty, nil, next)
             }
+            case mdArray is MetadataArrayTypeSymbol {
+                if elementStep {
+                    return Outcome(AddSymbolType(MetadataModifiers.Strip(mdArray.ElementType), next))
+                }
+                return AddClrStepTypes(typeof(Array), step, ImmutableArray[TypeSymbol].Empty, nil, next)
+            }
             case tuple is TupleTypeSymbol {
                 if step.Kind == RegionReceiverStepKind.Member && step.Name is {} elementName {
                     if tuple.TryGetElementIndexByName(elementName, out var element) {
@@ -1332,6 +1342,27 @@ internal partial class StatementBinder {
                     next
                 )
             }
+            case constructed is ConstructedMetadataTypeSymbol {
+                if !constructed.TypeArguments.IsDefaultOrEmpty &&
+                    StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                    constructed,
+                    binderCtx.References,
+                    out var openDef,
+                    preferOpenDefinition: true
+                ) {
+                    let mdOutcome = AddClrStepTypes(openDef, step, constructed.TypeArguments, openDef, next)
+                    if mdOutcome != StepAbsent || !MetadataTypeSymbolQueries.IsValueType(constructed) {
+                        return mdOutcome
+                    }
+                    return AddClrStepTypes(
+                        typeof(Nullable[_]),
+                        step,
+                        ImmutableArray.Create[TypeSymbol](constructed),
+                        typeof(Nullable[_]),
+                        next
+                    )
+                }
+            }
             case imported is ImportedTypeSymbol {
                 if imported.OpenDefinition is {} definition && !imported.TypeArguments.IsDefaultOrEmpty {
                     let importedOutcome = AddClrStepTypes(definition, step, imported.TypeArguments, definition, next)
@@ -1349,7 +1380,7 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        if symbol?.ClrType is not{} clrType {
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(symbol, binderCtx.References, out var clrType) {
             return StepUnresolved
         }
         let arguments = if symbol is ImportedTypeSymbol importedType {
@@ -1838,7 +1869,7 @@ internal partial class StatementBinder {
 
     private func BuiltInType(clrName string?) TypeSymbol? {
         for builtin in BuiltInTypes() {
-            if builtin.ClrType?.FullName == clrName {
+            if MetadataTypeSymbolQueries.TryGetFullName(builtin, out var fullName) && fullName == clrName {
                 return builtin
             }
         }
@@ -2412,7 +2443,8 @@ internal partial class StatementBinder {
         let resolved = [explicitTypeArgSymbols.Length]Type
         for var i = 0; i < explicitTypeArgSymbols.Length; i++ {
             let symbol = explicitTypeArgSymbols[i]
-            if symbol.ClrType is {} clr && binderCtx.References.MapClrTypeToReferences(clr) is {} mapped {
+            if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(symbol, binderCtx.References, out var clr) &&
+                binderCtx.References.MapClrTypeToReferences(clr) is {} mapped {
                 resolved[i] = mapped
             } else if symbol !is EnumSymbol && MemberLookup.TryProjectErasedClrType(symbol, out var erased) &&
                 binderCtx.References.MapClrTypeToReferences(erased) is {} mappedErased {
@@ -2622,7 +2654,7 @@ internal partial class StatementBinder {
                 if staticAccess && importedBase == nil {
                     return true
                 }
-                let baseClr = importedBase?.ClrType ??
+                let baseClr = StatementBinderHandleQueries.GetClrTypeOrNull(importedBase, binderCtx.References) ??
                     (
                     if staticAccess {
                         default(Type?)
@@ -2695,7 +2727,10 @@ internal partial class StatementBinder {
             }
             default {
                 let symbolic = receiver.Symbol
-                let clrType = receiver.Clr ?? symbolic?.ClrType
+                let clrType = receiver.Clr ?? StatementBinderHandleQueries.GetClrTypeOrNull(
+                    symbolic,
+                    binderCtx.References
+                )
                 return TryResolveClrReceiverCallRunsUserConversion(
                     clrType,
                     symbolic,
@@ -2962,8 +2997,7 @@ internal partial class StatementBinder {
         if !staticAccess && HasExtensionFunction(symbolic, resolvedMethod.Name) && boundArgs.Any(
             (a BoundExpression) -> a.Type is FunctionTypeSymbol or
                 DelegateTypeSymbol ||
-                a.Type?.ClrType is {} clr &&
-                ClrTypeUtilities.IsDelegateType(clr)
+                StatementBinderHandleQueries.IsImportedDelegateType(a.Type)
         ) {
             return false
         }
@@ -3025,6 +3059,7 @@ internal partial class StatementBinder {
                 let elementType TypeSymbol? = switch StripReferenceNullability(arrayType) {
                     case slice is SliceTypeSymbol: slice.ElementType
                     case arr is ArrayTypeSymbol: arr.ElementType
+                    case mdArr is MetadataArrayTypeSymbol: MetadataModifiers.Strip(mdArr.ElementType)
                     default: default(TypeSymbol?)
                 }
                 if elementType == nil || !ArgumentPassesWithoutCode(elementType, types, kind) {
@@ -3066,8 +3101,7 @@ internal partial class StatementBinder {
                 } else {
                     paramType
                 }
-                if TypeSymbol.ContainsTypeParameter(pointee) ||
-                    pointee.ClrType?.ContainsGenericParameters == true ||
+                if StatementBinderHandleQueries.ContainsOpenGenericParameters(pointee) ||
                     !ByRefStorageMatching.AreSameStorageType(storageType, pointee, out _, out _, out _) {
                     return false
                 }
@@ -3156,8 +3190,7 @@ internal partial class StatementBinder {
         } else {
             receiver.Symbol
         }
-        let clrType = receiver.Clr ??
-            symbolic?.ClrType ??
+        let clrType = receiver.Clr ?? StatementBinderHandleQueries.GetClrTypeOrNull(symbolic, binderCtx.References) ??
             (
             if receiver.Symbol is StructSymbol {
                 typeof(object)
@@ -3223,14 +3256,13 @@ internal partial class StatementBinder {
             let target = StripReferenceNullability(parameter) ?? parameter
             return target is FunctionTypeSymbol or
                 DelegateTypeSymbol ||
-                target.ClrType is {} clr &&
-                ClrTypeUtilities.IsDelegateType(clr)
+                StatementBinderHandleQueries.IsImportedDelegateType(target)
         }
         if kind == ArgumentNil {
             return AcceptsNilWithoutOperator(parameter)
         }
         let stripped = StripReferenceNullability(parameter) ?? parameter
-        if TypeSymbol.ContainsTypeParameter(stripped) || stripped.ClrType?.ContainsGenericParameters == true {
+        if StatementBinderHandleQueries.ContainsOpenGenericParameters(stripped) {
             return false
         }
         if kind == ArgumentBuiltIn {
@@ -3277,9 +3309,8 @@ internal partial class StatementBinder {
     private func ConversionOperatorReaches(source TypeSymbol, target TypeSymbol, allowExplicit bool = false) bool {
         let sourceValue = StripNullableValue(source)
         let targetValue = StripNullableValue(target)
-        if TypeSymbol.ContainsTypeParameter(sourceValue) || TypeSymbol.ContainsTypeParameter(targetValue) ||
-            sourceValue.ClrType?.ContainsGenericParameters == true ||
-            targetValue.ClrType?.ContainsGenericParameters == true {
+        if StatementBinderHandleQueries.ContainsOpenGenericParameters(sourceValue) ||
+            StatementBinderHandleQueries.ContainsOpenGenericParameters(targetValue) {
             return true
         }
         if sourceValue is TupleTypeSymbol sourceTuple &&
@@ -3325,7 +3356,7 @@ internal partial class StatementBinder {
         if type.IsStatedNullable || type is TypeParameterSymbol || type is ByRefTypeSymbol || !type.IsValueType {
             return true
         }
-        return type.ClrType is {} clr && NullableLifting.IsValueTypeNullableClr(clr)
+        return StatementBinderHandleQueries.IsValueTypeNullable(type)
     }
 
     // Whether `nil` reaches the target of a conversion without an operator. The receiver resolution strips
@@ -3485,7 +3516,7 @@ internal partial class StatementBinder {
                     }
                 }
                 let importedBase = declared.GetHierarchy().Last().ImportedBaseType
-                clrType = importedBase?.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(importedBase, binderCtx.References)
                 symbolic = importedBase
             }
             case contract is InterfaceSymbol {
@@ -3519,11 +3550,19 @@ internal partial class StatementBinder {
                 }
             }
             case imported is ImportedTypeSymbol {
-                clrType = imported.OpenDefinition ?? imported.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                    imported,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = imported
             }
             default {
-                clrType = clrType ?? receiver.Symbol?.ClrType
+                clrType = clrType ?? StatementBinderHandleQueries.GetClrTypeOrNull(
+                    receiver.Symbol,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = receiver.Symbol
             }
         }
@@ -3603,7 +3642,7 @@ internal partial class StatementBinder {
             return false
         }
         for type in types {
-            if type.ClrType is not{} clr || !ClrTypeUtilities.AreSame(clr, typeof(Index)) {
+            if !StatementBinderHandleQueries.IsCoreIndexType(type) {
                 return false
             }
         }
@@ -3619,7 +3658,7 @@ internal partial class StatementBinder {
         let count = call.Arguments.Count
         var rank = 0
         switch receiver.Symbol {
-            case ArrayTypeSymbol, SliceTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, MetadataArrayTypeSymbol {
                 rank = 1
             }
             case rectangular is RectangularArrayTypeSymbol {
@@ -3657,11 +3696,19 @@ internal partial class StatementBinder {
                 return
             }
             case imported is ImportedTypeSymbol {
-                clrType = imported.OpenDefinition ?? imported.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                    imported,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = imported
             }
             default {
-                clrType = clrType ?? receiver.Symbol?.ClrType
+                clrType = clrType ?? StatementBinderHandleQueries.GetClrTypeOrNull(
+                    receiver.Symbol,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = receiver.Symbol
             }
         }
@@ -3823,7 +3870,12 @@ internal partial class StatementBinder {
         if owner is InterfaceSymbol contract {
             return ConstantExpressionEvaluator.IsNullConstantSymbol(contract.GetStaticField(name))
         }
-        if owner.ClrType is {} clr && ReflectionType(clr) is {} reflected && reflected.GetField(
+        if StatementBinderHandleQueries.TryIsMetadataNullConstantStaticField(owner, name, out var isNullConst) {
+            return isNullConst
+        }
+        if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(owner, binderCtx.References, out var clr) &&
+            ReflectionType(clr) is {} reflected &&
+            reflected.GetField(
             name,
             BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy
         ) is {} clrField {
@@ -3904,7 +3956,7 @@ internal partial class StatementBinder {
         let result = List[TypeSymbol]()
         for type in types {
             if type.Symbol is {} symbol {
-                if TypeSymbol.ContainsTypeParameter(symbol) || symbol.ClrType?.ContainsGenericParameters == true {
+                if StatementBinderHandleQueries.ContainsOpenGenericParameters(symbol) {
                     return nil
                 }
                 result.Add(symbol)
@@ -4165,7 +4217,10 @@ internal partial class StatementBinder {
                 if type.Symbol is StructSymbol {
                     default(Type?)
                 } else {
-                    StripAllNullability(type.Symbol)?.ClrType
+                    StatementBinderHandleQueries.GetClrTypeOrNull(
+                        StripAllNullability(type.Symbol),
+                        binderCtx.References
+                    )
                 }
             )
             clr = NullableLifting.GetValueTypeNullableUnderlyingClr(clr) ?? clr
@@ -4285,7 +4340,7 @@ internal partial class StatementBinder {
             return ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), member)
         }
         switch symbol {
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MetadataArrayTypeSymbol {
                 // An element and the length of an array or a slice are intrinsic reads.
                 return false
             }
@@ -4359,7 +4414,7 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        if symbol?.ClrType is not{} clrType {
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(symbol, binderCtx.References, out var clrType) {
             return true
         }
         return ClrReadRunsUserCode(clrType, member, false)
@@ -4376,7 +4431,10 @@ internal partial class StatementBinder {
             }
             return false
         }
-        if type.ClrType is {} clr {
+        if StatementBinderHandleQueries.TryDeclaresMetadataMember(type, member, out var declares) {
+            return declares
+        }
+        if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(type, binderCtx.References, out var clr) {
             return ClrDeclaresMember(clr, member)
         }
         return false
@@ -4516,7 +4574,11 @@ internal partial class StatementBinder {
                 if InvokesDelegate(member) {
                     return MemberIsValue
                 }
-                return ClrTypeShape(type?.ClrType ?? typeof(MulticastDelegate), member)
+                return ClrTypeShape(
+                    StatementBinderHandleQueries.GetClrTypeOrNull(type, binderCtx.References) ??
+                        typeof(MulticastDelegate),
+                    member
+                )
             }
             case declared is StructSymbol {
                 var shape = 0
@@ -4586,7 +4648,14 @@ internal partial class StatementBinder {
                 if type is TupleTypeSymbol tuple && tuple.TryGetElementIndexByName(member, out var element) {
                     return MemberIsValue
                 }
-                if type?.ClrType is not{} clrType {
+                if StatementBinderHandleQueries.TryGetMetadataMemberShape(type, member, out var mdShape) {
+                    return mdShape
+                }
+                if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                    type,
+                    binderCtx.References,
+                    out var clrType
+                ) {
                     return 0
                 }
                 return ClrTypeShape(clrType, member)
@@ -4835,28 +4904,10 @@ internal partial class StatementBinder {
 
     // Whether a literal of the CLR type is an instance of the target: the target is the literal's type, a base
     // class or a non-generic interface of it.
-    private func LiteralKeepsItsValue(literalTypeName string?, target TypeSymbol) bool {
-        if literalTypeName == nil || target.ClrType is not{} targetClr || targetClr.IsGenericType {
-            return false
-        }
-        let literalType = Type.GetType(literalTypeName)
-        if literalType == nil {
-            return false
-        }
-        var current Type? = literalType
-        while current != nil {
-            if current.FullName == targetClr.FullName {
-                return true
-            }
-            current = current.BaseType
-        }
-        for contract in literalType.GetInterfaces() {
-            if !contract.IsGenericType && contract.FullName == targetClr.FullName {
-                return true
-            }
-        }
-        return false
-    }
+    private func LiteralKeepsItsValue(
+        literalTypeName string?,
+        target TypeSymbol
+    ) bool -> StatementBinderHandleQueries.LiteralKeepsItsValue(literalTypeName, target)
 
     private func ConvertsImplicitly(from TypeSymbol, to TypeSymbol) bool {
         // A structural projection between unrelated classes makes a new object of the other type, so only a
@@ -5943,7 +5994,13 @@ internal partial class StatementBinder {
                             interpSummary,
                             ref handlerCycle
                         )
-                    } else if handlerType?.ClrType is {} hClr && !IsModeledFrameworkType(hClr, hClr.FullName ?? "") {
+                    } else if MetadataTypeSymbolQueries.IsImportedOrBuiltInType(handlerType) &&
+                        !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                        handlerType,
+                        binderCtx.References,
+                        HasUnmodeledFrameworkCallbacks,
+                        IsModeledFrameworkType
+                    ) {
                         interpSummary.WritesAnyStorage = true
                         return interpSummary
                     }
@@ -5978,8 +6035,9 @@ internal partial class StatementBinder {
         let result = List[TypeSymbol?](arguments.Length)
         for arg in arguments {
             var value = arg
-            while value is BoundConversionExpression conversion &&
-                (StripAllNullability(value.Type) ?? value.Type).ClrType?.FullName == "System.Array" &&
+            while value is BoundConversionExpression conversion && StatementBinderHandleQueries.IsSystemArrayType(
+                StripAllNullability(value.Type) ?? value.Type
+            ) &&
                 TryGetMutableBufferElementType(conversion.Expression.Type) != nil {
                 value = conversion.Expression
             }
@@ -6025,18 +6083,15 @@ internal partial class StatementBinder {
         if stripped is ArrayTypeSymbol {
             return true
         }
-        if stripped?.ClrType is not{} clr {
+        if !StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var name) {
             return false
         }
-        let name = (
-            if clr.IsGenericType {
-                clr.GetGenericTypeDefinition()
-            } else {
-                clr
-            }
-        ).FullName ??
-            ""
-        return IsMutableGenericContainerTypeName(name) && IsModeledFrameworkType(clr, name)
+        return IsMutableGenericContainerTypeName(name) && StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+            stripped,
+            binderCtx.References,
+            HasUnmodeledFrameworkCallbacks,
+            IsModeledFrameworkType
+        )
     }
 
     private func IsDefaultCallbackConstructionSyntax(expression ExpressionSyntax?) bool {
@@ -6307,8 +6362,7 @@ internal partial class StatementBinder {
     }
 
     private func ClrExtensionReceiverCanApply(receiver TypeSymbol?, parameter Type) bool {
-        let actual = receiver?.ClrType
-        if actual == nil {
+        if receiver == nil {
             return true
         }
         let parameter = if parameter.IsByRef {
@@ -6326,10 +6380,20 @@ internal partial class StatementBinder {
                 parameter
             }
             if openType.IsInterface {
-                return ClrTypeMatchesOrImplementsInterface(actual, openType)
+                if !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(receiver) {
+                    return true
+                }
+                return StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                    receiver,
+                    openType,
+                    ClrTypeMatchesOrImplementsInterface
+                )
             }
             if openType.IsClass {
-                return ClrTypeDerivesFromClass(actual, openType)
+                if !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(receiver) {
+                    return true
+                }
+                return StatementBinderHandleQueries.TypeDerivesFromClrClass(receiver, openType, ClrTypeDerivesFromClass)
             }
             return true
         } catch (error NotSupportedException) {
@@ -6412,17 +6476,8 @@ internal partial class StatementBinder {
                 return InterfaceSymbol.Construct(def, args)
             }
         }
-        if baseType.ClrType is {} clr {
-            let openClr = if clr.IsGenericTypeDefinition {
-                clr
-            } else if clr.IsGenericType {
-                clr.GetGenericTypeDefinition()
-            } else {
-                default(Type?)
-            }
-            if openClr != nil && openClr.GetGenericArguments().Length == args.Length {
-                return ImportedTypeSymbol.GetConstructed(openClr, openClr, args)
-            }
+        if StatementBinderHandleQueries.TryConstructGenericImportedType(baseType, args, out var constructedImported) {
+            return constructedImported
         }
         return baseType
     }
@@ -6774,11 +6829,19 @@ internal partial class StatementBinder {
                 symbolic = receiver.Symbol
             }
             case imported is ImportedTypeSymbol {
-                clrType = imported.OpenDefinition ?? imported.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                    imported,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = imported
             }
             default {
-                clrType = clrType ?? receiver.Symbol?.ClrType
+                clrType = clrType ?? StatementBinderHandleQueries.GetClrTypeOrNull(
+                    receiver.Symbol,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = receiver.Symbol
             }
         }
@@ -6943,8 +7006,8 @@ internal partial class StatementBinder {
             return Conversion.IsRepresentationPreservingImplicit(owner, val) ||
                 Conversion.IsRepresentationPreservingImplicit(val, owner)
         }
-        if val is ImportedTypeSymbol {
-            if val.ClrType is {} clr && (clr.IsInterface || (!clr.IsSealed && !clr.IsValueType)) {
+        if val is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(val) {
+            if StatementBinderHandleQueries.IsImportedInterfaceOrUnsealedClass(val) {
                 return Conversion.IsRepresentationPreservingImplicit(owner, val)
             }
             return false
@@ -6962,15 +7025,8 @@ internal partial class StatementBinder {
             return
         }
         var clrName = ""
-        if let clr = stripped.ClrType {
-            clrName = (
-                if clr.IsGenericType {
-                    clr.GetGenericTypeDefinition()
-                } else {
-                    clr
-                }
-            ).FullName ??
-                ""
+        if StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openOrFull) {
+            clrName = openOrFull
         }
         if stripped is TupleTypeSymbol || clrName == "System.Nullable`1" || clrName.StartsWith(
             "System.ValueTuple`",
@@ -7092,17 +7148,23 @@ internal partial class StatementBinder {
         }
         for ct in comparedTypes {
             let s = StripAllNullability(ct) ?? ct
-            if s is ImportedTypeSymbol imp &&
-                imp.ClrType is {} clr &&
-                !IsModeledFrameworkType(clr, clr.FullName ?? "") {
+            if (s is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(s)) &&
+                !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                s,
+                binderCtx.References,
+                HasUnmodeledFrameworkCallbacks,
+                IsModeledFrameworkType
+            ) {
                 summary.WritesAnyStorage = true
                 return
             }
         }
         var kinds = comparerKinds
-        if receiverType?.ClrType is {} comparerOwner {
-            kinds |= StoredComparerKinds(comparerOwner)
-        }
+        kinds |= StatementBinderHandleQueries.GetStoredComparerKindsForSymbol(
+            receiverType,
+            GetComparerContractKind,
+            StoredComparerKinds
+        )
         if declFullName == "System.Linq.Enumerable" && argumentTypes == nil {
             kinds |= 3
         }
@@ -7275,12 +7337,15 @@ internal partial class StatementBinder {
                     (source.IsOpen || source.IsAbstract || source.IsSealedHierarchy)
             ) ||
                 (
-                s is ImportedTypeSymbol imp &&
-                    imp.ClrType is {} clr &&
+                (s is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(s)) &&
                     (
-                    !IsModeledFrameworkType(clr, clr.FullName ?? "") ||
-                        clr.IsInterface ||
-                        (!clr.IsSealed && !clr.IsValueType)
+                    !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                        s,
+                        binderCtx.References,
+                        HasUnmodeledFrameworkCallbacks,
+                        IsModeledFrameworkType
+                    ) ||
+                        StatementBinderHandleQueries.IsImportedInterfaceOrUnsealedClass(s)
                 )
             ) {
                 summary.WritesAnyStorage = true
@@ -7295,11 +7360,7 @@ internal partial class StatementBinder {
                     s is StructSymbol or
                     InterfaceSymbol or
                     TypeParameterSymbol ||
-                    (
-                    s is ImportedTypeSymbol imp &&
-                        imp.ClrType is {} clr &&
-                        (clr.IsInterface || (!clr.IsSealed && !clr.IsValueType))
-                )
+                    StatementBinderHandleQueries.IsImportedInterfaceOrUnsealedClass(s)
             }
         ) {
             return
@@ -7632,28 +7693,44 @@ internal partial class StatementBinder {
         if declType.IsInterface {
             for level in candOwner.GetHierarchy() {
                 for clrIface in level.ImplementedClrInterfaces {
-                    if ClrTypeMatchesOrImplementsInterface(clrIface.ClrType, openDecl) {
+                    if StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                        clrIface,
+                        openDecl,
+                        ClrTypeMatchesOrImplementsInterface
+                    ) {
                         return true
                     }
                 }
                 for srcIface in level.Interfaces {
                     for baseIface in srcIface.SelfAndAllBaseInterfaces() {
                         for clrBase in baseIface.BaseClrInterfaces {
-                            if ClrTypeMatchesOrImplementsInterface(clrBase.ClrType, openDecl) {
+                            if StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                                clrBase,
+                                openDecl,
+                                ClrTypeMatchesOrImplementsInterface
+                            ) {
                                 return true
                             }
                         }
                     }
                 }
-                if level.ImportedBaseType?.ClrType is {} baseClr &&
-                    ClrTypeMatchesOrImplementsInterface(baseClr, openDecl) {
+                if level.ImportedBaseType is {} impBase &&
+                    StatementBinderHandleQueries.TypeMatchesOrImplementsClrInterface(
+                    impBase,
+                    openDecl,
+                    ClrTypeMatchesOrImplementsInterface
+                ) {
                     return true
                 }
             }
             return false
         }
-        let lastBase = candOwner.GetHierarchy().Last().ImportedBaseType?.ClrType
-        return lastBase != nil && ClrTypeDerivesFromClass(lastBase, openDecl)
+        let lastBase = candOwner.GetHierarchy().Last().ImportedBaseType
+        return lastBase != nil && StatementBinderHandleQueries.TypeDerivesFromClrClass(
+            lastBase,
+            openDecl,
+            ClrTypeDerivesFromClass
+        )
     }
 
     private func ClrTypeMatchesOrImplementsInterface(type Type?, targetOpenInterface Type) bool {
@@ -7706,10 +7783,10 @@ internal partial class StatementBinder {
     }
 
     private func SubstituteImportedEffectElement(element TypeSymbol, arguments ImmutableArray[TypeSymbol?]) TypeSymbol {
-        if element.ClrType is {IsGenericParameter: true, DeclaringMethod: not nil} parameter &&
+        if StatementBinderHandleQueries.TryGetImportedMethodGenericParameterPosition(element, out var pos) &&
             !arguments.IsDefaultOrEmpty &&
-            parameter.GenericParameterPosition < arguments.Length &&
-            arguments[parameter.GenericParameterPosition] is {} argument {
+            pos < arguments.Length &&
+            arguments[pos] is {} argument {
             return argument
         }
         return element
@@ -7774,13 +7851,11 @@ internal partial class StatementBinder {
             } else if strippedRecv?.IsValueType == true ||
                 strippedRecv is ArrayTypeSymbol or
                 SliceTypeSymbol or
-                RectangularArrayTypeSymbol ||
+                RectangularArrayTypeSymbol or
+                MetadataArrayTypeSymbol ||
                 object.Equals(strippedRecv, TypeSymbol.String) {
                 canDispatchToCompilationOverride = false
-            } else if strippedRecv?.ClrType is {} recvClr &&
-                ReflectionType(recvClr) is {} reflectedRecv &&
-                reflectedRecv.IsSealed &&
-                !reflectedRecv.IsInterface {
+            } else if StatementBinderHandleQueries.IsImportedSealedNonInterfaceType(strippedRecv, ReflectionType) {
                 canDispatchToCompilationOverride = false
             }
             if canDispatchToCompilationOverride {
@@ -7941,7 +8016,11 @@ internal partial class StatementBinder {
         if stripped is SequenceTypeSymbol {
             return true
         }
-        let fullName = ((stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped?.ClrType)?.FullName ?? ""
+        let fullName = if StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var name) {
+            name
+        } else {
+            ""
+        }
         return IsEnumerableEffectTypeName(fullName)
     }
 
@@ -7957,19 +8036,19 @@ internal partial class StatementBinder {
     private func IsConcreteNonIteratorCollectionType(type TypeSymbol?) bool {
         let stripped = StripAllNullability(type) ?? type
         switch stripped {
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MapTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MapTypeSymbol, MetadataArrayTypeSymbol {
                 return true
             }
-            case imp is ImportedTypeSymbol {
-                let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
-                return openName is "System.Collections.Generic.List`1" or
-                    "System.Collections.Immutable.ImmutableArray`1" or
-                    "System.Collections.Generic.Dictionary`2" or
-                    "System.Collections.Generic.HashSet`1" or
-                    "System.Collections.Generic.Queue`1" or
-                    "System.Collections.Generic.Stack`1"
-            }
             default {
+                if (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
+                    StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openName) {
+                    return openName is "System.Collections.Generic.List`1" or
+                        "System.Collections.Immutable.ImmutableArray`1" or
+                        "System.Collections.Generic.Dictionary`2" or
+                        "System.Collections.Generic.HashSet`1" or
+                        "System.Collections.Generic.Queue`1" or
+                        "System.Collections.Generic.Stack`1"
+                }
                 return false
             }
         }
@@ -9172,27 +9251,16 @@ internal partial class StatementBinder {
             case rect is RectangularArrayTypeSymbol {
                 return rect.ElementType
             }
-            case imp is ImportedTypeSymbol {
-                let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
-                if IsMutableBufferTypeName(openName) {
-                    if !imp.TypeArguments.IsDefaultOrEmpty {
-                        return imp.TypeArguments[0]
-                    }
-                    if imp.ClrType is {IsGenericType: true} closedClr {
-                        let args = closedClr.GetGenericArguments()
-                        if args.Length > 0 {
-                            return TypeSymbol.FromClrTypeWithoutNullability(
-                                args[0],
-                                NullabilityFreeReason.ResolvedTypeName
-                            )
-                        }
-                    }
-                }
-                return nil
-            }
             default {
-                if stripped?.ClrType is {} clrArr && clrArr.IsArray && clrArr.GetElementType() is {} elemClr {
-                    return TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.ResolvedTypeName)
+                if StatementBinderHandleQueries.TryGetImportedArrayElementType(stripped, out var elemType) {
+                    return elemType
+                }
+                if (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
+                    StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openName) &&
+                    IsMutableBufferTypeName(openName) &&
+                    StatementBinderHandleQueries.TryGetImportedGenericArguments(stripped, out var args) &&
+                    args.Length > 0 {
+                    return args[0]
                 }
                 return nil
             }
@@ -9201,11 +9269,12 @@ internal partial class StatementBinder {
 
     private func GetContainerSlotTypes(receiverType TypeSymbol?) List[(SlotType TypeSymbol, IsElement bool)]? {
         let stripped = StripAllNullability(receiverType) ?? receiverType
-        let containerClr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped?.ClrType
-        if stripped is {} typedContainer && containerClr is {IsGenericType: true} genericContainer {
-            let name = genericContainer.GetGenericTypeDefinition().FullName ?? ""
-            if IsMutableGenericContainerTypeName(name) {
-                let fieldSlot = name is "System.Runtime.CompilerServices.StrongBox`1" or
+        if stripped is {} typedContainer && MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(
+            stripped,
+            out var genericName
+        ) {
+            if IsMutableGenericContainerTypeName(genericName) {
+                let fieldSlot = genericName is "System.Runtime.CompilerServices.StrongBox`1" or
                     "System.Collections.Generic.LinkedListNode`1"
                 let positions = typedContainer.GetElementPositions()
                 if !positions.IsDefaultOrEmpty {
@@ -9247,55 +9316,32 @@ internal partial class StatementBinder {
                 }
                 return nil
             }
-            case imp is ImportedTypeSymbol {
-                let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
-                if IsMutableGenericContainerTypeName(openName) {
+            default {
+                if (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
+                    StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openName) &&
+                    IsMutableGenericContainerTypeName(openName) &&
+                    StatementBinderHandleQueries.TryGetImportedGenericArguments(stripped, out var genArgs) {
                     let isFieldSlot = openName.StartsWith(
                         "System.Runtime.CompilerServices.StrongBox`",
                         StringComparison.Ordinal
                     ) ||
                         openName.StartsWith("System.Collections.Generic.LinkedListNode`", StringComparison.Ordinal)
                     let list = List[(SlotType TypeSymbol, IsElement bool)]()
-                    if !imp.TypeArguments.IsDefaultOrEmpty {
-                        for arg in imp.TypeArguments {
-                            list.Add((arg, !isFieldSlot))
-                        }
-                        return list
+                    for arg in genArgs {
+                        list.Add((arg, !isFieldSlot))
                     }
-                    if imp.ClrType is {IsGenericType: true} closedClr {
-                        for argClr in closedClr.GetGenericArguments() {
-                            list.Add(
-                                (
-                                    TypeSymbol.FromClrTypeWithoutNullability(
-                                        argClr,
-                                        NullabilityFreeReason.ResolvedTypeName
-                                    ),
-                                    !isFieldSlot
-                                )
-                            )
-                        }
-                        return list
-                    }
+                    return list
                 }
             }
-            default { }
         }
-        if stripped?.ClrType is {} clr {
-            if clr.FullName == "System.Text.StringBuilder" {
+        if StatementBinderHandleQueries.TryGetImportedArrayElementType(stripped, out var arrElem) {
+            return List[(SlotType TypeSymbol, IsElement bool)]{(arrElem, true)}
+        }
+        if StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var fullName) {
+            if fullName == "System.Text.StringBuilder" {
                 return List[(SlotType TypeSymbol, IsElement bool)]{(TypeSymbol.Char, true)}
             }
-            if clr.IsArray {
-                if clr.GetElementType() is {} elemClr {
-                    return List[(SlotType TypeSymbol, IsElement bool)]{
-                        (
-                            TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.ResolvedTypeName),
-                            true
-                        )
-                    }
-                }
-                return List[(SlotType TypeSymbol, IsElement bool)]{(TypeSymbol.Object, true)}
-            }
-            if clr.FullName is "System.Array" or
+            if fullName is "System.Array" or
                 "System.Collections.IList" or
                 "System.Collections.IDictionary" or
                 "System.Collections.ArrayList" or
@@ -9304,28 +9350,18 @@ internal partial class StatementBinder {
                 "System.Collections.Stack" {
                 return List[(SlotType TypeSymbol, IsElement bool)]{(TypeSymbol.Object, true)}
             }
-            if clr.IsGenericType {
-                let openName = clr.GetGenericTypeDefinition().FullName ?? ""
-                if IsMutableGenericContainerTypeName(openName) {
-                    let isFieldSlot = openName.StartsWith(
-                        "System.Runtime.CompilerServices.StrongBox`",
-                        StringComparison.Ordinal
-                    ) ||
-                        openName.StartsWith("System.Collections.Generic.LinkedListNode`", StringComparison.Ordinal)
-                    let list = List[(SlotType TypeSymbol, IsElement bool)]()
-                    for argClr in clr.GetGenericArguments() {
-                        list.Add(
-                            (
-                                TypeSymbol.FromClrTypeWithoutNullability(
-                                    argClr,
-                                    NullabilityFreeReason.ResolvedTypeName
-                                ),
-                                !isFieldSlot
-                            )
-                        )
-                    }
-                    return list
+            if IsMutableGenericContainerTypeName(fullName) &&
+                StatementBinderHandleQueries.TryGetImportedGenericArguments(stripped, out var fallbackGenArgs) {
+                let isFieldSlot = fullName.StartsWith(
+                    "System.Runtime.CompilerServices.StrongBox`",
+                    StringComparison.Ordinal
+                ) ||
+                    fullName.StartsWith("System.Collections.Generic.LinkedListNode`", StringComparison.Ordinal)
+                let list = List[(SlotType TypeSymbol, IsElement bool)]()
+                for arg in fallbackGenArgs {
+                    list.Add((arg, !isFieldSlot))
                 }
+                return list
             }
         }
         return nil
@@ -9435,12 +9471,13 @@ internal partial class StatementBinder {
         return false
     }
 
-    private func WrittenLocationMayHoldRoot(
+    internal func WrittenLocationMayHoldRoot(
         writtenType TypeSymbol?,
         rootType TypeSymbol?,
         isElement bool,
         visitedStructs HashSet[StructSymbol]? = nil,
-        visitedClrStructs HashSet[Type]? = nil
+        visitedClrStructs HashSet[Type]? = nil,
+        visitedMetadataStructs HashSet[TypeSymbol]? = nil
     ) bool {
         if writtenType == nil || rootType == nil {
             return true
@@ -9448,18 +9485,33 @@ internal partial class StatementBinder {
         let loc = StripAllNullability(writtenType) ?? writtenType
         let root = StripAllNullability(rootType) ?? rootType
         if loc is ByRefTypeSymbol byRefLoc {
-            return WrittenLocationMayHoldRoot(byRefLoc.PointeeType, root, isElement, visitedStructs, visitedClrStructs)
+            return WrittenLocationMayHoldRoot(
+                byRefLoc.PointeeType,
+                root,
+                isElement,
+                visitedStructs,
+                visitedClrStructs,
+                visitedMetadataStructs
+            )
         }
         if root is ByRefTypeSymbol byRefRoot {
-            return WrittenLocationMayHoldRoot(loc, byRefRoot.PointeeType, isElement, visitedStructs, visitedClrStructs)
+            return WrittenLocationMayHoldRoot(
+                loc,
+                byRefRoot.PointeeType,
+                isElement,
+                visitedStructs,
+                visitedClrStructs,
+                visitedMetadataStructs
+            )
         }
         if loc == TypeSymbol.Error || root == TypeSymbol.Error {
             return true
         }
-        if object.Equals(loc, root) {
+        if object.Equals(loc, root) || StatementBinderHandleQueries.AreSameImportedRuntimeType(loc, root) {
             return true
         }
-        if loc.ClrType?.IsGenericParameter == true || root.ClrType?.IsGenericParameter == true {
+        if MetadataTypeSymbolQueries.IsImportedGenericParameter(loc) ||
+            MetadataTypeSymbolQueries.IsImportedGenericParameter(root) {
             return true
         }
         if loc is TypeParameterSymbol locTp {
@@ -9480,22 +9532,17 @@ internal partial class StatementBinder {
             }
         }
         if TypeSymbol.ContainsTypeParameter(loc) || TypeSymbol.ContainsTypeParameter(root) {
-            if loc is ArrayTypeSymbol arrA && root is ArrayTypeSymbol arrB {
+            if StatementBinderHandleQueries.TryGetArrayShape(loc, out var arrElemA, out var isVecA, out var rankA) &&
+                StatementBinderHandleQueries.TryGetArrayShape(root, out var arrElemB, out var isVecB, out var rankB) &&
+                isVecA == isVecB &&
+                rankA == rankB {
                 return WrittenLocationMayHoldRoot(
-                    arrA.ElementType,
-                    arrB.ElementType,
+                    arrElemA,
+                    arrElemB,
                     true,
                     visitedStructs,
-                    visitedClrStructs
-                )
-            }
-            if loc is SliceTypeSymbol sliceA && root is SliceTypeSymbol sliceB {
-                return WrittenLocationMayHoldRoot(
-                    sliceA.ElementType,
-                    sliceB.ElementType,
-                    true,
-                    visitedStructs,
-                    visitedClrStructs
+                    visitedClrStructs,
+                    visitedMetadataStructs
                 )
             }
             if loc is StructSymbol sA && root is StructSymbol sB && object.ReferenceEquals(
@@ -9509,7 +9556,26 @@ internal partial class StatementBinder {
                         sB.TypeArguments[i],
                         isElement,
                         visitedStructs,
-                        visitedClrStructs
+                        visitedClrStructs,
+                        visitedMetadataStructs
+                    ) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if loc is ConstructedMetadataTypeSymbol mdA &&
+                root is ConstructedMetadataTypeSymbol mdB &&
+                MetadataTypeSymbolQueries.AreSameDefinition(mdA.Definition, mdB.Definition) &&
+                mdA.TypeArguments.Length == mdB.TypeArguments.Length {
+                for var i = 0; i < mdA.TypeArguments.Length; i++ {
+                    if !WrittenLocationMayHoldRoot(
+                        mdA.TypeArguments[i],
+                        mdB.TypeArguments[i],
+                        isElement,
+                        visitedStructs,
+                        visitedClrStructs,
+                        visitedMetadataStructs
                     ) {
                         return false
                     }
@@ -9527,7 +9593,8 @@ internal partial class StatementBinder {
                         impB.TypeArguments[i],
                         isElement,
                         visitedStructs,
-                        visitedClrStructs
+                        visitedClrStructs,
+                        visitedMetadataStructs
                     ) {
                         return false
                     }
@@ -9542,7 +9609,14 @@ internal partial class StatementBinder {
                 for field in valStruct.Fields {
                     if !field.IsStatic {
                         let fieldType = valStruct.SubstituteMemberType(field.Type) ?? field.Type
-                        if WrittenLocationMayHoldRoot(fieldType, root, isElement, seen, visitedClrStructs) {
+                        if WrittenLocationMayHoldRoot(
+                            fieldType,
+                            root,
+                            isElement,
+                            seen,
+                            visitedClrStructs,
+                            visitedMetadataStructs
+                        ) {
                             return true
                         }
                     }
@@ -9550,7 +9624,14 @@ internal partial class StatementBinder {
                 for prop in valStruct.Properties {
                     if !prop.IsStatic && !prop.IsIndexer && prop.GetterSymbol == nil && prop.SetterSymbol == nil {
                         let propType = valStruct.SubstituteMemberType(prop.Type) ?? prop.Type
-                        if WrittenLocationMayHoldRoot(propType, root, isElement, seen, visitedClrStructs) {
+                        if WrittenLocationMayHoldRoot(
+                            propType,
+                            root,
+                            isElement,
+                            seen,
+                            visitedClrStructs,
+                            visitedMetadataStructs
+                        ) {
                             return true
                         }
                     }
@@ -9559,20 +9640,79 @@ internal partial class StatementBinder {
         }
         if loc is TupleTypeSymbol tuple {
             for elem in tuple.ElementTypes {
-                if WrittenLocationMayHoldRoot(elem, root, isElement, visitedStructs, visitedClrStructs) {
+                if WrittenLocationMayHoldRoot(
+                    elem,
+                    root,
+                    isElement,
+                    visitedStructs,
+                    visitedClrStructs,
+                    visitedMetadataStructs
+                ) {
                     return true
                 }
             }
         }
-        if loc is ImportedTypeSymbol impVal && impVal.ClrType?.IsValueType == true {
+        if StatementBinderHandleQueries.TryGetHandleBackedValueStructFields(
+            loc,
+            out var mdDef,
+            out var mdTypeArgs,
+            out var mdFieldTypes
+        ) {
+            let seenMd = visitedMetadataStructs ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            if seenMd.Add(loc) {
+                try {
+                    for arg in mdTypeArgs {
+                        if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs, seenMd) {
+                            return true
+                        }
+                    }
+                    if mdFieldTypes != nil {
+                        let sameAsDef = object.ReferenceEquals(loc, mdDef)
+                        if sameAsDef || seenMd.Add(mdDef) {
+                            try {
+                                for fType in mdFieldTypes {
+                                    if WrittenLocationMayHoldRoot(
+                                        fType,
+                                        root,
+                                        isElement,
+                                        visitedStructs,
+                                        visitedClrStructs,
+                                        seenMd
+                                    ) {
+                                        return true
+                                    }
+                                }
+                            } finally {
+                                if !sameAsDef {
+                                    seenMd.Remove(mdDef)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    seenMd.Remove(loc)
+                }
+            }
+        } else if loc is ImportedTypeSymbol impVal && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            impVal,
+            out var impValClr
+        ) &&
+            impValClr.IsValueType {
             if !impVal.TypeArguments.IsDefaultOrEmpty {
                 for arg in impVal.TypeArguments {
-                    if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs) {
+                    if WrittenLocationMayHoldRoot(
+                        arg,
+                        root,
+                        isElement,
+                        visitedStructs,
+                        visitedClrStructs,
+                        visitedMetadataStructs
+                    ) {
                         return true
                     }
                 }
             }
-            let valClr = impVal.OpenDefinition ?? impVal.ClrType
+            let valClr = impVal.OpenDefinition ?? impValClr
             if valClr != nil &&
                 !valClr.IsPrimitive &&
                 !valClr.IsEnum &&
@@ -9593,7 +9733,14 @@ internal partial class StatementBinder {
                             }
                             let fType = MemberLookup.GetClrFieldTypeSymbol(impVal, clrField) ??
                                 ClrNullability.GetFieldTypeSymbol(clrField)
-                            if WrittenLocationMayHoldRoot(fType, root, isElement, visitedStructs, seenClr) {
+                            if WrittenLocationMayHoldRoot(
+                                fType,
+                                root,
+                                isElement,
+                                visitedStructs,
+                                seenClr,
+                                visitedMetadataStructs
+                            ) {
                                 return true
                             }
                         }
@@ -11721,9 +11868,13 @@ internal partial class StatementBinder {
                             summary.MergeFrom(raw)
                         }
                     }
-                    if sOp is ImportedTypeSymbol impOp &&
-                        impOp.ClrType is {} opClr &&
-                        !IsModeledFrameworkType(opClr, opClr.FullName ?? "") {
+                    if (sOp is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(sOp)) &&
+                        !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                        sOp,
+                        binderCtx.References,
+                        HasUnmodeledFrameworkCallbacks,
+                        IsModeledFrameworkType
+                    ) {
                         summary.WritesAnyStorage = true
                     }
                 }
@@ -12211,7 +12362,12 @@ internal partial class StatementBinder {
                                 )
                             )
                         }
-                        if impBase.ClrType is {} baseClr && ReflectionType(baseClr) is {} reflected {
+                        if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                            impBase,
+                            binderCtx.References,
+                            out var baseClr
+                        ) &&
+                            ReflectionType(baseClr) is {} reflected {
                             for clrMem in reflected.GetMember(
                                 mName,
                                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
@@ -12524,9 +12680,15 @@ internal partial class StatementBinder {
                                 visiting,
                                 summary
                             )
-                            if holeType is ImportedTypeSymbol impHole &&
-                                impHole.ClrType is {} hClr &&
-                                !IsModeledFrameworkType(hClr, hClr.FullName ?? "") {
+                            if (
+                                holeType is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(holeType)
+                            ) &&
+                                !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                                holeType,
+                                binderCtx.References,
+                                HasUnmodeledFrameworkCallbacks,
+                                IsModeledFrameworkType
+                            ) {
                                 summary.WritesAnyStorage = true
                             }
                         }
@@ -12664,9 +12826,13 @@ internal partial class StatementBinder {
                                 summary.MergeFrom(raw)
                             }
                         }
-                        if cand is ImportedTypeSymbol impOp &&
-                            impOp.ClrType is {} opClr &&
-                            !IsModeledFrameworkType(opClr, opClr.FullName ?? "") {
+                        if (cand is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(cand)) &&
+                            !StatementBinderHandleQueries.IsModeledFrameworkTypeSymbol(
+                            cand,
+                            binderCtx.References,
+                            HasUnmodeledFrameworkCallbacks,
+                            IsModeledFrameworkType
+                        ) {
                             summary.WritesAnyStorage = true
                             return
                         }
@@ -13266,8 +13432,13 @@ internal partial class StatementBinder {
             default { }
         }
         if stripped != nil {
-            let clr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped.ClrType
-            if clr != nil && ReflectionType(clr) is {} reflected {
+            if StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                stripped,
+                binderCtx.References,
+                out var clr,
+                preferOpenDefinition: true
+            ) &&
+                ReflectionType(clr) is {} reflected {
                 try {
                     let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy
                     for clrMem in reflected.GetMember(methodName, flags) {
@@ -13483,41 +13654,29 @@ internal partial class StatementBinder {
             case nil {
                 return false
             }
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, SequenceTypeSymbol {
+            case ArrayTypeSymbol,
+            SliceTypeSymbol,
+            RectangularArrayTypeSymbol,
+            SequenceTypeSymbol,
+            MetadataArrayTypeSymbol {
                 return true
             }
-            case imp is ImportedTypeSymbol {
-                let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
-                return openName is "System.Collections.Generic.List`1" or
-                    "System.Span`1" or
-                    "System.ReadOnlySpan`1" or
-                    "System.Collections.Immutable.ImmutableArray`1" or
-                    "System.Collections.Generic.Dictionary`2" or
-                    "System.Collections.Generic.HashSet`1" or
-                    "System.Collections.Generic.Queue`1" or
-                    "System.Collections.Generic.Stack`1" or
-                    "System.Collections.Generic.LinkedList`1"
-            }
             default {
-                if object.Equals(stripped, TypeSymbol.String) {
+                if object.Equals(stripped, TypeSymbol.String) ||
+                    StatementBinderHandleQueries.TryGetImportedArrayElementType(stripped, out _) {
                     return true
                 }
-                if stripped?.ClrType is {} clr {
-                    if clr.IsArray || clr.FullName == "System.String" {
-                        return true
-                    }
-                    if clr.IsGenericType {
-                        let openName = clr.GetGenericTypeDefinition().FullName ?? ""
-                        return openName is "System.Collections.Generic.List`1" or
-                            "System.Span`1" or
-                            "System.ReadOnlySpan`1" or
-                            "System.Collections.Immutable.ImmutableArray`1" or
-                            "System.Collections.Generic.Dictionary`2" or
-                            "System.Collections.Generic.HashSet`1" or
-                            "System.Collections.Generic.Queue`1" or
-                            "System.Collections.Generic.Stack`1" or
-                            "System.Collections.Generic.LinkedList`1"
-                    }
+                if StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openName) {
+                    return openName is "System.String" or
+                        "System.Collections.Generic.List`1" or
+                        "System.Span`1" or
+                        "System.ReadOnlySpan`1" or
+                        "System.Collections.Immutable.ImmutableArray`1" or
+                        "System.Collections.Generic.Dictionary`2" or
+                        "System.Collections.Generic.HashSet`1" or
+                        "System.Collections.Generic.Queue`1" or
+                        "System.Collections.Generic.Stack`1" or
+                        "System.Collections.Generic.LinkedList`1"
                 }
                 return false
             }
@@ -14522,8 +14681,13 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        let clr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped.ClrType
-        if clr == nil || ReflectionType(clr) is not{} reflected {
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+            stripped,
+            binderCtx.References,
+            out var clr,
+            preferOpenDefinition: true
+        ) ||
+            ReflectionType(clr) is not{} reflected {
             if !isFreshReceiver {
                 summary.WritesAnyStorage = true
             }
@@ -14697,11 +14861,12 @@ internal partial class StatementBinder {
             }
         } else if !isFreshReceiver && stripped is MapTypeSymbol mapType {
             MergeEqualityOrComparerCallbackEffects("", "set_Item", mapType, nil, visiting, summary)
-        } else if !isFreshReceiver && stripped is ImportedTypeSymbol imp {
-            let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
+        } else if !isFreshReceiver &&
+            (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
+            StatementBinderHandleQueries.TryGetOpenOrSimpleFullName(stripped, out var openName) {
             if openName.StartsWith("System.Collections.Generic.Dictionary`", StringComparison.Ordinal) ||
                 openName.StartsWith("System.Collections.Generic.IDictionary`", StringComparison.Ordinal) {
-                MergeEqualityOrComparerCallbackEffects(openName, "set_Item", imp, nil, visiting, summary)
+                MergeEqualityOrComparerCallbackEffects(openName, "set_Item", stripped, nil, visiting, summary)
             }
         }
     }
@@ -14993,7 +15158,8 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        let clr = stripped.ClrType ?? (stripped as ImportedTypeSymbol)?.OpenDefinition
+        let clr = StatementBinderHandleQueries.GetClrTypeOrNull(stripped, binderCtx.References) ??
+            StatementBinderHandleQueries.GetClrTypeOrNull(stripped, binderCtx.References, preferOpenDefinition: true)
         if clr == nil {
             return
         }
@@ -15064,7 +15230,11 @@ internal partial class StatementBinder {
                 impBase,
                 TypeSymbol.Object
             ) &&
-                impBase.ClrType is {} impBaseClr &&
+                StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+                impBase,
+                binderCtx.References,
+                out var impBaseClr
+            ) &&
                 ReflectionType(impBaseClr) is {} reflectedBase {
                 try {
                     let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy
@@ -15457,7 +15627,12 @@ internal partial class StatementBinder {
                 }
                 if !matched {
                     if s.GetHierarchy().Last().ImportedBaseType is {} impBase {
-                        clrType = (impBase as ImportedTypeSymbol)?.OpenDefinition ?? impBase.ClrType ?? typeof(object)
+                        clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                            impBase,
+                            binderCtx.References,
+                            preferOpenDefinition: true
+                        ) ??
+                            typeof(object)
                         symbolic = s
                     } else {
                         clrType = typeof(object)
@@ -15558,11 +15733,19 @@ internal partial class StatementBinder {
                 symbolic = stripped
             }
             case imp is ImportedTypeSymbol {
-                clrType = imp.OpenDefinition ?? imp.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                    imp,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = imp
             }
             default {
-                clrType = stripped.ClrType
+                clrType = StatementBinderHandleQueries.GetClrTypeOrNull(
+                    stripped,
+                    binderCtx.References,
+                    preferOpenDefinition: true
+                )
                 symbolic = stripped
             }
         }
@@ -15894,7 +16077,7 @@ internal partial class StatementBinder {
         if stripped is FunctionTypeSymbol or DelegateTypeSymbol {
             return true
         }
-        return stripped?.ClrType is {} clr && ClrTypeUtilities.IsDelegateType(clr)
+        return StatementBinderHandleQueries.IsImportedDelegateType(stripped)
     }
 
     private func ResolveCalleeTypeArgumentList(
@@ -16038,17 +16221,8 @@ internal partial class StatementBinder {
                 return InterfaceSymbol.Construct(def, args)
             }
         }
-        if baseType.ClrType is {} clr {
-            let openClr = if clr.IsGenericTypeDefinition {
-                clr
-            } else if clr.IsGenericType {
-                clr.GetGenericTypeDefinition()
-            } else {
-                default(Type?)
-            }
-            if openClr != nil && openClr.GetGenericArguments().Length == args.Length {
-                return ImportedTypeSymbol.GetConstructed(openClr, openClr, args)
-            }
+        if StatementBinderHandleQueries.TryConstructGenericImportedType(baseType, args, out var constructedImported) {
+            return constructedImported
         }
         return baseType
     }
@@ -16808,7 +16982,7 @@ internal partial class StatementBinder {
             case nil {
                 return nil
             }
-            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol {
+            case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol, MetadataArrayTypeSymbol {
                 if memberName is "Length" or "Count" or "Capacity" {
                     return TypeSymbol.Int32
                 }
@@ -16871,8 +17045,16 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        let clr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped?.ClrType
-        if clr == nil || ReflectionType(clr) is not{} reflected {
+        if StatementBinderHandleQueries.TryGetMetadataMemberType(stripped, memberName, out var mdMemberType) {
+            return mdMemberType
+        }
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+            stripped,
+            binderCtx.References,
+            out var clr,
+            preferOpenDefinition: true
+        ) ||
+            ReflectionType(clr) is not{} reflected {
             return nil
         }
         try {
@@ -16948,8 +17130,13 @@ internal partial class StatementBinder {
             }
             default { }
         }
-        let clr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped?.ClrType
-        if clr == nil || ReflectionType(clr) is not{} reflected {
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+            stripped,
+            binderCtx.References,
+            out var clr,
+            preferOpenDefinition: true
+        ) ||
+            ReflectionType(clr) is not{} reflected {
             return nil
         }
         try {
@@ -17084,35 +17271,29 @@ internal partial class StatementBinder {
                 }
                 return nil
             }
-            case imp is ImportedTypeSymbol {
-                if !imp.TypeArguments.IsDefaultOrEmpty {
-                    let openName = (imp.OpenDefinition ?? imp.ClrType)?.FullName ?? ""
-                    if openName.StartsWith("System.Collections.Generic.Dictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith("System.Collections.Generic.IDictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith(
-                        "System.Collections.Generic.IReadOnlyDictionary`",
-                        StringComparison.Ordinal
-                    ) ||
-                        openName.StartsWith("System.Collections.Generic.SortedDictionary`", StringComparison.Ordinal) ||
-                        openName.StartsWith("System.Collections.Generic.SortedList`", StringComparison.Ordinal) ||
-                        openName.StartsWith(
-                        "System.Collections.Concurrent.ConcurrentDictionary`",
-                        StringComparison.Ordinal
-                    ) {
-                        if imp.TypeArguments.Length >= 2 {
-                            return imp.TypeArguments[1]
-                        }
-                    }
-                    return imp.TypeArguments[0]
+            default {
+                if (stripped is ImportedTypeSymbol || StatementBinderHandleQueries.IsHandleBacked(stripped)) &&
+                    StatementBinderHandleQueries.TryGetKnownCollectionElementType(stripped, out var knownElem) {
+                    return knownElem
                 }
             }
-            default { }
         }
         if object.Equals(stripped, TypeSymbol.String) {
             return TypeSymbol.Char
         }
-        let clr = (stripped as ImportedTypeSymbol)?.OpenDefinition ?? stripped?.ClrType
-        if clr == nil || ReflectionType(clr) is not{} reflected {
+        if StatementBinderHandleQueries.TryGetImportedArrayElementType(stripped, out var mdArrElem) {
+            return mdArrElem
+        }
+        if StatementBinderHandleQueries.TryGetMetadataIndexerElementType(stripped, out var mdIdxElem) {
+            return mdIdxElem
+        }
+        if !StatementBinderHandleQueries.TryGetClrTypeForRegionAnalysis(
+            stripped,
+            binderCtx.References,
+            out var clr,
+            preferOpenDefinition: true
+        ) ||
+            ReflectionType(clr) is not{} reflected {
             return nil
         }
         if reflected.IsArray && reflected.GetElementType() is {} elemClr {
@@ -17133,6 +17314,9 @@ internal partial class StatementBinder {
                 }
             }
         } catch (ex NotSupportedException) { }
+        if StatementBinderHandleQueries.TryGetLegacyEnumerableElementType(targetType, out var legacyEnumElem) {
+            return legacyEnumElem
+        }
         return nil
     }
 
