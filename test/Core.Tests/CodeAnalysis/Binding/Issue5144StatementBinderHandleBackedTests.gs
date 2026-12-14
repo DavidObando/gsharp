@@ -6161,6 +6161,229 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
     }
 
     // -------------------------------------------------------------------------
+    // 27. PR #6510 Review Round 19 regressions (ADR-0154 witnesses)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round19_Finding1_ExtensionDeconstruct_CovariantFunctionAliasesAndMixedMetadataFuncBounds() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconFnVarIGrp5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildIGroupingRepeatedExtensionDeconstructImage("ExtDeconFnVarIGrp5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let func1Def = RequireType(coreLib, "System.Func`1")
+            let stringDef = RequireType(coreLib, "System.String")
+            let objectDef = RequireType(coreLib, "System.Object")
+
+            let fnToStr = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.String)
+            let fnToObj = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Object)
+            let fnToNullStr = FunctionTypeSymbol.Get(
+                ImmutableArray[TypeSymbol].Empty,
+                NullableTypeSymbol.Get(TypeSymbol.String)
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    func1Def,
+                    ImmutableArray.Create[TypeSymbol](stringDef),
+                    out var mdFuncStr,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    func1Def,
+                    ImmutableArray.Create[TypeSymbol](objectDef),
+                    out var mdFuncObj,
+                    ctx
+                )
+            )
+
+            // 1. Both function aliases: IGrouping[() -> string, () -> object] -> T = () -> object
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](fnToStr, fnToObj),
+                    out var aliasPairGroup,
+                    ctx
+                )
+            )
+            // 2. Mixed alias + metadata Func: IGrouping[() -> string, Func[object]] -> T = Func[object]
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](fnToStr, mdFuncObj),
+                    out var mixedAliasMdGroup,
+                    ctx
+                )
+            )
+            // 3. Reversed mixed metadata Func + alias: IGrouping[Func[string], () -> object] -> T = () -> object
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](mdFuncStr, fnToObj),
+                    out var mixedMdAliasGroup,
+                    ctx
+                )
+            )
+            // 4. Negative nested nullability: IGrouping[() -> string?, () -> object] MUST be rejected.
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](fnToNullStr, fnToObj),
+                    out var badNullFnGroup,
+                    ctx
+                )
+            )
+            Assert.Null(aliasPairGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (k, v) = g }", "r19f1.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            for okGroup in[]TypeSymbol{aliasPairGroup, mixedAliasMdGroup, mixedMdAliasGroup} {
+                let okScope = BoundScope(nil, resolver)
+                let _ = okScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+                let binder = GSharpBinder(okScope, function: nil)
+                let stmtBinder = cast[StatementBinder](stmtField.GetValue(binder)!!)
+                Assert.True(
+                    stmtBinder.TryBindImportedDeconstruct(
+                        BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                        deconStmt.Identifiers,
+                        deconStmt.Location,
+                        isReadOnly: true,
+                        out var stmts
+                    )
+                )
+                Assert.Empty(binder.Diagnostics)
+                let decls = stmts.OfType[BoundVariableDeclaration]().ToArray()
+                Assert.Equal(2, decls.Length)
+                Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(mdFuncObj, decls[0].Variable.Type))
+                Assert.Equal(ReferenceNullabilityKind.NotNull, decls[0].Variable.Type.ReferenceNullability)
+            }
+
+            let badScope = BoundScope(nil, resolver)
+            let _ = badScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let badBinder = GSharpBinder(badScope, function: nil)
+            let badStmt = cast[StatementBinder](stmtField.GetValue(badBinder)!!)
+            Assert.False(
+                badStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badNullFnGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    @Fact
+    func Round19_Finding2_ExtensionDeconstruct_NestedBuiltInStringResolvesIEnumerableOfChar() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconNestedIEnum5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildNestedIEnumerableExtensionDeconstructImage("ExtDeconNestedIEnum5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+            // Built-in TypeSymbol.String (not MetadataTypeSymbol) MUST resolve via receiverImageSet to System.String
+            // so its implemented IEnumerable<char> interface matches `IEnumerable<IEnumerable<T>>` with T = char.
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    ienumDef,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                    out var ienumOfString,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    ienumDef,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                    out var ienumOfInt,
+                    ctx
+                )
+            )
+            Assert.Null(ienumOfString.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(xs object) { let (ch, n) = xs }", "r19f2.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            let okScope = BoundScope(nil, resolver)
+            let _ = okScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let okBinder = GSharpBinder(okScope, function: nil)
+            let okStmt = cast[StatementBinder](stmtField.GetValue(okBinder)!!)
+            Assert.True(
+                okStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("xs", ienumOfString)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var okStmts
+                )
+            )
+            Assert.Empty(okBinder.Diagnostics)
+            let decls = okStmts.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.Equal(2, decls.Length)
+            Assert.True(
+                StatementBinderHandleQueries.AreSameImportedRuntimeType(TypeSymbol.Char, decls[0].Variable.Type)
+            )
+
+            // Negative: IEnumerable[int32] does not implement IEnumerable<IEnumerable<T>>.
+            let badScope = BoundScope(nil, resolver)
+            let _ = badScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let badBinder = GSharpBinder(badScope, function: nil)
+            let badStmt = cast[StatementBinder](stmtField.GetValue(badBinder)!!)
+            Assert.False(
+                badStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("xs", ienumOfInt)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -10667,6 +10890,92 @@ public func Check(holder Holder, items ImmutableHashSet[Item]) int32 {
             )
             let _ = mb.AddCustomAttribute(derivedDef, ncCtor, nc1Handle)
             let _ = mb.AddCustomAttribute(derivedDef, nullableArrCtor, flags02Handle)
+            return SerializePe(mb)
+        }
+
+        private func BuildNestedIEnumerableExtensionDeconstructImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let ienumRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Collections.Generic"),
+                mb.GetOrAddString("IEnumerable`1")
+            )
+            let extAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("ExtensionAttribute")
+            )
+            let extAttrSig = BlobBuilder()
+            BlobEncoder(extAttrSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let extAttrCtor = mb.AddMemberReference(extAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(extAttrSig))
+            let emptyBlob = BlobBuilder()
+            emptyBlob.WriteUInt16(0x0001)
+            emptyBlob.WriteUInt16(0)
+            let emptyBlobHandle = mb.GetOrAddBlob(emptyBlob)
+            let _ = mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, extAttrCtor, emptyBlobHandle)
+
+            let ncAttrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("NullableContextAttribute")
+            )
+            let ncCtorSig = BlobBuilder()
+            BlobEncoder(ncCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Byte()
+            )
+            let ncCtor = mb.AddMemberReference(ncAttrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(ncCtorSig))
+            let ncBlob = BlobBuilder()
+            ncBlob.WriteUInt16(0x0001)
+            ncBlob.WriteByte(1)
+            ncBlob.WriteUInt16(0)
+            let ncBlobHandle = mb.GetOrAddBlob(ncBlob)
+
+            let p1 = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("xs"), 1)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("first"), 2)
+            let _ = mb.AddParameter(ParameterAttributes.Out, mb.GetOrAddString("count"), 3)
+
+            // Deconstruct<T>(this IEnumerable<IEnumerable<T>> xs, out T first, out int count)
+            let deconSig = BlobBuilder()
+            BlobEncoder(deconSig).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+                3,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let outer = p.AddParameter().Type().GenericInstantiation(ienumRef, 1, isValueType: false)
+                    let inner = outer.AddArgument().GenericInstantiation(ienumRef, 1, isValueType: false)
+                    inner.AddArgument().GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).GenericMethodTypeParameter(0)
+                    p.AddParameter().Type(isByRef: true).Int32()
+                }
+            )
+            let deconMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Deconstruct"),
+                mb.GetOrAddBlob(deconSig),
+                -1,
+                p1
+            )
+            let _ = mb.AddCustomAttribute(deconMethod, extAttrCtor, emptyBlobHandle)
+
+            let extClass = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("NestedIEnumDeconExt"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                deconMethod
+            )
+            let _ = mb.AddCustomAttribute(extClass, extAttrCtor, emptyBlobHandle)
+            let _ = mb.AddCustomAttribute(extClass, ncCtor, ncBlobHandle)
+
+            let gp = mb.AddGenericParameter(deconMethod, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
+            AddNullable2Attribute(mb, runtimeRef, gp)
             return SerializePe(mb)
         }
 

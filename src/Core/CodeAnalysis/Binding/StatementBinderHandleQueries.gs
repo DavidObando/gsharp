@@ -2863,10 +2863,19 @@ internal shared class StatementBinderHandleQueries {
         if recBare == nil || tgtBare == nil {
             return false
         }
+        let hasOwnerSet = MetadataTypeSymbolQueries.TryGetOwnerImageSet(recBare, out var imageSet)
         if AreSameImportedRuntimeType(recBare, tgtBare) {
-            return HaveCompatibleConstructedContracts(receiverType, targetType)
+            return HaveCompatibleConstructedContracts(
+                receiverType,
+                targetType,
+                fallbackImageSet: if hasOwnerSet {
+                    imageSet
+                } else {
+                    default(ReferenceImageSet?)
+                }
+            )
         }
-        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(recBare, out var imageSet) {
+        if hasOwnerSet && imageSet != nil {
             let context = CreateImportContext(imageSet, recBare)
             if HaveSameGenericDefinitionForContractCheck(recBare, tgtBare) && MetadataAssignability.IsAssignableTo(
                 imageSet,
@@ -2875,7 +2884,7 @@ internal shared class StatementBinderHandleQueries {
                 context,
                 allowNullableLift: false
             ) {
-                return HaveCompatibleConstructedContracts(receiverType, targetType)
+                return HaveCompatibleConstructedContracts(receiverType, targetType, fallbackImageSet: imageSet)
             }
             if MetadataTypeSymbolQueries.IsImportedInterface(tgtBare) {
                 for iface in GetAnnotatedAllInterfaces(imageSet, recBare, context) {
@@ -2894,7 +2903,7 @@ internal shared class StatementBinderHandleQueries {
                         if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
                             return false
                         }
-                        if HaveCompatibleConstructedContracts(iface, targetType) {
+                        if HaveCompatibleConstructedContracts(iface, targetType, fallbackImageSet: imageSet) {
                             return true
                         }
                     }
@@ -2910,7 +2919,7 @@ internal shared class StatementBinderHandleQueries {
                     if needsBoxing && MetadataAssignability.IsByRefLike(imageSet, recBare) {
                         return false
                     }
-                    return HaveCompatibleConstructedContracts(curBare, targetType)
+                    return HaveCompatibleConstructedContracts(curBare, targetType, fallbackImageSet: imageSet)
                 }
             }
         }
@@ -3114,13 +3123,29 @@ internal shared class StatementBinderHandleQueries {
     private func HaveCompatibleConstructedContracts(
         sourceType TypeSymbol,
         targetType TypeSymbol,
-        requireStrictNullabilityEquality bool = false
+        requireStrictNullabilityEquality bool = false,
+        fallbackImageSet ReferenceImageSet? = nil
     ) bool {
-        let sourceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType) ?? sourceType
-        let targetBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetType) ?? targetType
+        var sourceBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sourceType) ?? sourceType
+        var targetBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(targetType) ?? targetType
+        let effectiveSet = ResolveEffectiveImageSet(sourceBare, targetBare, fallbackImageSet)
+        var effectiveTarget = targetType
+        if effectiveSet != nil {
+            if sourceBare is FunctionTypeSymbol srcFn &&
+                TryProjectFunctionAliasPreservingNullability(effectiveSet, srcFn, out var projSrc) &&
+                projSrc != nil {
+                sourceBare = projSrc
+            }
+            if targetBare is FunctionTypeSymbol tgtFn &&
+                TryProjectFunctionAliasPreservingNullability(effectiveSet, tgtFn, out var projTgt) &&
+                projTgt != nil {
+                targetBare = projTgt
+                effectiveTarget = projTgt
+            }
+        }
         if sourceBare is ConstructedMetadataTypeSymbol srcCon &&
             HaveSameGenericDefinitionForContractCheck(sourceBare, targetBare) &&
-            TryGetGenericArgumentsForContractCheck(targetType, out var tgtArgs) &&
+            TryGetGenericArgumentsForContractCheck(effectiveTarget, out var tgtArgs) &&
             srcCon.TypeArguments.Length == tgtArgs.Length {
             let genParams = srcCon.Definition.GenericParameters
             for var i = 0; i < srcCon.TypeArguments.Length; i++ {
@@ -3142,7 +3167,8 @@ internal shared class StatementBinderHandleQueries {
                         srcArg,
                         tgtArg,
                         requireReferenceTypeForVariance: true,
-                        requireStrictNullabilityEquality: requireStrictNullabilityEquality
+                        requireStrictNullabilityEquality: requireStrictNullabilityEquality,
+                        fallbackImageSet: effectiveSet
                     ) {
                         return false
                     }
@@ -3151,7 +3177,8 @@ internal shared class StatementBinderHandleQueries {
                         tgtArg,
                         srcArg,
                         requireReferenceTypeForVariance: true,
-                        requireStrictNullabilityEquality: requireStrictNullabilityEquality
+                        requireStrictNullabilityEquality: requireStrictNullabilityEquality,
+                        fallbackImageSet: effectiveSet
                     ) {
                         return false
                     }
@@ -3163,6 +3190,79 @@ internal shared class StatementBinderHandleQueries {
         }
         return IsPlatformArgumentPairCompatible(sourceType, targetType) &&
             HaveSameInnerNullabilityContracts(sourceType, targetType)
+    }
+
+    private func ResolveEffectiveImageSet(
+        first TypeSymbol,
+        second TypeSymbol,
+        fallback ReferenceImageSet?
+    ) ReferenceImageSet? {
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(first, out var firstSet) {
+            return firstSet
+        }
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(second, out var secondSet) {
+            return secondSet
+        }
+        return fallback
+    }
+
+    /// Projects a G# `FunctionTypeSymbol` onto its canonical metadata `System.Func` / `System.Action`
+    /// construction while preserving every parameter and return nullability annotation verbatim.
+    private func TryProjectFunctionAliasPreservingNullability(
+        set ReferenceImageSet,
+        fnSym FunctionTypeSymbol,
+        out projected TypeSymbol?
+    ) bool {
+        projected = nil
+        let isVoid = object.ReferenceEquals(fnSym.ReturnType, TypeSymbol.Void)
+        let paramCount = fnSym.ParameterTypes.Length
+        if isVoid {
+            if paramCount > 16 {
+                return false
+            }
+            let actionName = if paramCount == 0 {
+                "System.Action"
+            } else {
+                "System.Action`${paramCount}"
+            }
+            let resolved = set.WellKnown.TryGet(actionName)
+            let actionDef = if resolved != nil && resolved.IsResolved {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if actionDef == nil {
+                return false
+            }
+            if paramCount == 0 {
+                projected = actionDef
+                return true
+            }
+            let ctx = CreateImportContext(set, fnSym)
+            return MetadataTypeSubstitution.TryConstruct(set, actionDef, fnSym.ParameterTypes, out projected, ctx) &&
+                projected != nil
+        }
+        let arity = paramCount + 1
+        if arity > 17 {
+            return false
+        }
+        let resolved = set.WellKnown.TryGet("System.Func`${arity}")
+        let funcDef = if resolved != nil && resolved.IsResolved {
+            set.GetTypeSymbol(resolved)
+        } else {
+            default(MetadataTypeSymbol?)
+        }
+        if funcDef == nil {
+            return false
+        }
+        let args = ImmutableArray.CreateBuilder[TypeSymbol](arity)
+        for p in fnSym.ParameterTypes {
+            args.Add(p)
+        }
+        args.Add(fnSym.ReturnType)
+        let ctx = CreateImportContext(set, fnSym)
+        return MetadataTypeSubstitution.TryConstruct(set, funcDef, args.MoveToImmutable(), out projected, ctx) &&
+            projected != nil
     }
 
     /// ADR-0186 §3 canonical platform-argument check for corresponding argument positions across handle-backed
@@ -3240,7 +3340,8 @@ internal shared class StatementBinderHandleQueries {
         from TypeSymbol,
         to TypeSymbol,
         requireReferenceTypeForVariance bool = true,
-        requireStrictNullabilityEquality bool = false
+        requireStrictNullabilityEquality bool = false,
+        fallbackImageSet ReferenceImageSet? = nil
     ) bool {
         if !IsPlatformArgumentPairCompatible(from, to) {
             return false
@@ -3260,6 +3361,7 @@ internal shared class StatementBinderHandleQueries {
         }
         let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
         let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
+        let effectiveSet = ResolveEffectiveImageSet(fBare, tBare, fallbackImageSet)
         if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
             TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
             if fVec != tVec || fRank != tRank || !HaveCompatibleSourceArrayIdentity(fBare, tBare) {
@@ -3271,7 +3373,7 @@ internal shared class StatementBinderHandleQueries {
             // Mutable arrays support both reads (`A -> B`) and `stelem.ref` writes (`B -> cast[A]`):
             // mirror Conversion.gs bidirectional element-nullability checks for matching-rank arrays (both
             // vectors and rectangular arrays) so `string[] -> object?[]` is rejected while `string[,] -> object[,]` succeeds.
-            if !IsKnownReferenceTypeForVarianceCheck(fElem, tElem) {
+            if !IsKnownReferenceTypeForVarianceCheck(fElem, tElem, effectiveSet) {
                 return false
             }
             let fElemRef = (UnwrapModifiersAndAnnotation(fElem) ?? fElem).ReferenceNullability
@@ -3287,7 +3389,8 @@ internal shared class StatementBinderHandleQueries {
                 fElem,
                 tElem,
                 requireReferenceTypeForVariance: true,
-                requireStrictNullabilityEquality: fElemRef != ReferenceNullabilityKind.Platform
+                requireStrictNullabilityEquality: fElemRef != ReferenceNullabilityKind.Platform,
+                fallbackImageSet: effectiveSet
             )
         }
         if fBare is TupleTypeSymbol fTuple && tBare is TupleTypeSymbol tTuple {
@@ -3301,52 +3404,92 @@ internal shared class StatementBinderHandleQueries {
             }
             return true
         }
-        if HaveSameGenericDefinitionForContractCheck(fBare, tBare) &&
-            TryGetGenericArgumentsForContractCheck(from, out _) &&
-            TryGetGenericArgumentsForContractCheck(to, out _) {
-            return HaveCompatibleConstructedContracts(from, to, requireStrictNullabilityEquality)
+        // Normalize function aliases (`(P...) -> R`) and built-in special types (`string`, etc.) to their
+        // metadata symbols using `effectiveSet` so delegate variance (`Func<in T, out R>`, `Action<in T>`)
+        // and built-in interface/base hierarchies work uniformly for both alias and metadata representations.
+        var fromNorm = from
+        var toNorm = to
+        var fNorm = fBare
+        var tNorm = tBare
+        if effectiveSet != nil {
+            if fBare is FunctionTypeSymbol fFn &&
+                TryProjectFunctionAliasPreservingNullability(effectiveSet, fFn, out var projFrom) &&
+                projFrom != nil {
+                fNorm = projFrom
+                fromNorm = projFrom
+            } else if !TryGetMetadataDefinitionAndArgs(fBare, out _, out _, out _) {
+                let fSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(fBare)
+                if fSpecial != SpecialType.None {
+                    let resolvedF = effectiveSet.WellKnown.Get(fSpecial)
+                    if resolvedF.IsResolved && effectiveSet.GetTypeSymbol(resolvedF) is {} fSpecialDef {
+                        fNorm = fSpecialDef
+                    }
+                }
+            }
+            if tBare is FunctionTypeSymbol tFn &&
+                TryProjectFunctionAliasPreservingNullability(effectiveSet, tFn, out var projTo) &&
+                projTo != nil {
+                tNorm = projTo
+                toNorm = projTo
+            }
         }
-        if tBare is ConstructedMetadataTypeSymbol targetCon {
+        if HaveSameGenericDefinitionForContractCheck(fNorm, tNorm) &&
+            TryGetGenericArgumentsForContractCheck(fromNorm, out _) &&
+            TryGetGenericArgumentsForContractCheck(toNorm, out _) {
+            return HaveCompatibleConstructedContracts(fromNorm, toNorm, requireStrictNullabilityEquality, effectiveSet)
+        }
+        if tNorm is ConstructedMetadataTypeSymbol targetCon {
             let imageSet = targetCon.Definition.Module.Set
-            let context = CreateImportContext(imageSet, fBare)
+            let context = CreateImportContext(imageSet, fNorm)
             if requireReferenceTypeForVariance && !MetadataAssignability.IsReferenceTypeForVariance(
                 imageSet,
-                fBare,
+                fNorm,
                 context
             ) {
                 return false
             }
             let candidates = if targetCon.Definition.IsInterface {
-                GetAnnotatedAllInterfaces(imageSet, fBare, context)
+                GetAnnotatedAllInterfaces(imageSet, fNorm, context)
             } else {
-                GetAnnotatedBaseTypes(imageSet, fBare, context)
+                GetAnnotatedBaseTypes(imageSet, fNorm, context)
             }
             for cand in candidates {
                 if cand is ConstructedMetadataTypeSymbol candCon && MetadataTypeSymbolQueries.AreSameDefinition(
                     candCon.Definition,
                     targetCon.Definition
                 ) &&
-                    MetadataAssignability.IsAssignableTo(imageSet, cand, tBare, context, allowNullableLift: false) &&
-                    HaveCompatibleConstructedContracts(cand, to, requireStrictNullabilityEquality) {
+                    MetadataAssignability.IsAssignableTo(imageSet, cand, tNorm, context, allowNullableLift: false) &&
+                    HaveCompatibleConstructedContracts(cand, toNorm, requireStrictNullabilityEquality, imageSet) {
                     return true
                 }
             }
             return false
         }
-        if !TryGetGenericArgumentsForContractCheck(to, out _) {
+        if !TryGetGenericArgumentsForContractCheck(toNorm, out _) {
             return !requireReferenceTypeForVariance ||
-                AreSameImportedRuntimeType(fBare, tBare) ||
-                IsKnownReferenceTypeForVarianceCheck(fBare, tBare)
+                AreSameImportedRuntimeType(fNorm, tNorm) ||
+                IsKnownReferenceTypeForVarianceCheck(fNorm, tNorm, effectiveSet)
         }
-        return HaveSameInnerNullabilityContracts(from, to)
+        return HaveSameInnerNullabilityContracts(fromNorm, toNorm)
     }
 
-    private func IsKnownReferenceTypeForVarianceCheck(from TypeSymbol, to TypeSymbol) bool {
+    private func IsKnownReferenceTypeForVarianceCheck(
+        from TypeSymbol,
+        to TypeSymbol,
+        fallbackImageSet ReferenceImageSet? = nil
+    ) bool {
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(from, out var fromSet) {
             return MetadataAssignability.IsReferenceTypeForVariance(fromSet, from, CreateImportContext(fromSet, from))
         }
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(to, out var toSet) {
             return MetadataAssignability.IsReferenceTypeForVariance(toSet, from, CreateImportContext(toSet, from))
+        }
+        if fallbackImageSet != nil {
+            return MetadataAssignability.IsReferenceTypeForVariance(
+                fallbackImageSet,
+                from,
+                CreateImportContext(fallbackImageSet, from)
+            )
         }
         return !MetadataTypeSymbolQueries.IsValueType(from) && !(from is TypeParameterSymbol)
     }
@@ -3700,12 +3843,22 @@ internal shared class StatementBinderHandleQueries {
             } else {
                 constraintSymbol
             }
-            return IsCovariantNullabilityCompatible(argSymbol, projectedBound, requireReferenceTypeForVariance: false)
+            return IsCovariantNullabilityCompatible(
+                argSymbol,
+                projectedBound,
+                requireReferenceTypeForVariance: false,
+                fallbackImageSet: imageSet
+            )
         }
         if !rawConstraint.IsGenericType {
             return true
         }
-        return IsCovariantNullabilityCompatible(argSymbol, constraintSymbol, requireReferenceTypeForVariance: false)
+        return IsCovariantNullabilityCompatible(
+            argSymbol,
+            constraintSymbol,
+            requireReferenceTypeForVariance: false,
+            fallbackImageSet: imageSet
+        )
     }
 
     private func TryProjectAnnotatedConstraintViaMetadataNullability(
@@ -4439,7 +4592,12 @@ internal shared class StatementBinderHandleQueries {
             } else {
                 to
             }
-            return IsCovariantNullabilityCompatible(from, effectiveTo, requireReferenceTypeForVariance: false)
+            return IsCovariantNullabilityCompatible(
+                from,
+                effectiveTo,
+                requireReferenceTypeForVariance: false,
+                fallbackImageSet: receiverImageSet
+            )
         }
         return IsVariantBoundCompatible(from, to, receiverImageSet, allowLiftTargetNullability)
     }
@@ -4476,7 +4634,12 @@ internal shared class StatementBinderHandleQueries {
         } else {
             to
         }
-        return IsCovariantNullabilityCompatible(from, effectiveTo, requireReferenceTypeForVariance: true)
+        return IsCovariantNullabilityCompatible(
+            from,
+            effectiveTo,
+            requireReferenceTypeForVariance: true,
+            fallbackImageSet: imageSet
+        )
     }
 
     private func JoinVariantBoundNullability(wider TypeSymbol, narrower TypeSymbol) TypeSymbol {
@@ -4523,9 +4686,13 @@ internal shared class StatementBinderHandleQueries {
         // ValueTuple<T, U> / Func<...> / Action<...> extension inference works uniformly.
         var candidate = actual
         if receiverImageSet != nil &&
+            candidate is FunctionTypeSymbol fnCand &&
+            TryProjectFunctionAliasPreservingNullability(receiverImageSet, fnCand, out var projFn) &&
+            projFn != nil {
+            candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projFn) ?? projFn
+        } else if receiverImageSet != nil &&
             (
             candidate is TupleTypeSymbol or
-                FunctionTypeSymbol or
                 SequenceTypeSymbol or
                 AsyncSequenceTypeSymbol or
                 MapTypeSymbol or
@@ -4540,6 +4707,18 @@ internal shared class StatementBinderHandleQueries {
             ) &&
                 projected != nil {
                 candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projected) ?? projected
+            }
+        }
+        // Resolve built-in special types (e.g. `TypeSymbol.String` -> `System.String` implementing
+        // `IEnumerable<char>`, `TypeSymbol.Int32` -> `System.Int32` implementing `IComparable<int>`)
+        // through `receiverImageSet` so nested interface/base matching inspects their metadata hierarchy.
+        if receiverImageSet != nil && !TryGetMetadataDefinitionAndArgs(candidate, out _, out _, out _) {
+            let special = MetadataTypeSubstitution.TryGetBuiltInSpecialType(candidate)
+            if special != SpecialType.None {
+                let resolvedSpecial = receiverImageSet.WellKnown.Get(special)
+                if resolvedSpecial.IsResolved && receiverImageSet.GetTypeSymbol(resolvedSpecial) is {} specialDef {
+                    candidate = specialDef
+                }
             }
         }
         // 1. Direct handle-backed generic match, or interface/base-class projection.
