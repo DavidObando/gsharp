@@ -9486,7 +9486,7 @@ internal partial class StatementBinder {
         if loc == TypeSymbol.Error || root == TypeSymbol.Error {
             return true
         }
-        if object.Equals(loc, root) {
+        if object.Equals(loc, root) || StatementBinderHandleQueries.AreSameImportedRuntimeType(loc, root) {
             return true
         }
         if MetadataTypeSymbolQueries.IsImportedGenericParameter(loc) ||
@@ -9639,24 +9639,37 @@ internal partial class StatementBinder {
         ) {
             let seenMd = visitedMetadataStructs ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
             if seenMd.Add(loc) {
-                for arg in mdTypeArgs {
-                    if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs, seenMd) {
-                        return true
-                    }
-                }
-                if mdFieldTypes != nil && (object.ReferenceEquals(loc, mdDef) || seenMd.Add(mdDef)) {
-                    for fType in mdFieldTypes {
-                        if WrittenLocationMayHoldRoot(
-                            fType,
-                            root,
-                            isElement,
-                            visitedStructs,
-                            visitedClrStructs,
-                            seenMd
-                        ) {
+                try {
+                    for arg in mdTypeArgs {
+                        if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs, seenMd) {
                             return true
                         }
                     }
+                    if mdFieldTypes != nil {
+                        let sameAsDef = object.ReferenceEquals(loc, mdDef)
+                        if sameAsDef || seenMd.Add(mdDef) {
+                            try {
+                                for fType in mdFieldTypes {
+                                    if WrittenLocationMayHoldRoot(
+                                        fType,
+                                        root,
+                                        isElement,
+                                        visitedStructs,
+                                        visitedClrStructs,
+                                        seenMd
+                                    ) {
+                                        return true
+                                    }
+                                }
+                            } finally {
+                                if !sameAsDef {
+                                    seenMd.Remove(mdDef)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    seenMd.Remove(loc)
                 }
             }
         } else if loc is ImportedTypeSymbol impVal && MetadataTypeSymbolQueries.TryGetLegacyClrType(

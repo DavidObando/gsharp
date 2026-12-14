@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -214,6 +215,9 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
+    private const TasksExtensionsAssemblyName string = "System.Threading.Tasks.Extensions"
+    private const AsyncInterfacesAssemblyName string = "Microsoft.Bcl.AsyncInterfaces"
+
     /// Tells whether [`definition`](paramref) is the core-library definition with exact [`fullName`](paramref).
     internal func IsCoreLibraryDefinition(definition MetadataTypeSymbol, fullName string) bool -> definition
         .Module
@@ -221,40 +225,129 @@ internal shared class StatementBinderHandleQueries {
         string.Equals(definition.FullName, fullName, StringComparison.Ordinal)
 
     /// Tells whether [`definition`](paramref) denotes `System.Threading.Tasks.ValueTask` from the core library,
-    /// signed downlevel `System.Threading.Tasks.Extensions`, or the target reference set.
-    internal func IsValueTaskDefinition(definition MetadataTypeSymbol, references ReferenceResolver? = nil) bool {
-        if !string.Equals(definition.FullName, ValueTaskFullName, StringComparison.Ordinal) ||
-            !definition.GenericParameters.IsEmpty {
+    /// signed downlevel `System.Threading.Tasks.Extensions`, or an authenticated framework/targeting-pack assembly.
+    internal func IsValueTaskDefinition(definition MetadataTypeSymbol, references ReferenceResolver? = nil) bool ->
+    definition.GenericParameters.IsEmpty &&
+        IsAuthenticatedAsyncBackportDefinition(definition, ValueTaskFullName, TasksExtensionsAssemblyName, references)
+
+    /// Tells whether [`definition`](paramref) denotes an authenticated async interface (`System.IAsyncDisposable`,
+    /// `System.Collections.Generic.IAsyncEnumerable<T>`, or `System.Collections.Generic.IAsyncEnumerator<T>`) from
+    /// the core library, signed `Microsoft.Bcl.AsyncInterfaces`, or an authenticated framework/targeting-pack assembly.
+    internal func IsAuthenticatedAsyncInterfaceDefinition(
+        definition MetadataTypeSymbol,
+        fullName string,
+        references ReferenceResolver? = nil
+    ) bool -> IsAuthenticatedAsyncBackportDefinition(definition, fullName, AsyncInterfacesAssemblyName, references)
+
+    private func IsAuthenticatedDisposableInterfaceDefinition(
+        definition MetadataTypeSymbol,
+        isAsync bool,
+        references ReferenceResolver? = nil
+    ) bool -> if isAsync {
+        IsAuthenticatedAsyncInterfaceDefinition(definition, IAsyncDisposableFullName, references)
+    } else {
+        IsCoreLibraryDefinition(definition, IDisposableFullName)
+    }
+
+    private func IsAuthenticatedAsyncBackportDefinition(
+        definition MetadataTypeSymbol,
+        fullName string,
+        allowedBackportAssemblyName string,
+        references ReferenceResolver? = nil
+    ) bool {
+        if !string.Equals(definition.FullName, fullName, StringComparison.Ordinal) {
             return false
         }
         if definition.Module.IsCoreLibrary {
             return true
         }
         let id = definition.Module.Identity
-        if string.Equals(id.Name, "System.Threading.Tasks.Extensions", StringComparison.OrdinalIgnoreCase) &&
-            HasTasksExtensionsPublicKeyToken(id.PublicKeyToken) {
+        if IsAuthenticatedFrameworkOrBackportIdentity(id, allowedBackportAssemblyName) {
             return true
         }
-        if references != nil && references.TryResolveType(
-            ValueTaskFullName,
-            requireExternalVisibility: false,
-            out var refValueTask
-        ) &&
-            refValueTask != nil {
-            return MetadataDefinitionMatchesReflection(definition, refValueTask)
+        if references != nil &&
+            HasTrustedFrameworkPublicKeyToken(id.PublicKeyToken.AsSpan()) &&
+            references.TryResolveType(fullName, requireExternalVisibility: false, out var refType) && refType != nil {
+            let refToken = refType.Assembly.GetName().GetPublicKeyToken()
+            return refToken != nil &&
+                HasTrustedFrameworkPublicKeyToken(refToken.AsSpan()) &&
+                MetadataDefinitionMatchesReflection(definition, refType)
         }
         return false
     }
 
-    private func HasTasksExtensionsPublicKeyToken(token ImmutableArray[uint8]) bool -> token.Length == 8 &&
-        token[0] == 0xcc &&
-        token[1] == 0x7b &&
-        token[2] == 0x13 &&
-        token[3] == 0xff &&
-        token[4] == 0xcd &&
-        token[5] == 0x2d &&
-        token[6] == 0xdd &&
-        token[7] == 0x51
+    private func IsAuthenticatedFrameworkOrBackportIdentity(
+        identity AssemblyIdentity,
+        allowedBackportAssemblyName string?
+    ) bool {
+        let token = identity.PublicKeyToken.AsSpan()
+        if allowedBackportAssemblyName != nil && string.Equals(
+            identity.Name,
+            allowedBackportAssemblyName,
+            StringComparison.OrdinalIgnoreCase
+        ) &&
+            MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51) {
+            return true
+        }
+        return IsAuthenticatedFrameworkAssembly(identity.Name, token)
+    }
+
+    private func IsAuthenticatedFrameworkAssembly(name string?, token ReadOnlySpan[uint8]) bool {
+        if string.IsNullOrEmpty(name) || token.Length != 8 {
+            return false
+        }
+        return (
+            string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) &&
+                MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e)
+        ) ||
+            (
+            (
+                string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    name,
+                    "System.Threading.Tasks",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            ) &&
+                MatchesPublicKeyToken(token, 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a)
+        ) ||
+            (
+            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) &&
+                MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51)
+        ) ||
+            (
+            string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) &&
+                (
+                MatchesPublicKeyToken(token, 0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89) ||
+                    MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e)
+            )
+        )
+    }
+
+    private func HasTrustedFrameworkPublicKeyToken(token ReadOnlySpan[uint8]) bool ->
+    MatchesPublicKeyToken(token, 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e) ||
+        MatchesPublicKeyToken(token, 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a) ||
+        MatchesPublicKeyToken(token, 0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51) ||
+        MatchesPublicKeyToken(token, 0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89)
+
+    private func MatchesPublicKeyToken(
+        token ReadOnlySpan[uint8],
+        b0 uint8,
+        b1 uint8,
+        b2 uint8,
+        b3 uint8,
+        b4 uint8,
+        b5 uint8,
+        b6 uint8,
+        b7 uint8
+    ) bool -> token.Length == 8 &&
+        token[0] == b0 &&
+        token[1] == b1 &&
+        token[2] == b2 &&
+        token[3] == b3 &&
+        token[4] == b4 &&
+        token[5] == b5 &&
+        token[6] == b6 &&
+        token[7] == b7
 
     private func TryReadModuleMvid(module MetadataModule) Guid {
         let reader = module.Reader
@@ -363,6 +456,22 @@ internal shared class StatementBinderHandleQueries {
         }
         if rightHasSet && leftBare is ImportedTypeSymbol leftImp {
             return HandleBackedMatchesImportedTypeSymbol(rightBare, leftImp)
+        }
+        if leftHasSet && !rightHasSet && MetadataAssignability.AreStructurallyEqual(
+            leftSet!!,
+            leftBare,
+            rightBare,
+            CreateImportContext(leftSet!!, leftBare)
+        ) {
+            return true
+        }
+        if rightHasSet && !leftHasSet && MetadataAssignability.AreStructurallyEqual(
+            rightSet!!,
+            leftBare,
+            rightBare,
+            CreateImportContext(rightSet!!, rightBare)
+        ) {
+            return true
         }
         if leftHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(rightBare, out var rhsLegacy) {
             return MetadataTypeMatchesReflection(leftBare, rhsLegacy)
@@ -724,8 +833,9 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
-    /// Resolves the element type of a handle-backed `await for` stream, enforcing core-library identity
-    /// for `System.Collections.Generic.IAsyncEnumerable<T>` and preserving element nullability (#4321).
+    /// Resolves the element type of a handle-backed `await for` stream, enforcing authenticated core-library or
+    /// `Microsoft.Bcl.AsyncInterfaces` identity for `System.Collections.Generic.IAsyncEnumerable<T>` and preserving
+    /// element nullability (#4321).
     internal func TryGetHandleBackedAsyncEnumerableElementType(
         streamType TypeSymbol?,
         @NotNullWhen(true) out elementType TypeSymbol?
@@ -739,14 +849,16 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         let context = CreateImportContext(imageSet, bare)
-        // 1. Direct or implemented core-library IAsyncEnumerable<T>.
-        if def.IsInterface && IsCoreLibraryDefinition(def, GenericIAsyncEnumerableFullName) && args.Length == 1 {
+        // 1. Direct or implemented authenticated IAsyncEnumerable<T>.
+        if def.IsInterface &&
+            IsAuthenticatedAsyncInterfaceDefinition(def, GenericIAsyncEnumerableFullName) &&
+            args.Length == 1 {
             elementType = MetadataModifiers.Strip(args[0])
             return true
         }
         for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare!!, context) {
             if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
-                IsCoreLibraryDefinition(ifaceDef, GenericIAsyncEnumerableFullName) &&
+                IsAuthenticatedAsyncInterfaceDefinition(ifaceDef, GenericIAsyncEnumerableFullName) &&
                 ifaceArgs.Length == 1 {
                 elementType = MetadataModifiers.Strip(ifaceArgs[0])
                 return true
@@ -755,7 +867,7 @@ internal shared class StatementBinderHandleQueries {
         // 2. Pattern-based async enumerable via MetadataPatternShapes + MetadataNullability.
         if MetadataPatternShapes.TryResolveAsyncEnumerableShape(imageSet, bare!!, out var shape, context) &&
             shape != nil {
-            // If MetadataPatternShapes matched via a spoofed non-core IAsyncEnumerable<T>, reject unless
+            // If MetadataPatternShapes matched via a spoofed non-authenticated IAsyncEnumerable<T>, reject unless
             // the stream actually declares a direct pattern GetAsyncEnumerator method on itself/bases.
             if shape.AsyncEnumerableInterface != nil {
                 if !TryGetMetadataDefinitionAndArgs(
@@ -764,7 +876,7 @@ internal shared class StatementBinderHandleQueries {
                     out _,
                     out _
                 ) ||
-                    !IsCoreLibraryDefinition(asyncIfaceDef, GenericIAsyncEnumerableFullName) {
+                    !IsAuthenticatedAsyncInterfaceDefinition(asyncIfaceDef, GenericIAsyncEnumerableFullName) {
                     return false
                 }
             }
@@ -780,8 +892,12 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
-    private func IsSpoofedFrameworkDisposableInterface(definition MetadataTypeSymbol, isAsync bool) bool {
-        if definition.Module.IsCoreLibrary {
+    private func IsSpoofedFrameworkDisposableInterface(
+        definition MetadataTypeSymbol,
+        isAsync bool,
+        references ReferenceResolver? = nil
+    ) bool {
+        if IsAuthenticatedDisposableInterfaceDefinition(definition, isAsync, references) {
             return false
         }
         let ifaceName = if isAsync {
@@ -918,13 +1034,13 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out var imageSet) {
-            if def.IsInterface && IsCoreLibraryDefinition(def, ifaceName) {
+            if def.IsInterface && IsAuthenticatedDisposableInterfaceDefinition(def, isAsync, references) {
                 return true
             }
             let context = CreateImportContext(imageSet, bare)
             for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
                 if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
-                    IsCoreLibraryDefinition(ifaceDef, ifaceName) {
+                    IsAuthenticatedDisposableInterfaceDefinition(ifaceDef, isAsync, references) {
                     return true
                 }
             }
@@ -1141,14 +1257,15 @@ internal shared class StatementBinderHandleQueries {
         } else {
             "Dispose"
         }
-        // 1. Core-library IDisposable / IAsyncDisposable interface check (rejecting non-core spoofs).
+        // 1. Authenticated IDisposable (core library) / IAsyncDisposable (core library or
+        // Microsoft.Bcl.AsyncInterfaces) interface check, rejecting non-authenticated spoofs.
         var matchedCoreIface TypeSymbol? = nil
-        if def.IsInterface && IsCoreLibraryDefinition(def, ifaceName) {
+        if def.IsInterface && IsAuthenticatedDisposableInterfaceDefinition(def, isAsync, references) {
             matchedCoreIface = nonNullResource
         } else {
             for iface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
                 if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
-                    IsCoreLibraryDefinition(ifaceDef, ifaceName) {
+                    IsAuthenticatedDisposableInterfaceDefinition(ifaceDef, isAsync, references) {
                     matchedCoreIface = iface
                     break
                 }
@@ -1173,10 +1290,10 @@ internal shared class StatementBinderHandleQueries {
         }
         // 2. Pattern-based disposal (ref struct / duck-typed Dispose() / DisposeAsync() returning ValueTask,
         // and ordinary imported interfaces including inherited/implemented interface methods). Reject spoofed
-        // framework namesakes (non-core System.IDisposable / System.IAsyncDisposable) and stop at the nearest
+        // framework namesakes (non-authenticated System.IDisposable / System.IAsyncDisposable) and stop at the nearest
         // public parameterless declaration so an invalid derived method hides base/interface methods.
         if def.IsInterface {
-            if IsSpoofedFrameworkDisposableInterface(def, isAsync) {
+            if IsSpoofedFrameworkDisposableInterface(def, isAsync, references) {
                 return false
             }
             if TryFindDeclaredMetadataDisposeMethodOnType(
@@ -1199,7 +1316,7 @@ internal shared class StatementBinderHandleQueries {
             }
             for baseIface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
                 if TryGetMetadataDefinitionAndArgs(baseIface, out var baseIfaceDef, out _, out _) &&
-                    !IsSpoofedFrameworkDisposableInterface(baseIfaceDef, isAsync) {
+                    !IsSpoofedFrameworkDisposableInterface(baseIfaceDef, isAsync, references) {
                     if TryFindDeclaredMetadataDisposeMethodOnType(
                         imageSet,
                         baseIface,
@@ -1261,7 +1378,7 @@ internal shared class StatementBinderHandleQueries {
         // explicit private `IResource.Dispose()` implementation), rejecting non-core framework spoofs.
         for implIface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
             if TryGetMetadataDefinitionAndArgs(implIface, out var implIfaceDef, out _, out _) &&
-                !IsSpoofedFrameworkDisposableInterface(implIfaceDef, isAsync) {
+                !IsSpoofedFrameworkDisposableInterface(implIfaceDef, isAsync, references) {
                 if TryFindDeclaredMetadataDisposeMethodOnType(
                     imageSet,
                     implIface,
@@ -1448,13 +1565,22 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         if !shape.IsPatternBased {
-            let iasyncDisposableClr = TryResolveCoreReflectionType(
-                IAsyncDisposableFullName,
-                typeof(IAsyncDisposable),
-                references
-            )
-            let disposeAsyncMethod = iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes)
-            if disposeAsyncMethod != nil {
+            var disposeAsyncMethod MethodInfo? = nil
+            var iasyncDisposableClr Type? = nil
+            if TryResolvePatternDisposeReflectionMethod(shape, references, out var exactIfaceMethod) &&
+                exactIfaceMethod != nil &&
+                exactIfaceMethod.DeclaringType is {IsInterface: true} exactIfaceClr {
+                disposeAsyncMethod = exactIfaceMethod
+                iasyncDisposableClr = exactIfaceClr
+            } else {
+                iasyncDisposableClr = TryResolveCoreReflectionType(
+                    IAsyncDisposableFullName,
+                    typeof(IAsyncDisposable),
+                    references
+                )
+                disposeAsyncMethod = iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes)
+            }
+            if disposeAsyncMethod != nil && iasyncDisposableClr != nil {
                 let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
                 let innerCall = BuildInterfaceDisposeCallExpression(
                     receiver,
@@ -1962,8 +2088,8 @@ internal shared class StatementBinderHandleQueries {
         if TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out _) && args.Length == 1 {
             if IsCoreLibraryDefinition(def, GenericIEnumerableFullName) ||
                 IsCoreLibraryDefinition(def, GenericIEnumeratorFullName) ||
-                IsCoreLibraryDefinition(def, GenericIAsyncEnumerableFullName) ||
-                IsCoreLibraryDefinition(def, GenericIAsyncEnumeratorFullName) {
+                IsAuthenticatedAsyncInterfaceDefinition(def, GenericIAsyncEnumerableFullName) ||
+                IsAuthenticatedAsyncInterfaceDefinition(def, GenericIAsyncEnumeratorFullName) {
                 return MetadataModifiers.Strip(args[0])
             }
         }
@@ -2254,7 +2380,7 @@ internal shared class StatementBinderHandleQueries {
         if !object.Equals(l, r) && !AreSameImportedRuntimeType(l, r) {
             return false
         }
-        return HaveSameInnerNullabilityContracts(l, r)
+        return HaveSameInnerNullabilityContracts(left, right)
     }
 
     private func TryGetGenericArgumentsForContractCheck(type TypeSymbol, out args ImmutableArray[TypeSymbol]) bool {
@@ -2307,8 +2433,9 @@ internal shared class StatementBinderHandleQueries {
     }
 
     /// Checks whether a handle-backed extension `Deconstruct` receiver can soundly convert to
-    /// [`targetType`](paramref) without violating top-level or nested `#4321` nullability contracts
-    /// (for example rejecting `Dictionary[int32, string?]` for `Dictionary[int32, string]`).
+    /// [`targetType`](paramref) without violating top-level or nested `#4321` / ADR-0186 nullability contracts
+    /// (for example rejecting `Dictionary[int32, string?]` for `Dictionary[int32, string]` or
+    /// `IEnumerable[string!]` for `IEnumerable[string]`).
     internal func IsHandleBackedExtensionReceiverContractCompatible(
         receiverType TypeSymbol?,
         targetType TypeSymbol?,
@@ -2318,7 +2445,10 @@ internal shared class StatementBinderHandleQueries {
         if receiverType == nil || targetType == nil {
             return false
         }
-        if receiverType.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+        if (
+            receiverType.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
+                receiverType.ReferenceNullability == ReferenceNullabilityKind.Platform
+        ) &&
             targetType.ReferenceNullability == ReferenceNullabilityKind.NotNull {
             return false
         }
@@ -2377,6 +2507,12 @@ internal shared class StatementBinderHandleQueries {
                 }
                 let srcArg = srcCon.TypeArguments[i]
                 let tgtArg = tgtArgs[i]
+                // Apply the canonical ADR-0186 §3 platform-argument rule before variance shortcuts so
+                // `IEnumerable[string!] -> IEnumerable[string]` and `IEnumerable[string] -> IEnumerable[string!]`
+                // are never elided past `BindConversion`.
+                if !IsPlatformArgumentPairCompatible(srcArg, tgtArg) {
+                    return false
+                }
                 if variance == GenericParameterAttributes.Covariant {
                     if !IsCovariantNullabilityCompatible(srcArg, tgtArg) {
                         return false
@@ -2391,10 +2527,63 @@ internal shared class StatementBinderHandleQueries {
             }
             return true
         }
-        return HaveSameInnerNullabilityContracts(sourceType, targetType)
+        return IsPlatformArgumentPairCompatible(sourceType, targetType) &&
+            HaveSameInnerNullabilityContracts(sourceType, targetType)
+    }
+
+    /// ADR-0186 §3 canonical platform-argument check for corresponding argument positions across handle-backed
+    /// and legacy symbols: forbids `T! -> T` (including covariant platform escape), `T -> T!`, and `T? -> T!`,
+    /// permitting only `T! -> T!` and widening `T! -> T?`, recursively through nested type arguments / elements.
+    private func IsPlatformArgumentPairCompatible(from TypeSymbol, to TypeSymbol) bool {
+        if Conversion.IsPlatformArgumentIllegal(from, to) {
+            return false
+        }
+        let f = UnwrapModifiersAndAnnotation(from) ?? from
+        let t = UnwrapModifiersAndAnnotation(to) ?? to
+        let fRef = f.ReferenceNullability
+        let tRef = t.ReferenceNullability
+        if fRef == ReferenceNullabilityKind.Platform {
+            if tRef != ReferenceNullabilityKind.Platform && tRef != ReferenceNullabilityKind.Nullable {
+                return false
+            }
+        } else if tRef == ReferenceNullabilityKind.Platform {
+            return false
+        }
+        let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
+        let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
+        if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
+            TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
+            return fVec == tVec && fRank == tRank && IsPlatformArgumentPairCompatible(fElem, tElem)
+        }
+        if fBare is TupleTypeSymbol fTuple && tBare is TupleTypeSymbol tTuple {
+            if fTuple.ElementTypes.Length != tTuple.ElementTypes.Length {
+                return false
+            }
+            for var i = 0; i < fTuple.ElementTypes.Length; i++ {
+                if !IsPlatformArgumentPairCompatible(fTuple.ElementTypes[i], tTuple.ElementTypes[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if TryGetGenericArgumentsForContractCheck(from, out var fArgs) &&
+            TryGetGenericArgumentsForContractCheck(to, out var tArgs) {
+            if fArgs.Length != tArgs.Length {
+                return false
+            }
+            for var i = 0; i < fArgs.Length; i++ {
+                if !IsPlatformArgumentPairCompatible(fArgs[i], tArgs[i]) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private func IsCovariantNullabilityCompatible(from TypeSymbol, to TypeSymbol) bool {
+        if !IsPlatformArgumentPairCompatible(from, to) {
+            return false
+        }
         let f = UnwrapModifiersAndAnnotation(from) ?? from
         let t = UnwrapModifiersAndAnnotation(to) ?? to
         if f.IsValueTypeNullable != t.IsValueTypeNullable {
@@ -2404,7 +2593,535 @@ internal shared class StatementBinderHandleQueries {
             t.ReferenceNullability == ReferenceNullabilityKind.NotNull {
             return false
         }
-        return HaveSameInnerNullabilityContracts(f, t)
+        return HaveSameInnerNullabilityContracts(from, to)
+    }
+
+    /// Validates generic constraints for an imported extension `Deconstruct` candidate whose inferred symbolic
+    /// type arguments may include handle-backed metadata symbols (`MetadataTypeSymbol`,
+    /// `ConstructedMetadataTypeSymbol`, `MetadataArrayTypeSymbol`) alongside source symbols.
+    internal func SatisfiesExtensionDeconstructGenericConstraints(
+        openMethod MethodInfo,
+        clrTypeArgs[]Type,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        references ReferenceResolver?
+    ) bool {
+        var anyHandleBacked = false
+        var imageSet ReferenceImageSet? = nil
+        if !symbolicTypeArgs.IsDefaultOrEmpty {
+            for sym in symbolicTypeArgs {
+                if sym != nil && IsHandleBacked(sym) {
+                    anyHandleBacked = true
+                    if imageSet == nil {
+                        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sym)
+                        if bare != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var foundSet) {
+                            imageSet = foundSet
+                        }
+                    }
+                }
+            }
+        }
+        if !anyHandleBacked || imageSet == nil {
+            return ClrOverloadResolution.SatisfiesGenericConstraints(openMethod, clrTypeArgs, symbolicTypeArgs)
+        }
+        var typeParams[]Type
+        try {
+            typeParams = openMethod.GetGenericArguments()
+        } catch (Exception) {
+            return false
+        }
+        if typeParams.Length != clrTypeArgs.Length || symbolicTypeArgs.Length != typeParams.Length {
+            return ClrOverloadResolution.SatisfiesGenericConstraints(openMethod, clrTypeArgs, symbolicTypeArgs)
+        }
+        for var i = 0; i < typeParams.Length; i++ {
+            let param = typeParams[i]
+            let argSymbol = symbolicTypeArgs[i]
+            if argSymbol == nil {
+                continue
+            }
+            if IsHandleBacked(argSymbol) {
+                if !SatisfiesHandleBackedTypeParameterConstraints(
+                    imageSet,
+                    param,
+                    typeParams,
+                    symbolicTypeArgs,
+                    argSymbol
+                ) {
+                    return false
+                }
+            } else {
+                if !ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(param, clrTypeArgs[i], argSymbol) {
+                    return false
+                }
+                if !SatisfiesDependentConstraintsAgainstHandleBackedSiblings(
+                    imageSet,
+                    param,
+                    typeParams,
+                    symbolicTypeArgs,
+                    argSymbol
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func SatisfiesDependentConstraintsAgainstHandleBackedSiblings(
+        imageSet ReferenceImageSet,
+        param Type,
+        typeParams[]Type,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        argSymbol TypeSymbol
+    ) bool {
+        var typeConstraints[]Type
+        try {
+            typeConstraints = param.GetGenericParameterConstraints()
+        } catch (Exception) {
+            return false
+        }
+        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argSymbol) ?? argSymbol
+        let context = CreateImportContext(imageSet, argBare)
+        for var c = 0; c < typeConstraints.Length; c++ {
+            let rawConstraint = typeConstraints[c]
+            if rawConstraint == nil || !rawConstraint.ContainsGenericParameters {
+                continue
+            }
+            if !TryProjectClrConstraintToMetadataSymbol(
+                imageSet,
+                rawConstraint,
+                typeParams,
+                symbolicTypeArgs,
+                context,
+                out var constraintSymbol
+            ) ||
+                constraintSymbol == nil {
+                return false
+            }
+            if !MetadataAssignability.IsAssignableTo(
+                imageSet,
+                argBare,
+                constraintSymbol,
+                context,
+                allowNullableLift: false
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func SatisfiesHandleBackedTypeParameterConstraints(
+        imageSet ReferenceImageSet,
+        param Type,
+        typeParams[]Type,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        argSymbol TypeSymbol
+    ) bool {
+        var attrs GenericParameterAttributes
+        try {
+            attrs = param.GenericParameterAttributes
+        } catch (Exception) {
+            return false
+        }
+        let argBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(argSymbol) ?? argSymbol
+        if argBare is PointerTypeSymbol or
+            ByRefTypeSymbol or
+            FunctionPointerTypeSymbol or
+            MetadataFunctionPointerTypeSymbol {
+            return false
+        }
+        if MetadataAssignability.IsByRefLike(imageSet, argSymbol) && !ClrTypeUtilities.AllowsByRefLikeArgument(attrs) {
+            return false
+        }
+        let special = attrs & GenericParameterAttributes.SpecialConstraintMask
+        if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
+            if MetadataAssignability.IsValueType(imageSet, argSymbol) {
+                return false
+            }
+            if GetDeclaredGenericParameterNullability(param) == ReferenceNullabilityKind.NotNull &&
+                !Binder.SatisfiesNotNullConstraint(argSymbol) {
+                return false
+            }
+        } else if HasDeclaredNotNullConstraint(param) {
+            if MetadataAssignability.TryGetValueNullableUnderlying(imageSet, argSymbol, out _) ||
+                !Binder.SatisfiesNotNullConstraint(argSymbol) {
+                return false
+            }
+        }
+        if (special & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
+            if !MetadataAssignability.IsNonNullableValueType(imageSet, argSymbol) {
+                return false
+            }
+            if HasDeclaredUnmanagedConstraint(param) && !Binder.IsUnmanagedTypeForConstraint(argSymbol) {
+                return false
+            }
+        }
+        if (special & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
+            (special & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 {
+            if !HandleBackedSatisfiesDefaultConstructorConstraint(imageSet, argSymbol, argBare) {
+                return false
+            }
+        }
+        var typeConstraints[]Type
+        try {
+            typeConstraints = param.GetGenericParameterConstraints()
+        } catch (Exception) {
+            return false
+        }
+        let context = CreateImportContext(imageSet, argBare)
+        for var c = 0; c < typeConstraints.Length; c++ {
+            let rawConstraint = typeConstraints[c]
+            if rawConstraint == nil {
+                continue
+            }
+            if argSymbol.IsStatedNullable && IsNonNullConstraintRow(param, c) {
+                return false
+            }
+            if !TryProjectClrConstraintToMetadataSymbol(
+                imageSet,
+                rawConstraint,
+                typeParams,
+                symbolicTypeArgs,
+                context,
+                out var constraintSymbol
+            ) ||
+                constraintSymbol == nil {
+                return false
+            }
+            if !MetadataAssignability.IsAssignableTo(
+                imageSet,
+                argBare,
+                constraintSymbol,
+                context,
+                allowNullableLift: false
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func HandleBackedSatisfiesDefaultConstructorConstraint(
+        imageSet ReferenceImageSet,
+        argSymbol TypeSymbol,
+        argBare TypeSymbol
+    ) bool {
+        if MetadataAssignability.IsValueType(imageSet, argSymbol) {
+            if TryGetMetadataDefinitionAndArgs(argBare, out var valDef, out _, out _) {
+                for method in valDef.Methods {
+                    if (method.Flags & MethodAttributes.Static) == 0 &&
+                        method.Name == ".ctor" &&
+                        method.Signature.Parameters.IsEmpty &&
+                        (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                        CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
+                        valDef.Module,
+                        method.Handle,
+                        out _
+                    ) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+        if argBare is MetadataArrayTypeSymbol {
+            return false
+        }
+        if !TryGetMetadataDefinitionAndArgs(argBare, out var def, out _, out _) {
+            return false
+        }
+        if def.IsInterface || (def.Attributes & TypeAttributes.Abstract) != 0 {
+            return false
+        }
+        for method in def.Methods {
+            if (method.Flags & MethodAttributes.Static) == 0 &&
+                method.Name == ".ctor" &&
+                method.Signature.Parameters.IsEmpty &&
+                (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                !CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(def.Module, method.Handle, out _) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Projects an open extension `Deconstruct` parameter (`this` receiver or `out` element) with
+    /// [`symbolicMethodTypeArgs`](paramref), falling back to handle-backed `MetadataNullability.ApplyPositionSubstituted`
+    /// when `MemberLookup.MapOpenClrTypeToSymbolic` leaves a handle-backed argument open because its `ClrType` is nil.
+    internal func GetHandleBackedExtensionParameterPointeeTypeSymbol(
+        openParameter ParameterInfo,
+        openMethod MethodInfo,
+        symbolicMethodTypeArgs ImmutableArray[TypeSymbol?]
+    ) TypeSymbol {
+        let projected = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+            openParameter,
+            openDefinition: nil,
+            typeArguments: ImmutableArray[TypeSymbol].Empty,
+            openMethod: openMethod,
+            methodTypeArguments: symbolicMethodTypeArgs
+        )
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(projected, out var projClr) &&
+            projClr.ContainsGenericParameters &&
+            TryProjectExtensionParameterViaMetadataNullability(
+            openParameter,
+            openMethod,
+            symbolicMethodTypeArgs,
+            out var handleProjected
+        ) &&
+            handleProjected != nil {
+            return handleProjected
+        }
+        return projected
+    }
+
+    private func TryProjectExtensionParameterViaMetadataNullability(
+        openParameter ParameterInfo,
+        openMethod MethodInfo,
+        symbolicMethodTypeArgs ImmutableArray[TypeSymbol?],
+        @NotNullWhen(true) out projected TypeSymbol?
+    ) bool {
+        projected = nil
+        var imageSet ReferenceImageSet? = nil
+        for sym in symbolicMethodTypeArgs {
+            if sym != nil {
+                let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sym)
+                if bare != nil && MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var foundSet) {
+                    imageSet = foundSet
+                    break
+                }
+            }
+        }
+        let declaringType = openMethod.DeclaringType
+        if imageSet == nil || declaringType == nil {
+            return false
+        }
+        if !TryFindMetadataDefinitionForClrType(imageSet, declaringType, out var ownerDef) || ownerDef == nil {
+            return false
+        }
+        let targetToken = openMethod.MetadataToken
+        var mdMethod MetadataMethodSymbol? = nil
+        for m in ownerDef.Methods {
+            if MetadataTokens.GetToken(m.Handle) == targetToken {
+                mdMethod = m
+                break
+            }
+        }
+        let paramIndex = openParameter.Position
+        if mdMethod == nil || paramIndex < 0 || paramIndex >= mdMethod.Signature.Parameters.Length {
+            return false
+        }
+        let methodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](symbolicMethodTypeArgs.Length)
+        for sym in symbolicMethodTypeArgs {
+            if sym == nil {
+                return false
+            }
+            methodArgsBuilder.Add(sym)
+        }
+        let module = ownerDef.Module
+        let reader = module.Reader
+        let methodDef = reader.GetMethodDefinition(mdMethod.Handle)
+        let holders = MetadataNullability.ContextHolders(module, mdMethod.Handle, methodDef.GetDeclaringType())
+        var paramRow = default(EntityHandle)
+        for handle in methodDef.GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == paramIndex + 1 {
+                paramRow = handle
+                break
+            }
+        }
+        let flags = MetadataNullability.ReadFlags(module, paramRow, holders)
+        var openStructure = mdMethod.Signature.Parameters[paramIndex].Type
+        if openStructure is ByRefTypeSymbol openByRef {
+            openStructure = openByRef.PointeeType
+        }
+        let typeMap = MetadataTypeMap(
+            ImmutableArray[TypeParameterSymbol].Empty,
+            ImmutableArray[TypeSymbol].Empty,
+            ImmutableArray[TypeParameterSymbol].Empty,
+            methodArgsBuilder.MoveToImmutable()
+        )
+        let context = CompilationImportContext(imageSet)
+        projected = MetadataNullability.ApplyPositionSubstituted(
+            imageSet,
+            openStructure,
+            flags,
+            typeMap,
+            liftNullDefault: false,
+            context
+        )
+        return true
+    }
+
+    private func TryProjectClrConstraintToMetadataSymbol(
+        imageSet ReferenceImageSet,
+        clrType Type,
+        typeParams[]Type,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        context CompilationImportContext,
+        @NotNullWhen(true) out projected TypeSymbol?,
+        preserveNullability bool = false
+    ) bool {
+        projected = nil
+        if clrType.IsGenericParameter {
+            for var p = 0; p < typeParams.Length; p++ {
+                if object.ReferenceEquals(typeParams[p], clrType) ||
+                    (
+                    typeParams[p].GenericParameterPosition == clrType.GenericParameterPosition &&
+                        (typeParams[p].DeclaringMethod != nil) == (clrType.DeclaringMethod != nil)
+                ) {
+                    if symbolicTypeArgs[p] is {} sym {
+                        projected = if preserveNullability {
+                            UnwrapModifiersAndAnnotation(sym) ?? sym
+                        } else {
+                            MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sym) ?? sym
+                        }
+                        return true
+                    }
+                    return false
+                }
+            }
+            return false
+        }
+        if clrType.IsArray {
+            let elemClr = clrType.GetElementType()
+            if elemClr == nil ||
+                !TryProjectClrConstraintToMetadataSymbol(
+                imageSet,
+                elemClr,
+                typeParams,
+                symbolicTypeArgs,
+                context,
+                out var elemSym,
+                preserveNullability
+            ) ||
+                elemSym == nil {
+                return false
+            }
+            projected = if clrType.IsSZArray {
+                imageSet.GetArray(elemSym)
+            } else {
+                imageSet.GetNonVectorArray(elemSym)
+            }
+            return true
+        }
+        if clrType.IsGenericType {
+            let openClr = clrType.GetGenericTypeDefinition()
+            if !TryFindMetadataDefinitionForClrType(imageSet, openClr, out var openDef) || openDef == nil {
+                return false
+            }
+            let clrArgs = clrType.GetGenericArguments()
+            let projectedArgs = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for arg in clrArgs {
+                if !TryProjectClrConstraintToMetadataSymbol(
+                    imageSet,
+                    arg,
+                    typeParams,
+                    symbolicTypeArgs,
+                    context,
+                    out var argSym,
+                    preserveNullability
+                ) ||
+                    argSym == nil {
+                    return false
+                }
+                projectedArgs.Add(argSym)
+            }
+            return MetadataTypeSubstitution.TryConstruct(
+                imageSet,
+                openDef,
+                projectedArgs.MoveToImmutable(),
+                out projected
+            ) &&
+                projected != nil
+        }
+        if TryFindMetadataDefinitionForClrType(imageSet, clrType, out var nonGenericDef) && nonGenericDef != nil {
+            projected = nonGenericDef
+            return true
+        }
+        return false
+    }
+
+    private func TryFindMetadataDefinitionForClrType(
+        imageSet ReferenceImageSet,
+        clrType Type,
+        @NotNullWhen(true) out definition MetadataTypeSymbol?
+    ) bool {
+        definition = nil
+        let fullName = clrType.FullName
+        if string.IsNullOrEmpty(fullName) {
+            return false
+        }
+        for module in imageSet.Modules {
+            if module.TryGetDefinition(fullName, out var handle) {
+                let candidate = module.GetTypeSymbol(handle)
+                if MetadataDefinitionMatchesReflection(candidate, clrType) {
+                    definition = candidate
+                    return true
+                }
+            }
+        }
+        let clrToken = clrType.Assembly.GetName().GetPublicKeyToken()
+        if clrToken != nil && HasTrustedFrameworkPublicKeyToken(clrToken.AsSpan()) {
+            if imageSet.TryResolveVisibleName(fullName, requireCoreLibrary: true) is {} coreResolved &&
+                imageSet.GetTypeSymbol(coreResolved) is {} coreDef {
+                definition = coreDef
+                return true
+            }
+            if imageSet.TryResolveName(fullName) is {} anyResolved && imageSet.GetTypeSymbol(
+                anyResolved
+            ) is {} anyDef &&
+                (
+                anyDef.Module.IsCoreLibrary ||
+                    HasTrustedFrameworkPublicKeyToken(anyDef.Module.Identity.PublicKeyToken.AsSpan())
+            ) {
+                definition = anyDef
+                return true
+            }
+        }
+        return false
+    }
+
+    private func GetDeclaredGenericParameterNullability(param Type) ReferenceNullabilityKind {
+        try {
+            return ClrNullability.GetGenericParameterTypeSymbol(param).ReferenceNullability
+        } catch (Exception) {
+            return ReferenceNullabilityKind.Platform
+        }
+    }
+
+    private func HasDeclaredNotNullConstraint(param Type) bool {
+        try {
+            return ClrNullability.HasNotNullConstraint(param)
+        } catch (Exception) {
+            return false
+        }
+    }
+
+    private func HasDeclaredUnmanagedConstraint(param Type) bool {
+        try {
+            for attr in param.GetCustomAttributesData() {
+                if string.Equals(
+                    attr.AttributeType.FullName,
+                    "System.Runtime.CompilerServices.IsUnmanagedAttribute",
+                    StringComparison.Ordinal
+                ) {
+                    return true
+                }
+            }
+        } catch (Exception) {
+            return false
+        }
+        return false
+    }
+
+    private func IsNonNullConstraintRow(param Type, constraintIndex int32) bool {
+        try {
+            let metadataRows = ClrSignatureMetadata.Constraints(param)
+            return uint32(constraintIndex) < uint32(metadataRows.Length) &&
+                !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
+                metadataRows[constraintIndex].Flags[0] == NullableFlagsBuilder.NotAnnotated
+        } catch (Exception) {
+            return false
+        }
     }
 
     private func TryUnifyClrTypeWithHandleBackedSymbol(

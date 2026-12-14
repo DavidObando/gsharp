@@ -11927,10 +11927,11 @@ internal partial class StatementBinder {
                     ) {
                         continue
                     }
-                    if !ClrOverloadResolution.SatisfiesGenericConstraints(
+                    if !StatementBinderHandleQueries.SatisfiesExtensionDeconstructGenericConstraints(
                         candidate,
                         typeArguments,
-                        symbolicCandidateArgs
+                        symbolicCandidateArgs,
+                        $scope.References
                     ) {
                         continue
                     }
@@ -11996,18 +11997,17 @@ internal partial class StatementBinder {
                     out symbolicExtMethodTypeArgs
                 )
                 let receiverTargetType = if hasSymbolicExtArgs && openExtMethod != nil {
-                    MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                    StatementBinderHandleQueries.GetHandleBackedExtensionParameterPointeeTypeSymbol(
                         openExtMethod.GetParameters()[0],
-                        openDefinition: nil,
-                        typeArguments: ImmutableArray[TypeSymbol].Empty,
-                        openMethod: openExtMethod,
-                        methodTypeArguments: symbolicExtMethodTypeArgs
+                        openExtMethod,
+                        symbolicExtMethodTypeArgs
                     )
                         .StripToBareShape()
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[0]).StripToBareShape()
                 }
-                if StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                if isHandleBackedExtension &&
+                    StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
                     receiver.Type,
                     receiverTargetType,
                     out var needsBoxing
@@ -12047,12 +12047,10 @@ internal partial class StatementBinder {
                 let parameterType = if receiverOffset == 1 &&
                     openExtMethod != nil &&
                     !symbolicExtMethodTypeArgs.IsDefaultOrEmpty {
-                    MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                    StatementBinderHandleQueries.GetHandleBackedExtensionParameterPointeeTypeSymbol(
                         openExtMethod.GetParameters()[i + 1],
-                        openDefinition: nil,
-                        typeArguments: ImmutableArray[TypeSymbol].Empty,
-                        openMethod: openExtMethod,
-                        methodTypeArguments: symbolicExtMethodTypeArgs
+                        openExtMethod,
+                        symbolicExtMethodTypeArgs
                     )
                 } else if StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
                     receiver.Type,
