@@ -472,7 +472,55 @@ internal shared class StatementBinderHandleQueries {
         if rightHasSet && MetadataTypeSymbolQueries.TryGetLegacyClrType(leftBare, out var lhsLegacy) {
             return MetadataTypeMatchesReflection(rightBare, lhsLegacy)
         }
+        if leftBare is ImportedTypeSymbol lhsImp && AliasMatchesImportedTypeSymbol(rightBare, lhsImp) {
+            return true
+        }
+        if rightBare is ImportedTypeSymbol rhsImp && AliasMatchesImportedTypeSymbol(leftBare, rhsImp) {
+            return true
+        }
         return false
+    }
+
+    /// Matches G# structural aliases containing source type arguments (where neither side has a legacy CLR
+    /// `Type` or owning `ReferenceImageSet`) against a corresponding legacy `ImportedTypeSymbol` construction
+    /// (`TupleTypeSymbol` <-> `ValueTuple<...>`, `FunctionTypeSymbol` <-> `Func<...>` / `Action<...>`).
+    private func AliasMatchesImportedTypeSymbol(alias TypeSymbol, imported ImportedTypeSymbol) bool {
+        let openDef = imported.OpenDefinition ?? if imported.Type.IsGenericType {
+            imported.Type.GetGenericTypeDefinition()
+        } else {
+            default(Type?)
+        }
+        if openDef == nil || !MetadataTypeKeys.IsCoreLibrary(openDef.Assembly) {
+            return false
+        }
+        let openName = openDef.FullName ?? ""
+        if alias is TupleTypeSymbol {
+            if !openName.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
+                return false
+            }
+        } else if alias is FunctionTypeSymbol fnSym {
+            let expectedPrefix = if object.ReferenceEquals(fnSym.ReturnType, TypeSymbol.Void) {
+                "System.Action`"
+            } else {
+                "System.Func`"
+            }
+            if !openName.StartsWith(expectedPrefix, StringComparison.Ordinal) {
+                return false
+            }
+        } else {
+            return false
+        }
+        let aliasElems = ConversionMetadataHelpers.GetElementPositions(alias)
+        let impElems = ConversionMetadataHelpers.GetElementPositions(imported)
+        if aliasElems.IsDefaultOrEmpty || impElems.IsDefaultOrEmpty || aliasElems.Length != impElems.Length {
+            return false
+        }
+        for var i = 0; i < aliasElems.Length; i++ {
+            if !AreSameImportedRuntimeType(aliasElems[i], impElems[i]) {
+                return false
+            }
+        }
+        return true
     }
 
     private func HandleBackedMatchesImportedTypeSymbol(handleBacked TypeSymbol, imported ImportedTypeSymbol) bool {
@@ -2435,6 +2483,18 @@ internal shared class StatementBinderHandleQueries {
             clrType = legacyClr
             return true
         }
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(type, out var ownerSet) &&
+            TryProjectNestedAliasesToMetadataShape(ownerSet, type, out var projectedForBridge) &&
+            projectedForBridge != nil &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(
+            projectedForBridge,
+            references,
+            out var projectedClr,
+            allowSymbolicErasure: true
+        ) {
+            clrType = projectedClr
+            return true
+        }
         if MetadataTypeSymbolQueries.TryGetReflectionType(
             type,
             references,
@@ -2445,6 +2505,69 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         return MemberLookup.TryProjectErasedClrType(type, out clrType) && clrType != nil
+    }
+
+    /// Recursively projects nested G# structural aliases (`TupleTypeSymbol`, `FunctionTypeSymbol`, etc.)
+    /// inside a handle-backed type onto their metadata constructions so reflection erasure preserves
+    /// `ValueTuple<...>` / `Func<...>` / `Action<...>` shapes even when an inner argument is a source type.
+    private func TryProjectNestedAliasesToMetadataShape(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        out projected TypeSymbol?
+    ) bool {
+        projected = nil
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        let ctx = CreateImportContext(set, bare)
+        if bare is TupleTypeSymbol or
+            FunctionTypeSymbol or
+            SequenceTypeSymbol or
+            AsyncSequenceTypeSymbol or
+            MapTypeSymbol or
+            ChannelTypeSymbol {
+            if MetadataTypeSubstitution.TryProjectToMetadataShape(set, bare, out var directProj, ctx) &&
+                directProj != nil {
+                if TryProjectNestedAliasesToMetadataShape(set, directProj, out var deeperProj) && deeperProj != nil {
+                    projected = deeperProj
+                } else {
+                    projected = directProj
+                }
+                return true
+            }
+            return false
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            var anyChanged = false
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+            for arg in constructed.TypeArguments {
+                if TryProjectNestedAliasesToMetadataShape(set, arg, out var projArg) && projArg != nil {
+                    argBuilder.Add(projArg)
+                    anyChanged = true
+                } else {
+                    argBuilder.Add(arg)
+                }
+            }
+            if !anyChanged {
+                return false
+            }
+            return MetadataTypeSubstitution.TryConstruct(
+                set,
+                constructed.Definition,
+                argBuilder.MoveToImmutable(),
+                out projected,
+                ctx
+            ) &&
+                projected != nil
+        }
+        if bare is MetadataArrayTypeSymbol mdArr &&
+            TryProjectNestedAliasesToMetadataShape(set, mdArr.ElementType, out var projElem) &&
+            projElem != nil {
+            projected = MetadataArrayTypeSymbol(projElem, mdArr.IsVector, mdArr.OwnerImageSet, mdArr.IsCompilationOwned)
+            return true
+        }
+        return false
     }
 
     /// Infers the complete symbolic method type-argument vector for a generic extension `Deconstruct`
@@ -2503,7 +2626,8 @@ internal shared class StatementBinderHandleQueries {
             exactBounds,
             lowerBounds,
             upperBounds,
-            topVariance
+            topVariance,
+            receiverImageSet
         ) {
             return false
         }
@@ -2703,6 +2827,11 @@ internal shared class StatementBinderHandleQueries {
         }
         if bare is MapTypeSymbol mapType {
             args = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
+            return true
+        }
+        let elementPositions = ConversionMetadataHelpers.GetElementPositions(bare)
+        if !elementPositions.IsDefaultOrEmpty {
+            args = elementPositions
             return true
         }
         args = ImmutableArray[TypeSymbol].Empty
@@ -4035,7 +4164,8 @@ internal shared class StatementBinderHandleQueries {
         exactBounds[]List[TypeSymbol],
         lowerBounds[]List[TypeSymbol],
         upperBounds[]List[TypeSymbol],
-        variance GenericParameterAttributes
+        variance GenericParameterAttributes,
+        receiverImageSet ReferenceImageSet?
     ) bool {
         var pattern = openClrType
         if pattern.IsByRef {
@@ -4076,7 +4206,8 @@ internal shared class StatementBinderHandleQueries {
                     exactBounds,
                     lowerBounds,
                     upperBounds,
-                    GenericParameterAttributes.None
+                    GenericParameterAttributes.None,
+                    receiverImageSet
                 )
             }
             return false
@@ -4086,14 +4217,25 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if pattern.IsArray && pattern.GetElementType() is {} patternElem {
-            if TryGetAnyArrayElementType(actual, out var actualElem) && actualElem != nil {
+            if TryGetArrayShape(actual, out var actualElem, out var actualVec, out var actualRank) &&
+                actualElem != nil &&
+                actualRank == pattern.GetArrayRank() && actualVec == pattern.IsSZArray {
+                let isValueElem = patternElem.IsValueType ||
+                    (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, actualElem)) ||
+                    (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(actualElem))
+                let elemVariance = if isValueElem {
+                    GenericParameterAttributes.None
+                } else {
+                    variance
+                }
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     patternElem,
                     actualElem,
                     exactBounds,
                     lowerBounds,
                     upperBounds,
-                    GenericParameterAttributes.None
+                    elemVariance,
+                    receiverImageSet
                 )
             }
             return false
@@ -4102,7 +4244,7 @@ internal shared class StatementBinderHandleQueries {
             let openDef = pattern.GetGenericTypeDefinition()
             let patternArgs = pattern.GetGenericArguments()
             let openDefParams = openDef.GetGenericArguments()
-            if TryGetMatchingGenericArgumentsForClrOpenDef(actual, openDef, out var actualArgs) &&
+            if TryGetMatchingGenericArgumentsForClrOpenDef(actual, openDef, receiverImageSet, out var actualArgs) &&
                 actualArgs.Length == patternArgs.Length {
                 for var i = 0; i < patternArgs.Length; i++ {
                     let paramVar = if i < openDefParams.Length {
@@ -4117,7 +4259,8 @@ internal shared class StatementBinderHandleQueries {
                         exactBounds,
                         lowerBounds,
                         upperBounds,
-                        childVariance
+                        childVariance,
+                        receiverImageSet
                     ) {
                         return false
                     }
@@ -4193,11 +4336,19 @@ internal shared class StatementBinderHandleQueries {
                     }
                     let other = lowerBounds[j]
                     if object.Equals(other, proposed) || AreSameImportedRuntimeType(other, proposed) {
-                        if !TryJoinSameRuntimeBound(proposed, other, out var joined) || joined == nil {
+                        if TryJoinSameRuntimeBound(proposed, other, out var joined) && joined != nil {
+                            proposed = joined
+                        } else if SatisfiesDirectedBound(
+                            other,
+                            proposed,
+                            receiverImageSet,
+                            allowLiftTargetNullability: true
+                        ) {
+                            proposed = JoinVariantBoundNullability(proposed, other)
+                        } else {
                             allSatisfied = false
                             break
                         }
-                        proposed = joined
                     } else if SatisfiesDirectedBound(
                         other,
                         proposed,
@@ -4363,18 +4514,43 @@ internal shared class StatementBinderHandleQueries {
     private func TryGetMatchingGenericArgumentsForClrOpenDef(
         actual TypeSymbol,
         openDef Type,
+        receiverImageSet ReferenceImageSet?,
         out actualArgs ImmutableArray[TypeSymbol]
     ) bool {
         actualArgs = ImmutableArray[TypeSymbol].Empty
+        // Project G# structural aliases (tuples including 8+ element rest nesting, function types,
+        // sequences, maps, channels) onto their canonical metadata constructions first so nested
+        // ValueTuple<T, U> / Func<...> / Action<...> extension inference works uniformly.
+        var candidate = actual
+        if receiverImageSet != nil &&
+            (
+            candidate is TupleTypeSymbol or
+                FunctionTypeSymbol or
+                SequenceTypeSymbol or
+                AsyncSequenceTypeSymbol or
+                MapTypeSymbol or
+                ChannelTypeSymbol
+        ) {
+            let projCtx = CreateImportContext(receiverImageSet, candidate)
+            if MetadataTypeSubstitution.TryProjectToMetadataShape(
+                receiverImageSet,
+                candidate,
+                out var projected,
+                projCtx
+            ) &&
+                projected != nil {
+                candidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(projected) ?? projected
+            }
+        }
         // 1. Direct handle-backed generic match, or interface/base-class projection.
-        if TryGetMetadataDefinitionAndArgs(actual, out var actualDef, out var directArgs, out var imageSet) {
+        if TryGetMetadataDefinitionAndArgs(candidate, out var actualDef, out var directArgs, out var imageSet) {
             if MetadataDefinitionMatchesReflection(actualDef, openDef) {
                 actualArgs = directArgs
                 return true
             }
-            let context = CreateImportContext(imageSet, actual)
+            let context = CreateImportContext(imageSet, candidate)
             if openDef.IsInterface {
-                for iface in GetAnnotatedAllInterfaces(imageSet, actual, context) {
+                for iface in GetAnnotatedAllInterfaces(imageSet, candidate, context) {
                     if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out var ifaceArgs, out _) &&
                         MetadataDefinitionMatchesReflection(ifaceDef, openDef) {
                         actualArgs = ifaceArgs
@@ -4382,7 +4558,7 @@ internal shared class StatementBinderHandleQueries {
                     }
                 }
             } else if openDef.IsClass {
-                let baseTypes = GetAnnotatedBaseTypes(imageSet, actual, context)
+                let baseTypes = GetAnnotatedBaseTypes(imageSet, candidate, context)
                 for var i = 1; i < baseTypes.Count; i++ {
                     if TryGetMetadataDefinitionAndArgs(baseTypes[i], out var curDef, out var curArgs, out _) &&
                         MetadataDefinitionMatchesReflection(curDef, openDef) {
@@ -4400,36 +4576,36 @@ internal shared class StatementBinderHandleQueries {
             "System.Collections.Generic.IReadOnlyCollection`1" or
             "System.Collections.Generic.IList`1" or
             "System.Collections.Generic.ICollection`1" {
-            if actual is MetadataArrayTypeSymbol{IsVector: true} mdVec {
+            if candidate is MetadataArrayTypeSymbol{IsVector: true} mdVec {
                 actualArgs = ImmutableArray.Create(MetadataModifiers.Strip(mdVec.ElementType))
                 return true
             }
-            if actual is ArrayTypeSymbol arr {
+            if candidate is ArrayTypeSymbol arr {
                 actualArgs = ImmutableArray.Create(arr.ElementType)
                 return true
             }
-            if actual is SliceTypeSymbol slice {
+            if candidate is SliceTypeSymbol slice {
                 actualArgs = ImmutableArray.Create(slice.ElementType)
                 return true
             }
         }
         // 3. Built-in / legacy symbolic generic containers nested inside a handle-backed type.
-        if actual is SequenceTypeSymbol seq && openDef.FullName == GenericIEnumerableFullName {
+        if candidate is SequenceTypeSymbol seq && openDef.FullName == GenericIEnumerableFullName {
             actualArgs = ImmutableArray.Create(seq.ElementType)
             return true
         }
-        if actual is AsyncSequenceTypeSymbol aseq && openDef.FullName == GenericIAsyncEnumerableFullName {
+        if candidate is AsyncSequenceTypeSymbol aseq && openDef.FullName == GenericIAsyncEnumerableFullName {
             actualArgs = ImmutableArray.Create(aseq.ElementType)
             return true
         }
-        if actual is MapTypeSymbol mapType &&
+        if candidate is MapTypeSymbol mapType &&
             openDef.FullName is GenericDictionaryFullName or
             GenericIDictionaryFullName or
             GenericIReadOnlyDictionaryFullName {
             actualArgs = ImmutableArray.Create(mapType.KeyType, mapType.ValueType)
             return true
         }
-        if actual is ImportedTypeSymbol imp && imp.OpenDefinition != nil && ClrTypeUtilities.AreSame(
+        if candidate is ImportedTypeSymbol imp && imp.OpenDefinition != nil && ClrTypeUtilities.AreSame(
             imp.OpenDefinition,
             openDef
         ) &&
@@ -5406,11 +5582,27 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         let context = CreateImportContext(imageSet, receiverType)
-        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        var curDef = firstDef
-        var curArgs = firstArgs
-        var current TypeSymbol? = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
-        while true {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        // Walk annotation-aware base types so inherited generic base annotations (e.g. `Derived : Base<string?>`
+        // with inherited `T Value`) preserve `#4321` nullability.
+        let levels = List[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
+        if bare != nil && TryGetMetadataDefinitionAndArgs(bare, out _, out _, out _) {
+            for level in GetAnnotatedBaseTypes(imageSet, bare, context) {
+                if TryGetMetadataDefinitionAndArgs(level, out var levelDef, out var levelArgs, out _) {
+                    levels.Add((levelDef, levelArgs))
+                }
+            }
+        } else {
+            levels.Add((firstDef, firstArgs))
+            if firstDef.BaseType is {} firstBase {
+                for level in GetAnnotatedBaseTypes(imageSet, firstBase, context) {
+                    if TryGetMetadataDefinitionAndArgs(level, out var levelDef, out var levelArgs, out _) {
+                        levels.Add((levelDef, levelArgs))
+                    }
+                }
+            }
+        }
+        for (curDef, curArgs) in levels {
             let fields = curDef.GetFields(memberName)
             if !fields.IsEmpty {
                 memberType = MetadataNullability.ApplyFieldType(fields[0], curArgs, context)
@@ -5427,22 +5619,6 @@ internal shared class StatementBinderHandleQueries {
                     return true
                 }
             }
-            let nextBase TypeSymbol? = if current != nil &&
-                TryGetMetadataDefinitionAndArgs(current, out _, out _, out _) {
-                MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, current, context)
-            } else {
-                curDef.BaseType
-            }
-            if nextBase == nil {
-                break
-            }
-            current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nextBase)
-            if current == nil || !visited.Add(current) ||
-                !TryGetMetadataDefinitionAndArgs(current, out var nextDef, out var nextArgs, out _) {
-                break
-            }
-            curDef = nextDef
-            curArgs = nextArgs
         }
         return false
     }
