@@ -177,7 +177,8 @@ class InterpolatedStringHandlerInfo {
             handlerSourceIndex int32,
             argument BoundExpression,
             resolveParameterClrType((int32) -> Type?)? = nil,
-            allowOpenDeferredLambdaPlaceholder bool = false
+            allowOpenDeferredLambdaPlaceholder bool = false,
+            references ReferenceResolver? = nil
         ) bool {
             let peeled = if handlerClrType is {IsByRef: true} byRef {
                 byRef.GetElementType()
@@ -216,7 +217,8 @@ class InterpolatedStringHandlerInfo {
                     out _,
                     allowDeferredLambdaPlaceholder: true,
                     resolveParameterClrType: resolveParameterClrType,
-                    allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder
+                    allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder,
+                    references: references
                 ) != nil
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return false
@@ -297,7 +299,8 @@ class InterpolatedStringHandlerInfo {
             out failure string?,
             allowDeferredLambdaPlaceholder bool = false,
             resolveParameterClrType((int32) -> Type?)? = nil,
-            allowOpenDeferredLambdaPlaceholder bool = false
+            allowOpenDeferredLambdaPlaceholder bool = false,
+            references ReferenceResolver? = nil
         ) InterpolatedStringHandlerInfo? {
             failure = nil
             // Issue #377 sub-item 1: a `[InterpolatedStringHandler]` parameter
@@ -371,7 +374,8 @@ class InterpolatedStringHandlerInfo {
                 out var hasOutBool,
                 forwardedParamTypes: forwardedParamTypes.ToImmutable(),
                 allowDeferredLambdaPlaceholder: allowDeferredLambdaPlaceholder,
-                allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder
+                allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder,
+                references: references
             )
             if constructor == nil {
                 failure = "'${peeled.Name}' has no interpolated-string-handler constructor matching the forwarded arguments"
@@ -780,7 +784,8 @@ class InterpolatedStringHandlerInfo {
             out hasOutBool bool,
             forwardedParamTypes ImmutableArray[Type?] = default(ImmutableArray[Type?]),
             allowDeferredLambdaPlaceholder bool = false,
-            allowOpenDeferredLambdaPlaceholder bool = false
+            allowOpenDeferredLambdaPlaceholder bool = false,
+            references ReferenceResolver? = nil
         ) ConstructorInfo? {
             hasOutBool = false
             var match ConstructorInfo? = nil
@@ -844,9 +849,10 @@ class InterpolatedStringHandlerInfo {
                         }
                         continue
                     }
+                    let argSymbol TypeSymbol? = forwardedArgs[i].Type
                     let argType Type? = BindingAuxHandleQueries.TryGetForwardedArgumentReflectionType(
-                        forwardedArgs[i].Type,
-                        references: nil
+                        argSymbol,
+                        references
                     )
                     if parameterRefKind != RefKind.None &&
                         forwardedRefKinds[i] != RefKind.None &&
@@ -855,22 +861,32 @@ class InterpolatedStringHandlerInfo {
                         break
                     }
                     // Writable reference slots require addresses to writable storage, including another overload's out-bool gate.
+                    let argIsByRef = argSymbol is ByRefTypeSymbol || argType?.IsByRef == true
                     if (parameterRefKind is RefKind.Ref or RefKind.Out) &&
-                        (argType?.IsByRef != true || RefCapabilities.IsReadOnlyStorage(forwardedArgs[i])) {
+                        (!argIsByRef || RefCapabilities.IsReadOnlyStorage(forwardedArgs[i])) {
                         ok = false
                         break
                     }
-                    if argType != nil && ClrOverloadResolution.ClassifyImplicit(
-                        paramType,
-                        argType
-                    ) == ClrOverloadResolution
-                        .ImplicitConversionKind
-                        .None &&
-                        !(
-                        !argType.ContainsGenericParameters &&
-                            !paramType.ContainsGenericParameters &&
-                            ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(paramType) &&
-                            IsSameOpenGenericVarianceConvertible(paramType, argType)
+                    if argType != nil {
+                        if ClrOverloadResolution.ClassifyImplicit(paramType, argType) == ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None &&
+                            !(
+                            !argType.ContainsGenericParameters &&
+                                !paramType.ContainsGenericParameters &&
+                                ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(
+                                paramType
+                            ) &&
+                                IsSameOpenGenericVarianceConvertible(paramType, argType)
+                        ) {
+                            ok = false
+                            break
+                        }
+                    } else if argSymbol != nil && ConversionMetadataHelpers.IsHandleBackedType(argSymbol) &&
+                        !BindingAuxHandleQueries.IsHandleBackedForwardedArgumentCompatible(
+                        argSymbol,
+                        parameter,
+                        parameterRefKind
                     ) {
                         ok = false
                         break

@@ -65,6 +65,7 @@ internal class ConversionClassifier {
     private let memberLookup MemberLookup
 
     internal prop MemberLookup MemberLookup -> memberLookup
+    internal prop References ReferenceResolver? -> binderCtx.References
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
     private let isFormattableStringTargetType(TypeSymbol) -> bool
@@ -1697,7 +1698,8 @@ internal class ConversionClassifier {
                     strict: true,
                     explicitMemberNames: nil,
                     out _,
-                    out var projectionFailure
+                    out var projectionFailure,
+                    binderCtx.References
                 ) &&
                     !string.IsNullOrEmpty(projectionFailure) {
                     Diagnostics.ReportStructuralProjectionFailure(
@@ -6265,7 +6267,8 @@ internal class ConversionClassifier {
             strict,
             explicitNames,
             out var plan,
-            out var failure
+            out var failure,
+            binderCtx.References
         ) ||
             plan is not{} resolvedPlan {
             if expression.Type != TypeSymbol.Error && targetType != TypeSymbol.Error {

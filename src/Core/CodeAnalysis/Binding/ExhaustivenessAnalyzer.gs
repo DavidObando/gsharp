@@ -177,7 +177,8 @@ shared class ExhaustivenessAnalyzer {
         structs ImmutableArray[StructSymbol],
         diagnostics DiagnosticBag,
         consumerAssemblyName string?,
-        canAccessProtected((Type) -> bool)? = nil
+        canAccessProtected((Type) -> bool)? = nil,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)? = nil
     ) {
         if TryGetMissingVariants(
             discriminantType,
@@ -188,7 +189,8 @@ shared class ExhaustivenessAnalyzer {
             consumerAssemblyName,
             canAccessProtected,
             out var discriminantDescription,
-            out var missingNames
+            out var missingNames,
+            canAccessProtectedMetadata
         ) &&
             discriminantDescription != nil {
             diagnostics.ReportSwitchExpressionNotExhaustive(location, discriminantDescription, missingNames)
@@ -218,7 +220,8 @@ shared class ExhaustivenessAnalyzer {
         structs ImmutableArray[StructSymbol],
         diagnostics DiagnosticBag,
         consumerAssemblyName string?,
-        canAccessProtected((Type) -> bool)? = nil
+        canAccessProtected((Type) -> bool)? = nil,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)? = nil
     ) bool {
         if !IsExhaustiveDiscriminant(discriminantType) {
             return false
@@ -230,7 +233,8 @@ shared class ExhaustivenessAnalyzer {
             consumerAssemblyName,
             canAccessProtected,
             out var discriminantDescription,
-            out var missingNames
+            out var missingNames,
+            canAccessProtectedMetadata
         ) &&
             discriminantDescription != nil {
             diagnostics.ReportSwitchStatementNotExhaustive(location, discriminantDescription, missingNames)
@@ -244,7 +248,8 @@ shared class ExhaustivenessAnalyzer {
         unguardedPatterns IEnumerable[BoundPattern?],
         structs ImmutableArray[StructSymbol],
         consumerAssemblyName string? = nil,
-        canAccessProtected((Type) -> bool)? = nil
+        canAccessProtected((Type) -> bool)? = nil,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)? = nil
     ) bool {
         if !IsExhaustiveDiscriminant(discriminantType) {
             return false
@@ -257,7 +262,8 @@ shared class ExhaustivenessAnalyzer {
                 consumerAssemblyName,
                 canAccessProtected,
                 out var discriminantDescription,
-                out _
+                out _,
+                canAccessProtectedMetadata
             ) &&
                 discriminantDescription != nil
         )
@@ -270,7 +276,8 @@ shared class ExhaustivenessAnalyzer {
         consumerAssemblyName string?,
         canAccessProtected((Type) -> bool)?,
         out discriminantDescription string?,
-        out missingNames ImmutableArray[string]
+        out missingNames ImmutableArray[string],
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)? = nil
     ) bool {
         discriminantDescription = nil
         missingNames = ImmutableArray[string].Empty
@@ -440,6 +447,8 @@ shared class ExhaustivenessAnalyzer {
                     metaClosedArgs,
                     coveredTypes,
                     consumerAssemblyName,
+                    canAccessProtected,
+                    canAccessProtectedMetadata,
                     visited,
                     missing,
                     missingSeen

@@ -101,7 +101,11 @@ internal partial class ExpressionBinder {
                     $scope.GetDeclaredStructs(),
                     Diagnostics,
                     $scope.ConsumerAssemblyName,
-                    CanAccessProtectedClrNestedType
+                    CanAccessProtectedClrNestedType,
+                    (declaringDef MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                        declaringDef,
+                        getCurrentFunction()?.ContainingType
+                    )
                 )
             } else {
                 Diagnostics.ReportSwitchExpressionMissingDefault(syntax.SwitchKeyword.Location)
@@ -321,7 +325,11 @@ internal partial class ExpressionBinder {
             ),
             $scope.GetDeclaredStructs(),
             $scope.ConsumerAssemblyName,
-            CanAccessProtectedClrNestedType
+            CanAccessProtectedClrNestedType,
+            (declaringDef MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                declaringDef,
+                getCurrentFunction()?.ContainingType
+            )
         )
         JoinSwitchArmExpressionNarrowingFrames(armExits, boundArmBuilders, unmatchedExit, includeUnmatched)
         if armExitSnapshots.Count > 0 {
@@ -479,7 +487,11 @@ internal partial class ExpressionBinder {
             $scope.GetDeclaredStructs(),
             Diagnostics,
             $scope.ConsumerAssemblyName,
-            CanAccessProtectedClrNestedType
+            CanAccessProtectedClrNestedType,
+            (declaringDef MetadataTypeSymbol) -> DeclarationBinderHandleQueries.HasMetadataFamilyAccess(
+                declaringDef,
+                getCurrentFunction()?.ContainingType
+            )
         )
         Diagnostics.PopPremiseIf(exhaustivenessPushed)
         return BoundSwitchExpression(nil, discriminant, boundArms, resultType)

@@ -105,7 +105,7 @@ internal shared class NativeProtocolSafety {
     internal func ContainsSavedProtocol(type TypeSymbol) bool {
         let memo = memoSaved
         if memo == nil {
-            return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[System.Type]())
+            return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[object]())
         }
         return QueryMemoized(type, true, memo)
     }
@@ -113,7 +113,7 @@ internal shared class NativeProtocolSafety {
     internal func ContainsProtocol(type TypeSymbol) bool {
         let memo = memoAny
         if memo == nil {
-            return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[System.Type]())
+            return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[object]())
         }
         return QueryMemoized(type, false, memo)
     }
@@ -129,7 +129,7 @@ internal shared class NativeProtocolSafety {
         walkVisited = visited
         var found = false
         try {
-            found = ContainsDependency(type, includeStorage, HashSet[TypeSymbol](), HashSet[System.Type]())
+            found = ContainsDependency(type, includeStorage, HashSet[TypeSymbol](), HashSet[object]())
         } finally {
             walkVisited = outer
         }
@@ -175,7 +175,7 @@ internal shared class NativeProtocolSafety {
         type TypeSymbol,
         includeStorage bool,
         seen HashSet[TypeSymbol],
-        importedDelegates HashSet[System.Type]
+        importedDelegates HashSet[object]
     ) bool {
         var type = type
         while true {
@@ -285,7 +285,7 @@ internal shared class NativeProtocolSafety {
             }
             if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(type, out var delegateDef, out _, out _) &&
                 delegateDef.Kinds.IsDelegate &&
-                seen.Add(delegateDef) && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                importedDelegates.Add(delegateDef) && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
                 type,
                 out var metaSignature
             ) &&

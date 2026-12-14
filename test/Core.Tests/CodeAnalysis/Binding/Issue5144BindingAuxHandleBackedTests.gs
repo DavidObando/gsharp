@@ -644,12 +644,508 @@ open class Issue5144BindingAuxHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 6. Round-1 Copilot review regression tests (Findings 1–8)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round1_Finding1_And_Finding5_ExternalClrOverrideResolver_AbstractSlots_And_SymbolicGenericBase() {
+        using let fixture = CSharpFixture(`
+            namespace RefOnlyOverride5144 {
+                public abstract class RemoteAbstractBase {
+                    public abstract int Compute();
+                }
+
+                public abstract class GenericBase<T> {
+                    public abstract T Echo(T value);
+                }
+
+                public abstract class GenericRoot<T> {
+                    public abstract T Produce();
+                }
+
+                public abstract class GenericMid<U> : GenericRoot<System.Collections.Generic.List<U>> {
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let extMod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        // Finding 1: reference-only DLL handle-backed abstract base must report unimplemented slots even with references: nil.
+        let remoteBase = RequireType(extMod, "RefOnlyOverride5144.RemoteAbstractBase")
+        Assert.Null(remoteBase.ClrType)
+        let concreteChild = MakeSourceClass("ConcreteChild5144", importedBase: remoteBase)
+        let missing = ExternalClrOverrideResolver.GetUnimplementedAbstractMembers(concreteChild)
+        Assert.Single(missing)
+        Assert.Equal("RemoteAbstractBase", missing[0].DeclaringTypeName)
+        Assert.Equal("Compute", missing[0].MemberName)
+        Assert.True(ExternalClrOverrideResolver.HasUnimplementedAbstractMembers(concreteChild))
+
+        // Finding 5: constructed metadata base with source-defined type arg must preserve open definition + symbolic substitution.
+        let payload = MakeSourceClass("Payload5144")
+        let genericBaseDef = RequireType(extMod, "RefOnlyOverride5144.GenericBase`1")
+        let genericMidDef = RequireType(extMod, "RefOnlyOverride5144.GenericMid`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                genericBaseDef,
+                ImmutableArray.Create[TypeSymbol](payload),
+                out var genericBasePayload,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                genericBaseDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var genericBaseInt,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                genericMidDef,
+                ImmutableArray.Create[TypeSymbol](payload),
+                out var genericMidPayload,
+                ctx
+            )
+        )
+        Assert.Null(genericBasePayload.ClrType)
+        Assert.True(BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(genericBasePayload))
+        Assert.False(BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(genericBaseInt))
+
+        let derived = MakeSourceClass("DerivedFromGeneric5144", importedBase: genericBasePayload)
+        let echoParam = ParameterSymbol("value", payload)
+        let matchEcho = ExternalClrOverrideResolver.FindMethod(
+            derived,
+            "Echo",
+            ImmutableArray.Create(echoParam),
+            payload,
+            RefKind.None,
+            ImmutableArray[TypeParameterSymbol].Empty,
+            Accessibility.Public,
+            isAsync: false,
+            isAsyncVoid: false,
+            isValueTask: false,
+            isSuspending: false,
+            resolver
+        )
+        Assert.NotNull(matchEcho.Member)
+        Assert.Equal("Echo", matchEcho.Member!!.Name)
+
+        // Multi-level generic hierarchy GenericMid[Payload] : GenericRoot[List[Payload]]
+        let derivedMid = MakeSourceClass("DerivedMid5144", importedBase: genericMidPayload)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](payload),
+                out var listPayload,
+                ctx
+            )
+        )
+        let matchProduce = ExternalClrOverrideResolver.FindMethod(
+            derivedMid,
+            "Produce",
+            ImmutableArray[ParameterSymbol].Empty,
+            listPayload,
+            RefKind.None,
+            ImmutableArray[TypeParameterSymbol].Empty,
+            Accessibility.Public,
+            isAsync: false,
+            isAsyncVoid: false,
+            isValueTask: false,
+            isSuspending: false,
+            resolver
+        )
+        Assert.NotNull(matchProduce.Member)
+        Assert.Equal("Produce", matchProduce.Member!!.Name)
+    }
+
+    @Fact
+    func Round1_Finding2_NativeProtocolSafety_Inspects_NonGeneric_Metadata_Delegate_Invoke() {
+        let img = BuildNativeProtoDelegateImage("NativeProtoDel5144")
+        let set = BuildImageSetWithCustomImages(img)
+        let mod = set.FindModule("NativeProtoDel5144")!!
+
+        let markedDel = RequireType(mod, "NativeProtoDel5144.NonGenericCallback")
+        let plainDel = RequireType(mod, "NativeProtoDel5144.PlainCallback")
+        Assert.Null(markedDel.ClrType)
+        Assert.True(markedDel.Kinds.IsDelegate)
+
+        // Non-generic metadata delegate must inspect its Invoke signature even though ContainsDependency added it to seen.
+        Assert.True(NativeProtocolSafety.ContainsSavedProtocol(markedDel))
+        Assert.False(NativeProtocolSafety.ContainsSavedProtocol(plainDel))
+    }
+
+    @Fact
+    func Round1_Finding3_And_Finding4_Metadata_ClosedHierarchy_Unification_And_ProtectedNested_Access() {
+        using let fixture = CSharpFixture(`
+            namespace System.Runtime.CompilerServices {
+                [System.AttributeUsage(System.AttributeTargets.Class, Inherited = false)]
+                public sealed class IsClosedTypeAttribute : System.Attribute { }
+            }
+
+            namespace ClosedHier5144 {
+                [System.Runtime.CompilerServices.IsClosedType]
+                public abstract class GenericClosed<T> { }
+
+                public sealed class ArrLeaf<V> : GenericClosed<V[]> { }
+                public sealed class IntLeaf : GenericClosed<int> { }
+
+                [System.Runtime.CompilerServices.IsClosedType]
+                public abstract class OuterClosed {
+                    public sealed class PublicLeaf : OuterClosed { }
+
+                    [System.Runtime.CompilerServices.IsClosedType]
+                    protected abstract class ProtectedMid : OuterClosed { }
+
+                    protected sealed class ProtectedGrandChild : ProtectedMid { }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let ctx = CompilationImportContext(set)
+
+        // Finding 3: ArrLeaf<V> : GenericClosed<V[]> unified against GenericClosed<[]int32> -> ArrLeaf<int32>; IntLeaf -> Impossible.
+        let genericClosedDef = RequireType(mod, "ClosedHier5144.GenericClosed`1")
+        let arrLeafDef = RequireType(mod, "ClosedHier5144.ArrLeaf`1")
+        let intLeafDef = RequireType(mod, "ClosedHier5144.IntLeaf")
+        let intSlice = SliceTypeSymbol.Get(TypeSymbol.Int32)
+
+        Assert.Equal(
+            BindingAuxHandleQueries.MetadataClosedUnifyStatus.Matched,
+            BindingAuxHandleQueries.TryInstantiateMetadataDerivedForBase(
+                arrLeafDef,
+                ImmutableArray.Create[TypeSymbol](intSlice),
+                out var unifiedArrArgs
+            )
+        )
+        Assert.Single(unifiedArrArgs)
+        Assert.Equal(TypeSymbol.Int32, unifiedArrArgs[0])
+
+        Assert.Equal(
+            BindingAuxHandleQueries.MetadataClosedUnifyStatus.Impossible,
+            BindingAuxHandleQueries.TryInstantiateMetadataDerivedForBase(
+                intLeafDef,
+                ImmutableArray.Create[TypeSymbol](intSlice),
+                out _
+            )
+        )
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                genericClosedDef,
+                ImmutableArray.Create[TypeSymbol](intSlice),
+                out var closedOfIntSlice,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                arrLeafDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var arrLeafInt,
+                ctx
+            )
+        )
+        let dummySyntax = SyntaxTree.Parse(SourceText.From("package Closed5144\n", "closed5144.gs")).Root
+        let coveredArr = []BoundPattern? {
+            BoundTypePattern(dummySyntax, closedOfIntSlice, arrLeafInt, LocalVariableSymbol("_", true, arrLeafInt))
+        }
+        Assert.True(
+            ExhaustivenessAnalyzer.CoversAllVariants(closedOfIntSlice, coveredArr, ImmutableArray[StructSymbol].Empty)
+        )
+
+        // Finding 4: protected nested intermediate closed class must be descendable when caller has family access.
+        let outerClosed = RequireType(mod, "ClosedHier5144.OuterClosed")
+        let publicLeaf = RequireType(mod, "ClosedHier5144.OuterClosed+PublicLeaf")
+        let grandChild = RequireType(mod, "ClosedHier5144.OuterClosed+ProtectedGrandChild")
+        let coveredOuter = []BoundPattern? {
+            BoundTypePattern(dummySyntax, outerClosed, publicLeaf, LocalVariableSymbol("_", true, publicLeaf)),
+            BoundTypePattern(dummySyntax, outerClosed, grandChild, LocalVariableSymbol("_", true, grandChild))
+        }
+        // Outside subclass: ProtectedMid is inaccessible, so switch is NOT exhaustive.
+        Assert.False(
+            ExhaustivenessAnalyzer.CoversAllVariants(
+                outerClosed,
+                coveredOuter,
+                ImmutableArray[StructSymbol].Empty,
+                consumerAssemblyName: "OtherAssembly",
+                canAccessProtected: nil,
+                canAccessProtectedMetadata: (_ MetadataTypeSymbol) -> false
+            )
+        )
+        // Inside subclass of OuterClosed: ProtectedMid IS accessible, so covering PublicLeaf + ProtectedGrandChild IS exhaustive.
+        Assert.True(
+            ExhaustivenessAnalyzer.CoversAllVariants(
+                outerClosed,
+                coveredOuter,
+                ImmutableArray[StructSymbol].Empty,
+                consumerAssemblyName: "OtherAssembly",
+                canAccessProtected: nil,
+                canAccessProtectedMetadata: (decl MetadataTypeSymbol) -> MetadataTypeSymbolQueries.AreSameDefinition(
+                    decl,
+                    outerClosed
+                )
+            )
+        )
+    }
+
+    @Fact
+    func Round1_Finding6_InterpolatedStringHandler_ReferenceOnly_HandleBacked_ForwardedArg() {
+        using let refOnlyTagFixture = CSharpFixture(`
+            namespace RefOnlyTag5144 {
+                public sealed class RemoteTag { }
+            }
+        `)
+        using let handlerFixture = CSharpFixture(`
+            using System.Runtime.CompilerServices;
+
+            namespace HandlerHost5144 {
+                [InterpolatedStringHandler]
+                public ref struct ObjectTagHandler {
+                    public ObjectTagHandler(int literalLength, int formattedCount, object tag) { }
+                    public void AppendLiteral(string s) { }
+                }
+
+                [InterpolatedStringHandler]
+                public ref struct StringTagHandler {
+                    public StringTagHandler(int literalLength, int formattedCount, string tag) { }
+                    public void AppendLiteral(string s) { }
+                }
+
+                [InterpolatedStringHandler]
+                public ref struct RefIntHandler {
+                    public RefIntHandler(int literalLength, int formattedCount, ref int count) { }
+                    public void AppendLiteral(string s) { }
+                }
+
+                public static class Logger {
+                    public static void LogObj(object tag, [InterpolatedStringHandlerArgument("tag")] ObjectTagHandler h) { }
+                    public static void LogStr(string tag, [InterpolatedStringHandlerArgument("tag")] StringTagHandler h) { }
+                    public static void LogRef(ref int count, [InterpolatedStringHandlerArgument("count")] RefIntHandler h) { }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{refOnlyTagFixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let tagMod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(refOnlyTagFixture.AssemblyPath)
+        )
+        let remoteTag = RequireType(tagMod, "RefOnlyTag5144.RemoteTag")
+        Assert.Null(remoteTag.ClrType)
+
+        let handlerAsm = Assembly.LoadFrom(handlerFixture.AssemblyPath)
+        let loggerType = handlerAsm.GetType("HandlerHost5144.Logger", throwOnError: true)!!
+        let objMethod = loggerType.GetMethod("LogObj")!!
+        let strMethod = loggerType.GetMethod("LogStr")!!
+        let refMethod = loggerType.GetMethod("LogRef")!!
+        let objParams = objMethod.GetParameters()
+        let strParams = strMethod.GetParameters()
+        let refParams = refMethod.GetParameters()
+
+        let remoteTagVar = LocalVariableSymbol("tag", isReadOnly: true, remoteTag)
+        let remoteTagExpr = BoundVariableExpression(nil, remoteTagVar)
+        let dummyHandlerArg = BoundErrorExpression(nil)
+
+        // By-value handle-backed RemoteTag with references: nil -> accepted for object, REJECTED for string!
+        let objInfo = InterpolatedStringHandlerInfo.TryCreate(
+            objParams[1].ParameterType,
+            objParams[1],
+            objParams,
+            ImmutableArray.Create[BoundExpression](remoteTagExpr, dummyHandlerArg),
+            receiver: nil,
+            out _
+        )
+        Assert.NotNull(objInfo)
+
+        let strInfo = InterpolatedStringHandlerInfo.TryCreate(
+            strParams[1].ParameterType,
+            strParams[1],
+            strParams,
+            ImmutableArray.Create[BoundExpression](remoteTagExpr, dummyHandlerArg),
+            receiver: nil,
+            out _
+        )
+        Assert.Null(strInfo)
+
+        // By-ref handle-backed int32 with references: nil -> accepted for ref int!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let metaInt = RequireType(coreLib, "System.Int32")
+        let countVar = LocalVariableSymbol("count", isReadOnly: false, metaInt)
+        let countAddr = BoundAddressOfExpression(nil, BoundVariableExpression(nil, countVar))
+        let refInfo = InterpolatedStringHandlerInfo.TryCreate(
+            refParams[1].ParameterType,
+            refParams[1],
+            refParams,
+            ImmutableArray.Create[BoundExpression](countAddr, dummyHandlerArg),
+            receiver: nil,
+            out _
+        )
+        Assert.NotNull(refInfo)
+    }
+
+    @Fact
+    func Round1_Finding7_StructuralProjection_ReferenceOnly_HandleBacked_Source_And_Target() {
+        using let fixture = CSharpFixture(`
+            namespace RefOnlyProj5144 {
+                public sealed class RemoteSource {
+                    public int X;
+                    public string Label { get; set; }
+                }
+
+                public sealed class RemoteTarget {
+                    public RemoteTarget() { }
+                    public int X;
+                    public string Label { get; set; }
+                }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let remoteSrc = RequireType(mod, "RefOnlyProj5144.RemoteSource")
+        let remoteTgt = RequireType(mod, "RefOnlyProj5144.RemoteTarget")
+        Assert.Null(remoteSrc.ClrType)
+        Assert.Null(remoteTgt.ClrType)
+
+        // Works even with references: nil (pure metadata fallback for Conversion.Classify / CanProject)!
+        Assert.True(StructuralProjectionPlanner.CanProject(remoteSrc, remoteTgt))
+        Assert.True(
+            StructuralProjectionPlanner.TryCreate(
+                remoteSrc,
+                remoteTgt,
+                strict: true,
+                explicitMemberNames: nil,
+                out var planNoRef,
+                out var failNoRef
+            )
+        )
+        Assert.Null(failNoRef)
+        Assert.NotNull(planNoRef)
+        Assert.Equal(2, planNoRef.InitializerSlots.Length)
+
+        // Also works with active ReferenceResolver threaded through!
+        Assert.True(
+            StructuralProjectionPlanner.TryCreate(
+                remoteSrc,
+                remoteTgt,
+                strict: true,
+                explicitMemberNames: nil,
+                out var planWithRef,
+                out var failWithRef,
+                resolver
+            )
+        )
+        Assert.Null(failWithRef)
+        Assert.NotNull(planWithRef)
+        Assert.NotNull(planWithRef.Construction.ClrConstructor)
+        Assert.Equal(2, planWithRef.InitializerSlots.Length)
+    }
+
+    @Fact
+    func Round1_Finding8_VariadicCarriers_Uses_ConversionClassifier_References_For_ReferenceOnly_Widget() {
+        using let fixture = CSharpFixture(`
+            namespace RefOnlyVar5144 {
+                public sealed class RemoteWidget { }
+            }
+        `)
+        using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let mod = set.Modules.Single(
+            (m MetadataModule) -> m.Identity.Name == Path.GetFileNameWithoutExtension(fixture.AssemblyPath)
+        )
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let remoteWidget = RequireType(mod, "RefOnlyVar5144.RemoteWidget")
+        Assert.Null(remoteWidget.ClrType)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](remoteWidget),
+                out var listOfWidget
+            )
+        )
+        Assert.Null(listOfWidget.ClrType)
+
+        // End-to-end compile with a variadic List[RemoteWidget] parameter in handles mode.
+        let source = `
+            package VarCarrier5144
+            import System.Collections.Generic
+            import RefOnlyVar5144
+
+            func CountWidgets(ws ...List[RemoteWidget]) int32 {
+                return ws.Count
+            }
+
+            func Run(a RemoteWidget, b RemoteWidget) int32 {
+                return CountWidgets(a, b)
+            }
+        `
+        let tree = SyntaxTree.Parse(SourceText.From(source, "var_carrier_5144.gs"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        using let stream = MemoryStream()
+        let result = compilation.Emit(
+            peStream: stream,
+            pdbStream: nil,
+            refStream: nil,
+            assemblyName: "VarCarrier5144",
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.True(
+            result.Success,
+            string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
     shared {
         private let DotClrTypePattern Regex = Regex("\\.ClrType\\b", RegexOptions.Compiled)
         private let PatternClrTypePattern Regex = Regex("\\bClrType\\s*:", RegexOptions.Compiled)
+
+        private func MakeSourceClass(name string, importedBase TypeSymbol? = nil) StructSymbol {
+            let tree = SyntaxTree.Parse(SourceText.From("package Test5144\nclass $name {}", "test.gs"))
+            let decl = tree.Root.Members.OfType[StructDeclarationSyntax]().First()
+            let sym = StructSymbol(
+                name,
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                decl,
+                "Test5144",
+                isData: false,
+                isInline: false,
+                isClass: true
+            )
+            if importedBase != nil {
+                sym.SetImportedBaseType(importedBase)
+            }
+            return sym
+        }
 
         private func HandleResolver() ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -749,6 +1245,92 @@ open class Issue5144BindingAuxHandleBackedTests {
                 MetadataTokens.MethodDefinitionHandle(1)
             )
             return (mb, runtimeRef, objRef)
+        }
+
+        private func BuildNativeProtoDelegateImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, _) = InitBuilder(assemblyName)
+            let multicastRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("MulticastDelegate")
+            )
+            let cfrRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Runtime.CompilerServices"),
+                mb.GetOrAddString("CompilerFeatureRequiredAttribute")
+            )
+            let cfrCtorSig = BlobBuilder()
+            BlobEncoder(cfrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().String()
+            )
+            let cfrCtor = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(cfrCtorSig))
+
+            // 1. IMarkedProto carrying [CompilerFeatureRequired("GSharp.NativeProtocols.CoreV1")]
+            let markedProto = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("NativeProtoDel5144"),
+                mb.GetOrAddString("IMarkedProto"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let cfrBlob = BlobBuilder()
+            cfrBlob.WriteUInt16(0x0001)
+            cfrBlob.WriteSerializedString("GSharp.NativeProtocols.CoreV1")
+            cfrBlob.WriteUInt16(0)
+            let _ = mb.AddCustomAttribute(markedProto, cfrCtor, mb.GetOrAddBlob(cfrBlob))
+
+            // 2. NonGenericCallback : MulticastDelegate { void Invoke(IMarkedProto p) }
+            let markedInvokeSig = BlobBuilder()
+            BlobEncoder(markedInvokeSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(markedProto, isValueType: false)
+            )
+            let mMarkedInvoke = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodImplAttributes.Runtime,
+                mb.GetOrAddString("Invoke"),
+                mb.GetOrAddBlob(markedInvokeSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed,
+                mb.GetOrAddString("NativeProtoDel5144"),
+                mb.GetOrAddString("NonGenericCallback"),
+                multicastRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                mMarkedInvoke
+            )
+
+            // 3. PlainCallback : MulticastDelegate { void Invoke(int x) }
+            let plainInvokeSig = BlobBuilder()
+            BlobEncoder(plainInvokeSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let mPlainInvoke = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+                MethodImplAttributes.Runtime,
+                mb.GetOrAddString("Invoke"),
+                mb.GetOrAddBlob(plainInvokeSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed,
+                mb.GetOrAddString("NativeProtoDel5144"),
+                mb.GetOrAddString("PlainCallback"),
+                multicastRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                mPlainInvoke
+            )
+
+            return SerializePe(mb)
         }
 
         private func BuildUnsignedFrameworkSpoofImage(assemblyName string)[]uint8 {

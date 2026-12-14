@@ -140,6 +140,7 @@ internal shared class VariadicCarriers {
         packedArray BoundExpression,
         references ReferenceResolver? = nil
     ) BoundExpression {
+        let effectiveReferences = references ?? conversions.References
         switch GetCarrierKind(carrierType) {
             case CarrierKind.Array {
                 return packedArray
@@ -160,7 +161,7 @@ internal shared class VariadicCarriers {
                     carrierType,
                     packedArray,
                     (clr Type, elementClr Type) -> clr.GetConstructor([]Type{ResolveEnumerableOf(clr, elementClr)}),
-                    references
+                    effectiveReferences
                 )
             }
             case CarrierKind.Span {
@@ -170,7 +171,7 @@ internal shared class VariadicCarriers {
                     carrierType,
                     packedArray,
                     (clr Type, elementClr Type) -> clr.GetConstructor([]Type{elementClr.MakeArrayType()}),
-                    references
+                    effectiveReferences
                 )
             }
             default {

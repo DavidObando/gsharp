@@ -1218,12 +1218,22 @@ internal shared class BindingAuxHandleQueries {
         return false
     }
 
-    /// Collects missing direct/transitive closed subtypes for a handle-backed `[IsClosedType]` hierarchy.
+    internal enum MetadataClosedUnifyStatus {
+        Matched,
+        Impossible,
+        Unspeakable
+    }
+
+    /// Collects missing direct/transitive closed subtypes for a handle-backed `[IsClosedType]` hierarchy,
+    /// unifying each derived type's declared base signature against [`currentArgs`](paramref) and honoring
+    /// both internal (`InternalsVisibleTo`) and protected (family) nested-type visibility.
     internal func CollectMissingMetadataClosedSubtypes(
         currentDef MetadataTypeSymbol,
         currentArgs ImmutableArray[TypeSymbol],
         coveredTypes List[TypeSymbol],
         consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)?,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)?,
         visited HashSet[MetadataTypeSymbol],
         missing List[string],
         missingSeen HashSet[string]
@@ -1261,21 +1271,24 @@ internal shared class BindingAuxHandleQueries {
         }
         var possibleCount = 0
         for derivedDef in directDerived {
-            let derivedArgs = if derivedDef.GenericParameters.IsEmpty {
-                ImmutableArray[TypeSymbol].Empty
-            } else if derivedDef.GenericParameters.Length == currentArgs.Length {
-                currentArgs
-            } else {
-                // Uninstantiated open generic derived type with mismatched arity cannot be checked cleanly.
+            let status = TryInstantiateMetadataDerivedForBase(derivedDef, currentArgs, out var derivedArgs)
+            if status == MetadataClosedUnifyStatus.Impossible {
+                continue
+            }
+            possibleCount++
+            if status == MetadataClosedUnifyStatus.Unspeakable {
                 let derivedName = FormatMetadataClosedDefinitionName(derivedDef)
                 if missingSeen.Add(derivedName) {
                     missing.Add(derivedName)
                 }
-                possibleCount++
                 continue
             }
-            possibleCount++
-            if !IsMetadataTypeAccessible(derivedDef, consumerAssemblyName) {
+            if !IsMetadataTypeAccessible(
+                derivedDef,
+                consumerAssemblyName,
+                canAccessProtected,
+                canAccessProtectedMetadata
+            ) {
                 let formatted = FormatMetadataClosedTypeName(derivedDef, derivedArgs)
                 if missingSeen.Add(formatted) {
                     missing.Add(formatted)
@@ -1287,6 +1300,8 @@ internal shared class BindingAuxHandleQueries {
                 derivedArgs,
                 coveredTypes,
                 consumerAssemblyName,
+                canAccessProtected,
+                canAccessProtectedMetadata,
                 visited,
                 missing,
                 missingSeen
@@ -1301,23 +1316,283 @@ internal shared class BindingAuxHandleQueries {
         }
     }
 
-    private func IsMetadataTypeAccessible(definition MetadataTypeSymbol, consumerAssemblyName string?) bool {
+    /// Unifies [`derivedDef`](paramref)'s declared base-type construction against [`baseArgs`](paramref),
+    /// returning `Matched` with instantiated derived arguments, `Impossible` when incompatible, or
+    /// `Unspeakable` when a derived type parameter is unconstrained or meets an uncertain type.
+    internal func TryInstantiateMetadataDerivedForBase(
+        derivedDef MetadataTypeSymbol,
+        baseArgs ImmutableArray[TypeSymbol],
+        out derivedArgs ImmutableArray[TypeSymbol]
+    ) MetadataClosedUnifyStatus {
+        derivedArgs = ImmutableArray[TypeSymbol].Empty
+        let derivedParams = derivedDef.TypeParameters
+        let derivedArity = derivedParams.Length
+        if baseArgs.IsDefaultOrEmpty {
+            if derivedArity == 0 {
+                return MetadataClosedUnifyStatus.Matched
+            }
+            return MetadataClosedUnifyStatus.Unspeakable
+        }
+        let baseSpec = derivedDef.BaseType
+        if baseSpec == nil {
+            return MetadataClosedUnifyStatus.Unspeakable
+        }
+        let bareBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(baseSpec)
+        if bareBase is not ConstructedMetadataTypeSymbol baseCon || baseCon.TypeArguments.Length != baseArgs.Length {
+            return MetadataClosedUnifyStatus.Impossible
+        }
+        let bindings = [derivedArity]TypeSymbol?
+        var combined = MetadataClosedUnifyStatus.Matched
+        for var i = 0; i < baseCon.TypeArguments.Length; i++ {
+            let outcome = UnifyMetadataClosedArg(
+                baseCon.TypeArguments[i],
+                baseArgs[i],
+                derivedParams,
+                bindings,
+                depth: 0
+            )
+            if outcome == MetadataClosedUnifyStatus.Impossible {
+                return MetadataClosedUnifyStatus.Impossible
+            }
+            if outcome == MetadataClosedUnifyStatus.Unspeakable {
+                combined = MetadataClosedUnifyStatus.Unspeakable
+            }
+        }
+        if combined != MetadataClosedUnifyStatus.Matched {
+            return combined
+        }
+        let resultArgs = ImmutableArray.CreateBuilder[TypeSymbol](derivedArity)
+        for var i = 0; i < derivedArity; i++ {
+            if bindings[i] is not{} bound {
+                return MetadataClosedUnifyStatus.Unspeakable
+            }
+            resultArgs.Add(bound)
+        }
+        derivedArgs = resultArgs.MoveToImmutable()
+        return MetadataClosedUnifyStatus.Matched
+    }
+
+    private func UnifyMetadataClosedArg(
+        pattern TypeSymbol,
+        actual TypeSymbol,
+        derivedParams ImmutableArray[TypeParameterSymbol],
+        bindings[]TypeSymbol?,
+        depth int32
+    ) MetadataClosedUnifyStatus {
+        if depth > 32 {
+            return MetadataClosedUnifyStatus.Unspeakable
+        }
+        let pat = DeclarationBinderHandleQueries.UnwrapModifiersAndPlatformKeepingStatedNullable(pattern) ?? pattern
+        let act = DeclarationBinderHandleQueries.UnwrapModifiersAndPlatformKeepingStatedNullable(actual) ?? actual
+        if pat is TypeParameterSymbol patTp {
+            let ordinal = FindDerivedTypeParameterOrdinal(derivedParams, patTp)
+            if ordinal >= 0 {
+                if bindings[ordinal] is not{} existing {
+                    bindings[ordinal] = act
+                    return MetadataClosedUnifyStatus.Matched
+                }
+                if ConversionMetadataHelpers.AreSameTypeIdentity(existing, act) {
+                    return MetadataClosedUnifyStatus.Matched
+                }
+                if ContainsUncertainClosedType(existing) || ContainsUncertainClosedType(act) {
+                    return MetadataClosedUnifyStatus.Unspeakable
+                }
+                return MetadataClosedUnifyStatus.Impossible
+            }
+        }
+        if act is TypeParameterSymbol {
+            return MetadataClosedUnifyStatus.Unspeakable
+        }
+        let patIsValueNullable = ConversionMetadataHelpers.TryGetValueNullableUnderlying(pat, out var patNullElem)
+        let actIsValueNullable = ConversionMetadataHelpers.TryGetValueNullableUnderlying(act, out var actNullElem)
+        if patIsValueNullable || actIsValueNullable {
+            if !patIsValueNullable || !actIsValueNullable || patNullElem == nil || actNullElem == nil {
+                return MetadataClosedUnifyStatus.Impossible
+            }
+            return UnifyMetadataClosedArg(patNullElem, actNullElem, derivedParams, bindings, depth + 1)
+        }
+        if pat.TryGetStatedNullableUnderlying(out var patRefNull) {
+            return UnifyMetadataClosedArg(patRefNull, act, derivedParams, bindings, depth + 1)
+        }
+        if act.TryGetStatedNullableUnderlying(out var actRefNull) {
+            return UnifyMetadataClosedArg(pat, actRefNull, derivedParams, bindings, depth + 1)
+        }
+        if ConversionMetadataHelpers.TryGetArrayShape(pat, out var patRank, out var patIsSz, out var patElem) &&
+            patElem != nil {
+            if !ConversionMetadataHelpers.TryGetArrayShape(act, out var actRank, out var actIsSz, out var actElem) ||
+                actElem == nil ||
+                patRank != actRank ||
+                patIsSz != actIsSz {
+                return MetadataClosedUnifyStatus.Impossible
+            }
+            return UnifyMetadataClosedArg(patElem, actElem, derivedParams, bindings, depth + 1)
+        }
+        if DeclarationBinderHandleQueries.TryGetTupleShape(pat, out var patTupleElems) &&
+            DeclarationBinderHandleQueries.TryGetTupleShape(act, out var actTupleElems) {
+            if patTupleElems.Length != actTupleElems.Length {
+                return MetadataClosedUnifyStatus.Impossible
+            }
+            var tupleCombined = MetadataClosedUnifyStatus.Matched
+            for var i = 0; i < patTupleElems.Length; i++ {
+                let outcome = UnifyMetadataClosedArg(
+                    patTupleElems[i],
+                    actTupleElems[i],
+                    derivedParams,
+                    bindings,
+                    depth + 1
+                )
+                if outcome == MetadataClosedUnifyStatus.Impossible {
+                    return MetadataClosedUnifyStatus.Impossible
+                }
+                if outcome == MetadataClosedUnifyStatus.Unspeakable {
+                    tupleCombined = MetadataClosedUnifyStatus.Unspeakable
+                }
+            }
+            return tupleCombined
+        }
+        if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(pat, out var patDef, out var patArgs, out _) {
+            if !patArgs.IsDefaultOrEmpty {
+                if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    act,
+                    out var actDef,
+                    out var actArgs,
+                    out _
+                ) {
+                    if !MetadataTypeSymbolQueries.AreSameDefinition(patDef, actDef) ||
+                        patArgs.Length != actArgs.Length {
+                        return MetadataClosedUnifyStatus.Impossible
+                    }
+                    var combined = MetadataClosedUnifyStatus.Matched
+                    for var i = 0; i < patArgs.Length; i++ {
+                        let outcome = UnifyMetadataClosedArg(patArgs[i], actArgs[i], derivedParams, bindings, depth + 1)
+                        if outcome == MetadataClosedUnifyStatus.Impossible {
+                            return MetadataClosedUnifyStatus.Impossible
+                        }
+                        if outcome == MetadataClosedUnifyStatus.Unspeakable {
+                            combined = MetadataClosedUnifyStatus.Unspeakable
+                        }
+                    }
+                    return combined
+                }
+                if act is ImportedTypeSymbol actImported &&
+                    actImported.OpenDefinition is {} actOpen &&
+                    actImported.TypeArguments.Length == patArgs.Length &&
+                    ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(patDef, actOpen) {
+                    var combined = MetadataClosedUnifyStatus.Matched
+                    for var i = 0; i < patArgs.Length; i++ {
+                        let outcome = UnifyMetadataClosedArg(
+                            patArgs[i],
+                            actImported.TypeArguments[i],
+                            derivedParams,
+                            bindings,
+                            depth + 1
+                        )
+                        if outcome == MetadataClosedUnifyStatus.Impossible {
+                            return MetadataClosedUnifyStatus.Impossible
+                        }
+                        if outcome == MetadataClosedUnifyStatus.Unspeakable {
+                            combined = MetadataClosedUnifyStatus.Unspeakable
+                        }
+                    }
+                    return combined
+                }
+                return MetadataClosedUnifyStatus.Impossible
+            }
+        }
+        return if ConversionMetadataHelpers.AreSameTypeIdentity(pat, act) {
+            MetadataClosedUnifyStatus.Matched
+        } else {
+            MetadataClosedUnifyStatus.Impossible
+        }
+    }
+
+    private func FindDerivedTypeParameterOrdinal(
+        derivedParams ImmutableArray[TypeParameterSymbol],
+        candidate TypeParameterSymbol
+    ) int32 {
+        for var i = 0; i < derivedParams.Length; i++ {
+            if object.ReferenceEquals(derivedParams[i], candidate) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    private func ContainsUncertainClosedType(type TypeSymbol) bool -> ContainsUncertainClosedTypeCore(type, depth: 0)
+
+    private func ContainsUncertainClosedTypeCore(type TypeSymbol, depth int32) bool {
+        if depth > 32 {
+            return true
+        }
+        let bare = DeclarationBinderHandleQueries.UnwrapModifiersAndPlatformKeepingStatedNullable(type) ?? type
+        if bare is TypeParameterSymbol {
+            return true
+        }
+        for elem in bare.GetElementPositions() {
+            if ContainsUncertainClosedTypeCore(elem, depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsMetadataTypeAccessible(
+        definition MetadataTypeSymbol,
+        consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)?,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)?
+    ) bool {
         var current MetadataTypeSymbol? = definition
         for var depth = 0; current != nil && depth < MaxHierarchyDepth; depth++ {
             let visibility = current.Attributes & TypeAttributes.VisibilityMask
-            if current.EnclosingType != nil {
+            if current.EnclosingType is {} enclosing {
                 if visibility == TypeAttributes.NestedPublic {
-                    current = current.EnclosingType
+                    current = enclosing
                     continue
                 }
-                if visibility == TypeAttributes.NestedAssembly || visibility == TypeAttributes.NestedFamORAssem {
+                if visibility == TypeAttributes.NestedAssembly {
                     if !string.IsNullOrEmpty(consumerAssemblyName) && current.Module.GrantsInternalAccessTo(
                         consumerAssemblyName
                     ) {
-                        current = current.EnclosingType
+                        current = enclosing
                         continue
                     }
                     return false
+                }
+                if visibility == TypeAttributes.NestedFamily {
+                    if !HasProtectedAccessToMetadataType(enclosing, canAccessProtected, canAccessProtectedMetadata) {
+                        return false
+                    }
+                    current = enclosing
+                    continue
+                }
+                if visibility == TypeAttributes.NestedFamORAssem {
+                    let hasInternal = !string.IsNullOrEmpty(consumerAssemblyName) &&
+                        current.Module.GrantsInternalAccessTo(consumerAssemblyName)
+                    let hasFamily = HasProtectedAccessToMetadataType(
+                        enclosing,
+                        canAccessProtected,
+                        canAccessProtectedMetadata
+                    )
+                    if !hasInternal && !hasFamily {
+                        return false
+                    }
+                    current = enclosing
+                    continue
+                }
+                if visibility == TypeAttributes.NestedFamANDAssem {
+                    let hasInternal = !string.IsNullOrEmpty(consumerAssemblyName) &&
+                        current.Module.GrantsInternalAccessTo(consumerAssemblyName)
+                    let hasFamily = HasProtectedAccessToMetadataType(
+                        enclosing,
+                        canAccessProtected,
+                        canAccessProtectedMetadata
+                    )
+                    if !hasInternal || !hasFamily {
+                        return false
+                    }
+                    current = enclosing
+                    continue
                 }
                 return false
             }
@@ -1329,6 +1604,101 @@ internal shared class BindingAuxHandleQueries {
             )
         }
         return false
+    }
+
+    private func HasProtectedAccessToMetadataType(
+        declaringDef MetadataTypeSymbol,
+        canAccessProtected((Type) -> bool)?,
+        canAccessProtectedMetadata((MetadataTypeSymbol) -> bool)?
+    ) bool {
+        if canAccessProtectedMetadata != nil {
+            return canAccessProtectedMetadata(declaringDef)
+        }
+        if canAccessProtected != nil && MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+            declaringDef,
+            references: nil,
+            out var declaringClr
+        ) {
+            return canAccessProtected(declaringClr)
+        }
+        return false
+    }
+
+    /// Tells whether [`type`](paramref) contains a source-defined type, type parameter, fixed-length array,
+    /// or structural function argument that would be erased to `System.Object` if closed as a reflection `Type`.
+    internal func HasSubstitutableOrFixedArrayArgument(type TypeSymbol?) bool ->
+    HasSubstitutableOrFixedArrayArgumentCore(type, depth: 0)
+
+    private func HasSubstitutableOrFixedArrayArgumentCore(type TypeSymbol?, depth int32) bool {
+        if type == nil || depth > 32 {
+            return depth > 32
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        if bare is ArrayTypeSymbol || bare is TypeParameterSymbol || bare is FunctionTypeSymbol {
+            return true
+        }
+        if bare is StructSymbol structSym && !MetadataTypeSymbolQueries.IsImportedAggregate(structSym) {
+            return true
+        }
+        if bare is InterfaceSymbol || bare is EnumSymbol || bare is DelegateTypeSymbol {
+            return true
+        }
+        if bare is ImportedTypeSymbol imported &&
+            (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
+            return true
+        }
+        if bare is ConstructedMetadataTypeSymbol constructed {
+            for arg in constructed.TypeArguments {
+                if HasSubstitutableOrFixedArrayArgumentCore(arg, depth + 1) {
+                    return true
+                }
+            }
+            return false
+        }
+        for elem in bare.GetElementPositions() {
+            if HasSubstitutableOrFixedArrayArgumentCore(elem, depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Validates a handle-backed forwarded argument type symbol against a handler constructor parameter
+    /// when reflection resolution is unavailable (e.g., reference-only DLLs with no `ReferenceResolver`).
+    internal func IsHandleBackedForwardedArgumentCompatible(
+        argSymbol TypeSymbol,
+        parameter ParameterInfo,
+        parameterRefKind RefKind
+    ) bool {
+        let paramType = parameter.ParameterType
+        let bareParamType = if paramType.IsByRef {
+            paramType.GetElementType() ?? paramType
+        } else {
+            paramType
+        }
+        let bareArgSymbol = if argSymbol is ByRefTypeSymbol byRefArg {
+            byRefArg.PointeeType
+        } else {
+            argSymbol
+        }
+        if parameterRefKind is RefKind.Ref or RefKind.Out {
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareArgSymbol, bareParamType) {
+                return true
+            }
+            let paramSym = ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape()
+            return ByRefStorageMatching.AreSameStorageType(bareArgSymbol, paramSym, out _, out _, out _)
+        }
+        if ConversionMetadataHelpers.SymbolMatchesReflectionType(bareArgSymbol, bareParamType) {
+            return true
+        }
+        let paramSym = ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape()
+        let conversion = Conversion.Classify(bareArgSymbol, paramSym)
+        return conversion.Exists &&
+            (conversion.IsIdentity || conversion.IsImplicit) &&
+            !conversion.IsStructuralProjection
     }
 
     internal func FormatMetadataClosedTypeName(definition MetadataTypeSymbol, args ImmutableArray[TypeSymbol]) string {
@@ -1497,6 +1867,28 @@ internal shared class BindingAuxHandleQueries {
             }
             return !ConversionMetadataHelpers.AreSameTypeIdentity(srcCon, tgtCon)
         }
+        if source is ConstructedMetadataTypeSymbol srcMetaCon &&
+            TryGetLegacyClosedGenericDefinition(target, out var tgtLegacyOpen) {
+            if HasErasedLegacyTypeArgument(target) {
+                return false
+            }
+            return ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(
+                srcMetaCon.Definition,
+                tgtLegacyOpen
+            ) &&
+                !ConversionMetadataHelpers.AreSameTypeIdentity(srcMetaCon, target)
+        }
+        if target is ConstructedMetadataTypeSymbol tgtMetaCon &&
+            TryGetLegacyClosedGenericDefinition(source, out var srcLegacyOpen) {
+            if HasErasedLegacyTypeArgument(source) {
+                return false
+            }
+            return ConversionMetadataHelpers.MetadataDefinitionMatchesReflectionType(
+                tgtMetaCon.Definition,
+                srcLegacyOpen
+            ) &&
+                !ConversionMetadataHelpers.AreSameTypeIdentity(source, tgtMetaCon)
+        }
         if !MetadataTypeSymbolQueries.TryGetLegacyClrType(source, out var sourceClr) ||
             !MetadataTypeSymbolQueries.TryGetLegacyClrType(target, out var targetClr) ||
             !sourceClr.IsGenericType ||
@@ -1514,6 +1906,25 @@ internal shared class BindingAuxHandleQueries {
         let srcDef = SafeGetGenericDefinition(sourceClr)
         let tgtDef = SafeGetGenericDefinition(targetClr)
         return srcDef != nil && tgtDef != nil && srcDef.IsSameAs(tgtDef)
+    }
+
+    private func TryGetLegacyClosedGenericDefinition(
+        type TypeSymbol,
+        @NotNullWhen(true) out openDefinition Type?
+    ) bool {
+        if type is ImportedTypeSymbol{OpenDefinition: {} openDef} && !type.ConstructedTypeArguments.IsDefaultOrEmpty {
+            openDefinition = openDef
+            return true
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) &&
+            clr.IsGenericType &&
+            !clr.IsGenericTypeDefinition &&
+            SafeGetGenericDefinition(clr) is {} def {
+            openDefinition = def
+            return true
+        }
+        openDefinition = nil
+        return false
     }
 
     private func HasErasedLegacyTypeArgument(type TypeSymbol) bool {

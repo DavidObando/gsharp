@@ -235,15 +235,43 @@ internal shared class ExternalClrOverrideResolver {
         return MatchResult[EventInfo](nil, externalBase, sawName, isSealed: false)
     }
 
-    internal func GetUnimplementedAbstractMembers(derivedType StructSymbol) ImmutableArray[
-        UnimplementedAbstractMember
-    ] {
+    internal func GetUnimplementedAbstractMembers(
+        derivedType StructSymbol,
+        references ReferenceResolver? = nil
+    ) ImmutableArray[UnimplementedAbstractMember] {
         let externalBase = FindDeclaredExternalBaseType(derivedType)
-        let reflectionBaseType Type? = GetReflectionBaseType(externalBase)
+        if externalBase != nil && StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            externalBase,
+            out var baseDef,
+            out _,
+            out var imageSet
+        ) {
+            if (baseDef.Attributes & TypeAttributes.Abstract) == 0 {
+                return ImmutableArray[UnimplementedAbstractMember].Empty
+            }
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, externalBase)
+            var metaBuilder ImmutableArray[UnimplementedAbstractMember].Builder? = nil
+            for slot in MetadataOverrideSlots.GetEffectiveAbstractSlots(imageSet, externalBase, context) {
+                let sourceStatus = GetMetadataSourceSlotStatus(derivedType, slot.Method)
+                if sourceStatus == SourceSlotStatus.Implemented {
+                    continue
+                }
+                metaBuilder ??= ImmutableArray.CreateBuilder[UnimplementedAbstractMember]()
+                metaBuilder.Add(
+                    UnimplementedAbstractMember(
+                        FormatDeclaringTypeDisplayName(slot.Method.Owner.Name),
+                        FormatMemberDisplayName(slot.Method.Name),
+                        sourceStatus == SourceSlotStatus.AbstractMethod
+                    )
+                )
+            }
+            return metaBuilder?.ToImmutable() ?? ImmutableArray[UnimplementedAbstractMember].Empty
+        }
+        let reflectionBaseType Type? = GetReflectionBaseType(externalBase, references)
         if reflectionBaseType == nil || !reflectionBaseType.IsAbstract {
             return ImmutableArray[UnimplementedAbstractMember].Empty
         }
-        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase)
+        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase, references)
         var builder ImmutableArray[UnimplementedAbstractMember].Builder? = nil
         for slot in GetEffectiveAbstractSlots(reflectionBaseType, typeSubstitutions) {
             let sourceStatus = GetSourceSlotStatus(derivedType, slot)
@@ -262,9 +290,10 @@ internal shared class ExternalClrOverrideResolver {
         return builder?.ToImmutable() ?? ImmutableArray[UnimplementedAbstractMember].Empty
     }
 
-    internal func HasUnimplementedAbstractMembers(derivedType StructSymbol) bool -> !GetUnimplementedAbstractMembers(
-        derivedType
-    ).IsDefaultOrEmpty
+    internal func HasUnimplementedAbstractMembers(
+        derivedType StructSymbol,
+        references ReferenceResolver? = nil
+    ) bool -> !GetUnimplementedAbstractMembers(derivedType, references).IsDefaultOrEmpty
 
     private func FindDeclaredExternalBaseType(type StructSymbol) TypeSymbol? {
         for current in GetStructHierarchy(type) {
@@ -736,8 +765,113 @@ internal shared class ExternalClrOverrideResolver {
         }
     }
 
-    private func GetDeclaringTypeDisplayName(declaringType Type?) string {
-        let name = declaringType?.Name ?? "?"
+    private func GetMetadataSourceSlotStatus(derivedType StructSymbol, slot MetadataMethodSymbol) SourceSlotStatus {
+        for current in GetStructHierarchy(derivedType) {
+            for method in current.Methods {
+                if TargetsExternalMetadataSlot(method, slot) {
+                    return if method.IsAbstract {
+                        SourceSlotStatus.AbstractMethod
+                    } else {
+                        SourceSlotStatus.Implemented
+                    }
+                }
+            }
+            for property in current.Properties {
+                if TryGetMetadataPropertyAccessorKind(property, slot, out var accessorKind) {
+                    return if IsPropertyAccessorImplemented(property, accessorKind) {
+                        SourceSlotStatus.Implemented
+                    } else {
+                        SourceSlotStatus.AbstractAccessor
+                    }
+                }
+            }
+            for eventSymbol in current.Events {
+                if TryGetMetadataEventAccessorKind(eventSymbol, slot, out var accessorKind) {
+                    return if IsEventAccessorImplemented(eventSymbol, accessorKind) {
+                        SourceSlotStatus.Implemented
+                    } else {
+                        SourceSlotStatus.AbstractAccessor
+                    }
+                }
+            }
+        }
+        return SourceSlotStatus.Missing
+    }
+
+    private func TargetsExternalMetadataSlot(method FunctionSymbol, slot MetadataMethodSymbol) bool {
+        var current FunctionSymbol? = method
+        while current != nil {
+            if SameMetadataMethod(current.ExternalOverriddenMethod, slot) {
+                return true
+            }
+            current = current.OverriddenMethod
+        }
+        return false
+    }
+
+    private func TryGetMetadataPropertyAccessorKind(
+        property PropertySymbol,
+        slot MetadataMethodSymbol,
+        out accessorKind AccessorKind
+    ) bool {
+        var current PropertySymbol? = property
+        while current != nil {
+            if SameMetadataMethod(current.ExternalOverriddenGetter, slot) {
+                accessorKind = AccessorKind.Getter
+                return true
+            }
+            if SameMetadataMethod(current.ExternalOverriddenSetter, slot) {
+                accessorKind = AccessorKind.Setter
+                return true
+            }
+            current = current.OverriddenProperty
+        }
+        accessorKind = default(AccessorKind)
+        return false
+    }
+
+    private func TryGetMetadataEventAccessorKind(
+        eventSymbol EventSymbol,
+        slot MetadataMethodSymbol,
+        out accessorKind AccessorKind
+    ) bool {
+        var current EventSymbol? = eventSymbol
+        while current != nil {
+            if SameMetadataMethod(current.ExternalOverriddenAddMethod, slot) {
+                accessorKind = AccessorKind.Add
+                return true
+            }
+            if SameMetadataMethod(current.ExternalOverriddenRemoveMethod, slot) {
+                accessorKind = AccessorKind.Remove
+                return true
+            }
+            if SameMetadataMethod(current.ExternalOverriddenRaiseMethod, slot) {
+                accessorKind = AccessorKind.Raise
+                return true
+            }
+            current = current.OverriddenEvent
+        }
+        accessorKind = default(AccessorKind)
+        return false
+    }
+
+    private func SameMetadataMethod(left MethodInfo?, right MetadataMethodSymbol) bool {
+        if left == nil {
+            return false
+        }
+        try {
+            let rightToken = System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(right.Handle)
+            return left.MetadataToken == rightToken &&
+                MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(right.Owner, left.DeclaringType)
+        } catch (Exception) {
+            return false
+        }
+    }
+
+    private func GetDeclaringTypeDisplayName(declaringType Type?) string ->
+    FormatDeclaringTypeDisplayName(declaringType?.Name ?? "?")
+
+    private func FormatDeclaringTypeDisplayName(name string) string {
         let arityMarker = name.IndexOf('`')
         return if arityMarker >= 0 {
             name[.. arityMarker]
@@ -746,8 +880,9 @@ internal shared class ExternalClrOverrideResolver {
         }
     }
 
-    private func GetMemberDisplayName(slot MethodInfo) string {
-        let name = slot.Name
+    private func GetMemberDisplayName(slot MethodInfo) string -> FormatMemberDisplayName(slot.Name)
+
+    private func FormatMemberDisplayName(name string) string {
         if name.StartsWith("get_", StringComparison.Ordinal) {
             return name[4 ..] + ".get"
         }
@@ -766,14 +901,22 @@ internal shared class ExternalClrOverrideResolver {
         return name
     }
 
-    private func GetReflectionBaseType(
-        importedBase TypeSymbol?,
-        references ReferenceResolver? = nil
-    ) Type? -> if importedBase is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
-        (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
-        imported.OpenDefinition
-    } else {
-        BindingAuxHandleQueries.GetReflectionTypeOrNull(importedBase, references)
+    private func GetReflectionBaseType(importedBase TypeSymbol?, references ReferenceResolver? = nil) Type? {
+        if importedBase is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
+            (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
+            return imported.OpenDefinition
+        }
+        if importedBase is ConstructedMetadataTypeSymbol constructed &&
+            BindingAuxHandleQueries.HasSubstitutableOrFixedArrayArgument(constructed) {
+            if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                constructed.Definition,
+                references,
+                out var openClr
+            ) {
+                return openClr
+            }
+        }
+        return BindingAuxHandleQueries.GetReflectionTypeOrNull(importedBase, references)
     }
 
     private func GetSymbolicTypeArguments(importedBase TypeSymbol?) ImmutableArray[
@@ -795,6 +938,57 @@ internal shared class ExternalClrOverrideResolver {
             GetReflectionBaseType(externalBase, references),
             GetSymbolicTypeArguments(externalBase)
         )
+        if externalBase is ConstructedMetadataTypeSymbol constructed && !constructed.TypeArguments.IsDefaultOrEmpty {
+            let substitutions = ImmutableArray.CreateBuilder[TypeArgumentSubstitution]()
+            let imageSet = constructed.Definition.Module.Set
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, constructed)
+            if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                constructed.Definition,
+                references,
+                out var rootOpenClr
+            ) {
+                substitutions.Add(TypeArgumentSubstitution(rootOpenClr, constructed.TypeArguments))
+            } else {
+                substitutions.Add(root)
+            }
+            let seen = HashSet[MetadataTypeSymbol]()
+            var curDef MetadataTypeSymbol? = constructed.Definition
+            var curArgs = constructed.TypeArguments
+            for var depth = 0; curDef != nil && depth < 64; depth++ {
+                if !seen.Add(curDef) {
+                    break
+                }
+                let baseSym = curDef.BaseType
+                if baseSym == nil {
+                    break
+                }
+                let substitutedBase = MetadataTypeSubstitution.Substitute(
+                    imageSet,
+                    baseSym,
+                    MetadataTypeMap.ForType(curDef, curArgs),
+                    context
+                )
+                let bareBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(substitutedBase)
+                if bareBase is ConstructedMetadataTypeSymbol baseCon {
+                    if !MetadataTypeSymbolQueries.AreSameDefinition(baseCon.Definition, constructed.Definition) &&
+                        MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                        baseCon.Definition,
+                        references,
+                        out var baseOpenClr
+                    ) {
+                        substitutions.Add(TypeArgumentSubstitution(baseOpenClr, baseCon.TypeArguments))
+                    }
+                    curDef = baseCon.Definition
+                    curArgs = baseCon.TypeArguments
+                } else if bareBase is MetadataTypeSymbol baseMeta {
+                    curDef = baseMeta
+                    curArgs = ImmutableArray[TypeSymbol].Empty
+                } else {
+                    break
+                }
+            }
+            return substitutions.ToImmutable()
+        }
         if externalBase is not ImportedTypeSymbol{OpenDefinition: not nil} imported ||
             imported.TypeArguments.IsDefaultOrEmpty {
             return ImmutableArray.Create(root)

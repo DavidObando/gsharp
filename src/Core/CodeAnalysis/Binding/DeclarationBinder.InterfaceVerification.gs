@@ -75,7 +75,10 @@ internal partial class DeclarationBinder {
                     abstractMethod.Name
                 )
             }
-            for abstractMember in ExternalClrOverrideResolver.GetUnimplementedAbstractMembers(structSymbol) {
+            for abstractMember in ExternalClrOverrideResolver.GetUnimplementedAbstractMembers(
+                structSymbol,
+                $scope.References
+            ) {
                 if abstractMember.ReportedBySourceAbstractMethod {
                     continue
                 }
