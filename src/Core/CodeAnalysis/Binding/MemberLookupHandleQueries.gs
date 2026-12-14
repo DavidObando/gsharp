@@ -14,6 +14,7 @@ import System.IO
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
+import System.Runtime.InteropServices
 
 /// Shared handle-backed and model-agnostic type, hierarchy, nullability, and member queries for
 /// `MemberLookup`, `ExpressionBinder.Access.*`, `ExpressionBinder.ImportedExtensionMembers`, and
@@ -305,6 +306,18 @@ internal shared class MemberLookupHandleQueries {
         out elementType TypeSymbol?
     ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is SliceTypeSymbol slice {
+            rank = 1
+            isSzArray = true
+            elementType = slice.ElementType
+            return true
+        }
+        if bare is ArrayTypeSymbol fixedArr {
+            rank = 1
+            isSzArray = true
+            elementType = fixedArr.ElementType
+            return true
+        }
         if bare is MetadataArrayTypeSymbol metaArr {
             rank = 1
             isSzArray = metaArr.IsVector
@@ -320,10 +333,18 @@ internal shared class MemberLookupHandleQueries {
         if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && clr.IsArray {
             rank = clr.GetArrayRank()
             isSzArray = clr.IsSZArray
-            elementType = if clr.GetElementType() is {} elemClr {
-                TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+            // Prefer the original symbol's element position so symbolic element nullability
+            // (for example `[]string?` or annotated `string?[]`) is preserved instead of
+            // being erased by reflection.
+            let positions = type?.GetElementPositions() ?? default(ImmutableArray[TypeSymbol])
+            if !positions.IsDefault && positions.Length == 1 {
+                elementType = positions[0]
             } else {
-                nil
+                elementType = if clr.GetElementType() is {} elemClr {
+                    TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+                } else {
+                    nil
+                }
             }
             return true
         }
@@ -1853,7 +1874,8 @@ internal shared class MemberLookupHandleQueries {
         return true
     }
 
-    /// Resolves `IAsyncEnumerable<T>` or pattern-based `GetAsyncEnumerator` element type for a handle-backed type.
+    /// Resolves `IAsyncEnumerable<T>` or pattern-based `GetAsyncEnumerator` element type for a handle-backed type,
+    /// applying both `GetAsyncEnumerator` return nullability and `Current`'s declared nullability + tuple/fnptr normalization.
     internal func TryGetMetadataAsyncEnumerableElementType(
         type TypeSymbol,
         @NotNullWhen(true) out elementType TypeSymbol?
@@ -1863,12 +1885,317 @@ internal shared class MemberLookupHandleQueries {
             return false
         }
         let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, type)
-        if MetadataPatternShapes.TryResolveAsyncEnumerableShape(imageSet, type, out var shape, context) &&
-            shape != nil {
-            elementType = shape.ElementType
+        if !MetadataPatternShapes.TryResolveAsyncEnumerableShape(imageSet, type, out var shape, context) ||
+            shape == nil {
+            return false
+        }
+        // 1. Interface path: find the nullability-applied IAsyncEnumerable<T> instantiation through
+        //    receiver-aware relationship substitution so `class S : IAsyncEnumerable<string?>` and
+        //    `IAsyncEnumerable[string?]` both preserve `string?`.
+        if shape.AsyncEnumerableInterface != nil {
+            if TryFindNullabilityAppliedInterfaceElementType(
+                imageSet,
+                context,
+                type,
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                out var ifaceElem
+            ) {
+                elementType = ApplyMetadataTupleElementNames(
+                    imageSet,
+                    ifaceElem,
+                    openLayout: nil,
+                    ImmutableArray[string?].Empty,
+                    context
+                )
+                return true
+            }
+        }
+        // 2. Pattern path: apply GetAsyncEnumerator()'s return nullability first so an enumerator
+        //    returned with annotated generic arguments (e.g. `MyEnum<string?> GetAsyncEnumerator()`)
+        //    carries them into `Current`'s receiver-aware nullability read.
+        var appliedEnumeratorType = shape.EnumeratorType
+        let getEnumMethod = shape.GetAsyncEnumerator.Method
+        let getEnumOwner = shape.GetAsyncEnumerator.DeclaringType
+        if TryGetMetadataOwnerArguments(imageSet, context, type, getEnumOwner, out var ownerArgs) {
+            let appliedRet = MetadataNullability.ApplyMethodReturnType(getEnumMethod, ownerArgs, context)
+            let retRow = FindReturnParameterHandle(getEnumMethod)
+            let retTupleNames = ReadMetadataTupleElementNames(getEnumMethod.Owner.Module, retRow)
+            appliedEnumeratorType = ApplyMetadataTupleElementNames(
+                imageSet,
+                appliedRet,
+                getEnumMethod.Signature.ReturnType,
+                retTupleNames,
+                context
+            )
+        }
+        if TryGetMetadataEnumeratorElementType(appliedEnumeratorType, out var resolvedCurrent) {
+            elementType = resolvedCurrent
             return true
         }
+        // Fallback for explicit-interface Current on the resolved declaring type.
+        if TryGetMetadataOwnerArguments(
+            imageSet,
+            context,
+            appliedEnumeratorType,
+            shape.CurrentDeclaringType,
+            out var currentDeclArgs
+        ) {
+            if shape.CurrentProperty is {} currentProp {
+                let applied = MetadataNullability.ApplyPropertyType(currentProp, currentDeclArgs, context)
+                let tupleNames = ReadMetadataTupleElementNames(currentProp.Owner.Module, currentProp.Handle)
+                elementType = ApplyMetadataTupleElementNames(
+                    imageSet,
+                    applied,
+                    currentProp.Signature.ReturnType,
+                    tupleNames,
+                    context
+                )
+                return true
+            }
+            if shape.CurrentField is {} currentField {
+                let applied = MetadataNullability.ApplyFieldType(currentField, currentDeclArgs, context)
+                let tupleNames = ReadMetadataTupleElementNames(currentField.Owner.Module, currentField.Handle)
+                elementType = ApplyMetadataTupleElementNames(
+                    imageSet,
+                    applied,
+                    currentField.FieldType,
+                    tupleNames,
+                    context
+                )
+                return true
+            }
+        }
+        elementType = ApplyMetadataTupleElementNames(
+            imageSet,
+            shape.ElementType,
+            openLayout: nil,
+            ImmutableArray[string?].Empty,
+            context
+        )
+        return true
+    }
+
+    private func FindReturnParameterHandle(method MetadataMethodSymbol) EntityHandle {
+        let reader = method.Owner.Module.Reader
+        for handle in reader.GetMethodDefinition(method.Handle).GetParameters() {
+            if reader.GetParameter(handle).SequenceNumber == 0 {
+                return handle
+            }
+        }
+        return default(EntityHandle)
+    }
+
+    private func TryFindNullabilityAppliedInterfaceElementType(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        source TypeSymbol,
+        expectedInterfaceFullName string,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(source)
+        if bare == nil {
+            return false
+        }
+        let seeds = List[
+            (
+                Definition MetadataTypeSymbol,
+                Args ImmutableArray[TypeSymbol],
+                Set ReferenceImageSet,
+                Context CompilationImportContext
+            )
+        ]()
+        CollectMetadataHierarchySeeds(bare, seeds)
+        let visitedByDef = Dictionary[
+            MetadataTypeSymbol,
+            List[(Args ImmutableArray[TypeSymbol], Flags ImmutableArray[string])]
+        ](ReferenceEqualityComparer.Instance)
+        for seed in seeds {
+            let activePath = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            if TryFindInterfaceSingleArgCore(
+                seed.Set,
+                seed.Context,
+                seed.Definition,
+                seed.Args,
+                expectedInterfaceFullName,
+                activePath,
+                visitedByDef,
+                depth: 0,
+                out elementType
+            ) {
+                return true
+            }
+        }
         return false
+    }
+
+    private func TryFindInterfaceSingleArgCore(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        expectedInterfaceFullName string,
+        activePath HashSet[MetadataTypeSymbol],
+        visitedByDef Dictionary[
+            MetadataTypeSymbol,
+            List[(Args ImmutableArray[TypeSymbol], Flags ImmutableArray[string])]
+        ],
+        depth int32,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if depth >= MaxHierarchyDepth || !activePath.Add(definition) {
+            return false
+        }
+        try {
+            if !TryMarkMetadataHierarchyVisited(visitedByDef, definition, typeArguments) {
+                return false
+            }
+            if ConversionMetadataHelpers.IsCoreLibrarySymbol(definition) && string.Equals(
+                definition.FullName,
+                expectedInterfaceFullName,
+                StringComparison.Ordinal
+            ) &&
+                typeArguments.Length == 1 {
+                elementType = typeArguments[0]
+                return true
+            }
+            let relationships = ReadSubstitutedRelationships(imageSet, context, definition, typeArguments)
+            for rel in relationships {
+                let relBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rel)
+                if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    relBare,
+                    out var relDef,
+                    out var relArgs,
+                    out _
+                ) &&
+                    TryFindInterfaceSingleArgCore(
+                    imageSet,
+                    context,
+                    relDef,
+                    relArgs,
+                    expectedInterfaceFullName,
+                    activePath,
+                    visitedByDef,
+                    depth + 1,
+                    out elementType
+                ) {
+                    return true
+                }
+            }
+            return false
+        } finally {
+            activePath.Remove(definition)
+        }
+    }
+
+    private func TryGetMetadataOwnerArguments(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        receiverType TypeSymbol,
+        expectedDeclaringType TypeSymbol,
+        out ownerArguments ImmutableArray[TypeSymbol]
+    ) bool {
+        ownerArguments = ImmutableArray[TypeSymbol].Empty
+        if !DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            expectedDeclaringType,
+            out var expectedDef,
+            out var fallbackArgs,
+            out _
+        ) {
+            return false
+        }
+        let bareReceiver = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        if bareReceiver == nil {
+            ownerArguments = fallbackArgs
+            return true
+        }
+        let seeds = List[
+            (
+                Definition MetadataTypeSymbol,
+                Args ImmutableArray[TypeSymbol],
+                Set ReferenceImageSet,
+                Context CompilationImportContext
+            )
+        ]()
+        CollectMetadataHierarchySeeds(bareReceiver, seeds)
+        let visitedByDef = Dictionary[
+            MetadataTypeSymbol,
+            List[(Args ImmutableArray[TypeSymbol], Flags ImmutableArray[string])]
+        ](ReferenceEqualityComparer.Instance)
+        for seed in seeds {
+            let activePath = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            if TryFindOwnerArgsByDefinitionCore(
+                seed.Set,
+                seed.Context,
+                seed.Definition,
+                seed.Args,
+                expectedDef,
+                activePath,
+                visitedByDef,
+                depth: 0,
+                out ownerArguments
+            ) {
+                return true
+            }
+        }
+        ownerArguments = fallbackArgs
+        return true
+    }
+
+    private func TryFindOwnerArgsByDefinitionCore(
+        imageSet ReferenceImageSet,
+        context CompilationImportContext,
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        targetDefinition MetadataTypeSymbol,
+        activePath HashSet[MetadataTypeSymbol],
+        visitedByDef Dictionary[
+            MetadataTypeSymbol,
+            List[(Args ImmutableArray[TypeSymbol], Flags ImmutableArray[string])]
+        ],
+        depth int32,
+        out foundArguments ImmutableArray[TypeSymbol]
+    ) bool {
+        foundArguments = ImmutableArray[TypeSymbol].Empty
+        if depth >= MaxHierarchyDepth || !activePath.Add(definition) {
+            return false
+        }
+        try {
+            if !TryMarkMetadataHierarchyVisited(visitedByDef, definition, typeArguments) {
+                return false
+            }
+            if MetadataTypeSymbolQueries.AreSameDefinition(definition, targetDefinition) {
+                foundArguments = typeArguments
+                return true
+            }
+            let relationships = ReadSubstitutedRelationships(imageSet, context, definition, typeArguments)
+            for rel in relationships {
+                let relBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rel)
+                if DeclarationBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    relBare,
+                    out var relDef,
+                    out var relArgs,
+                    out _
+                ) &&
+                    TryFindOwnerArgsByDefinitionCore(
+                    imageSet,
+                    context,
+                    relDef,
+                    relArgs,
+                    targetDefinition,
+                    activePath,
+                    visitedByDef,
+                    depth + 1,
+                    out foundArguments
+                ) {
+                    return true
+                }
+            }
+            return false
+        } finally {
+            activePath.Remove(definition)
+        }
     }
 
     /// Resolves `Current` element type of a handle-backed enumerator type.
@@ -2027,8 +2354,7 @@ internal shared class MemberLookupHandleQueries {
             }
             let bareCandidate = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
             if bareCandidate == nil {
-                result = false
-                return true
+                return false
             }
             let seeds = List[
                 (
@@ -2039,9 +2365,16 @@ internal shared class MemberLookupHandleQueries {
                 )
             ]()
             CollectMetadataHierarchySeeds(bareCandidate, seeds)
+            if seeds.Count == 0 && MetadataTypeSubstitution.TryGetMetadataDefinition(
+                imageSet,
+                bareCandidate
+            ) is {} builtInMetaDef {
+                seeds.Add((builtInMetaDef, ImmutableArray[TypeSymbol].Empty, imageSet, context))
+            }
             if seeds.Count == 0 {
-                result = false
-                return true
+                // Candidate has no inspectable handle-backed hierarchy (e.g. a legacy ImportedTypeSymbol,
+                // tuple, or source aggregate with legacy CLR interfaces); defer to the caller's fallback.
+                return false
             }
             let visitedByDef = Dictionary[
                 MetadataTypeSymbol,
@@ -2279,6 +2612,11 @@ internal shared class MemberLookupHandleQueries {
         return ImmutableArray[string?].Empty
     }
 
+    /// Post-substitution signature normalizer for all handle-backed member readers:
+    /// - converts `MetadataFunctionPointerTypeSymbol` to `FunctionPointerTypeSymbol` (preserving ABI & nullability),
+    /// - converts core-library `System.ValueTuple` constructions to `TupleTypeSymbol` (whether or not
+    ///   `[TupleElementNames]` is present, including 8+ `TRest` tuples and nested generic arguments), and
+    /// - applies `[TupleElementNames]` in DFS pre-order when present.
     internal func ApplyMetadataTupleElementNames(
         imageSet ReferenceImageSet,
         type TypeSymbol,
@@ -2286,9 +2624,6 @@ internal shared class MemberLookupHandleQueries {
         names ImmutableArray[string?],
         context CompilationImportContext
     ) TypeSymbol {
-        if names.IsDefaultOrEmpty {
-            return type
-        }
         var position = 0
         return ApplyMetadataTupleElementNamesCore(imageSet, type, openLayout, names, &position, context)
     }
@@ -2314,7 +2649,17 @@ internal shared class MemberLookupHandleQueries {
                 layout = layoutNullCon.TypeArguments[0]
             }
             if layout is TypeParameterSymbol {
-                return current
+                // Do not consume declaration tuple-name entries on an open type parameter slot,
+                // but still normalize any ValueTuple / MetadataFunctionPointer carried from the receiver.
+                var unusedPosition = 0
+                return ApplyMetadataTupleElementNamesCore(
+                    imageSet,
+                    current,
+                    openLayout: nil,
+                    ImmutableArray[string?].Empty,
+                    &unusedPosition,
+                    context
+                )
             }
         }
         if current is MetadataModifiedTypeSymbol modified {
@@ -2402,23 +2747,30 @@ internal shared class MemberLookupHandleQueries {
                 cast[TypeSymbol](PointerTypeSymbol.Get(applied))
             }
         }
+        if current is MetadataFunctionPointerTypeSymbol mfp {
+            return AdaptMetadataFunctionPointer(imageSet, mfp, layout, names, &position, context)
+        }
         if current is ConstructedMetadataTypeSymbol vtCon && TryFlattenMetadataValueTuple(vtCon, out var flatElements) {
             current = TupleTypeSymbol.Get(flatElements)
         }
         if current is TupleTypeSymbol tuple {
-            if position + tuple.Arity > names.Length {
+            let hasNamesForTuple = !names.IsDefaultOrEmpty && position + tuple.Arity <= names.Length
+            var elementNames = tuple.ElementNames
+            if hasNamesForTuple {
+                let nameBuilder = ImmutableArray.CreateBuilder[string?](tuple.Arity)
+                for var i = 0; i < tuple.Arity; i++ {
+                    nameBuilder.Add(names[position])
+                    position++
+                }
+                elementNames = nameBuilder.MoveToImmutable()
+            } else if !names.IsDefaultOrEmpty {
                 position = names.Length
-                return tuple
-            }
-            let elementNames = ImmutableArray.CreateBuilder[string?](tuple.Arity)
-            for var i = 0; i < tuple.Arity; i++ {
-                elementNames.Add(names[position])
-                position++
             }
             let elementLayouts = TryGetMetadataTupleElementLayouts(layout, tuple.Arity)
             let elements = ImmutableArray.CreateBuilder[TypeSymbol](tuple.Arity)
+            var elementsChanged = false
             for var i = 0; i < tuple.Arity; i++ {
-                if i > 0 && i % 7 == 0 {
+                if hasNamesForTuple && i > 0 && i % 7 == 0 {
                     position = Math.Min(names.Length, position + tuple.Arity - i)
                 }
                 let elemLayout = if !elementLayouts.IsDefault && i < elementLayouts.Length {
@@ -2426,18 +2778,25 @@ internal shared class MemberLookupHandleQueries {
                 } else {
                     default(TypeSymbol?)
                 }
-                elements.Add(
-                    ApplyMetadataTupleElementNamesCore(
-                        imageSet,
-                        tuple.ElementTypes[i],
-                        elemLayout,
-                        names,
-                        &position,
-                        context
-                    )
+                let normalizedElem = ApplyMetadataTupleElementNamesCore(
+                    imageSet,
+                    tuple.ElementTypes[i],
+                    elemLayout,
+                    names,
+                    &position,
+                    context
                 )
+                elementsChanged |= !object.ReferenceEquals(normalizedElem, tuple.ElementTypes[i])
+                elements.Add(normalizedElem)
             }
-            return TupleTypeSymbol.Get(elements.MoveToImmutable(), elementNames.MoveToImmutable())
+            if !hasNamesForTuple && !elementsChanged {
+                return tuple
+            }
+            return if !elementNames.IsDefaultOrEmpty {
+                TupleTypeSymbol.Get(elements.MoveToImmutable(), elementNames)
+            } else {
+                TupleTypeSymbol.Get(elements.MoveToImmutable())
+            }
         }
         if current is MetadataArrayTypeSymbol metaArr {
             let elemLayout = if layout is MetadataArrayTypeSymbol layoutArr {
@@ -2595,6 +2954,101 @@ internal shared class MemberLookupHandleQueries {
             return fnPtr.WithSignature(appliedParams.MoveToImmutable(), appliedRet)
         }
         return current
+    }
+
+    private func AdaptMetadataFunctionPointer(
+        imageSet ReferenceImageSet,
+        fp MetadataFunctionPointerTypeSymbol,
+        openLayout TypeSymbol?,
+        names ImmutableArray[string?],
+        ref position int32,
+        context CompilationImportContext
+    ) FunctionPointerTypeSymbol {
+        let retLayout = if openLayout is MetadataFunctionPointerTypeSymbol layoutMfp {
+            MetadataModifiers.Strip(layoutMfp.ReturnType)
+        } else if openLayout is FunctionPointerTypeSymbol layoutFp {
+            layoutFp.ReturnType
+        } else {
+            default(TypeSymbol?)
+        }
+        let paramLayouts = if openLayout is MetadataFunctionPointerTypeSymbol layoutMfp {
+            layoutMfp.ParameterTypes
+        } else if openLayout is FunctionPointerTypeSymbol layoutFp {
+            layoutFp.ParameterTypes
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        // CLR [TupleElementNames] visits return type before parameters.
+        let strippedReturn = MetadataModifiers.Strip(fp.ReturnType)
+        let normalizedReturn = ApplyMetadataTupleElementNamesCore(
+            imageSet,
+            strippedReturn,
+            retLayout,
+            names,
+            &position,
+            context
+        )
+        let normalizedParams = ImmutableArray.CreateBuilder[TypeSymbol](fp.ParameterTypes.Length)
+        for var i = 0; i < fp.ParameterTypes.Length; i++ {
+            let pLayout = if !paramLayouts.IsDefault && i < paramLayouts.Length {
+                MetadataModifiers.Strip(paramLayouts[i])
+            } else {
+                default(TypeSymbol?)
+            }
+            normalizedParams.Add(
+                ApplyMetadataTupleElementNamesCore(
+                    imageSet,
+                    MetadataModifiers.Strip(fp.ParameterTypes[i]),
+                    pLayout,
+                    names,
+                    &position,
+                    context
+                )
+            )
+        }
+        let paramArray = normalizedParams.MoveToImmutable()
+        let cc = fp.Header.CallingConvention
+        if cc == SignatureCallingConvention.Default {
+            return FunctionPointerTypeSymbol.GetManaged(paramArray, normalizedReturn)
+        }
+        if cc == SignatureCallingConvention.CDecl {
+            return FunctionPointerTypeSymbol.Get(CallingConvention.Cdecl, paramArray, normalizedReturn)
+        }
+        if cc == SignatureCallingConvention.StdCall {
+            return FunctionPointerTypeSymbol.Get(CallingConvention.StdCall, paramArray, normalizedReturn)
+        }
+        if cc == SignatureCallingConvention.ThisCall {
+            return FunctionPointerTypeSymbol.Get(CallingConvention.ThisCall, paramArray, normalizedReturn)
+        }
+        if cc == SignatureCallingConvention.FastCall {
+            return FunctionPointerTypeSymbol.Get(CallingConvention.FastCall, paramArray, normalizedReturn)
+        }
+        let convMods = fp.UnmanagedConventions
+        let shortNames = ImmutableArray.CreateBuilder[string](convMods.Length)
+        let convClrTypes = ImmutableArray.CreateBuilder[Type](convMods.Length)
+        const CallConvPrefix = "System.Runtime.CompilerServices.CallConv"
+        for convSym in convMods {
+            if MetadataTypeSymbolQueries.TryGetFullName(convSym, out var convFullName) && convFullName.StartsWith(
+                CallConvPrefix,
+                StringComparison.Ordinal
+            ) {
+                let shortName = convFullName.Substring(CallConvPrefix.Length)
+                shortNames.Add(shortName)
+                let resolvedClr = GetReflectionTypeOrNull(convSym) ?? typeof(object).Assembly.GetType(
+                    convFullName,
+                    throwOnError: false
+                )
+                if resolvedClr != nil {
+                    convClrTypes.Add(resolvedClr)
+                }
+            }
+        }
+        return FunctionPointerTypeSymbol.GetUnmanagedExtended(
+            shortNames.ToImmutable(),
+            convClrTypes.ToImmutable(),
+            paramArray,
+            normalizedReturn
+        )
     }
 
     private func TryFlattenMetadataValueTuple(

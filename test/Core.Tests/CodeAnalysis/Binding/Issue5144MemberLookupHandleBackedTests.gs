@@ -822,6 +822,250 @@ open class Issue5144MemberLookupHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 7. Round-2 Copilot review regression tests (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_SliceOfNullableString_RejectedForCovariantIEnumerableOfNonNullString() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let iEnumStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iEnumNullStr = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](nullableStr))
+
+        let sliceNullStr = SliceTypeSymbol.Get(nullableStr)
+        let sliceStr = SliceTypeSymbol.Get(TypeSymbol.String)
+        let fixedNullStr = ArrayTypeSymbol.Get(nullableStr, 3)
+
+        let okSliceShape = MemberLookupHandleQueries.TryGetImportedArrayShape(
+            sliceNullStr,
+            out var sliceRank,
+            out var sliceIsSz,
+            out var sliceElem
+        )
+        Assert.True(okSliceShape)
+        Assert.Equal(1, sliceRank)
+        Assert.True(sliceIsSz)
+        Assert.NotNull(sliceElem)
+        Assert.True(sliceElem.IsStatedNullable)
+
+        // []string? and [3]string? must NOT satisfy IEnumerable[string] (covariant non-null element).
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(sliceNullStr, iEnumStr, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(fixedNullStr, iEnumStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(sliceNullStr, iEnumNullStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(sliceStr, iEnumStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(sliceStr, iEnumNullStr, tp: nil))
+    }
+
+    @Fact
+    func Round2_Finding2_AsyncAndSyncEnumerators_ApplyCurrentAndGetEnumeratorNullability() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "using System.Threading;\n" +
+                "using System.Threading.Tasks;\n" +
+                "namespace AsyncEnumNull5144 {\n" +
+                "    public class NullableCurrentAsyncEnumerator {\n" +
+                "        public string? Current => null;\n" +
+                "        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);\n" +
+                "    }\n" +
+                "    public class PatternNullableCurrentStream {\n" +
+                "        public NullableCurrentAsyncEnumerator GetAsyncEnumerator() => new();\n" +
+                "    }\n" +
+                "    public class GenericAsyncEnumerator<T> {\n" +
+                "        public T Current => default!;\n" +
+                "        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);\n" +
+                "    }\n" +
+                "    public class PatternGenericArgNullStream {\n" +
+                "        public GenericAsyncEnumerator<string?> GetAsyncEnumerator() => new();\n" +
+                "    }\n" +
+                "    public class InterfaceNullStream : IAsyncEnumerable<string?> {\n" +
+                "        public IAsyncEnumerator<string?> GetAsyncEnumerator(CancellationToken ct = default) => null!;\n" +
+                "    }\n" +
+                "    public class SyncNullableEnumerator {\n" +
+                "        public bool MoveNext() => false;\n" +
+                "        public string? Current => null;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "AsyncEnumNull5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("AsyncEnumNull5144Lib")!!
+        let patternStream = RequireType(mod_, "AsyncEnumNull5144.PatternNullableCurrentStream")
+        let patternGenStream = RequireType(mod_, "AsyncEnumNull5144.PatternGenericArgNullStream")
+        let ifaceStream = RequireType(mod_, "AsyncEnumNull5144.InterfaceNullStream")
+        let syncEnum = RequireType(mod_, "AsyncEnumNull5144.SyncNullableEnumerator")
+
+        let okPattern = MemberLookup.TryGetAsyncEnumerableElementType(patternStream, out var patternElem)
+        Assert.True(okPattern)
+        Assert.NotNull(patternElem)
+        Assert.True(patternElem.IsStatedNullable)
+
+        let okPatternGen = MemberLookup.TryGetAsyncEnumerableElementType(patternGenStream, out var patternGenElem)
+        Assert.True(okPatternGen)
+        Assert.NotNull(patternGenElem)
+        Assert.True(patternGenElem.IsStatedNullable)
+
+        let okIface = MemberLookup.TryGetAsyncEnumerableElementType(ifaceStream, out var ifaceElem)
+        Assert.True(okIface)
+        Assert.NotNull(ifaceElem)
+        Assert.True(ifaceElem.IsStatedNullable)
+
+        let okSync = MemberLookupHandleQueries.TryGetMetadataEnumeratorElementType(syncEnum, out var syncElem)
+        Assert.True(okSync)
+        Assert.NotNull(syncElem)
+        Assert.True(syncElem.IsStatedNullable)
+    }
+
+    @Fact
+    func Round2_Finding3_HandleBackedFunctionPointerSignatures_AdaptToFunctionPointerTypeSymbol() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace FnPtr5144 {\n" +
+                "    public unsafe class FnPtrHolder {\n" +
+                "        public delegate*<int, int> Callback;\n" +
+                "        public delegate*<string?, int> NullableProp => null;\n" +
+                "        public delegate* unmanaged[Cdecl]<int, void> UnmanagedMethod(delegate*<int, string?> p) => null;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "FnPtr5144Lib",
+            allowUnsafe: true
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("FnPtr5144Lib")!!
+        let holderDef = RequireType(mod_, "FnPtr5144.FnPtrHolder")
+        let holderRefl = ResolveRefl(resolver, "FnPtr5144.FnPtrHolder")
+        Assert.Null(holderDef.ClrType)
+
+        let fieldType = MemberLookup.GetClrFieldTypeSymbol(holderDef, holderRefl.GetField("Callback")!!)
+        let fieldFp = Assert.IsType[FunctionPointerTypeSymbol](fieldType)
+        Assert.True(fieldFp.IsManaged)
+        Assert.Single(fieldFp.ParameterTypes)
+        Assert.Equal(TypeSymbol.Int32, fieldFp.ParameterTypes[0])
+        Assert.Equal(TypeSymbol.Int32, fieldFp.ReturnType)
+
+        let propType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("NullableProp")!!)
+        let propFp = Assert.IsType[FunctionPointerTypeSymbol](propType)
+        Assert.True(propFp.IsManaged)
+        Assert.Single(propFp.ParameterTypes)
+        Assert.True(propFp.ParameterTypes[0].IsStatedNullable)
+        Assert.Equal(TypeSymbol.Int32, propFp.ReturnType)
+
+        let unmanMethod = holderRefl.GetMethod("UnmanagedMethod")!!
+        let retType = MemberLookup.GetClrMethodReturnTypeSymbol(holderDef, unmanMethod)
+        let retFp = Assert.IsType[FunctionPointerTypeSymbol](retType)
+        Assert.False(retFp.IsManaged)
+        Assert.Single(retFp.ParameterTypes)
+        Assert.Equal(TypeSymbol.Int32, retFp.ParameterTypes[0])
+        Assert.Equal(TypeSymbol.Void, retFp.ReturnType)
+
+        let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(holderDef, unmanMethod, 0)
+        let paramFp = Assert.IsType[FunctionPointerTypeSymbol](paramType)
+        Assert.True(paramFp.IsManaged)
+        Assert.Single(paramFp.ParameterTypes)
+        Assert.Equal(TypeSymbol.Int32, paramFp.ParameterTypes[0])
+        Assert.True(paramFp.ReturnType.IsStatedNullable)
+
+        // End-to-end binding of `h.Callback(1)` in handles mode.
+        let source = "package FnPtrConsumer5144\n" +
+            "import FnPtr5144\n" +
+            "public unsafe func InvokeCallback(h FnPtrHolder) int32 -> h.Callback(1)\n"
+        let program = BindProgram(source, resolver, assemblyName: "FnPtrConsumer5144")
+        let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+        Assert.True(
+            errors.Length == 0,
+            "Failed to bind h.Callback(1): ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+        )
+    }
+
+    @Fact
+    func Round2_Finding4_BuiltInPrimitive_SatisfiesHandleBackedGenericInterfaceConstraint() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+
+        let iComparableDef = RequireWellKnown(set, "System.IComparable`1")
+        let iEnumDef = RequireWellKnown(set, "System.Collections.Generic.IEnumerable`1")
+        let iCompInt = set.GetConstructed(iComparableDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iCompStr = set.GetConstructed(iComparableDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iEnumChar = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Char))
+
+        let tpT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let importCtx = CompilationImportContext(set)
+        let selfCompT = importCtx.GetConstructed(iComparableDef, ImmutableArray.Create[TypeSymbol](tpT))
+
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.Int32, iCompInt, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.Int32, selfCompT, tp: tpT))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.Int32, iCompStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.String, iCompStr, tp: nil))
+        Assert.True(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.String, iEnumChar, tp: nil))
+        Assert.False(GSharpBinder.SatisfiesClrInterfaceConstraint(TypeSymbol.String, iCompInt, tp: nil))
+
+        // Uninspectable candidate (legacy TupleTypeSymbol) must NOT return a false definitive negative.
+        let tuplePair = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32))
+        let handled = MemberLookupHandleQueries.TryCheckMetadataConstraintAssignability(tuplePair, iCompInt, out _)
+        Assert.False(handled)
+    }
+
+    @Fact
+    func Round2_Finding5_UnnamedTuples_NormalizeToTupleTypeSymbol_WithoutTupleElementNamesAttribute() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace UnnamedTuple5144 {\n" +
+                "    public class TupleHolder {\n" +
+                "        public (int, int) Pair => (1, 2);\n" +
+                "        public List<(int, string?)> Items => new();\n" +
+                "        public ((int, int), string) Deep => ((1, 2), \"ok\");\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "UnnamedTuple5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("UnnamedTuple5144Lib")!!
+        let holderDef = RequireType(mod_, "UnnamedTuple5144.TupleHolder")
+        let holderRefl = ResolveRefl(resolver, "UnnamedTuple5144.TupleHolder")
+        Assert.Null(holderDef.ClrType)
+
+        let pairType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("Pair")!!)
+        let pairTuple = Assert.IsType[TupleTypeSymbol](pairType)
+        Assert.Equal(2, pairTuple.Arity)
+        Assert.Equal(TypeSymbol.Int32, pairTuple.ElementTypes[0])
+        Assert.Equal(TypeSymbol.Int32, pairTuple.ElementTypes[1])
+
+        let itemsType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("Items")!!)
+        let itemsCon = Assert.IsType[ConstructedMetadataTypeSymbol](itemsType)
+        let elemTuple = Assert.IsType[TupleTypeSymbol](itemsCon.TypeArguments[0])
+        Assert.Equal(TypeSymbol.Int32, elemTuple.ElementTypes[0])
+        Assert.True(elemTuple.ElementTypes[1].IsStatedNullable)
+
+        let deepType = MemberLookup.GetClrPropertyTypeSymbol(holderDef, holderRefl.GetProperty("Deep")!!)
+        let deepTuple = Assert.IsType[TupleTypeSymbol](deepType)
+        let innerTuple = Assert.IsType[TupleTypeSymbol](deepTuple.ElementTypes[0])
+        Assert.Equal(2, innerTuple.Arity)
+        Assert.Equal(TypeSymbol.String, deepTuple.ElementTypes[1])
+
+        // End-to-end deconstruction `let (x, y) = holder.Pair` in handles mode.
+        let source = "package UnnamedTupleConsumer5144\n" +
+            "import UnnamedTuple5144\n" +
+            "public func SumPair(h TupleHolder) int32 {\n" +
+            "    let (x, y) = h.Pair\n" +
+            "    return x + y\n" +
+            "}\n"
+        let program = BindProgram(source, resolver, assemblyName: "UnnamedTupleConsumer5144")
+        let errors = program.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error).ToArray()
+        Assert.True(
+            errors.Length == 0,
+            "Failed to bind tuple deconstruction: ${string.Join("; ", errors.Select((d Diagnostic) -> d.ToString()))}"
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
