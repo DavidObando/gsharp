@@ -180,8 +180,8 @@ Use `class` for reference identity and inheritance. Use `struct` for value aggre
 
 ```gsharp
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 let p = Point{X: 1, Y: 2}

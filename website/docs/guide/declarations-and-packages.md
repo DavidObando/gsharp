@@ -137,8 +137,8 @@ The aggregate keyword (`class`, `struct`, `enum`, `interface`) is the declaratio
 
 ```gsharp
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 open class Service(name string) {

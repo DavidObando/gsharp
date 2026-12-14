@@ -119,7 +119,7 @@ the `async` marker already supplies the task shape.
 ```gsharp
 // Field that holds an async callback.
 var onReady (string) -> Task = (msg string) -> Task.CompletedTask
-var publish async (string) -> void = (msg string) -> Console.WriteLine(msg)
+var publish async (string) -> void = async (msg string) -> Console.WriteLine(msg)
 ```
 
 `await` is a prefix expression. It is **not** restricted to an `async
@@ -424,7 +424,7 @@ with `await for`. The compiler lowers it to `IAsyncEnumerable[T]`, so
 it interoperates directly with .NET async streams.
 
 ```gsharp
-async sequence[int32] pulses() {
+async func pulses() sequence[int32] {
     for i in 1 ... 4 {
         await Task.Delay(5)
         yield i
@@ -480,7 +480,7 @@ When sharing is unavoidable, the toolbox is, in order:
    .NET monitor:
 
    ```gsharp
-   lock guard {
+   lock gate {
        // critical section
    }
    ```

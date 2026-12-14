@@ -80,8 +80,8 @@ Use `inline struct` for a single-field value wrapper. Reach for `sealed class` o
 
 ```gsharp
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 let origin = Point{X: 0, Y: 0}
