@@ -1265,7 +1265,7 @@ partial class Binder {
             )
             child.statements.FinalizeUserLabels()
             child.Diagnostics.PopPremiseIf(labelsPushed)
-            var lowered = Lowerer.Lower(body, classSymbol)
+            var lowered = Lowerer.Lower(body, classSymbol, $scope.References)
             StatementBinder.ValidateRefReturnEscapes(
                 body,
                 lowered.PreEmitAnalysisBody ?? lowered,
@@ -9430,7 +9430,8 @@ partial class Binder {
                 unloweredTopLevel,
                 unloweredTopLevel.Syntax,
                 diagnostics,
-                topLevelFeatureDiagnostics
+                topLevelFeatureDiagnostics,
+                references
             )
             if topLevelRelocator != nil {
                 diagnostics.AddRange(
@@ -9439,7 +9440,7 @@ partial class Binder {
             } else {
                 diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
             }
-            var statement = Lowerer.Lower(unloweredTopLevel)
+            var statement = Lowerer.Lower(unloweredTopLevel, references)
             let topLevelEscapeDiagnostics = DiagnosticBag()
             StatementBinder.ValidateByRefLikeEscapes(
                 statement.PreEmitAnalysisBody ?? statement,
@@ -10076,9 +10077,9 @@ partial class Binder {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
                 let lowered = if owner == nil {
-                    Lowerer.Lower(body)
+                    Lowerer.Lower(body, binder.$scope.References)
                 } else {
-                    Lowerer.Lower(body, owner)
+                    Lowerer.Lower(body, owner, binder.$scope.References)
                 }
                 StatementBinder.ValidateRefReturnEscapes(
                     body,
@@ -10479,7 +10480,7 @@ partial class Binder {
             // every receiver still has the static type the source gave it.
             ProtectedReceiverDiagnostics.Report(bound, function, diagnostics)
             // Analyze required features before destructive lowering discards constant-switch arms or protocol nodes (#6331).
-            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics)
+            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics, references)
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
@@ -10570,8 +10571,13 @@ partial class Binder {
                 binder.Diagnostics.PopPremiseIf(labelsPushed)
                 let combined = BoundBlockStatement(nil, boundBlocks)
                 ProtectedReceiverDiagnostics.Report(combined, context, binder.Diagnostics)
-                CompilerFeatureRequiredAnalyzer.AnalyzeStatement(combined, structSym.Declaration, binder.Diagnostics)
-                let lowered = Lowerer.Lower(combined, structSym)
+                CompilerFeatureRequiredAnalyzer.AnalyzeStatement(
+                    combined,
+                    structSym.Declaration,
+                    binder.Diagnostics,
+                    parentScope.References
+                )
+                let lowered = Lowerer.Lower(combined, structSym, parentScope.References)
                 StatementBinder.ValidateByRefLikeEscapes(
                     lowered.PreEmitAnalysisBody ?? lowered,
                     context,

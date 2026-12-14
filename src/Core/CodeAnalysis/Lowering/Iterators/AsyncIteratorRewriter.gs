@@ -106,7 +106,7 @@ shared class AsyncIteratorRewriter {
             }
             // Issue #2662: lower loops first so synthesized await-for locals
             // and awaits participate in state-machine slot/state allocation.
-            var loweredBody = Lowerer.Lower(body)
+            var loweredBody = Lowerer.Lower(body, references)
             // ADR-0174 D4: channel operations park the state machine, not a thread.
             loweredBody = ChannelOperationRewriter.Rewrite(loweredBody, references)
             // Run async lowering pipeline on the body: exception handler rewrite,

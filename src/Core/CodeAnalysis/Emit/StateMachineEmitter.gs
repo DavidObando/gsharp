@@ -2105,7 +2105,7 @@ internal class StateMachineEmitter {
             }
             // Lambda bodies are not pre-lowered (the Lowerer doesn't descend into
             // BoundFunctionLiteralExpression). Lower before the async pipeline.
-            body = cast[BoundBlockStatement](Lowerer.Lower(body!!))
+            body = cast[BoundBlockStatement](Lowerer.Lower(body!!, this.emitCtx.References))
             if AsyncStateMachineRewriter.RewriteSingleRuntimeAsync(
                 literal.Function,
                 kickoffFunction,

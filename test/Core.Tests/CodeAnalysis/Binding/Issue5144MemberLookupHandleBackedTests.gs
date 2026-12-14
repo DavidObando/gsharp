@@ -2153,6 +2153,113 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(DeclarationBinderHandleQueries.AreSameImportedType(dateTimeMeta, canonTuple.ElementTypes[7]))
     }
 
+    @Fact
+    func Round8_Finding1_ReferenceOnlyHandleBackedAsyncStream_LowersAndEmitsCleanly() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "using System.Threading.Tasks;\n" +
+                "namespace RefOnlyAsyncStream5144 {\n" +
+                "    public sealed class CustomAsyncEnumerator : IAsyncDisposable {\n" +
+                "        private int _i;\n" +
+                "        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(_i++ < 2);\n" +
+                "        public string Current => \"item\";\n" +
+                "        public ValueTask DisposeAsync() => default;\n" +
+                "    }\n" +
+                "    public sealed class CustomAsyncStream {\n" +
+                "        public CustomAsyncEnumerator GetAsyncEnumerator() => new CustomAsyncEnumerator();\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RefOnlyAsyncStream5144Lib"
+        )
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            let set = resolver.ImageSet!!
+            let mod_ = set.FindModule("RefOnlyAsyncStream5144Lib")!!
+            let streamMeta = RequireType(mod_, "RefOnlyAsyncStream5144.CustomAsyncStream")
+            Assert.Null(streamMeta.ClrType)
+
+            // Without resolver, reference-only stream fails protocol resolution; with resolver, it succeeds.
+            Assert.False(MemberLookup.TryResolveClrAsyncEnumerableProtocol(streamMeta, out _))
+            Assert.True(MemberLookup.TryResolveClrAsyncEnumerableProtocol(streamMeta, out var proto, resolver))
+            Assert.Equal("GetAsyncEnumerator", proto.GetAsyncEnumerator.Name)
+            Assert.Equal("MoveNextAsync", proto.MoveNextAsync.Name)
+            Assert.Equal("Current", proto.CurrentMember.Name)
+            Assert.NotNull(proto.DisposeAsync)
+        }
+
+        let source = "package RefOnlyAsyncEmit5144\n" +
+            "import System.Threading.Tasks\n" +
+            "import RefOnlyAsyncStream5144\n" +
+            "public async func Consume(stream CustomAsyncStream) Task[int32] {\n" +
+            "    var count = 0\n" +
+            "    await for item in stream {\n" +
+            "        count += item.Length\n" +
+            "    }\n" +
+            "    return count\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, resolver, assemblyName: "RefOnlyAsyncEmit5144")
+        }
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, resolver, assemblyName: "RefOnlyAsyncEmit5144")
+        }
+        Assert.NotEmpty(handlesBytes)
+        Assert.Equal(mlcBytes, handlesBytes)
+    }
+
+    @Fact
+    func Round8_Finding2_SourceCollectionReturningHandleBackedEnumerator_LowersAndEmitsCleanly() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace RefOnlySyncEnum5144 {\n" +
+                "    public struct CustomSyncEnumerator : IDisposable {\n" +
+                "        private int _i;\n" +
+                "        public bool MoveNext() => _i++ < 3;\n" +
+                "        public int Current => _i;\n" +
+                "        public void Dispose() { }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RefOnlySyncEnum5144Lib"
+        )
+        let source = "package RefOnlySyncEmit5144\n" +
+            "import RefOnlySyncEnum5144\n" +
+            "public struct SourceCollection {\n" +
+            "    public func GetEnumerator() CustomSyncEnumerator -> CustomSyncEnumerator()\n" +
+            "}\n" +
+            "public func SumAll(coll SourceCollection) int32 {\n" +
+            "    var total = 0\n" +
+            "    for item in coll {\n" +
+            "        total += item\n" +
+            "    }\n" +
+            "    return total\n" +
+            "}\n"
+
+        var mlcBytes = Array.Empty[uint8]()
+        var handlesBytes = Array.Empty[uint8]()
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            mlcBytes = EmitDeterministicBytes(source, resolver, assemblyName: "RefOnlySyncEmit5144")
+        }
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+            handlesBytes = EmitDeterministicBytes(source, resolver, assemblyName: "RefOnlySyncEmit5144")
+        }
+        Assert.NotEmpty(handlesBytes)
+        Assert.Equal(mlcBytes, handlesBytes)
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

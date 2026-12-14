@@ -25,6 +25,7 @@ class Lowerer : BoundTreeRewriter {
     // top-level statements), auto-property access remains as property access so
     // the emitter generates callvirt get_/set_ — avoiding FieldAccessException.
     private let declaringType StructSymbol?
+    private let references ReferenceResolver?
 
     private var labelCount int32
 
@@ -43,8 +44,9 @@ class Lowerer : BoundTreeRewriter {
     private var methodExitLabel BoundLabel?
     private var hasRewrittenReturnsInProtectedRegions bool
 
-    private init(declaringType StructSymbol? = nil) {
+    private init(declaringType StructSymbol? = nil, references ReferenceResolver? = nil) {
         this.declaringType = declaringType
+        this.references = references
     }
 
     /// @remarks Issue #419 (P0-2): tracks try / catch / finally nesting depth so
@@ -633,7 +635,7 @@ class Lowerer : BoundTreeRewriter {
         breakLabel BoundLabel,
         continueLabel BoundLabel
     ) BoundStatement {
-        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol) {
+        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol, this.references) {
             return BoundExpressionStatement(nil, BoundErrorExpression(nil))
         }
         let streamClr = protocol.StreamClr
@@ -731,6 +733,14 @@ class Lowerer : BoundTreeRewriter {
                 )
             } else {
                 valueVariable.Type
+            }
+        } else if ConversionMetadataHelpers.IsHandleBackedType(stream.Type) {
+            enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
+                .StripToBareShape()
+            currentType = switch currentMember {
+                case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
+                case field is FieldInfo: MemberLookup.GetClrFieldTypeSymbol(enumeratorType, field)
+                default: GetClrMemberType(currentMember)
             }
         } else {
             enumeratorType = ClrNullability.GetReturnTypeSymbol(getAsyncEnumerator).StripToBareShape()
@@ -891,12 +901,17 @@ class Lowerer : BoundTreeRewriter {
         //   gotoTrue __enum.MoveNext() body
         //   break:
         // }
-        if !TryBuildGetEnumeratorCall(node.Collection, out var getEnumCall, out var enumeratorType) {
+        if !TryBuildGetEnumeratorCall(node.Collection, out var getEnumCall, out var enumeratorType, this.references) {
             // Defensive: bail out unchanged if we can't resolve. The
             // binder already validated this case, so this shouldn't fire.
             return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
         }
-        if !TryBuildMoveNextAndCurrent(enumeratorType, out var moveNextCallFactory, out var currentAccessFactory) {
+        if !TryBuildMoveNextAndCurrent(
+            enumeratorType,
+            out var moveNextCallFactory,
+            out var currentAccessFactory,
+            this.references
+        ) {
             return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
         }
         let enumeratorSymbol = LocalVariableSymbol("$$enum", isReadOnly: true, type: enumeratorType)
@@ -1017,7 +1032,7 @@ class Lowerer : BoundTreeRewriter {
         // The state-machine planners must see this region before allocating
         // suspension states. Their resume dispatch and finally guards keep
         // the enumerator alive across yield/await and dispose it on exit.
-        let disposeCall BoundExpression? = TryBuildEnumeratorDisposeCall(enumeratorSymbol)
+        let disposeCall BoundExpression? = TryBuildEnumeratorDisposeCall(enumeratorSymbol, this.references)
         if disposeCall != nil {
             // Outer block:
             //   var $enum = coll.GetEnumerator();
@@ -1134,18 +1149,17 @@ class Lowerer : BoundTreeRewriter {
         /// Produces a lowered version of the supplied bound statement.
         /// @param statement The bound statement.
         /// @returns A lowered version of the bound statement.
-        func Lower(statement BoundStatement) BoundBlockStatement {
-            let hadYield = BodyFacts.ContainsYield(statement)
-            let lowerer = Lowerer()
-            var result = lowerer.RewriteStatement(statement)
-            result = lowerer.WrapWithMethodExitEpilogue(result)
-            let protectedResult = lowerer.RewriteProtectedRegionEntries(result)
-            let lowered = SpillSequenceSpiller.RewriteControlFlowBlocks(protectedResult)
-            if hadYield {
-                BodyFacts.PreserveContainsYield(statement, lowered)
-            }
-            return lowered
-        }
+        func Lower(statement BoundStatement) BoundBlockStatement -> Lower(
+            statement,
+            declaringType: nil,
+            references: nil
+        )
+
+        internal func Lower(statement BoundStatement, references ReferenceResolver?) BoundBlockStatement -> Lower(
+            statement,
+            declaringType: nil,
+            references
+        )
 
         /// Produces a lowered version of the supplied bound statement within the
         /// context of a declaring type. Auto-property access on the declaring type
@@ -1154,9 +1168,19 @@ class Lowerer : BoundTreeRewriter {
         /// @param statement The bound statement.
         /// @param declaringType The type whose member body is being lowered.
         /// @returns A lowered version of the bound statement.
-        func Lower(statement BoundStatement, declaringType StructSymbol) BoundBlockStatement {
+        func Lower(statement BoundStatement, declaringType StructSymbol) BoundBlockStatement -> Lower(
+            statement,
+            declaringType,
+            references: nil
+        )
+
+        internal func Lower(
+            statement BoundStatement,
+            declaringType StructSymbol?,
+            references ReferenceResolver?
+        ) BoundBlockStatement {
             let hadYield = BodyFacts.ContainsYield(statement)
-            let lowerer = Lowerer(declaringType)
+            let lowerer = Lowerer(declaringType, references)
             var result = lowerer.RewriteStatement(statement)
             result = lowerer.WrapWithMethodExitEpilogue(result)
             let protectedResult = lowerer.RewriteProtectedRegionEntries(result)
@@ -1216,9 +1240,13 @@ class Lowerer : BoundTreeRewriter {
             }
         }
 
-        private func TryBuildEnumeratorDisposeCall(enumeratorSymbol LocalVariableSymbol) BoundExpression? {
+        private func TryBuildEnumeratorDisposeCall(
+            enumeratorSymbol LocalVariableSymbol,
+            references ReferenceResolver? = nil
+        ) BoundExpression? {
             let disposeMethod MethodInfo? = MetadataTypeSymbolQueries.ResolveSyncEnumeratorDisposeMethod(
-                enumeratorSymbol.Type
+                enumeratorSymbol.Type,
+                references
             )
             if disposeMethod == nil {
                 return nil
@@ -1236,7 +1264,8 @@ class Lowerer : BoundTreeRewriter {
         private func TryBuildGetEnumeratorCall(
             collection BoundExpression,
             @NotNullWhen(true) out getEnumeratorCall BoundExpression?,
-            @NotNullWhen(true) out enumeratorType TypeSymbol?
+            @NotNullWhen(true) out enumeratorType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             // Issue #774: when the receiver is an open generic shape carrying an
             // in-scope type parameter (e.g. `IEnumerable[T]`, `sequence[T]`,
@@ -1247,7 +1276,12 @@ class Lowerer : BoundTreeRewriter {
             // every `Current` read. Synthesize a symbolic
             // `IEnumerator[ElementSym]` enumerator instead so the rest of the
             // loop lowers with the user's `T` (or `KeyValuePair[K, V]`) intact.
-            if TryBuildSymbolicOpenGetEnumeratorCall(collection, out getEnumeratorCall, out enumeratorType) {
+            if TryBuildSymbolicOpenGetEnumeratorCall(
+                collection,
+                out getEnumeratorCall,
+                out enumeratorType,
+                references
+            ) {
                 return true
             }
             if collection.Type is RectangularArrayTypeSymbol {
@@ -1270,7 +1304,12 @@ class Lowerer : BoundTreeRewriter {
                     return true
                 }
             }
-            if MetadataTypeSymbolQueries.TryGetLegacyClrType(collection.Type, out var clrType) {
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                collection.Type,
+                references,
+                out var clrType,
+                allowSymbolicErasure: true
+            ) {
                 let getEnumerator MethodInfo? = MemberLookup.ResolveGetEnumerator(clrType, out _)
                 if getEnumerator != nil {
                     enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
@@ -1334,7 +1373,8 @@ class Lowerer : BoundTreeRewriter {
         private func TryBuildSymbolicOpenGetEnumeratorCall(
             collection BoundExpression,
             @NotNullWhen(true) out getEnumeratorCall BoundExpression?,
-            @NotNullWhen(true) out enumeratorType TypeSymbol?
+            @NotNullWhen(true) out enumeratorType TypeSymbol?,
+            references ReferenceResolver? = nil
         ) bool {
             getEnumeratorCall = nil
             enumeratorType = nil
@@ -1351,7 +1391,7 @@ class Lowerer : BoundTreeRewriter {
                     typeArguments = imp.TypeArguments
                 }
                 case openMap is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(openMap) &&
-                    MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, out var mapView) {
+                    MemberLookup.TryGetSymbolicOpenMapReceiverView(openMap, references, out var mapView) {
                     openDef = mapView.OpenDefinition
                     typeArguments = mapView.TypeArguments
                 }
@@ -1538,9 +1578,15 @@ class Lowerer : BoundTreeRewriter {
         private func TryBuildMoveNextAndCurrent(
             enumeratorType TypeSymbol,
             @NotNullWhen(true) out moveNextCallFactory((BoundExpression) -> BoundExpression)?,
-            @NotNullWhen(true) out currentAccessFactory((BoundExpression) -> BoundExpression)?
+            @NotNullWhen(true) out currentAccessFactory((BoundExpression) -> BoundExpression)?,
+            references ReferenceResolver? = nil
         ) bool {
-            if MetadataTypeSymbolQueries.TryGetLegacyClrType(enumeratorType, out var enumeratorClr) {
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                enumeratorType,
+                references,
+                out var enumeratorClr,
+                allowSymbolicErasure: true
+            ) {
                 if MemberLookup.TryResolveClrSyncEnumeratorMembers(
                     enumeratorClr,
                     out var moveNext,

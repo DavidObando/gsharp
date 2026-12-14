@@ -18,25 +18,38 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     private let diagnostics DiagnosticBag
     private let reportedLocations HashSet[TextLocation]
     private let reportedDiagnostics List[(Location TextLocation, Message string)]
+    private let references ReferenceResolver?
     private var currentAnchor SyntaxNode?
 
     private init(
         diagnostics DiagnosticBag,
         reportedLocations HashSet[TextLocation],
-        reportedDiagnostics List[(Location TextLocation, Message string)]
+        reportedDiagnostics List[(Location TextLocation, Message string)],
+        references ReferenceResolver? = nil
     ) {
         this.diagnostics = diagnostics
         this.reportedLocations = reportedLocations
         this.reportedDiagnostics = reportedDiagnostics
+        this.references = references
     }
 
     shared {
         /// Analyzes a single unlowered statement (function body or static initializer block) before lowering (#6331).
-        internal func AnalyzeStatement(statement BoundStatement, anchor SyntaxNode?, diagnostics DiagnosticBag) {
+        internal func AnalyzeStatement(
+            statement BoundStatement,
+            anchor SyntaxNode?,
+            diagnostics DiagnosticBag,
+            references ReferenceResolver? = nil
+        ) {
             let reportedLocations = HashSet[TextLocation]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
             SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
-            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(
+                diagnostics,
+                reportedLocations,
+                reportedDiagnostics,
+                references
+            )
             analyzer.AnalyzeStatementRoot(anchor ?? statement.Syntax, statement)
         }
 
@@ -45,24 +58,40 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             statement BoundStatement,
             anchor SyntaxNode?,
             existingDiagnostics ImmutableArray[Diagnostic].Builder,
-            diagnostics DiagnosticBag
+            diagnostics DiagnosticBag,
+            references ReferenceResolver? = nil
         ) {
             let reportedLocations = HashSet[TextLocation]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
             SeedExistingDiagnostics(existingDiagnostics, reportedLocations, reportedDiagnostics)
-            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(
+                diagnostics,
+                reportedLocations,
+                reportedDiagnostics,
+                references
+            )
             analyzer.AnalyzeStatementRoot(anchor ?? statement.Syntax, statement)
         }
 
         /// Analyzes a standalone bound expression (such as a const initializer, attribute argument, or default value) (#6331).
-        internal func AnalyzeExpression(expression BoundExpression?, anchor SyntaxNode?, diagnostics DiagnosticBag) {
+        internal func AnalyzeExpression(
+            expression BoundExpression?,
+            anchor SyntaxNode?,
+            diagnostics DiagnosticBag,
+            references ReferenceResolver? = nil
+        ) {
             if expression == nil {
                 return
             }
             let reportedLocations = HashSet[TextLocation]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
             SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
-            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(
+                diagnostics,
+                reportedLocations,
+                reportedDiagnostics,
+                references
+            )
             analyzer.AnalyzeExpressionRoot(anchor ?? expression.Syntax, expression)
         }
 
@@ -489,7 +518,12 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             CheckTypeSymbol(location, mapSym.ValueType)
             return
         }
-        if !MemberLookup.TryResolveClrSyncEnumerableProtocol(node.Collection.Type.ClrType, out var protocol) {
+        let collectionClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            node.Collection.Type,
+            this.references,
+            allowSymbolicErasure: true
+        )
+        if !MemberLookup.TryResolveClrSyncEnumerableProtocol(collectionClr, out var protocol) {
             return
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(protocol.GetEnumerator, out var unsupported) {
@@ -540,7 +574,7 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             CheckTypeSymbol(location, asyncSeq.ElementType)
             return
         }
-        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(node.Stream.Type, out var protocol) {
+        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(node.Stream.Type, out var protocol, this.references) {
             return
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(

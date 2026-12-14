@@ -634,7 +634,9 @@ internal class ClosureEmitter {
                 "Synthesized closure '$closureName' captures '${rewriter.UnsupportedCapture!!.Name}' from a kind ('${rewriter.UnsupportedCaptureKind}') the emitter cannot currently rewrite. Run under the interpreter for now."
             )
         }
-        this.lambdaBodies[invokeMethod] = cast[BoundBlockStatement](Lowerer.Lower(rewrittenBody))
+        this.lambdaBodies[invokeMethod] = cast[BoundBlockStatement](
+            Lowerer.Lower(rewrittenBody, this.emitCtx.References)
+        )
         this.SynthesizedClosureClasses.Add(closureClass)
         let info = ClosureInfo(
             closureClass,
@@ -714,7 +716,9 @@ internal class ClosureEmitter {
                     )
                 )
                 let rewrittenBody = cast[BoundBlockStatement](rewriter.RewriteStatement(originalBody))
-                this.lambdaBodies[info.InvokeMethod] = cast[BoundBlockStatement](Lowerer.Lower(rewrittenBody))
+                this.lambdaBodies[info.InvokeMethod] = cast[BoundBlockStatement](
+                    Lowerer.Lower(rewrittenBody, this.emitCtx.References)
+                )
                 changed = true
                 anyChanged = true
             }

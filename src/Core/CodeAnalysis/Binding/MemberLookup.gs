@@ -2741,7 +2741,8 @@ internal class MemberLookup {
         /// Resolves the CLR `await for` protocol members shared by lowering and required-feature analysis (#4020, #6331).
         internal func TryResolveClrAsyncEnumerableProtocol(
             streamType TypeSymbol?,
-            out protocol ClrAsyncEnumerableProtocol
+            out protocol ClrAsyncEnumerableProtocol,
+            references ReferenceResolver? = nil
         ) bool {
             protocol = default(ClrAsyncEnumerableProtocol)
             if streamType == nil {
@@ -2749,6 +2750,7 @@ internal class MemberLookup {
             }
             var streamClr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                 streamType,
+                references,
                 allowSymbolicErasure: true
             )
             var asyncSequenceElement TypeSymbol? = nil
