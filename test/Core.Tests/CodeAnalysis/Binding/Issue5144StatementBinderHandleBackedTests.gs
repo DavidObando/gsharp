@@ -7954,6 +7954,413 @@ func Run(h Holder, xs []int32, ref flag string?) int32 {
     }
 
     // -------------------------------------------------------------------------
+    // 33. PR #6510 Review Round 25 regressions (ADR-0154 witnesses)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round25_Finding1_ContractCheck_SeesLazyAnnotationsBeneathOuterNullableOrPlatformWrapper() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let listDef = RequireType(coreLib, "System.Collections.Generic.List`1")
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let stringDef = RequireType(coreLib, "System.String")
+
+        let legacyIenumStr = ImportedTypeSymbol.Get(typeof(System.Collections.Generic.IEnumerable[string]))
+        // `IEnumerable[string?]?` and `IEnumerable[string?]!`: outer `?`/`!` wrapping lazy `NullabilityAnnotatedTypeSymbol`.
+        let legacyIenumNullStrNullable = NullableTypeSymbol.Get(
+            NullabilityAnnotatedTypeSymbol(legacyIenumStr, ImmutableArray.Create[uint8](1, 2))
+        )
+        let legacyIenumNullStrPlatform = PlatformTypeSymbol.Get(
+            NullabilityAnnotatedTypeSymbol(legacyIenumStr, ImmutableArray.Create[uint8](1, 2))
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](stringDef),
+                out var mdIenumNonNullStr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(stringDef)),
+                out var mdIenumNullStr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](legacyIenumNullStrNullable),
+                out var srcListNullable,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](legacyIenumNullStrPlatform),
+                out var srcListPlatform,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(mdIenumNonNullStr)),
+                out var tgtListNonNullElem,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(mdIenumNullStr)),
+                out var tgtListNullElem,
+                ctx
+            )
+        )
+        Assert.Null(srcListNullable.ClrType)
+
+        // Invariant `List[IEnumerable[string?]?]` and `List[IEnumerable[string?]!]` MUST reject `List[IEnumerable[string]?]`.
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                srcListNullable,
+                tgtListNonNullElem,
+                out _
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                srcListPlatform,
+                tgtListNonNullElem,
+                out _
+            )
+        )
+        // Matching `List[IEnumerable[string?]?]` MUST succeed.
+        Assert.True(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                srcListNullable,
+                tgtListNullElem,
+                out _
+            )
+        )
+    }
+
+    @Fact
+    func Round25_Finding2_ExtensionDeconstruct_LegacyNormalizerPreservesLazyAnnotationsBeneathOuterNullable() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconOuterNullAnnot5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(
+                extLibPath,
+                BuildIGroupingRepeatedExtensionDeconstructImage("ExtDeconOuterNullAnnot5144")
+            )
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+            let objectDef = RequireType(coreLib, "System.Object")
+
+            let legacyIenumStr = ImportedTypeSymbol.Get(typeof(System.Collections.Generic.IEnumerable[string]))
+            // Legacy `IEnumerable[string?]?`: outer Nullable wrapping lazy NullabilityAnnotatedTypeSymbol.
+            let legacyIenumNullStrNullable = NullableTypeSymbol.Get(
+                NullabilityAnnotatedTypeSymbol(legacyIenumStr, ImmutableArray.Create[uint8](1, 2))
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    ienumDef,
+                    ImmutableArray.Create[TypeSymbol](objectDef),
+                    out var mdIenumNonNullObj,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    ienumDef,
+                    ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(objectDef)),
+                    out var mdIenumNullObj,
+                    ctx
+                )
+            )
+            // Negative: `IGrouping[IEnumerable[string?]?, IEnumerable[object]?]` MUST reject (cannot drop `string?` to `object`).
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](
+                        legacyIenumNullStrNullable,
+                        NullableTypeSymbol.Get(mdIenumNonNullObj)
+                    ),
+                    out var badGroup,
+                    ctx
+                )
+            )
+            // Positive: `IGrouping[IEnumerable[string?]?, IEnumerable[object?]?]` MUST infer `T = IEnumerable[object?]?`.
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](
+                        legacyIenumNullStrNullable,
+                        NullableTypeSymbol.Get(mdIenumNullObj)
+                    ),
+                    out var okGroup,
+                    ctx
+                )
+            )
+            Assert.Null(badGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (k, v) = g }", "r25f2.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            let badScope = BoundScope(nil, resolver)
+            let _ = badScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let badBinder = GSharpBinder(badScope, function: nil)
+            let badStmt = cast[StatementBinder](stmtField.GetValue(badBinder)!!)
+            Assert.False(
+                badStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+
+            let okScope = BoundScope(nil, resolver)
+            let _ = okScope.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let okBinder = GSharpBinder(okScope, function: nil)
+            let okStmt = cast[StatementBinder](stmtField.GetValue(okBinder)!!)
+            Assert.True(
+                okStmt.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var okStmts
+                )
+            )
+            Assert.Empty(okBinder.Diagnostics)
+            let decls = okStmts.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.Equal(ReferenceNullabilityKind.Nullable, decls[0].Variable.Type.ReferenceNullability)
+            let innerArgs = ConversionMetadataHelpers.GetElementPositions(decls[0].Variable.Type)
+            Assert.Equal(1, innerArgs.Length)
+            Assert.Equal(ReferenceNullabilityKind.Nullable, innerArgs[0].ReferenceNullability)
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    @Fact
+    func Round25_Finding3_ContractCheck_PreservesLegacyAnnotatedArrayElementNullability() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let ienumDef = RequireType(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let stringDef = RequireType(coreLib, "System.String")
+
+        // Legacy annotated `string?[]` inside a handle-backed `IEnumerable<string?[]>`.
+        let legacyNullStrArr = NullabilityAnnotatedTypeSymbol(
+            ImportedTypeSymbol.Get(typeof([]string)),
+            ImmutableArray.Create[uint8](1, 2)
+        )
+        let mdNonNullStrArr = MetadataArrayTypeSymbol(stringDef, isVector: true, ownerImageSet: set)
+        let mdNullStrArr = MetadataArrayTypeSymbol(
+            NullableTypeSymbol.Get(stringDef),
+            isVector: true,
+            ownerImageSet: set
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](legacyNullStrArr),
+                out var srcIenumLegacyNullArr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](mdNonNullStrArr),
+                out var tgtIenumNonNullArr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                ienumDef,
+                ImmutableArray.Create[TypeSymbol](mdNullStrArr),
+                out var tgtIenumNullArr,
+                ctx
+            )
+        )
+        Assert.Null(srcIenumLegacyNullArr.ClrType)
+
+        // `IEnumerable<string?[]>` (legacy annotated element) MUST reject `IEnumerable<string[]>` and accept `IEnumerable<string?[]>`.
+        Assert.False(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                srcIenumLegacyNullArr,
+                tgtIenumNonNullArr,
+                out _
+            )
+        )
+        Assert.True(
+            StatementBinderHandleQueries.IsHandleBackedExtensionReceiverContractCompatible(
+                srcIenumLegacyNullArr,
+                tgtIenumNullArr,
+                out _
+            )
+        )
+    }
+
+    @Fact
+    func Round25_Finding4_ExtensionDeconstruct_LegacyArrayArgumentsInferCovariantReferenceElementType() {
+        let extLibPath = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144StatementBinderHandleBackedTests).Assembly.Location)!!,
+            "ExtDeconLegacyArrIGrp5144_" + Guid.NewGuid().ToString("N") + ".dll"
+        )
+        try {
+            File.WriteAllBytes(extLibPath, BuildIGroupingArrayExtensionDeconstructImage("ExtDeconLegacyArrIGrp5144"))
+            using let modeOverride = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{extLibPath})
+            let set = resolver.ImageSet!!
+            let coreLib = set.FindModule("System.Private.CoreLib")!!
+            let ctx = CompilationImportContext(set)
+
+            let igroupingDef = set.GetTypeSymbol(set.TryResolveName("System.Linq.IGrouping`2")!!)!!
+            let objectDef = RequireType(coreLib, "System.Object")
+            let legacyStrArr = ImportedTypeSymbol.Get(typeof([]string))
+            let legacyObjArr = ImportedTypeSymbol.Get(typeof([]object))
+            let legacyNullStrArr = NullabilityAnnotatedTypeSymbol(legacyStrArr, ImmutableArray.Create[uint8](1, 2))
+            let legacyNullObjArr = NullabilityAnnotatedTypeSymbol(legacyObjArr, ImmutableArray.Create[uint8](1, 2))
+
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](legacyStrArr, legacyObjArr),
+                    out var okLegacyArrGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](legacyNullStrArr, legacyNullObjArr),
+                    out var okLegacyNullArrGroup,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    igroupingDef,
+                    ImmutableArray.Create[TypeSymbol](legacyStrArr, legacyNullObjArr),
+                    out var badMixedNullArrGroup,
+                    ctx
+                )
+            )
+            Assert.Null(okLegacyArrGroup.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("func Use(g object) { let (v, c) = g }", "r25f4.gs"))
+            let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+            let stmtField = typeof(GSharpBinder).GetField(
+                "statements",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+
+            // Positive 1: legacy `string[]` + legacy `object[]` -> infers `T = object` (`NotNull`).
+            let s1 = BoundScope(nil, resolver)
+            let _ = s1.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let b1 = GSharpBinder(s1, function: nil)
+            let sb1 = cast[StatementBinder](stmtField.GetValue(b1)!!)
+            Assert.True(
+                sb1.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okLegacyArrGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts1
+                )
+            )
+            Assert.Empty(b1.Diagnostics)
+            let d1 = stmts1.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.Equal(2, d1.Length)
+            Assert.True(StatementBinderHandleQueries.AreSameImportedRuntimeType(objectDef, d1[0].Variable.Type))
+            Assert.Equal(ReferenceNullabilityKind.NotNull, d1[0].Variable.Type.ReferenceNullability)
+
+            // Positive 2: legacy annotated `string?[]` + `object?[]` -> infers `T = object?` (`Nullable`).
+            let s2 = BoundScope(nil, resolver)
+            let _ = s2.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let b2 = GSharpBinder(s2, function: nil)
+            let sb2 = cast[StatementBinder](stmtField.GetValue(b2)!!)
+            Assert.True(
+                sb2.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", okLegacyNullArrGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out var stmts2
+                )
+            )
+            Assert.Empty(b2.Diagnostics)
+            let d2 = stmts2.OfType[BoundVariableDeclaration]().ToArray()
+            Assert.Equal(ReferenceNullabilityKind.Nullable, d2[0].Variable.Type.ReferenceNullability)
+
+            // Negative: legacy `string[]` + `object?[]` MUST reject mutable-array element nullability mismatch.
+            let s3 = BoundScope(nil, resolver)
+            let _ = s3.TryImport(ImportSymbol("N5144", "N5144", declaration: nil))
+            let b3 = GSharpBinder(s3, function: nil)
+            let sb3 = cast[StatementBinder](stmtField.GetValue(b3)!!)
+            Assert.True(
+                sb3.TryBindImportedDeconstruct(
+                    BoundVariableExpression(nil, ParameterSymbol("g", badMixedNullArrGroup)),
+                    deconStmt.Identifiers,
+                    deconStmt.Location,
+                    isReadOnly: true,
+                    out _
+                )
+            )
+            Assert.NotEmpty(b3.Diagnostics)
+        } finally {
+            if File.Exists(extLibPath) {
+                File.Delete(extLibPath)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 

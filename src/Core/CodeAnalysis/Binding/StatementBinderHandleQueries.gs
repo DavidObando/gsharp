@@ -2671,41 +2671,85 @@ internal shared class StatementBinderHandleQueries {
     }
 
     /// Extracts the element type and runtime array shape `(isVector, rank)` for any array or slice symbol
-    /// (`ArrayTypeSymbol`, `SliceTypeSymbol`, `RectangularArrayTypeSymbol`, `MetadataArrayTypeSymbol`).
-    /// Vector 1-D shapes (`[]T`, `[N]T`, `MetadataArrayTypeSymbol{IsVector: true}`) share `(true, 1)`;
-    /// non-vector rank-1 `MetadataArrayTypeSymbol{IsVector: false}` has `(false, 1)`;
-    /// `RectangularArrayTypeSymbol` has `(false, rank)`.
+    /// (`ArrayTypeSymbol`, `SliceTypeSymbol`, `RectangularArrayTypeSymbol`, `MetadataArrayTypeSymbol`, or
+    /// legacy `ImportedTypeSymbol` array), preserving lazy annotated elements beneath outer `?`/`!` wrappers.
+    /// Vector 1-D shapes (`[]T`, `[N]T`, `MetadataArrayTypeSymbol{IsVector: true}`, legacy `T[]`) share `(true, 1)`;
+    /// non-vector rank-1 `MetadataArrayTypeSymbol{IsVector: false}` / legacy `T[*]` has `(false, 1)`;
+    /// multi-dimensional arrays have `(false, rank)`.
     internal func TryGetArrayShape(
         type TypeSymbol?,
         @NotNullWhen(true) out elementType TypeSymbol?,
         out isVector bool,
         out rank int32
     ) bool {
+        let hasAnnotatedElem = TryGetAnnotatedElementPositionsThroughOuterNullability(type, out var annotElems) &&
+            annotElems.Length == 1
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         switch bare {
             case arr is ArrayTypeSymbol {
-                elementType = arr.ElementType
+                elementType = if hasAnnotatedElem {
+                    annotElems[0]
+                } else {
+                    arr.ElementType
+                }
                 isVector = true
                 rank = 1
                 return true
             }
             case slice is SliceTypeSymbol {
-                elementType = slice.ElementType
+                elementType = if hasAnnotatedElem {
+                    annotElems[0]
+                } else {
+                    slice.ElementType
+                }
                 isVector = true
                 rank = 1
                 return true
             }
             case mdArr is MetadataArrayTypeSymbol {
-                elementType = MetadataModifiers.Strip(mdArr.ElementType)
+                elementType = if hasAnnotatedElem {
+                    annotElems[0]
+                } else {
+                    MetadataModifiers.Strip(mdArr.ElementType)
+                }
                 isVector = mdArr.IsVector
                 rank = 1
                 return true
             }
             case rect is RectangularArrayTypeSymbol {
-                elementType = rect.ElementType
+                elementType = if hasAnnotatedElem {
+                    annotElems[0]
+                } else {
+                    rect.ElementType
+                }
                 isVector = false
                 rank = rect.Rank
                 return true
+            }
+            case imp is ImportedTypeSymbol {
+                if imp.Type.IsArray {
+                    if hasAnnotatedElem {
+                        elementType = annotElems[0]
+                    } else if !imp.TypeArguments.IsDefaultOrEmpty {
+                        elementType = imp.TypeArguments[0]
+                    } else {
+                        let impElems = imp.GetElementPositions()
+                        if impElems.Length != 1 {
+                            elementType = nil
+                            isVector = false
+                            rank = 0
+                            return false
+                        }
+                        elementType = impElems[0]
+                    }
+                    isVector = imp.Type.IsSZArray
+                    rank = imp.Type.GetArrayRank()
+                    return true
+                }
+                elementType = nil
+                isVector = false
+                rank = 0
+                return false
             }
             default {
                 elementType = nil
@@ -2714,6 +2758,37 @@ internal shared class StatementBinderHandleQueries {
                 return false
             }
         }
+    }
+
+    /// Queries a lazy `NullabilityAnnotatedTypeSymbol`'s element positions even when wrapped in outer
+    /// custom modifiers (`MetadataModifiedTypeSymbol`) or top-level reference nullability (`T?` / `T!`),
+    /// using only ADR-0193 `TypeSymbol` query methods.
+    private func TryGetAnnotatedElementPositionsThroughOuterNullability(
+        type TypeSymbol?,
+        out positions ImmutableArray[TypeSymbol]
+    ) bool {
+        positions = ImmutableArray[TypeSymbol].Empty
+        var current = type
+        while current != nil {
+            if current is MetadataModifiedTypeSymbol mod {
+                current = mod.Unmodified
+                continue
+            }
+            if current.TryGetAnnotatedElementPositions(out var direct) && !direct.IsDefaultOrEmpty {
+                positions = direct
+                return true
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableInner) && !current.IsValueTypeNullable {
+                current = nullableInner
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformInner) {
+                current = platformInner
+                continue
+            }
+            break
+        }
+        return false
     }
 
     private func UnwrapModifiersAndAnnotation(type TypeSymbol?) TypeSymbol? {
@@ -2747,8 +2822,8 @@ internal shared class StatementBinderHandleQueries {
         }
         let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(fromStripped) ?? fromStripped
         let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(toStripped) ?? toStripped
-        if TryGetArrayShape(fromBare, out var fromElem, out var fromVec, out var fromRank) &&
-            TryGetArrayShape(toBare, out var toElem, out var toVec, out var toRank) {
+        if TryGetArrayShape(from, out var fromElem, out var fromVec, out var fromRank) &&
+            TryGetArrayShape(to, out var toElem, out var toVec, out var toRank) {
             if !HaveCompatibleSourceArrayIdentity(fromBare, toBare) {
                 return false
             }
@@ -2806,15 +2881,11 @@ internal shared class StatementBinderHandleQueries {
     }
 
     private func TryGetGenericArgumentsForContractCheck(type TypeSymbol, out args ImmutableArray[TypeSymbol]) bool {
-        var current = type
-        while current is MetadataModifiedTypeSymbol mod {
-            current = mod.Unmodified
-        }
-        if current.TryGetAnnotatedElementPositions(out var annotatedPositions) && !annotatedPositions.IsDefaultOrEmpty {
+        if TryGetAnnotatedElementPositionsThroughOuterNullability(type, out var annotatedPositions) {
             args = annotatedPositions
             return true
         }
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current) ?? current
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
         if bare is ConstructedMetadataTypeSymbol constructed {
             args = constructed.TypeArguments
             return true
@@ -3314,8 +3385,8 @@ internal shared class StatementBinderHandleQueries {
         }
         let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
         let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
-        if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
-            TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
+        if TryGetArrayShape(from, out var fElem, out var fVec, out var fRank) &&
+            TryGetArrayShape(to, out var tElem, out var tVec, out var tRank) {
             return fVec == tVec && fRank == tRank && IsPlatformArgumentPairCompatible(fElem, tElem)
         }
         if fBare is TupleTypeSymbol fTuple && tBare is TupleTypeSymbol tTuple {
@@ -3404,8 +3475,8 @@ internal shared class StatementBinderHandleQueries {
         let fBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(f) ?? f
         let tBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(t) ?? t
         let effectiveSet = ResolveEffectiveImageSet(fBare, tBare, fallbackImageSet)
-        if TryGetArrayShape(fBare, out var fElem, out var fVec, out var fRank) &&
-            TryGetArrayShape(tBare, out var tElem, out var tVec, out var tRank) {
+        if TryGetArrayShape(from, out var fElem, out var fVec, out var fRank) &&
+            TryGetArrayShape(to, out var tElem, out var tVec, out var tRank) {
             if fVec != tVec || fRank != tRank || !HaveCompatibleSourceArrayIdentity(fBare, tBare) {
                 return false
             }
@@ -4446,18 +4517,12 @@ internal shared class StatementBinderHandleQueries {
             return false
         }
         if pattern.IsArray && pattern.GetElementType() is {} patternElem {
-            if TryGetArrayShape(actual, out var actualElem, out var actualVec, out var actualRank) &&
+            if TryGetArrayShape(boundActual, out var actualElem, out var actualVec, out var actualRank) &&
                 actualElem != nil &&
                 actualRank == pattern.GetArrayRank() && actualVec == pattern.IsSZArray {
-                let effectiveElem = if boundActual.TryGetAnnotatedElementPositions(out var arrAnnot) &&
-                    arrAnnot.Length == 1 {
-                    arrAnnot[0]
-                } else {
-                    actualElem
-                }
                 let isValueElem = patternElem.IsValueType ||
-                    (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, effectiveElem)) ||
-                    (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(effectiveElem))
+                    (receiverImageSet != nil && MetadataAssignability.IsValueType(receiverImageSet, actualElem)) ||
+                    (receiverImageSet == nil && MetadataTypeSymbolQueries.IsValueType(actualElem))
                 let elemVariance = if isValueElem {
                     GenericParameterAttributes.None
                 } else {
@@ -4465,7 +4530,7 @@ internal shared class StatementBinderHandleQueries {
                 }
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     patternElem,
-                    effectiveElem,
+                    actualElem,
                     exactBounds,
                     lowerBounds,
                     upperBounds,
@@ -5045,13 +5110,30 @@ internal shared class StatementBinderHandleQueries {
         if bare is not ImportedTypeSymbol imp {
             return false
         }
+        // Normalize legacy arrays (`ImportedTypeSymbol` with `imp.Type.IsArray`) while preserving
+        // annotated/symbolic element types, rank, and vector identity instead of rebuilding from raw `imp.Type`.
+        if imp.Type.IsArray &&
+            TryGetArrayShape(annotated, out var arrElem, out var arrVec, out var arrRank) &&
+            arrElem != nil {
+            let finalElem = NormalizeLegacyElementPreservingOuterNullability(set, arrElem)
+            if arrVec {
+                normalized = MetadataArrayTypeSymbol(finalElem, isVector: true, ownerImageSet: set)
+                return true
+            }
+            if arrRank == 1 {
+                normalized = MetadataArrayTypeSymbol(finalElem, isVector: false, ownerImageSet: set)
+                return true
+            }
+            normalized = RectangularArrayTypeSymbol.Get(finalElem, arrRank)
+            return true
+        }
         let openClr = imp.OpenDefinition ?? if imp.Type.IsGenericType {
             imp.Type.GetGenericTypeDefinition()
         } else {
             default(Type?)
         }
         if openClr != nil {
-            let hasAnnot = annotated.TryGetAnnotatedElementPositions(out var annotElems) && !annotElems.IsDefaultOrEmpty
+            let hasAnnot = TryGetAnnotatedElementPositionsThroughOuterNullability(annotated, out var annotElems)
             let hasSym = !imp.TypeArguments.IsDefaultOrEmpty
             if hasAnnot || hasSym {
                 if TryResolveOpenMetadataDefInImageSet(set, openClr, out var mdDef) && mdDef != nil {
@@ -5091,6 +5173,16 @@ internal shared class StatementBinderHandleQueries {
             }
         }
         return TryResolveConcreteReflectionTypeInImageSet(set, imp.Type, out normalized) && normalized != nil
+    }
+
+    private func NormalizeLegacyElementPreservingOuterNullability(
+        set ReferenceImageSet,
+        element TypeSymbol
+    ) TypeSymbol {
+        if TryNormalizeLegacyImportedToMetadata(set, element, out var normElem) && normElem != nil {
+            return TypeSymbol.JoinReferenceNullability(normElem, element, element)
+        }
+        return element
     }
 
     private func JoinVariantBoundNullability(wider TypeSymbol, narrower TypeSymbol) TypeSymbol {
