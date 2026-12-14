@@ -3458,6 +3458,24 @@ internal partial class ExpressionBinder {
         if functionType != nil && TryBuildErasedDelegateClrType(functionType, out var erasedDelegate) {
             return erasedDelegate
         }
+        // Symbolic imported constructions mixing handle-backed and source-defined arguments
+        // (e.g. `Dictionary[Widget, Local]`) fail exact projection above; fall back to erased
+        // reflection backing after the source-array/channel/map/user-type fallbacks so overload
+        // applicability still sees the constructed imported shape.
+        let bareForImported = (
+            if isStatedNullable {
+                statedNullableUnderlying
+            } else {
+                typeSymbol
+            }
+        )?.StripToBareShape()
+        if bareForImported is ImportedTypeSymbol or ConstructedMetadataTypeSymbol {
+            return CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(
+                typeSymbol,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
+        }
         return nil
     }
 

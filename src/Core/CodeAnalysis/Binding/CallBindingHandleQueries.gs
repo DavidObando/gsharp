@@ -1808,6 +1808,9 @@ internal shared class CallBindingHandleQueries {
                 }
             }
         }
+        if queue.Count > 0 {
+            return false
+        }
         if uniqueElement != nil {
             elementType = uniqueElement
             return true

@@ -547,7 +547,9 @@ internal shared class MetadataTypeSymbolQueries {
             }
             return false
         }
-        return false
+        // Fail closed on depth exhaustion: an unexamined tail may contain a handle-backed symbol,
+        // so callers must not trust cached legacy backing for deeply wrapped composites.
+        return current != nil
     }
 
     /// Recursively resolves an exact, shape-preserving reflection (cref:Type) for [`type`](paramref)

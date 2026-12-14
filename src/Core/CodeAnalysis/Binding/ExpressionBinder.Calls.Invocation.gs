@@ -316,7 +316,11 @@ internal partial class ExpressionBinder {
         let result = List[[]ParameterInfo]()
         let staticClassType = classSymbol?.ClassType
         let receiverClrType = if classSymbol == nil {
-            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(receiver?.Type, $scope.References)
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiver?.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
             default(Type?)
         }
@@ -1124,7 +1128,11 @@ internal partial class ExpressionBinder {
             receiverType = normalizedReceiverType
         }
         let receiverClrForProbes = if classSymbol == nil {
-            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(receiverType, $scope.References)
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiverType,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
             default(Type?)
         }
@@ -4050,7 +4058,11 @@ internal partial class ExpressionBinder {
                 $scope.References
             )
         } else {
-            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(effectiveRecvType, $scope.References)
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                effectiveRecvType,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         }
         if recvClr != nil {
             var probeCount = 0
@@ -4735,7 +4747,8 @@ internal partial class ExpressionBinder {
         }
         let effectiveReceiverClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
             effectiveReceiverType,
-            $scope.References
+            $scope.References,
+            allowSymbolicErasure: true
         )
         if receiver == nil || effectiveReceiverType == nil || effectiveReceiverClr == nil {
             // ADR-0059 / issue #255: a value of a user-declared named delegate
@@ -6335,7 +6348,8 @@ internal partial class ExpressionBinder {
         }
         let rawReceiverClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
             receiver?.Type,
-            $scope.References
+            $scope.References,
+            allowSymbolicErasure: true
         )
         if TryReportValueNullableByRefArgument(
             ce,

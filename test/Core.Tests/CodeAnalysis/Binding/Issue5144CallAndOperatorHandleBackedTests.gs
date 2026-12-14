@@ -1667,6 +1667,125 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.False(MetadataTypeSymbolQueries.TryGetExactReflectionType(nonSzOpen, resolver, out _))
     }
 
+    // -------------------------------------------------------------------------
+    // 10. Round-6 Copilot review regression tests (queue-exhaustion & depth-limit
+    //     fail-closed guards, and mixed handle-backed/source imported generics)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round6_Finding1_MetadataCollectionElementType_FailsClosedWhenHierarchyQueueExceedsLimit() {
+        let sb = System.Text.StringBuilder()
+        sb.AppendLine("#nullable enable")
+        sb.AppendLine("namespace CollLimit5144 {")
+        sb.AppendLine("    public interface IAddInt { void Add(int x); }")
+        sb.AppendLine("    public interface IAddStr { void Add(string x); }")
+        for var i = 0; i < 255; i++ {
+            sb.AppendLine("    public interface IM${i} {}")
+        }
+        sb.Append("    public interface IOverflow : IAddInt")
+        for var i = 0; i < 255; i++ {
+            sb.Append(", IM${i}")
+        }
+        sb.AppendLine(", IAddStr {}")
+        sb.AppendLine("}")
+
+        using let fixture = CSharpFixture(sb.ToString(), assemblyName: "CollLimit5144Lib")
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("CollLimit5144Lib")!!
+        let overflowIface = RequireType(mod_, "CollLimit5144.IOverflow")
+        Assert.Null(overflowIface.ClrType)
+
+        // With 257 base interfaces (> 256 step limit), the queue is not exhausted before hitting the
+        // limit so IAddStr remains unexamined; TryGetMetadataCollectionElementType must fail closed
+        // instead of reporting `int` as a unique element type.
+        Assert.False(CallBindingHandleQueries.TryGetMetadataCollectionElementType(overflowIface, out _))
+    }
+
+    @Fact
+    func Round6_Finding2_ContainsHandleBackedSymbol_FailsClosedAtDepthLimit() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace DepthWrap5144 {\n" + "    public class Widget {}\n" + "}\n",
+            assemblyName: "DepthWrap5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("DepthWrap5144Lib")!!
+        let widgetSym = RequireType(mod_, "DepthWrap5144.Widget")
+        let nullableWidget = NullableTypeSymbol.Get(widgetSym)
+
+        let openListClr = ResolveRefl(resolver, "System.Collections.Generic.List`1")
+        let objClr = ResolveRefl(resolver, "System.Object")
+        let erasedListClr = openListClr.MakeGenericType(objClr)
+        var wrapped TypeSymbol = ImportedTypeSymbol.GetConstructed(
+            erasedListClr,
+            openListClr,
+            ImmutableArray.Create[TypeSymbol](nullableWidget)
+        )
+        for var i = 0; i < 64; i++ {
+            wrapped = SliceTypeSymbol.Get(wrapped)
+        }
+        Assert.NotNull(wrapped.ClrType)
+
+        // At depth exhaustion (>= 64), ContainsHandleBackedSymbol must fail closed (true) so
+        // exact argument & receiver projection reject cached erased `List<object>` array backing.
+        Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(wrapped))
+        Assert.False(
+            CallBindingHandleQueries.TryGetEffectiveReflectionType(
+                wrapped,
+                resolver,
+                out _,
+                allowSymbolicErasure: false
+            )
+        )
+        Assert.False(
+            CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                wrapped,
+                resolver,
+                out _,
+                allowSymbolicErasure: false
+            )
+        )
+    }
+
+    @Fact
+    func Round6_Finding3_And_Finding4_MixedHandleBackedAndSourceImportedGeneric_BindsReceiverCallsAndArgumentOverloads() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace MixedGeneric5144 {\n" + "    public class Widget {}\n" + "}\n",
+            assemblyName: "MixedGeneric5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+
+        let bound = BindProgram(
+            "package demo\n" +
+                "import \"System.Collections.Generic\"\n" +
+                "import \"MixedGeneric5144\"\n" +
+                "public class Local {\n" +
+                "    public Tag int32\n" +
+                "}\n" +
+                "public func UseMixed(\n" +
+                "    dict Generic.Dictionary[MixedGeneric5144.Widget, Local],\n" +
+                "    maybeDict Generic.Dictionary[MixedGeneric5144.Widget, Local]?,\n" +
+                "    w MixedGeneric5144.Widget,\n" +
+                "    loc Local,\n" +
+                "    sink Generic.List[object]\n" +
+                ") int32 {\n" +
+                "    dict.Clear()\n" +
+                "    dict.Add(w, loc)\n" +
+                "    sink.Add(dict)\n" +
+                "    if maybeDict != nil {\n" +
+                "        sink.Add(maybeDict!!)\n" +
+                "    }\n" +
+                "    let found Local = dict[w]\n" +
+                "    return found.Tag\n" +
+                "}\n",
+            resolver,
+            "Round6MixedGeneric5144"
+        )
+        Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
+    }
+
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
         if node == nil {
             return
