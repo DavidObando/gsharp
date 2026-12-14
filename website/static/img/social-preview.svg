@@ -1,21 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
   <title>G# - A fresh way to build on .NET</title>
   <defs>
-    <clipPath id="sp-hex-clip">
-      <path d="M 65 76.2 L 65 113.3 C 65 117.9 67.4 122.1 71.4 124.4 L 103.5 142.9 C 107.5 145.2 112.4 145.2 116.4 142.9 L 148.5 124.4 C 152.5 122.1 155 117.9 155 113.3 L 155 76.2 C 155 71.6 152.5 67.4 148.5 65.1 L 116.4 46.5 C 112.4 44.2 107.5 44.2 103.5 46.5 L 71.4 65.1 C 67.4 67.4 65 71.6 65 76.2 Z"/>
-    </clipPath>
-    <linearGradient id="sp-spark-base" x1="65" y1="45" x2="155" y2="145" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFB020"/>
-      <stop offset="46%" stop-color="#FF5A36"/>
-      <stop offset="82%" stop-color="#F43F5E"/>
-      <stop offset="100%" stop-color="#EC4899"/>
+    <linearGradient id="sp-spark-linear" x1="74" y1="57" x2="145" y2="131" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFBE1A"/>
+      <stop offset="25%" stop-color="#FF7A24"/>
+      <stop offset="47%" stop-color="#FF4C45"/>
+      <stop offset="65%" stop-color="#EB3882"/>
+      <stop offset="80%" stop-color="#4A95F0"/>
+      <stop offset="93%" stop-color="#0AC2E8"/>
+      <stop offset="100%" stop-color="#06D6E0"/>
     </linearGradient>
-    <radialGradient id="sp-spark-cyan" cx="144" cy="132" r="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#06B6D4" stop-opacity="1"/>
-      <stop offset="38%" stop-color="#22D3EE" stop-opacity="0.92"/>
-      <stop offset="65%" stop-color="#3B82F6" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#EC4899" stop-opacity="0"/>
-    </radialGradient>
     <radialGradient id="sp-bg-coral" cx="980" cy="140" r="420" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FF5A36" stop-opacity="0.28"/>
       <stop offset="55%" stop-color="#FFB020" stop-opacity="0.1"/>
@@ -43,13 +37,10 @@
     <path d="m1040 20 290 167v334l-290 167-290-167V187Z"/>
     <path d="m1040 110 212 123v244l-212 123-212-123V233Z"/>
   </g>
-  <g clip-path="url(#sp-hex-clip)">
-    <rect x="60" y="40" width="100" height="110" fill="url(#sp-spark-base)"/>
-    <rect x="60" y="40" width="100" height="110" fill="url(#sp-spark-cyan)"/>
-  </g>
-  <g fill="#FFFFFF" transform="translate(60, 44.5) scale(0.351)">
-    <path d="M 145 134 L 97 134 L 97 154 L 120.4 154 A 29 29 0 1 1 118.0 125.8 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
-    <path d="M 181 96 L 198 96 L 184 188 L 167 188 Z M 218 96 L 235 96 L 221 188 L 204 188 Z M 161 119 L 243 119 L 240.5 135 L 158.5 135 Z M 155 151 L 237 151 L 234.5 167 L 152.5 167 Z"/>
+  <path fill="url(#sp-spark-linear)" d="M 65 76.2 L 65 113.3 C 65 117.9 67.4 122.1 71.4 124.4 L 103.5 142.9 C 107.5 145.2 112.4 145.2 116.4 142.9 L 148.5 124.4 C 152.5 122.1 155 117.9 155 113.3 L 155 76.2 C 155 71.6 152.5 67.4 148.5 65.1 L 116.4 46.5 C 112.4 44.2 107.5 44.2 103.5 46.5 L 71.4 65.1 C 67.4 67.4 65 71.6 65 76.2 Z"/>
+  <g fill="#FFFFFF" transform="translate(110, 94.7) scale(0.295) translate(-139.5, -142)">
+    <path d="M 145 133 L 96 133 L 96 155 L 118.4 155 A 27 27 0 1 1 116.4 126.9 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
+    <path d="M 176 96 L 195 96 L 181 188 L 162 188 Z M 212 96 L 231 96 L 217 188 L 198 188 Z M 157 118 L 238 118 L 235.3 136 L 154.3 136 Z M 151 150 L 232 150 L 229.3 168 L 148.3 168 Z"/>
   </g>
   <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     <text x="70" y="231" fill="#38BDF8" font-size="18" font-weight="600" letter-spacing="3">DIFFERENT SYNTAX. FAMILIAR GROUND.</text>

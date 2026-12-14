@@ -1,32 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="285" height="285" viewBox="0 0 285 285" fill="none">
   <title>G# Programming Language Logo (Dark Theme)</title>
   <defs>
-    <clipPath id="gs-hex-clip-dark">
-      <path d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
-    </clipPath>
-    <linearGradient id="gs-ocean-base" x1="28" y1="24" x2="256" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0EA5E9"/>
-      <stop offset="52%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
+    <linearGradient id="gs-ocean-linear" x1="42" y1="36" x2="244" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0AC4FF"/>
+      <stop offset="24%" stop-color="#0EA5E9"/>
+      <stop offset="54%" stop-color="#2563EB"/>
+      <stop offset="78%" stop-color="#0EA5B7"/>
+      <stop offset="100%" stop-color="#12D68A"/>
     </linearGradient>
-    <radialGradient id="gs-ocean-emerald" cx="232" cy="242" r="165" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="1"/>
-      <stop offset="40%" stop-color="#34D399" stop-opacity="0.82"/>
-      <stop offset="72%" stop-color="#2DD4BF" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="gs-ocean-sky" cx="62" cy="52" r="140" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.5"/>
-      <stop offset="65%" stop-color="#0EA5E9" stop-opacity="0"/>
-    </radialGradient>
   </defs>
-  <g clip-path="url(#gs-hex-clip-dark)">
-    <rect width="285" height="285" fill="url(#gs-ocean-base)"/>
-    <rect width="285" height="285" fill="url(#gs-ocean-sky)"/>
-    <rect width="285" height="285" fill="url(#gs-ocean-emerald)"/>
-  </g>
-  <g fill="#FFFFFF">
-    <path d="M 145 134 L 97 134 L 97 154 L 120.4 154 A 29 29 0 1 1 118.0 125.8 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
-    <path d="M 181 96 L 198 96 L 184 188 L 167 188 Z M 218 96 L 235 96 L 221 188 L 204 188 Z M 161 119 L 243 119 L 240.5 135 L 158.5 135 Z M 155 151 L 237 151 L 234.5 167 L 152.5 167 Z"/>
+  <path fill="url(#gs-ocean-linear)" d="M 14.5 89.705 L 14.5 195.281 C 14.5 208.341 21.467 220.421 32.786 226.947 L 124.215 279.741 C 135.53 286.276 149.472 286.276 160.786 279.741 L 252.215 226.947 C 263.53 220.417 270.501 208.344 270.5 195.28 L 270.5 89.706 C 270.503 76.64 263.532 64.565 252.215 58.034 L 160.785 5.254 C 149.471 -1.283 135.529 -1.283 124.215 5.254 L 32.785 58.034 C 21.47 64.567 14.499 76.64 14.5 89.706 Z"/>
+  <g fill="#FFFFFF" transform="translate(142.5, 142.5) scale(0.84) translate(-139.5, -142)">
+    <path d="M 145 133 L 96 133 L 96 155 L 118.4 155 A 27 27 0 1 1 116.4 126.9 L 136.3 113.5 A 51 51 0 1 0 144.0 152.0 L 145 152.0 Z"/>
+    <path d="M 176 96 L 195 96 L 181 188 L 162 188 Z M 212 96 L 231 96 L 217 188 L 198 188 Z M 157 118 L 238 118 L 235.3 136 L 154.3 136 Z M 151 150 L 232 150 L 229.3 168 L 148.3 168 Z"/>
   </g>
 </svg>
