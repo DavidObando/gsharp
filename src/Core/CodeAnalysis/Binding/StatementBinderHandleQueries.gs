@@ -693,6 +693,202 @@ internal shared class StatementBinderHandleQueries {
         return false
     }
 
+    private func IsSpoofedFrameworkDisposableInterface(definition MetadataTypeSymbol, isAsync bool) bool {
+        if definition.Module.IsCoreLibrary {
+            return false
+        }
+        let ifaceName = if isAsync {
+            IAsyncDisposableFullName
+        } else {
+            IDisposableFullName
+        }
+        return string.Equals(definition.FullName, ifaceName, StringComparison.Ordinal)
+    }
+
+    private func TryMatchMetadataDisposeMethodOnType(
+        imageSet ReferenceImageSet,
+        declaringType TypeSymbol,
+        definition MetadataTypeSymbol,
+        methodName string,
+        isAsync bool,
+        references ReferenceResolver?,
+        context CompilationImportContext,
+        @NotNullWhen(true) out matched MetadataMethodInType?
+    ) bool {
+        for method in definition.GetMethods(methodName) {
+            if (method.Flags & MethodAttributes.Static) == 0 &&
+                (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                method.GenericParameters.Parameters.IsEmpty &&
+                method.Signature.Parameters.Length == 0 {
+                let candidate = MetadataMethodInType(declaringType, method)
+                let retType = MetadataModifiers.Strip(
+                    candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
+                )
+                if isAsync {
+                    if TryGetMetadataDefinitionAndArgs(retType, out var retDef, out _, out _) &&
+                        IsValueTaskDefinition(retDef, references) {
+                        matched = candidate
+                        return true
+                    }
+                } else if MetadataTypeSymbolQueries.IsVoidType(retType) {
+                    matched = candidate
+                    return true
+                }
+            }
+        }
+        matched = nil
+        return false
+    }
+
+    private func TryGetSymbolicValueNullableUnderlying(
+        type TypeSymbol,
+        @NotNullWhen(true) out underlying TypeSymbol?
+    ) bool {
+        if type.TryGetValueNullableUnderlying(out underlying) && underlying != nil {
+            return true
+        }
+        if TryGetMetadataDefinitionAndArgs(type, out var def, out var args, out var imageSet) &&
+            args.Length == 1 &&
+            imageSet.IsWellKnown(def.Module, def.Handle, SpecialType.Nullable) {
+            underlying = MetadataModifiers.Strip(args[0])
+            return true
+        }
+        underlying = nil
+        return false
+    }
+
+    private func TypeImplementsCoreDisposableInterface(
+        type TypeSymbol?,
+        isAsync bool,
+        references ReferenceResolver?
+    ) bool {
+        if type == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare == nil {
+            return false
+        }
+        let ifaceName = if isAsync {
+            IAsyncDisposableFullName
+        } else {
+            IDisposableFullName
+        }
+        if bare is StructSymbol sourceStruct {
+            for level in sourceStruct.GetHierarchy() {
+                for clrIface in level.ImplementedClrInterfaces {
+                    if TypeImplementsCoreDisposableInterface(clrIface, isAsync, references) {
+                        return true
+                    }
+                }
+                for userIface in level.Interfaces {
+                    for baseIface in userIface.SelfAndAllBaseInterfaces() {
+                        baseIface.EnsureMembersResolved()
+                        for clrBase in baseIface.BaseClrInterfaces {
+                            if TypeImplementsCoreDisposableInterface(clrBase, isAsync, references) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                if level.ImportedBaseType is {} impBase &&
+                    TypeImplementsCoreDisposableInterface(impBase, isAsync, references) {
+                    return true
+                }
+            }
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out var imageSet) {
+            if def.IsInterface && IsCoreLibraryDefinition(def, ifaceName) {
+                return true
+            }
+            let context = CreateImportContext(imageSet, bare)
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
+                if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
+                    IsCoreLibraryDefinition(ifaceDef, ifaceName) {
+                    return true
+                }
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
+            let expectedClr = TryResolveCoreReflectionType(
+                ifaceName,
+                if isAsync {
+                    typeof(IAsyncDisposable)
+                } else {
+                    typeof(IDisposable)
+                },
+                references
+            )
+            return ClrLoadContext.Satisfies(clr, expectedClr)
+        }
+        return false
+    }
+
+    private func TryFindSourcePatternDisposeMethod(
+        userType StructSymbol,
+        isAsync bool,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out method FunctionSymbol?,
+        out needsDeferredReturnType bool
+    ) bool {
+        let methodName = if isAsync {
+            "DisposeAsync"
+        } else {
+            "Dispose"
+        }
+        needsDeferredReturnType = false
+        for current in userType.GetHierarchy() {
+            if current.Methods.IsDefaultOrEmpty {
+                continue
+            }
+            for candidate in current.Methods {
+                if candidate.HasExplicitInterfaceClause ||
+                    candidate.Name != methodName ||
+                    candidate.IsGeneric ||
+                    candidate.Parameters.Length != 0 ||
+                    candidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                if isAsync {
+                    if candidate.Type == nil {
+                        needsDeferredReturnType = true
+                        method = nil
+                        return false
+                    }
+                    if !IsDisposeAsyncValueTaskReturnType(candidate.Type, references) {
+                        continue
+                    }
+                } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
+                    continue
+                }
+                method = candidate
+                return true
+            }
+        }
+        method = nil
+        return false
+    }
+
+    private func IsDisposeAsyncValueTaskReturnType(returnType TypeSymbol?, references ReferenceResolver?) bool {
+        if returnType == nil {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(returnType)
+        if bare == nil {
+            return false
+        }
+        if TryGetMetadataDefinitionAndArgs(bare, out var def, out _, out _) {
+            return IsValueTaskDefinition(def, references)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && string.Equals(
+            clr.FullName,
+            ValueTaskFullName,
+            StringComparison.Ordinal
+        )
+    }
+
     /// Resolves a handle-backed synchronous or asynchronous disposable shape with core-library /
     /// reference-set identity checks for `System.IDisposable`, `System.IAsyncDisposable`, and `ValueTask`.
     internal func TryResolveHandleBackedDisposableShape(
@@ -709,11 +905,41 @@ internal shared class StatementBinderHandleQueries {
         if resourceType == nil {
             return false
         }
-        if resourceType.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
-            MetadataTypeSymbolQueries.IsValueType(nullableUnderlying) {
+        if TryGetSymbolicValueNullableUnderlying(resourceType, out var nullableUnderlying) &&
+            nullableUnderlying != nil {
             resourceType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableUnderlying)
         }
         if resourceType is StructSymbol s {
+            // Check source-implemented handle-backed core-library IDisposable / IAsyncDisposable first,
+            // before falling back to the nearest imported base.
+            for level in s.GetHierarchy() {
+                for clrIface in level.ImplementedClrInterfaces {
+                    if TryResolveHandleBackedDisposableShape(clrIface, isAsync, references, out var ifaceShape) &&
+                        ifaceShape != nil &&
+                        !ifaceShape.IsPatternBased {
+                        shape = MetadataDisposableShape(s, ifaceShape.DisposeMethod, isAsync, isPatternBased: false)
+                        return true
+                    }
+                }
+                for userIface in level.Interfaces {
+                    for baseIface in userIface.SelfAndAllBaseInterfaces() {
+                        baseIface.EnsureMembersResolved()
+                        for clrBase in baseIface.BaseClrInterfaces {
+                            if TryResolveHandleBackedDisposableShape(clrBase, isAsync, references, out var baseShape) &&
+                                baseShape != nil &&
+                                !baseShape.IsPatternBased {
+                                shape = MetadataDisposableShape(
+                                    s,
+                                    baseShape.DisposeMethod,
+                                    isAsync,
+                                    isPatternBased: false
+                                )
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
             var nearestBase TypeSymbol? = nil
             for level in s.GetHierarchy() {
                 if level.ImportedBaseType is {} impBase {
@@ -726,7 +952,12 @@ internal shared class StatementBinderHandleQueries {
         if !TryGetMetadataDefinitionAndArgs(resourceType, out var def, out _, out var imageSet) {
             return false
         }
-        let context = CreateImportContext(imageSet, resourceType)
+        let nonNullResource = Invariant.Required(
+            resourceType,
+            "a handle-backed disposable resource has a type",
+            expression: "resourceType"
+        )
+        let context = CreateImportContext(imageSet, nonNullResource)
         let ifaceName = if isAsync {
             IAsyncDisposableFullName
         } else {
@@ -740,9 +971,9 @@ internal shared class StatementBinderHandleQueries {
         // 1. Core-library IDisposable / IAsyncDisposable interface check (rejecting non-core spoofs).
         var matchedCoreIface TypeSymbol? = nil
         if def.IsInterface && IsCoreLibraryDefinition(def, ifaceName) {
-            matchedCoreIface = resourceType
+            matchedCoreIface = nonNullResource
         } else {
-            for iface in MetadataAssignability.GetAllInterfaces(imageSet, resourceType!!, context) {
+            for iface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
                 if TryGetMetadataDefinitionAndArgs(iface, out var ifaceDef, out _, out _) &&
                     IsCoreLibraryDefinition(ifaceDef, ifaceName) {
                     matchedCoreIface = iface
@@ -751,83 +982,90 @@ internal shared class StatementBinderHandleQueries {
             }
         }
         if matchedCoreIface != nil &&
-            TryGetMetadataDefinitionAndArgs(matchedCoreIface, out var coreIfaceDef, out _, out _) {
-            for method in coreIfaceDef.GetMethods(methodName) {
-                if (method.Flags & MethodAttributes.Static) == 0 &&
-                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                    method.GenericParameters.Parameters.IsEmpty &&
-                    method.Signature.Parameters.Length == 0 {
-                    let candidate = MetadataMethodInType(matchedCoreIface, method)
-                    let retType = MetadataModifiers.Strip(
-                        candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
+            TryGetMetadataDefinitionAndArgs(matchedCoreIface, out var coreIfaceDef, out _, out _) &&
+            TryMatchMetadataDisposeMethodOnType(
+            imageSet,
+            matchedCoreIface,
+            coreIfaceDef,
+            methodName,
+            isAsync,
+            references,
+            context,
+            out var coreMethod
+        ) &&
+            coreMethod != nil {
+            shape = MetadataDisposableShape(nonNullResource, coreMethod, isAsync, isPatternBased: false)
+            return true
+        }
+        // 2. Pattern-based disposal (ref struct / duck-typed Dispose() / DisposeAsync() returning ValueTask,
+        // and ordinary imported interfaces including inherited base-interface methods). Reject only spoofed
+        // framework namesakes (non-core System.IDisposable / System.IAsyncDisposable).
+        if def.IsInterface {
+            if IsSpoofedFrameworkDisposableInterface(def, isAsync) {
+                return false
+            }
+            if TryMatchMetadataDisposeMethodOnType(
+                imageSet,
+                nonNullResource,
+                def,
+                methodName,
+                isAsync,
+                references,
+                context,
+                out var selfIfaceMethod
+            ) &&
+                selfIfaceMethod != nil {
+                shape = MetadataDisposableShape(nonNullResource, selfIfaceMethod, isAsync, isPatternBased: true)
+                return true
+            }
+            for baseIface in MetadataAssignability.GetAllInterfaces(imageSet, nonNullResource, context) {
+                if TryGetMetadataDefinitionAndArgs(baseIface, out var baseIfaceDef, out _, out _) &&
+                    !IsSpoofedFrameworkDisposableInterface(baseIfaceDef, isAsync) &&
+                    TryMatchMetadataDisposeMethodOnType(
+                    imageSet,
+                    baseIface,
+                    baseIfaceDef,
+                    methodName,
+                    isAsync,
+                    references,
+                    context,
+                    out var inheritedIfaceMethod
+                ) &&
+                    inheritedIfaceMethod != nil {
+                    shape = MetadataDisposableShape(
+                        nonNullResource,
+                        inheritedIfaceMethod,
+                        isAsync,
+                        isPatternBased: true
                     )
-                    if isAsync {
-                        if TryGetMetadataDefinitionAndArgs(retType, out var retDef, out _, out _) &&
-                            IsValueTaskDefinition(retDef, references) {
-                            shape = MetadataDisposableShape(
-                                resourceType!!,
-                                candidate,
-                                isAsync: true,
-                                isPatternBased: false
-                            )
-                            return true
-                        }
-                    } else if MetadataTypeSymbolQueries.IsVoidType(retType) {
-                        shape = MetadataDisposableShape(
-                            resourceType!!,
-                            candidate,
-                            isAsync: false,
-                            isPatternBased: false
-                        )
-                        return true
-                    }
+                    return true
                 }
             }
-        }
-        // 2. Pattern-based disposal (ref struct / duck-typed Dispose() / DisposeAsync() returning ValueTask).
-        // Interfaces are never eligible for pattern-based disposal: they must be or extend core-library
-        // System.IDisposable / System.IAsyncDisposable (handled above), rejecting spoofed external interfaces.
-        if def.IsInterface {
             return false
         }
-        var current TypeSymbol? = resourceType
+        var current TypeSymbol? = nonNullResource
         var depth = 0
         while current != nil && depth < MaxHierarchyDepth {
             depth++
             let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
-            if !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
+            if curBare == nil || !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out _, out _) {
                 break
             }
-            for method in curDef.GetMethods(methodName) {
-                if (method.Flags & MethodAttributes.Static) == 0 &&
-                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                    method.GenericParameters.Parameters.IsEmpty &&
-                    method.Signature.Parameters.Length == 0 {
-                    let candidate = MetadataMethodInType(curBare!!, method)
-                    let retType = MetadataModifiers.Strip(
-                        candidate.GetSubstitutedSignature(imageSet, context: context).ReturnType
-                    )
-                    if isAsync {
-                        if TryGetMetadataDefinitionAndArgs(retType, out var retDef, out _, out _) &&
-                            IsValueTaskDefinition(retDef, references) {
-                            shape = MetadataDisposableShape(
-                                resourceType!!,
-                                candidate,
-                                isAsync: true,
-                                isPatternBased: true
-                            )
-                            return true
-                        }
-                    } else if MetadataTypeSymbolQueries.IsVoidType(retType) {
-                        shape = MetadataDisposableShape(resourceType!!, candidate, isAsync: false, isPatternBased: true)
-                        return true
-                    }
-                }
+            if TryMatchMetadataDisposeMethodOnType(
+                imageSet,
+                curBare,
+                curDef,
+                methodName,
+                isAsync,
+                references,
+                context,
+                out var patternMethod
+            ) &&
+                patternMethod != nil {
+                shape = MetadataDisposableShape(nonNullResource, patternMethod, isAsync, isPatternBased: true)
+                return true
             }
-            if curDef.IsInterface {
-                break
-            }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare!!, context)
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
         }
         return false
     }
@@ -846,19 +1084,51 @@ internal shared class StatementBinderHandleQueries {
         if !IsHandleBackedOrHasHandleBackedBase(variableType) {
             return false
         }
-        if !TryResolveHandleBackedDisposableShape(variableType, isAsync: false, references, out var shape) ||
+        let (unwrappedType, receiver) = BuildUnwrappedDisposableReceiver(variable, variableType)
+        // Preserve source interface and source pattern Dispose() before falling back to imported base.
+        if unwrappedType is StructSymbol sourceStruct {
+            if TypeImplementsCoreDisposableInterface(sourceStruct, isAsync: false, references) {
+                let idisposableClr = TryResolveCoreReflectionType(IDisposableFullName, typeof(IDisposable), references)
+                if idisposableClr.GetMethod("Dispose", Type.EmptyTypes) is {} disposeMethod {
+                    call = BuildInterfaceDisposeCallExpression(
+                        receiver,
+                        sourceStruct,
+                        idisposableClr,
+                        disposeMethod,
+                        TypeSymbol.Void
+                    )
+                    return true
+                }
+            }
+            if TryFindSourcePatternDisposeMethod(
+                sourceStruct,
+                isAsync: false,
+                references,
+                out var sourceDispose,
+                out _
+            ) &&
+                sourceDispose != nil {
+                call = BoundUserInstanceCallExpression(
+                    nil,
+                    receiver,
+                    sourceDispose,
+                    ImmutableArray[BoundExpression].Empty
+                )
+                return true
+            }
+        }
+        if !TryResolveHandleBackedDisposableShape(unwrappedType, isAsync: false, references, out var shape) ||
             shape == nil {
             diagnostics.ReportTypeNotDisposable(location, variableType)
             return true
         }
-        let receiver = BuildUnwrappedDisposableReceiver(variable, variableType)
         if !shape.IsPatternBased {
             let idisposableClr = TryResolveCoreReflectionType(IDisposableFullName, typeof(IDisposable), references)
             let disposeMethod = idisposableClr.GetMethod("Dispose", Type.EmptyTypes)
             if disposeMethod != nil {
                 call = BuildInterfaceDisposeCallExpression(
                     receiver,
-                    shape.ResourceType,
+                    unwrappedType,
                     idisposableClr,
                     disposeMethod,
                     TypeSymbol.Void
@@ -895,13 +1165,56 @@ internal shared class StatementBinderHandleQueries {
         if !IsHandleBackedOrHasHandleBackedBase(variableType) {
             return false
         }
-        if !TryResolveHandleBackedDisposableShape(variableType, isAsync: true, references, out var shape) ||
+        let awaitSyntax = syntax ?? variable.DeclaringSyntax
+        let (unwrappedType, receiver) = BuildUnwrappedDisposableReceiver(variable, variableType)
+        // Preserve source interface and source pattern DisposeAsync() before falling back to imported base.
+        if unwrappedType is StructSymbol sourceStruct {
+            if TypeImplementsCoreDisposableInterface(sourceStruct, isAsync: true, references) {
+                let iasyncDisposableClr = TryResolveCoreReflectionType(
+                    IAsyncDisposableFullName,
+                    typeof(IAsyncDisposable),
+                    references
+                )
+                if iasyncDisposableClr.GetMethod("DisposeAsync", Type.EmptyTypes) is {} disposeAsyncMethod {
+                    let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
+                    let innerCall = BuildInterfaceDisposeCallExpression(
+                        receiver,
+                        sourceStruct,
+                        iasyncDisposableClr,
+                        disposeAsyncMethod,
+                        valueTaskType
+                    )
+                    call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
+                    return true
+                }
+            }
+            if TryFindSourcePatternDisposeMethod(
+                sourceStruct,
+                isAsync: true,
+                references,
+                out var sourceDisposeAsync,
+                out var needsDeferredReturnType
+            ) &&
+                sourceDisposeAsync != nil {
+                let innerCall = BoundUserInstanceCallExpression(
+                    nil,
+                    receiver,
+                    sourceDisposeAsync,
+                    ImmutableArray[BoundExpression].Empty,
+                    sourceDisposeAsync.Type
+                )
+                call = BoundAwaitExpression(awaitSyntax, innerCall, TypeSymbol.Void)
+                return true
+            }
+            if needsDeferredReturnType {
+                return false
+            }
+        }
+        if !TryResolveHandleBackedDisposableShape(unwrappedType, isAsync: true, references, out var shape) ||
             shape == nil {
             diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
             return true
         }
-        let awaitSyntax = syntax ?? variable.DeclaringSyntax
-        let receiver = BuildUnwrappedDisposableReceiver(variable, variableType)
         if !shape.IsPatternBased {
             let iasyncDisposableClr = TryResolveCoreReflectionType(
                 IAsyncDisposableFullName,
@@ -913,7 +1226,7 @@ internal shared class StatementBinderHandleQueries {
                 let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
                 let innerCall = BuildInterfaceDisposeCallExpression(
                     receiver,
-                    shape.ResourceType,
+                    unwrappedType,
                     iasyncDisposableClr,
                     disposeAsyncMethod,
                     valueTaskType
@@ -938,7 +1251,10 @@ internal shared class StatementBinderHandleQueries {
         return true
     }
 
-    private func BuildUnwrappedDisposableReceiver(variable VariableSymbol, variableType TypeSymbol) BoundExpression {
+    private func BuildUnwrappedDisposableReceiver(variable VariableSymbol, variableType TypeSymbol)(
+        ResourceType TypeSymbol,
+        Receiver BoundExpression
+    ) {
         var resourceType = variableType.StripToBareShape()
         var receiver BoundExpression = BoundVariableExpression(nil, variable)
         if (
@@ -948,16 +1264,23 @@ internal shared class StatementBinderHandleQueries {
             !object.ReferenceEquals(resourceType, variableType) {
             receiver = BoundConversionExpression(nil, resourceType, receiver)
         }
-        if resourceType.TryGetValueNullableUnderlying(out var underlying) {
-            if !object.ReferenceEquals(receiver.Type, resourceType) {
-                receiver = BoundConversionExpression(nil, resourceType, receiver)
+        if TryGetSymbolicValueNullableUnderlying(resourceType, out var underlying) && underlying != nil {
+            var nullableType = resourceType
+            if !nullableType.IsStatedNullable {
+                nullableType = NullableTypeSymbol.Get(underlying)
             }
-            if MetadataTypeSymbolQueries.TryGetReflectionType(resourceType, nil, out var nullableClr) &&
-                nullableClr.GetProperty("Value") is {} valueProperty {
-                receiver = BoundClrPropertyAccessExpression(nil, receiver, valueProperty, underlying)
+            if !object.ReferenceEquals(receiver.Type, nullableType) {
+                receiver = BoundConversionExpression(nil, nullableType, receiver)
             }
+            let unwrapOp = Invariant.Required(
+                BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType),
+                "Nullable<T> supports non-null unwrap",
+                expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType)"
+            )
+            receiver = BoundUnaryExpression(nil, unwrapOp, receiver)
+            resourceType = underlying.StripReferenceNullability(deep: false)
         }
-        return receiver
+        return (resourceType, receiver)
     }
 
     private func BuildInterfaceDisposeCallExpression(

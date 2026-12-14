@@ -825,6 +825,243 @@ open class Issue5144StatementBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-1 Copilot review regression tests (Findings 1–3)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round1_Finding1_WithReferencesOnly_NullableDisposableStruct_UnwrapsSymbolically() {
+        let externalStructImg = BuildExternalDisposableStructImage("ExternalDispStruct5144")
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(externalStructImg)
+        let extMod = set.FindModule("ExternalDispStruct5144")!!
+
+        // S is defined only in an unloaded reference image (never loaded in AppDomain).
+        let dispStruct = RequireType(extMod, "N5144.ExternalDisposableStruct")
+        Assert.Null(dispStruct.ClrType)
+        Assert.True(dispStruct.Kinds.IsValueType)
+
+        let nullableStruct = NullableTypeSymbol.Get(dispStruct)
+        let localVar = LocalVariableSymbol("s", isReadOnly: true, nullableStruct)
+        let diag = DiagnosticBag()
+
+        // Sync using: receiver must be unwrapped symbolically to S (never left as Nullable<S>).
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localVar,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var syncCall
+            )
+        )
+        Assert.Empty(diag)
+        let syncInstanceCall = Assert.IsType[BoundImportedInstanceCallExpression](syncCall)
+        let syncUnwrap = Assert.IsType[BoundUnaryExpression](syncInstanceCall.Receiver)
+        Assert.Equal(BoundUnaryOperatorKind.NullAssertion, syncUnwrap.Op.Kind)
+        Assert.Same(dispStruct, syncUnwrap.Type)
+        Assert.False(syncUnwrap.Type.IsValueTypeNullable)
+
+        // Async await using: receiver must also be unwrapped symbolically to S.
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localVar,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var asyncCall
+            )
+        )
+        Assert.Empty(diag)
+        let awaitExpr = Assert.IsType[BoundAwaitExpression](asyncCall)
+        let asyncInstanceCall = Assert.IsType[BoundImportedInstanceCallExpression](awaitExpr.Expression)
+        let asyncUnwrap = Assert.IsType[BoundUnaryExpression](asyncInstanceCall.Receiver)
+        Assert.Equal(BoundUnaryOperatorKind.NullAssertion, asyncUnwrap.Op.Kind)
+        Assert.Same(dispStruct, asyncUnwrap.Type)
+        Assert.False(asyncUnwrap.Type.IsValueTypeNullable)
+    }
+
+    @Fact
+    func Round1_Finding2_SourceClass_Inheriting_HandleBacked_Base_Preserves_Source_Dispose_And_Interfaces() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let coreException = RequireType(coreLib, "System.Exception")
+        let coreValueTask = RequireType(coreLib, "System.Threading.Tasks.ValueTask")
+        let coreIDisposable = RequireType(coreLib, "System.IDisposable")
+        let coreIAsyncDisposable = RequireType(coreLib, "System.IAsyncDisposable")
+        Assert.Null(coreException.ClrType)
+        Assert.Null(coreValueTask.ClrType)
+
+        // Case A: source class `Resource : Exception` declaring public Dispose() and DisposeAsync() -> ValueTask.
+        let resourceClass = MakeSourceClass("PatternResource", importedBase: coreException)
+        let disposeMethod = FunctionSymbol(
+            "Dispose",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public
+        )
+        let disposeAsyncMethod = FunctionSymbol(
+            "DisposeAsync",
+            ImmutableArray[ParameterSymbol].Empty,
+            coreValueTask,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public
+        )
+        resourceClass.SetMethods(ImmutableArray.Create(disposeMethod, disposeAsyncMethod))
+
+        let localPat = LocalVariableSymbol("r", isReadOnly: true, resourceClass)
+        let diag = DiagnosticBag()
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localPat,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var syncCall
+            )
+        )
+        Assert.Empty(diag)
+        let userSyncCall = Assert.IsType[BoundUserInstanceCallExpression](syncCall)
+        Assert.Same(disposeMethod, userSyncCall.Method)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localPat,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var asyncCall
+            )
+        )
+        Assert.Empty(diag)
+        let awaitExpr = Assert.IsType[BoundAwaitExpression](asyncCall)
+        let userAsyncCall = Assert.IsType[BoundUserInstanceCallExpression](awaitExpr.Expression)
+        Assert.Same(disposeAsyncMethod, userAsyncCall.Method)
+
+        // Case B: source class `IfaceResource : Exception` implementing handle-backed IDisposable & IAsyncDisposable.
+        let ifaceResource = MakeSourceClass("IfaceResource", importedBase: coreException)
+        ifaceResource.SetImplementedClrInterfaces(
+            ImmutableArray.Create[TypeSymbol](coreIDisposable, coreIAsyncDisposable)
+        )
+        let localIface = LocalVariableSymbol("ir", isReadOnly: true, ifaceResource)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localIface,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var ifaceSyncCall
+            )
+        )
+        Assert.Empty(diag)
+        Assert.IsType[BoundImportedInstanceCallExpression](ifaceSyncCall)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localIface,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var ifaceAsyncCall
+            )
+        )
+        Assert.Empty(diag)
+        Assert.IsType[BoundAwaitExpression](ifaceAsyncCall)
+    }
+
+    @Fact
+    func Round1_Finding3_Ordinary_Imported_Interfaces_Accepted_While_Spoofed_Framework_Namesakes_Rejected() {
+        let ifaceImg = BuildOrdinaryAndSpoofedDisposableInterfacesImage("OrdinaryDispIfaces5144")
+        using let resolver = HandleResolver()
+        let set = BuildImageSetWithCustomImages(ifaceImg)
+        let mod = set.FindModule("OrdinaryDispIfaces5144")!!
+
+        let ordinaryIface = RequireType(mod, "N5144.IResource")
+        let derivedIface = RequireType(mod, "N5144.IDerivedResource")
+        let spoofIDisp = RequireType(mod, "System.IDisposable")
+        let spoofIAsyncDisp = RequireType(mod, "System.IAsyncDisposable")
+        let derivedFromSpoof = RequireType(mod, "N5144.IDerivedFromSpoof")
+
+        Assert.Null(ordinaryIface.ClrType)
+        Assert.Null(derivedIface.ClrType)
+
+        // Ordinary imported interface declaring Dispose() and DisposeAsync() -> ACCEPTED (pattern-based).
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                ordinaryIface,
+                isAsync: false,
+                resolver,
+                out var ordSync
+            )
+        )
+        Assert.True(ordSync.IsPatternBased)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                ordinaryIface,
+                isAsync: true,
+                resolver,
+                out var ordAsync
+            )
+        )
+        Assert.True(ordAsync.IsPatternBased)
+
+        // Derived ordinary interface inheriting Dispose() and DisposeAsync() -> ACCEPTED.
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                derivedIface,
+                isAsync: false,
+                resolver,
+                out var drvSync
+            )
+        )
+        Assert.True(drvSync.IsPatternBased)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                derivedIface,
+                isAsync: true,
+                resolver,
+                out var drvAsync
+            )
+        )
+        Assert.True(drvAsync.IsPatternBased)
+
+        // Spoofed framework namesakes and interfaces inheriting only from them -> REJECTED.
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                spoofIDisp,
+                isAsync: false,
+                resolver,
+                out _
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                spoofIAsyncDisp,
+                isAsync: true,
+                resolver,
+                out _
+            )
+        )
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedDisposableShape(
+                derivedFromSpoof,
+                isAsync: false,
+                resolver,
+                out _
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -1359,6 +1596,181 @@ open class Issue5144StatementBinderHandleBackedTests {
                 spoofVtDisposeAsync
             )
             let _ = mb.AddCustomAttribute(spoofResDef, byRefCtorRef, emptyAttrHandle)
+            return SerializePe(mb)
+        }
+
+        private func BuildExternalDisposableStructImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, _) = InitBuilder(assemblyName)
+            let valueTypeRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("ValueType")
+            )
+            let idispRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("IDisposable")
+            )
+            let iasyncDispRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("IAsyncDisposable")
+            )
+            let coreVtRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Threading.Tasks"),
+                mb.GetOrAddString("ValueTask")
+            )
+            let voidSig = BlobBuilder()
+            BlobEncoder(voidSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let vtSig = BlobBuilder()
+            BlobEncoder(vtSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(coreVtRef, isValueType: true),
+                (p ParametersEncoder) -> { }
+            )
+            let dispMethod = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Dispose"),
+                mb.GetOrAddBlob(voidSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Final | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DisposeAsync"),
+                mb.GetOrAddBlob(vtSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let structDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ExternalDisposableStruct"),
+                valueTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                dispMethod
+            )
+            let _ = mb.AddInterfaceImplementation(structDef, idispRef)
+            let _ = mb.AddInterfaceImplementation(structDef, iasyncDispRef)
+            return SerializePe(mb)
+        }
+
+        private func BuildOrdinaryAndSpoofedDisposableInterfacesImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, _) = InitBuilder(assemblyName)
+            let coreVtRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System.Threading.Tasks"),
+                mb.GetOrAddString("ValueTask")
+            )
+            let voidSig = BlobBuilder()
+            BlobEncoder(voidSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let voidSigBlob = mb.GetOrAddBlob(voidSig)
+            let vtSig = BlobBuilder()
+            BlobEncoder(vtSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(coreVtRef, isValueType: true),
+                (p ParametersEncoder) -> { }
+            )
+            let vtSigBlob = mb.GetOrAddBlob(vtSig)
+
+            // TypeDef 2: N5144.IResource (Dispose + DisposeAsync)
+            let resDispose = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Dispose"),
+                voidSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DisposeAsync"),
+                vtSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 3: N5144.IDerivedResource (0 own methods, extends IResource)
+            // TypeDef 4: spoofed System.IDisposable (Dispose)
+            let spoofDispose = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("Dispose"),
+                voidSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 5: spoofed System.IAsyncDisposable (DisposeAsync)
+            let spoofDisposeAsync = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("DisposeAsync"),
+                vtSigBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            // TypeDef 6: N5144.IDerivedFromSpoof (0 own methods, extends spoofed System.IDisposable)
+
+            let iResourceDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IResource"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                resDispose
+            )
+            let iDerivedDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IDerivedResource"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofDispose
+            )
+            let _ = mb.AddInterfaceImplementation(iDerivedDef, iResourceDef)
+
+            let spoofIDispDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("IDisposable"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofDispose
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("IAsyncDisposable"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofDisposeAsync
+            )
+            let derivedFromSpoofDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IDerivedFromSpoof"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(5)
+            )
+            let _ = mb.AddInterfaceImplementation(derivedFromSpoofDef, spoofIDispDef)
             return SerializePe(mb)
         }
 
