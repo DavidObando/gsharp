@@ -180,47 +180,26 @@ internal shared class EnumOperatorTable {
         if type is EnumSymbol {
             return false
         }
-        // Issue #2327: `type.ClrType` may be a
-        // System.Reflection.Emit.TypeBuilderInstantiation — e.g. a
-        // compiler-synthesized structural function-type delegate closed
-        // over an in-flight TypeBuilder definition — whose `IsEnum` throws
-        // NotSupportedException. Route through the shared safe helper
-        // (generalizing the #1100/#2135 pattern) instead of probing
-        // `ClrType.IsEnum` directly; a throw means "definitely not an enum",
-        // so IsUnsignedOrChar correctly falls through to its signed default.
-        let underlying Type? = if type.ClrType is {} clrType {
-            clrType.GetEnumUnderlyingTypeSafe()
-        } else {
-            default(Type?)
-        }
-        if underlying != nil {
-            let underlyingName = underlying.FullName
-            return underlyingName == "System.Byte" ||
-                underlyingName == "System.UInt16" ||
-                underlyingName == "System.UInt32" ||
-                underlyingName == "System.UInt64"
+        if ConversionMetadataHelpers.TryGetEnumUnderlyingType(type, out var underlying) {
+            return underlying == TypeSymbol.UInt8 ||
+                underlying == TypeSymbol.UInt16 ||
+                underlying == TypeSymbol.UInt32 ||
+                underlying == TypeSymbol.UInt64
         }
         return false
     }
 
     /// Returns `true` when [`type`](paramref) represents an enum
     /// type — either a user-defined (cref:EnumSymbol) or an imported
-    /// CLR enum ((cref:ImportedTypeSymbol) whose (cref:TypeSymbol.ClrType)
-    /// is an enum). Single source of truth, replacing the duplicated private
-    /// IsEnumType in BoundBinaryOperator.cs and BoundUnaryOperator.cs.
+    /// CLR enum (handle-backed or legacy). Single source of truth, replacing
+    /// the duplicated private IsEnumType in BoundBinaryOperator and BoundUnaryOperator.
     /// @param type The type to check.
     /// @returns `true` if the type is an enum.
     func IsEnumType(type TypeSymbol?) bool {
         if type?.IsStatedNullable == true {
             return false
         }
-        if type is EnumSymbol {
-            return true
-        }
-        // Issue #2327: guard against NotSupportedException from a
-        // TypeBuilderInstantiation-backed ClrType (see IsUnsignedEnumUnderlying
-        // above for the full rationale).
-        return type?.ClrType is {} clrType && clrType.IsEnumSafe()
+        return ConversionMetadataHelpers.IsEnumType(type)
     }
 
     /// Gets the G# (cref:TypeSymbol) representing the CLR underlying
@@ -228,22 +207,11 @@ internal shared class EnumOperatorTable {
     /// is not an enum.
     /// @param enumType The enum type symbol.
     /// @returns The underlying primitive type symbol, or `null`.
-    internal func GetUnderlyingType(enumType TypeSymbol?) TypeSymbol? {
-        if enumType is EnumSymbol es {
-            return es.UnderlyingType
-        }
-        // Issue #2327: guard against NotSupportedException from a
-        // TypeBuilderInstantiation-backed ClrType (see IsUnsignedEnumUnderlying
-        // above for the full rationale).
-        let clrUnderlying Type? = if enumType?.ClrType is {} clrType {
-            clrType.GetEnumUnderlyingTypeSafe()
-        } else {
-            default(Type?)
-        }
-        if clrUnderlying != nil {
-            return TypeSymbol.FromClrTypeWithoutNullability(clrUnderlying, NullabilityFreeReason.TypeStructure)
-        }
-        return nil
+    internal func GetUnderlyingType(enumType TypeSymbol?) TypeSymbol? ->
+    if ConversionMetadataHelpers.TryGetEnumUnderlyingType(enumType, out var underlying) {
+        underlying
+    } else {
+        nil
     }
 
     private func TryMatchBinaryShape(

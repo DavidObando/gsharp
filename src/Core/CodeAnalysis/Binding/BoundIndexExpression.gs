@@ -75,7 +75,6 @@ class BoundIndexExpression : BoundExpression {
         (
         !(Target.Type is MapTypeSymbol) &&
             Target.Type != TypeSymbol.String &&
-            Target.Type?.ClrType is {IsArray: true} clrArray &&
-            clrArray.GetArrayRank() == 1
+            ConversionMetadataHelpers.TryGetArrayShape(Target.Type, out var arrayRank, out _, out _) && arrayRank == 1
     )
 }

@@ -1820,7 +1820,7 @@ internal shared class IncrementalForkPlanner {
         // Check implemented CLR interfaces.
         if !structSym.ImplementedClrInterfaces.IsDefaultOrEmpty {
             for clrIface in structSym.ImplementedClrInterfaces {
-                if clrIface.ClrType is {} clrType && clrType.GetMember(name).Length > 0 {
+                if BindingAuxHandleQueries.ImportedInterfaceDeclaresMember(clrIface, name) {
                     reason = "Method '${name}' matches implemented CLR interface '${clrIface.Name}'."
                     return false
                 }

@@ -113,25 +113,11 @@ internal shared class VariadicCarriers {
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
-            case _ when stripped.ClrType is {IsArray: true} annotatedArray &&
-                stripped.TryGetAnnotatedTypeArgumentForClrType(
-                annotatedArray.GetElementType()!!,
-                out var annotatedArrElem
-            ): annotatedArrElem
-            case _ when stripped.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} &&
-                stripped.TryGetAnnotatedTypeArgument(0, out var annotatedGenElem): annotatedGenElem
-            case _ when carrierType.ClrType is {IsArray: true} clrArray &&
-                clrArray.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
-                elemClr,
-                NullabilityFreeReason.TypeStructure
-            )
-            case _ when carrierType.ClrType is {
-                IsGenericType: true,
-                IsGenericTypeDefinition: false
-            } clr: TypeSymbol.FromClrTypeWithoutNullability(
-                clr.GetGenericArguments()[0],
-                NullabilityFreeReason.TypeStructure
-            )
+            case _ when BindingAuxHandleQueries.TryGetVariadicCarrierElementType(
+                carrierType,
+                stripped,
+                out var resolvedElement
+            ): resolvedElement
             default: TypeSymbol.Error
         }
     }
@@ -151,7 +137,8 @@ internal shared class VariadicCarriers {
         diagnostics DiagnosticBag,
         callSyntax SyntaxNode,
         carrierType TypeSymbol,
-        packedArray BoundExpression
+        packedArray BoundExpression,
+        references ReferenceResolver? = nil
     ) BoundExpression {
         switch GetCarrierKind(carrierType) {
             case CarrierKind.Array {
@@ -172,7 +159,8 @@ internal shared class VariadicCarriers {
                     callSyntax,
                     carrierType,
                     packedArray,
-                    (clr Type, elementClr Type) -> clr.GetConstructor([]Type{ResolveEnumerableOf(clr, elementClr)})
+                    (clr Type, elementClr Type) -> clr.GetConstructor([]Type{ResolveEnumerableOf(clr, elementClr)}),
+                    references
                 )
             }
             case CarrierKind.Span {
@@ -181,7 +169,8 @@ internal shared class VariadicCarriers {
                     callSyntax,
                     carrierType,
                     packedArray,
-                    (clr Type, elementClr Type) -> clr.GetConstructor([]Type{elementClr.MakeArrayType()})
+                    (clr Type, elementClr Type) -> clr.GetConstructor([]Type{elementClr.MakeArrayType()}),
+                    references
                 )
             }
             default {
@@ -223,9 +212,10 @@ internal shared class VariadicCarriers {
         callSyntax SyntaxNode,
         carrierType TypeSymbol,
         packedArray BoundExpression,
-        selectConstructor(Type, Type) -> ConstructorInfo?
+        selectConstructor(Type, Type) -> ConstructorInfo?,
+        references ReferenceResolver? = nil
     ) BoundExpression {
-        let carrierClr Type? = carrierType.ClrType
+        let carrierClr Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(carrierType, references)
         let elementType = GetElementType(carrierType)
         let elementClr Type? = if carrierClr == nil {
             default(Type?)
@@ -286,17 +276,6 @@ internal shared class VariadicCarriers {
         return false
     }
 
-    private func GetOpenDefinitionFullName(type TypeSymbol) string? {
-        if type is ImportedTypeSymbol{OpenDefinition: {} openDefinition} {
-            return openDefinition.FullName
-        }
-        if type.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} clr {
-            try {
-                return clr.GetGenericTypeDefinition().FullName
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
-                return nil
-            }
-        }
-        return nil
-    }
+    private func GetOpenDefinitionFullName(type TypeSymbol) string? ->
+    BindingAuxHandleQueries.GetConstructedOpenDefinitionFullName(type)
 }

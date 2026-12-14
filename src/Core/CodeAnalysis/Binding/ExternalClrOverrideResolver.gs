@@ -83,8 +83,8 @@ internal shared class ExternalClrOverrideResolver {
     ) MatchResult[MethodInfo] {
         var sawName = false
         let externalBase = FindExternalBaseType(derivedType)
-        let reflectionBaseType = GetReflectionBaseType(externalBase)
-        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase)
+        let reflectionBaseType = GetReflectionBaseType(externalBase, references)
+        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase, references)
         let methodTypeArguments = BuildMethodTypeArguments(typeParameters)
         for method in EnumerateMethods(reflectionBaseType, name) {
             if !IsAccessibleOverrideTarget(method, accessibility, references, consumerAssemblyName) {
@@ -140,8 +140,8 @@ internal shared class ExternalClrOverrideResolver {
     ) MatchResult[PropertyInfo] {
         var sawName = false
         let externalBase = FindExternalBaseType(derivedType)
-        let reflectionBaseType = GetReflectionBaseType(externalBase)
-        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase)
+        let reflectionBaseType = GetReflectionBaseType(externalBase, references)
+        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase, references)
         for property in EnumerateProperties(reflectionBaseType, name) {
             let getter MethodInfo? = property.GetGetMethod(nonPublic: true)
             let setter MethodInfo? = property.GetSetMethod(nonPublic: true)
@@ -208,8 +208,8 @@ internal shared class ExternalClrOverrideResolver {
     ) MatchResult[EventInfo] {
         var sawName = false
         let externalBase = FindExternalBaseType(derivedType)
-        let reflectionBaseType = GetReflectionBaseType(externalBase)
-        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase)
+        let reflectionBaseType = GetReflectionBaseType(externalBase, references)
+        let typeSubstitutions = BuildTypeArgumentSubstitutions(externalBase, references)
         for eventInfo in EnumerateEvents(reflectionBaseType, name) {
             let add MethodInfo? = eventInfo.GetAddMethod(nonPublic: true)
             let remove MethodInfo? = eventInfo.GetRemoveMethod(nonPublic: true)
@@ -766,13 +766,14 @@ internal shared class ExternalClrOverrideResolver {
         return name
     }
 
-    private func GetReflectionBaseType(importedBase TypeSymbol?) Type? -> if importedBase is ImportedTypeSymbol{
-        OpenDefinition: not nil
-    } imported &&
+    private func GetReflectionBaseType(
+        importedBase TypeSymbol?,
+        references ReferenceResolver? = nil
+    ) Type? -> if importedBase is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
         (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
         imported.OpenDefinition
     } else {
-        importedBase?.ClrType
+        BindingAuxHandleQueries.GetReflectionTypeOrNull(importedBase, references)
     }
 
     private func GetSymbolicTypeArguments(importedBase TypeSymbol?) ImmutableArray[
@@ -780,12 +781,20 @@ internal shared class ExternalClrOverrideResolver {
     ] -> if importedBase is ImportedTypeSymbol{OpenDefinition: not nil} imported &&
         (imported.HasSubstitutableTypeArgument || TypeSymbol.ContainsFixedLengthArray(imported)) {
         imported.TypeArguments
+    } else if importedBase is ConstructedMetadataTypeSymbol constructed && !constructed.TypeArguments.IsDefaultOrEmpty {
+        constructed.TypeArguments
     } else {
         ImmutableArray[TypeSymbol].Empty
     }
 
-    private func BuildTypeArgumentSubstitutions(externalBase TypeSymbol?) ImmutableArray[TypeArgumentSubstitution] {
-        let root = TypeArgumentSubstitution(GetReflectionBaseType(externalBase), GetSymbolicTypeArguments(externalBase))
+    private func BuildTypeArgumentSubstitutions(
+        externalBase TypeSymbol?,
+        references ReferenceResolver? = nil
+    ) ImmutableArray[TypeArgumentSubstitution] {
+        let root = TypeArgumentSubstitution(
+            GetReflectionBaseType(externalBase, references),
+            GetSymbolicTypeArguments(externalBase)
+        )
         if externalBase is not ImportedTypeSymbol{OpenDefinition: not nil} imported ||
             imported.TypeArguments.IsDefaultOrEmpty {
             return ImmutableArray.Create(root)
@@ -1212,7 +1221,24 @@ internal shared class ExternalClrOverrideResolver {
     private func GetReturnTypeArgumentPositions(contractShape TypeSymbol, implementation TypeSymbol) ImmutableArray[
         TypeSymbol
     ] {
-        if contractShape.ClrType is not{IsGenericType: true} contractClr {
+        if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+            contractShape,
+            out var contractMetaDef,
+            out _,
+            out _
+        ) &&
+            !contractMetaDef.GenericParameters.IsEmpty {
+            let metaArgs = ConversionMetadataHelpers.EnumerateMetadataSupertypeArguments(
+                implementation,
+                contractMetaDef
+            )
+            if metaArgs.Count == 1 {
+                return metaArgs[0]
+            }
+            return implementation.GetElementPositions()
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(contractShape, out var contractClr) ||
+            !contractClr.IsGenericType {
             return implementation.GetElementPositions()
         }
         let imported = MemberLookup.GetProjectionReceiverImportedType(implementation)
@@ -1279,10 +1305,17 @@ internal shared class ExternalClrOverrideResolver {
             )
         }
         if derivedReturnType is StructSymbol derivedStruct && derivedStruct.IsClass {
+            let baseReturnDefinition = if baseReturnType.IsGenericType {
+                baseReturnType.GetGenericTypeDefinition()
+            } else {
+                baseReturnType
+            }
             for current in GetStructHierarchy(derivedStruct) {
-                if current.ImportedBaseType?.ClrType is Type imported && ClrTypeUtilities.IsAssignableByName(
+                if current.ImportedBaseType is {} importedBase &&
+                    MemberLookupHandleQueries.IsImportedBaseDerivedFromReflectionType(
+                    importedBase,
                     baseReturnType,
-                    imported
+                    baseReturnDefinition
                 ) {
                     return true
                 }

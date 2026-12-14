@@ -844,7 +844,10 @@ class InterpolatedStringHandlerInfo {
                         }
                         continue
                     }
-                    let argType Type? = forwardedArgs[i].Type?.ClrType
+                    let argType Type? = BindingAuxHandleQueries.TryGetForwardedArgumentReflectionType(
+                        forwardedArgs[i].Type,
+                        references: nil
+                    )
                     if parameterRefKind != RefKind.None &&
                         forwardedRefKinds[i] != RefKind.None &&
                         parameterRefKind != forwardedRefKinds[i] {
@@ -912,7 +915,7 @@ class InterpolatedStringHandlerInfo {
         /// its element. A handler is constructed, never nil.
         private func ReadHandlerType(parameter ParameterInfo, handler Type) TypeSymbol {
             let read = ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape()
-            if ClrTypeUtilities.AreSame(read.ClrType, handler) {
+            if ConversionMetadataHelpers.SymbolMatchesReflectionType(read, handler) {
                 return read
             }
             let elements = read.GetElementPositions()

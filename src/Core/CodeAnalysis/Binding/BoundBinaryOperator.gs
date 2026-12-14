@@ -427,7 +427,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 out var rN
             ) &&
                 leftType == rightType &&
-                lN.ClrType is {IsValueType: true} {
+                StatementBinderHandleQueries.IsImportedOrBuiltInValueType(lN) {
                 let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lN, rN)
                 if underlyingOp != nil && IsLiftableKind(underlyingOp.Kind) {
                     let liftedResult = if IsLiftedToBoolKind(underlyingOp.Kind) {
@@ -442,8 +442,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 out var rHet
             ) &&
                 leftType != rightType &&
-                lHet.ClrType is {IsValueType: true} &&
-                rHet.ClrType is {IsValueType: true} {
+                StatementBinderHandleQueries.IsImportedOrBuiltInValueType(lHet) &&
+                StatementBinderHandleQueries.IsImportedOrBuiltInValueType(rHet) {
                 let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lHet, rHet)
                 if underlyingOp != nil && IsLiftableKind(underlyingOp.Kind) {
                     let liftedResult = if IsLiftedToBoolKind(underlyingOp.Kind) {
@@ -564,7 +564,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             if underlying is StructSymbol structSymbol {
                 return structSymbol.IsClass
             }
-            return underlying.ClrType is {} clr && !clr.IsValueType && !clr.IsPointer && !clr.IsByRef
+            return BindingAuxHandleQueries.IsImportedReferenceEqualityOperand(underlying)
         }
 
         /// PR N-4: returns true for operator kinds that have a lifted
@@ -705,10 +705,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // needed (or even expressible in a way that changes the CLR
             // storage: an interface reference is nullable at the CLR layer
             // regardless of the G# static-nullability annotation).
-            if nullableOrUnderlying is InterfaceSymbol ||
-                (
-                nullableOrUnderlying is ImportedTypeSymbol importedInterface &&
-                    importedInterface.ClrType is {IsInterface: true}
+            if nullableOrUnderlying is InterfaceSymbol || MetadataTypeSymbolQueries.IsImportedInterface(
+                nullableOrUnderlying
             ) {
                 return true
             }
@@ -730,7 +728,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // language's historical nil-comparison behavior. Explicit non-null
             // metadata on imported member results is rejected contextually by the
             // expression binder, where the producing member is still available.
-            if nullableOrUnderlying is ImportedTypeSymbol importedClass && importedClass.ClrType is {IsClass: true} {
+            if BindingAuxHandleQueries.IsImportedClassType(nullableOrUnderlying) {
                 return true
             }
             // Issue #2300: an open type parameter (`T`) whose constraint does

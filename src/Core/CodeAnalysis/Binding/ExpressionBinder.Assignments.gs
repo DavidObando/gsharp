@@ -771,8 +771,13 @@ internal partial class ExpressionBinder {
         // BindFieldAssignmentExpression: pure CLR types go through reflection;
         // user-defined StructSymbols use the symbol tables; both can fall
         // through to ImportedBaseType lookup for inherited CLR members.
-        if !(receiverType is StructSymbol) && !receiverType.IsStatedNullable && receiverType.ClrType != nil {
-            let clrReceiverType = receiverType.ClrType
+        if !(receiverType is StructSymbol) &&
+            !receiverType.IsStatedNullable &&
+            BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            receiverType,
+            binderCtx.References,
+            out var clrReceiverType
+        ) {
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, propertyName)
             if instanceMember is PropertyInfo idxProp && idxProp.GetIndexParameters().Length != 0 {
                 instanceMember = nil
@@ -1066,7 +1071,11 @@ internal partial class ExpressionBinder {
                 let propConverted = conversions.BindConversion(syntax.Value.Location, staticValue, prop.Type)
                 return BoundPropertyAssignmentExpression(nil, receiver: nil, propertyOwner, prop, propConverted)
             }
-            if TypeMemberModel.GetNearestImportedBase(userStruct)?.ClrType is Type importedBaseClr {
+            if BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                TypeMemberModel.GetNearestImportedBase(userStruct),
+                binderCtx.References,
+                out var importedBaseClr
+            ) {
                 let importedBase = WithFamilyAccess($scope.CreateImportedClassSymbol(importedBaseClr, syntax))
                 if importedBase.TryLookupMember(fieldName, ne: nil, out var inheritedStaticMember) &&
                     TryGetWritableClrMember(
@@ -1335,8 +1344,11 @@ internal partial class ExpressionBinder {
         // Stream B: instance-CLR receiver → property/field write via reflection.
         if !(assignmentReceiverType is StructSymbol) &&
             assignmentReceiverType?.IsStatedNullable != true &&
-            assignmentReceiverType?.ClrType != nil {
-            let clrReceiverType = assignmentReceiverType.ClrType
+            BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            assignmentReceiverType,
+            binderCtx.References,
+            out var clrReceiverType
+        ) {
             let fieldName = syntax.FieldIdentifier.ValueText
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, fieldName)
             if instanceMember is PropertyInfo prop && prop.GetIndexParameters().Length != 0 {
@@ -1700,7 +1712,11 @@ internal partial class ExpressionBinder {
             let tpImportedConstraint TypeSymbol? = tpVarType.ClrInterfaceConstraint ?? tpVarType.ClassConstraint
             if tpImportedConstraint != nil &&
                 !(tpImportedConstraint is StructSymbol) &&
-                tpImportedConstraint.ClrType is Type clrConstraintType {
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                tpImportedConstraint,
+                binderCtx.References,
+                out var clrConstraintType
+            ) {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     clrConstraintType,
                     syntax.FieldIdentifier.ValueText,
@@ -5451,7 +5467,11 @@ internal partial class ExpressionBinder {
             let tpImportedConstraint TypeSymbol? = tpReceiver.ClrInterfaceConstraint ?? tpReceiver.ClassConstraint
             if tpImportedConstraint != nil &&
                 !(tpImportedConstraint is StructSymbol) &&
-                tpImportedConstraint.ClrType is Type constraintClrType {
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                tpImportedConstraint,
+                binderCtx.References,
+                out var constraintClrType
+            ) {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     constraintClrType,
                     fieldName,
@@ -5504,10 +5524,10 @@ internal partial class ExpressionBinder {
         }
         // CLR receiver → property/field write via reflection.
         if CanBindClrInstanceMember(receiver) {
-            let clrReceiverType = Invariant.Required(
-                receiverType.ClrType,
-                "a CLR member receiver has a CLR type",
-                expression: "receiverType.ClrType"
+            let clrReceiverType = BindingAuxHandleQueries.GetRequiredReflectionTypeForMemberLookup(
+                receiverType,
+                binderCtx.References,
+                "a CLR member receiver has a CLR type"
             )
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, fieldName)
             if instanceMember is PropertyInfo propInfo && propInfo.GetIndexParameters().Length != 0 {
@@ -5749,7 +5769,7 @@ internal partial class ExpressionBinder {
             return (receiver, selectedMember)
         }
         let declaredType = path.Root.Type
-        let clrType Type? = declaredType.ClrType ??
+        let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(declaredType, binderCtx.References) ??
             (
             if declaredType is StructSymbol structType {
                 GetInheritedClrBaseType(structType)

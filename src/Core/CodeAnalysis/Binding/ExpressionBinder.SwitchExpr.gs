@@ -867,15 +867,14 @@ internal partial class ExpressionBinder {
         }
 
         private func EnumerateImportedBaseClassCandidates(type TypeSymbol) sequence[TypeSymbol] {
-            let startClr = type.ClrType
-            if startClr == nil || startClr.IsInterface || startClr.IsValueType || startClr.IsEnum {
+            if !BindingAuxHandleQueries.IsImportedNonEnumReferenceClass(type) {
                 yield break
             }
             var current TypeSymbol? = type
             for var depth = 0; current != nil && depth < 64; depth++ {
                 var nextBase TypeSymbol? = nil
                 for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
-                    if relationship.ClrType is {IsInterface: false} {
+                    if !ConversionMetadataHelpers.IsInterfaceType(relationship) {
                         nextBase = relationship
                         break
                     }
@@ -883,22 +882,12 @@ internal partial class ExpressionBinder {
                 if nextBase == nil {
                     break
                 }
-                if nextBase.ClrType is {} nextClr && IsExcludedImportedCommonBase(nextClr) {
+                if BindingAuxHandleQueries.IsExcludedImportedCommonBase(nextBase) {
                     break
                 }
                 yield nextBase
                 current = nextBase
             }
         }
-
-        private func IsExcludedImportedCommonBase(clrType Type) bool -> ClrTypeUtilities.AreSame(
-            clrType,
-            typeof(object)
-        ) ||
-            ClrTypeUtilities.AreSame(clrType, typeof(ValueType)) || ClrTypeUtilities.AreSame(clrType, typeof(Enum)) ||
-            ClrTypeUtilities.AreSame(clrType, typeof(Delegate)) || ClrTypeUtilities.AreSame(
-            clrType,
-            typeof(MulticastDelegate)
-        )
     }
 }

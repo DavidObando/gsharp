@@ -843,7 +843,7 @@ shared class BoundNodePrinter {
     }
 
     private func WriteClrConstructorCallExpression(node BoundClrConstructorCallExpression, writer IndentedTextWriter) {
-        writer.WriteIdentifier(node.ClrType.Name)
+        writer.WriteIdentifier(node.Constructor.DeclaringType?.Name ?? node.Type.Name)
         writer.WritePunctuation(SyntaxKind.OpenParenthesisToken)
         for var i = 0; i < node.Arguments.Length; i++ {
             if i > 0 {

@@ -281,7 +281,11 @@ internal partial class ExpressionBinder {
             )
             return true
         }
-        if globalType?.ClrType == nil {
+        if !BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            globalType,
+            binderCtx.References,
+            out var clrReceiverType
+        ) {
             return false
         }
         let receiver = BoundClrPropertyAccessExpression(
@@ -292,13 +296,12 @@ internal partial class ExpressionBinder {
             isAddressableStaticField: true,
             isReadOnlySubmissionGlobal: resolvedDeclared.IsReadOnly
         )
-        let clrReceiverType = globalType.ClrType
         let memberName = syntax.FieldIdentifier.ValueText
-        var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType!!, memberName)
+        var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, memberName)
         if instanceMember is PropertyInfo indexedProperty && indexedProperty.GetIndexParameters().Length != 0 {
             instanceMember = nil
         }
-        instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType!!, memberName)
+        instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType, memberName)
         if instanceMember == nil {
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,

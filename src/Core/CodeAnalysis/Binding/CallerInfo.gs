@@ -457,20 +457,9 @@ internal shared class CallerInfo {
             !conversion.IsStructuralProjection
     }
 
-    private func IsReadOnlyCharSpan(targetType TypeSymbol) bool {
-        let bare = targetType.StripToBareShape()
-        if bare is ImportedTypeSymbol{OpenDefinition: {FullName: "System.ReadOnlySpan`1"}} imported &&
-            imported.TypeArguments.Length == 1 &&
-            imported.TypeArguments[0] == TypeSymbol.Char {
-            return true
-        }
-        return bare.ClrType is {IsGenericType: true} clr && string.Equals(
-            clr.GetGenericTypeDefinition().FullName,
-            "System.ReadOnlySpan`1",
-            StringComparison.Ordinal
-        ) &&
-            clr.GetGenericArguments() is [{FullName: "System.Char"}]
-    }
+    private func IsReadOnlyCharSpan(targetType TypeSymbol) bool -> BindingAuxHandleQueries.IsReadOnlyCharSpan(
+        targetType
+    )
 
     private func TryCreateStringArgument(text string, targetType TypeSymbol) BoundExpression? {
         if CanConvertCallerInfo(TypeSymbol.String, targetType) {
@@ -504,7 +493,12 @@ internal shared class CallerInfo {
             } else {
                 targetType
             }
-            let converted BoundExpression = switch valueType.ClrType?.FullName {
+            let valueTypeName = if MetadataTypeSymbolQueries.TryGetFullName(valueType, out var resolvedName) {
+                resolvedName
+            } else {
+                default(string?)
+            }
+            let converted BoundExpression = switch valueTypeName {
                 case "System.Int32": BoundLiteralExpression(nil, lineNumber, valueType)
                 case "System.Int64": BoundLiteralExpression(nil, cast[int64](lineNumber), valueType)
                 case "System.Single": BoundLiteralExpression(nil, cast[float32](lineNumber), valueType)

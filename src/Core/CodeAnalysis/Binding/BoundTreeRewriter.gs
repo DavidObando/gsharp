@@ -1756,13 +1756,7 @@ abstract class BoundTreeRewriter {
         return if builder == nil {
             node
         } else {
-            BoundClrConstructorCallExpression(
-                node.Syntax,
-                node.ClrType,
-                node.Constructor,
-                builder.ToImmutable(),
-                node.Type
-            )
+            node.WithArguments(builder.ToImmutable())
         }
     }
 

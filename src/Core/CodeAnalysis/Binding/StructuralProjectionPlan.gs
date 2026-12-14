@@ -245,11 +245,11 @@ internal shared class StructuralProjectionPlanner {
             return false
         }
         // Imported record aggregates describe metadata, not constructors emitted by this compilation.
-        if target is StructSymbol{IsClass: true} && ImportedTypeSymbol.TryCreateSemanticAggregate(
-            target.ClrType,
-            nil,
-            out _
-        ) {
+        if target is StructSymbol{IsClass: true} targetStruct && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            targetStruct,
+            out var targetClr
+        ) &&
+            ImportedTypeSymbol.TryCreateSemanticAggregate(targetClr, nil, out _) {
             return TryCreateClrTargetPlan(
                 source,
                 target,
@@ -480,7 +480,7 @@ internal shared class StructuralProjectionPlanner {
     ) bool {
         plan = nil
         failure = nil
-        let clrType Type? = target.ClrType
+        let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(target, references: nil)
         if clrType == nil || clrType.IsInterface || clrType.IsAbstract || clrType.ContainsGenericParameters {
             return false
         }
@@ -783,49 +783,8 @@ internal shared class StructuralProjectionPlanner {
     /// @param source The projection source type.
     /// @param target The projection target type.
     /// @returns `true` when the pair must not project.
-    private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool {
-        let sourceClr Type? = source.ClrType
-        let targetClr Type? = target.ClrType
-        if sourceClr == nil ||
-            targetClr == nil ||
-            !sourceClr.IsGenericType ||
-            !targetClr.IsGenericType ||
-            sourceClr.IsGenericTypeDefinition ||
-            targetClr.IsGenericTypeDefinition {
-            return false
-        }
-        // Guard test #835: reference identity is forbidden for CLR types that
-        // may have come from a MetadataLoadContext.
-        if sourceClr.IsSameAs(targetClr) {
-            return false
-        }
-        if HasErasedTypeArgument(source) || HasErasedTypeArgument(target) {
-            return false
-        }
-        return SafeGetGenericTypeDefinition(sourceClr).IsSameAs(SafeGetGenericTypeDefinition(targetClr))
-    }
-
-    /// Issue #4014: true when [`type`](paramref) is a constructed generic
-    /// carrying a SYMBOLIC type argument that its (cref:TypeSymbol.ClrType)
-    /// cannot represent — an argument with no CLR identity of its own while
-    /// binding (a same-compilation class, struct or enum). The container's
-    /// `ClrType` is then an ADR-0004 erasure surrogate rather than the
-    /// type the source actually denotes, so comparing closed CLR types across
-    /// such a pair compares surrogates. Recursive, so a nested
-    /// `List[List[Mode]]` is caught too.
-    /// @param type The candidate constructed generic.
-    /// @returns `true` when an erased argument is present.
-    private func HasErasedTypeArgument(type TypeSymbol) bool {
-        if type is not ImportedTypeSymbol imported || imported.TypeArguments.IsDefaultOrEmpty {
-            return false
-        }
-        for argument in imported.TypeArguments {
-            if argument.ClrType == nil || HasErasedTypeArgument(argument) {
-                return true
-            }
-        }
-        return false
-    }
+    private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool ->
+    BindingAuxHandleQueries.IsDistinctConstructionOfSameImportedGeneric(source, target)
 
     /// Issue #4014, Copilot review on PR #4029: true when the two
     /// constructions' public member surfaces THEMSELVES differ — i.e. at least
@@ -891,17 +850,7 @@ internal shared class StructuralProjectionPlanner {
         if type is StructSymbol aggregate {
             return !aggregate.IsInline && !aggregate.IsRefStruct
         }
-        if !(type is ImportedTypeSymbol) {
-            return false
-        }
-        let clrType Type? = type.ClrType
-        return clrType != nil && !clrType.IsSameAs(typeof(object)) && !clrType.IsSameAs(typeof(string)) &&
-            !clrType.IsPrimitive &&
-            !clrType.IsEnum &&
-            !clrType.IsArray &&
-            !clrType.IsPointer &&
-            !clrType.IsByRefLike &&
-            !ClrTypeUtilities.IsDelegateType(clrType)
+        return BindingAuxHandleQueries.IsProjectionImportedObjectType(type)
     }
 
     private func CollectSourceMembers(source TypeSymbol) Dictionary[string, StructuralProjectionSourceMember] {
@@ -964,7 +913,7 @@ internal shared class StructuralProjectionPlanner {
             }
             return result
         }
-        let clrType Type? = source.ClrType
+        let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(source, references: nil)
         if clrType == nil {
             return result
         }

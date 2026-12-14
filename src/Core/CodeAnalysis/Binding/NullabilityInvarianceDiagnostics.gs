@@ -230,13 +230,13 @@ internal shared class NullabilityInvarianceDiagnostics {
 
         let isTargetSzArray = bareTarget is SliceTypeSymbol ||
             bareTarget is ArrayTypeSymbol ||
-            (bareTarget.ClrType is {IsArray: true, IsSZArray: true})
+            ConversionMetadataHelpers.IsSzArrayType(bareTarget)
         let isTargetRectangularArray = bareTarget is RectangularArrayTypeSymbol ||
-            (bareTarget.ClrType is {IsArray: true, IsSZArray: false})
+            MetadataTypeSymbolQueries.IsNonVectorArrayType(bareTarget)
         let isArray = isTargetSzArray || isTargetRectangularArray
         let isSourceSzArray = bareSource is SliceTypeSymbol ||
             bareSource is ArrayTypeSymbol ||
-            (bareSource.ClrType is {IsArray: true, IsSZArray: true})
+            ConversionMetadataHelpers.IsSzArrayType(bareSource)
 
         var readOnlyViewTypeName string? = nil
         var readOnlyViewElementDisplay string? = nil
@@ -353,7 +353,7 @@ internal shared class NullabilityInvarianceDiagnostics {
         if TupleTypeSymbol.TryGetTupleShape(bare, out _) {
             return true
         }
-        return ClrTypeUtilities.IsDelegateType(bare.ClrType)
+        return ConversionMetadataHelpers.IsDelegateType(bare)
     }
 
     private func TryProjectRuntimeEquivalentArguments(
@@ -539,14 +539,11 @@ internal shared class NullabilityInvarianceDiagnostics {
         default: false
     }
 
-    private func GetGenericDefinitionFullName(bareTarget TypeSymbol) string? {
-        if bareTarget is ImportedTypeSymbol{OpenDefinition: {} openDef} {
-            return openDef.FullName
-        }
-        if bareTarget.ClrType is {IsGenericType: true} clr {
-            return clr.GetGenericTypeDefinition().FullName
-        }
-        return nil
+    private func GetGenericDefinitionFullName(bareTarget TypeSymbol) string? ->
+    if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareTarget, out var fullName) {
+        fullName
+    } else {
+        nil
     }
 
     private func GetTypeParameterVariance(bareTarget TypeSymbol, index int32) TypeParameterVariance {
@@ -559,9 +556,15 @@ internal shared class NullabilityInvarianceDiagnostics {
             }
             return TypeParameterVariance.None
         }
+        if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(bareTarget, out var metaDef, out _, out _) {
+            if metaDef.IsInterface {
+                return ConversionMetadataHelpers.GetMetadataTypeParameterVariance(metaDef, index)
+            }
+            return TypeParameterVariance.None
+        }
         let openDef Type? = if bareTarget is ImportedTypeSymbol{OpenDefinition: {} openDefinition} {
             openDefinition
-        } else if bareTarget.ClrType is {IsGenericType: true} clr {
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(bareTarget, out var clr) && clr.IsGenericType {
             clr.GetGenericTypeDefinition()
         } else {
             nil
@@ -586,13 +589,7 @@ internal shared class NullabilityInvarianceDiagnostics {
         if bareTarget is ChannelTypeSymbol {
             return "chan"
         }
-        let rawName = if bareTarget is ImportedTypeSymbol{OpenDefinition: {} openDef} {
-            openDef.Name
-        } else if bareTarget.ClrType is {IsGenericType: true} clr {
-            clr.GetGenericTypeDefinition().Name
-        } else {
-            bareTarget.Name
-        }
+        let rawName = BindingAuxHandleQueries.GetContainerRawDisplayName(bareTarget)
         let tick = rawName.IndexOf('`')
         return if tick > 0 {
             rawName.Substring(0, tick)

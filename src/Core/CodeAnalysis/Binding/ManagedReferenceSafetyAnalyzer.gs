@@ -600,7 +600,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             )
             return
         }
-        if type.ClrType != nil &&
+        if MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
             node is BoundStructLiteralExpression{CallsDataConstructor: true} &&
             type.GetDataConstructionConstructor() != nil {
             // Imported constructor bodies own their fields. This traversal still checks caller arguments and later stores.
@@ -695,12 +695,8 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             fields = tuple.ElementTypes
         } else if type is ArrayTypeSymbol{Length: > 0} array {
             fields = []TypeSymbol{array.ElementType}
-        } else if !type.IsStatedNullable &&
-            !(type is TypeParameterSymbol) &&
-            type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false, IsGenericParameter: false} clr {
-            fields = clr.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Select(
-                ClrNullability.GetFieldTypeSymbol
-            )
+        } else if BindingAuxHandleQueries.TryGetImportedStructInstanceFieldTypes(type, out var importedFields) {
+            fields = importedFields
         } else {
             return nil
         }
@@ -1098,8 +1094,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                     functions,
                     diagnostics
                 )
-                if type.BaseType is {} importedBase &&
-                    importedBase.ClrType != nil &&
+                if type.BaseType is {} importedBase && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
+                    importedBase
+                ) &&
                     NativeProtocolSafety.ContainsSavedProtocol(importedBase) {
                     diagnostics.ReportNativeProtocol(
                         type.Declaration?.Location ?? default(TextLocation),

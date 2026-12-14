@@ -134,8 +134,7 @@ shared class ExhaustivenessAnalyzer {
     /// @param type The switch discriminant type.
     /// @returns True for enum types, sealed interfaces, sealed-hierarchy classes, and imported closed classes; otherwise false.
     func IsExhaustiveDiscriminant(type TypeSymbol) bool {
-        if type is EnumSymbol ||
-            (type.ClrType is {} clrType && clrType.IsEnumSafe()) ||
+        if type is EnumSymbol || ConversionMetadataHelpers.IsEnumType(type) ||
             type is InterfaceSymbol &&
             type.IsSealed == true ||
             type is StructSymbol &&
@@ -149,7 +148,8 @@ shared class ExhaustivenessAnalyzer {
         if unwrapped is InterfaceSymbol && unwrapped.IsSealed == true {
             return true
         }
-        if TryGetImportedClosedBase(unwrapped, out _) {
+        if BindingAuxHandleQueries.TryGetMetadataClosedBase(unwrapped, out _, out _) ||
+            TryGetImportedClosedBase(unwrapped, out _) {
             return true
         }
         return UnionTypeOperations.TryGetUnionType(type, out _, out _, out _, out _)
@@ -416,6 +416,38 @@ shared class ExhaustivenessAnalyzer {
             missingNames = missing.ToImmutableArray()
             return missingNames.Length > 0
         }
+        if BindingAuxHandleQueries.TryGetMetadataClosedBase(
+            effectiveDiscriminant,
+            out var metaClosedDef,
+            out var metaClosedArgs
+        ) {
+            discriminantDescription = "closed class '${BindingAuxHandleQueries.FormatMetadataClosedTypeName(metaClosedDef, metaClosedArgs)}'"
+            let coveredTypes = CollectCoveredMetadataClosedTypes(nonNullPatterns)
+            let missing = List[string]()
+            let missingSeen = HashSet[string](StringComparer.Ordinal)
+            let requiresNil = RequiresPlatformNilCoverage(discriminantType)
+            if requiresNil && !nonNullPatterns.Any(MatchesNilPattern) {
+                AddMissingClosedName("nil", missing, missingSeen)
+            }
+            let originalUnwrapped = UnwrapClosedPatternType(discriminantType)
+            let coversOriginal = coveredTypes.Any(
+                (covered TypeSymbol) -> ConversionMetadataHelpers.IsMetadataAssignableTo(originalUnwrapped, covered)
+            )
+            if !coversOriginal {
+                let visited = HashSet[MetadataTypeSymbol]()
+                BindingAuxHandleQueries.CollectMissingMetadataClosedSubtypes(
+                    metaClosedDef,
+                    metaClosedArgs,
+                    coveredTypes,
+                    consumerAssemblyName,
+                    visited,
+                    missing,
+                    missingSeen
+                )
+            }
+            missingNames = missing.ToImmutableArray()
+            return missingNames.Length > 0
+        }
         if TryGetImportedClosedBase(effectiveDiscriminant, out var closedRoot) {
             discriminantDescription = "closed class '${FormatClosedTypeName(closedRoot)}'"
             let coveredPatterns = CollectCoveredClosedPatterns(nonNullPatterns)
@@ -627,7 +659,10 @@ shared class ExhaustivenessAnalyzer {
         }
         // Imported G# data classes and C# records are represented as CLR-backed StructSymbols with no Declaration.
         if type is StructSymbol structSym {
-            if structSym.Declaration != nil || structSym.ClrType is not{} structClr {
+            if structSym.Declaration != nil || !MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                structSym,
+                out var structClr
+            ) {
                 return false
             }
             let openDef = if structClr.IsGenericType && !structClr.IsGenericTypeDefinition {
@@ -669,7 +704,9 @@ shared class ExhaustivenessAnalyzer {
             instance = ClosedTypeInstance(openDef, args.MoveToImmutable())
             return true
         }
-        if type.ClrType is not{} clrType || !ClosedTypeMetadata.IsClosedType(clrType) {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) || !ClosedTypeMetadata.IsClosedType(
+            clrType
+        ) {
             return false
         }
         let definition = if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
@@ -685,6 +722,22 @@ shared class ExhaustivenessAnalyzer {
         }
         instance = ClosedTypeInstance(definition, args.ToImmutable())
         return true
+    }
+
+    private func CollectCoveredMetadataClosedTypes(patterns[]BoundPattern) List[TypeSymbol] {
+        let covered = List[TypeSymbol]()
+        for pattern in patterns {
+            for leaf in FlattenDisjunction(pattern) {
+                if leaf is BoundTypePattern typePattern &&
+                    (typePattern.PropertyPattern == nil || typePattern.PropertyPattern.Fields.IsDefaultOrEmpty) {
+                    let target = UnwrapClosedPatternType(typePattern.TargetType)
+                    if target != TypeSymbol.Error {
+                        covered.Add(target)
+                    }
+                }
+            }
+        }
+        return covered
     }
 
     private func CollectCoveredClosedPatterns(patterns[]BoundPattern) List[ClosedTypeArg] {
@@ -1330,7 +1383,10 @@ shared class ExhaustivenessAnalyzer {
             }
             return ClosedTypeArg(ClosedTypeArgKind.NamedClr, openDef, nil, nil, -1, 0, nil, args.MoveToImmutable())
         }
-        if current is StructSymbol structSym && structSym.ClrType is {} structClr {
+        if current is StructSymbol structSym && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            structSym,
+            out var structClr
+        ) {
             if structClr.IsGenericType &&
                 (!structSym.TypeArguments.IsDefaultOrEmpty || !structSym.EnclosingTypeArguments.IsDefaultOrEmpty) {
                 let openDef = structClr.GetGenericTypeDefinition()
@@ -1353,7 +1409,7 @@ shared class ExhaustivenessAnalyzer {
             }
             return BuildClosedTypeArgFromClr(structClr, isCandidateTemplate: false)
         }
-        if current.ClrType is {} clrType && IsExactClrProjection(current) {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clrType) && IsExactClrProjection(current) {
             return BuildClosedTypeArgFromClr(clrType, isCandidateTemplate: false)
         }
         if current is StructSymbol structSym {
@@ -1483,9 +1539,9 @@ shared class ExhaustivenessAnalyzer {
             current is InterfaceSymbol ||
             current is EnumSymbol ||
             current is DelegateTypeSymbol {
-            return current.ClrType != nil
+            return MetadataTypeSymbolQueries.HasLegacyClrType(current)
         }
-        return current.ClrType != nil
+        return MetadataTypeSymbolQueries.HasLegacyClrType(current)
     }
 
     private func BuildClosedTypeArgFromClr(type Type, isCandidateTemplate bool) ClosedTypeArg {
@@ -1713,24 +1769,7 @@ shared class ExhaustivenessAnalyzer {
                 .ToImmutableArray()
             return true
         }
-        if type?.ClrType is not Type clrType || !clrType.IsEnumSafe() {
-            variants = ImmutableArray[(Name string, Value object)].Empty
-            return false
-        }
-        variants = GetClrEnumVariants(clrType).ToImmutableArray()
-        return true
-    }
-
-    private func GetClrEnumVariants(type Type) sequence[(Name string, Value object)] {
-        for field in ClrTypeUtilities.SafeGetFields(type, BindingFlags.Public | BindingFlags.Static) {
-            if !field.IsLiteral {
-                continue
-            }
-            let value object? = field.GetRawConstantValue()
-            if value != nil {
-                yield (field.Name, value)
-            }
-        }
+        return BindingAuxHandleQueries.TryGetImportedEnumVariants(type, out variants)
     }
 
     /// Issue #1643: recursively flattens an `or` disjunction ((cref:BoundBinaryPattern)

@@ -433,7 +433,7 @@ internal shared class PInvokeBinder {
     /// @returns Whether the type uses aggregate marshalling.
     private func IsStructMarshallingType(type TypeSymbol) bool {
         // CLR aggregate marshalling does not support generic types, even when their fields are blittable.
-        if type.ClrType?.IsGenericType == true || !type.ConstructedTypeArguments.IsDefaultOrEmpty {
+        if BindingAuxHandleQueries.IsGenericType(type) || !type.ConstructedTypeArguments.IsDefaultOrEmpty {
             return false
         }
         if type is StructSymbol source {
@@ -471,13 +471,7 @@ internal shared class PInvokeBinder {
         } else {
             type
         }
-        let clrType = unwrapped?.ClrType
-        for var current Type? = clrType; current != nil; current = current!!.BaseType {
-            if current.FullName == "System.Runtime.InteropServices.SafeHandle" {
-                return true
-            }
-        }
-        return false
+        return BindingAuxHandleQueries.IsSafeHandleType(unwrapped)
     }
 
     private func ExtractDllImportMetadata(

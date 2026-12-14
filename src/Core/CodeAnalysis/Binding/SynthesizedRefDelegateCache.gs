@@ -395,8 +395,27 @@ internal class SynthesizedRefDelegateCache {
                 FunctionTypeSymbol.AppendIdentityKey(sb, delSym)
                 return
             }
+            if type is ConstructedMetadataTypeSymbol constructed && !constructed.TypeArguments.IsDefaultOrEmpty {
+                let def = constructed.Definition
+                sb
+                    .Append("!meta:")
+                    .Append(def.Module.Identity.Name)
+                    .Append("::")
+                    .Append(def.FullName)
+                    .Append('#')
+                    .Append(System.Reflection.Metadata.Ecma335.MetadataTokens.GetToken(def.Handle))
+                    .Append('(')
+                for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                    if i > 0 {
+                        sb.Append(',')
+                    }
+                    AppendTypeKey(sb, constructed.TypeArguments[i], tpSlots)
+                }
+                sb.Append(')')
+                return
+            }
             if type is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
-                let openDef = imported.OpenDefinition ?? imported.ClrType
+                let openDef = imported.OpenDefinition ?? imported.Type
                 sb.Append("!imported:")
                 if openDef != nil {
                     sb

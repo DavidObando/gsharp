@@ -4296,10 +4296,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         }
     }
 
-    private func IsCatchAllExceptionType(type TypeSymbol?) bool -> type == nil || type.ClrType?.IsSameAs(
-        typeof(System.Exception)
-    ) == true ||
-        type.ClrType?.IsSameAs(typeof(System.Object)) == true
+    private func IsCatchAllExceptionType(type TypeSymbol?) bool -> type == nil ||
+        BindingAuxHandleQueries.IsSystemExceptionType(type) || BindingAuxHandleQueries.IsObjectTypeUnwrappingNullable(
+        type
+    )
 
     private func AddressOperandCannotThrow(operand BoundExpression?) bool {
         switch operand {
@@ -4355,10 +4355,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     (conv.Type is PointerTypeSymbol || IsReferenceOwnerType(conv.Type)) {
                     return true
                 }
-                let srcClr = conv.Expression.Type.ClrType?.FullName
-                let dstClr = conv.Type.ClrType?.FullName
-                if srcClr == nil || dstClr == nil || !NumericWideningLattice.IsNumericPrimitive(srcClr) ||
-                    !NumericWideningLattice.IsNumericPrimitive(dstClr) {
+                if !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(conv.Expression.Type, out var srcClr) ||
+                    !ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(conv.Type, out var dstClr) {
                     return false
                 }
                 if srcClr == "System.Decimal" && dstClr != "System.Decimal" {
@@ -4491,9 +4489,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             current is FunctionPointerTypeSymbol {
             return true
         }
-        if current.ClrType?.FullName is {} clrName &&
-            clrName != "System.Decimal" &&
-            NumericWideningLattice.IsNumericPrimitive(clrName) {
+        if ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(current, out var clrName) &&
+            clrName != "System.Decimal" {
             return true
         }
         return false
