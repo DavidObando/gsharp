@@ -2479,19 +2479,44 @@ internal shared class StatementBinderHandleQueries {
         if genArgs.Length == 0 {
             return false
         }
-        let bound = [genArgs.Length]TypeSymbol?
-        let isInvariant = [genArgs.Length]bool
+        var receiverImageSet ReferenceImageSet? = nil
+        if MetadataTypeSymbolQueries.TryGetOwnerImageSet(bare, out var ownerSet) {
+            receiverImageSet = ownerSet
+        }
+        let exactBounds = [genArgs.Length]List[TypeSymbol]
+        let lowerBounds = [genArgs.Length]List[TypeSymbol]
+        let upperBounds = [genArgs.Length]List[TypeSymbol]
+        for var i = 0; i < genArgs.Length; i++ {
+            exactBounds[i] = List[TypeSymbol]()
+            lowerBounds[i] = List[TypeSymbol]()
+            upperBounds[i] = List[TypeSymbol]()
+        }
         let receiverParam = openParams[0]
         let topVariance = if receiverParam.ParameterType.IsByRef && !receiverParam.IsIn {
             GenericParameterAttributes.None
         } else {
             GenericParameterAttributes.Covariant
         }
-        if !TryUnifyClrTypeWithHandleBackedSymbol(receiverParam.ParameterType, bare, bound, isInvariant, topVariance) {
+        if !TryUnifyClrTypeWithHandleBackedSymbol(
+            receiverParam.ParameterType,
+            bare,
+            exactBounds,
+            lowerBounds,
+            upperBounds,
+            topVariance
+        ) {
             return false
         }
-        for var i = 0; i < bound.Length; i++ {
-            if bound[i] == nil {
+        let bound = [genArgs.Length]TypeSymbol?
+        for var i = 0; i < genArgs.Length; i++ {
+            if !TryResolveInferredMethodTypeArgument(
+                exactBounds[i],
+                lowerBounds[i],
+                upperBounds[i],
+                receiverImageSet,
+                out bound[i]
+            ) ||
+                bound[i] == nil {
                 return false
             }
         }
@@ -4007,8 +4032,9 @@ internal shared class StatementBinderHandleQueries {
     private func TryUnifyClrTypeWithHandleBackedSymbol(
         openClrType Type,
         actualType TypeSymbol,
-        bound[]TypeSymbol?,
-        isInvariant[]bool,
+        exactBounds[]List[TypeSymbol],
+        lowerBounds[]List[TypeSymbol],
+        upperBounds[]List[TypeSymbol],
         variance GenericParameterAttributes
     ) bool {
         var pattern = openClrType
@@ -4023,20 +4049,16 @@ internal shared class StatementBinderHandleQueries {
         }
         if pattern.IsGenericParameter && pattern.DeclaringMethod != nil {
             let pos = pattern.GenericParameterPosition
-            if pos < 0 || pos >= bound.Length {
+            if pos < 0 || pos >= exactBounds.Length {
                 return false
             }
-            if bound[pos] is {} existing {
-                return TryReconcileRepeatedMethodTypeArgument(
-                    existing,
-                    preservedActual,
-                    variance,
-                    ref isInvariant[pos],
-                    out bound[pos]
-                )
+            if variance == GenericParameterAttributes.Covariant {
+                lowerBounds[pos].Add(preservedActual)
+            } else if variance == GenericParameterAttributes.Contravariant {
+                upperBounds[pos].Add(preservedActual)
+            } else {
+                exactBounds[pos].Add(preservedActual)
             }
-            bound[pos] = preservedActual
-            isInvariant[pos] = variance == GenericParameterAttributes.None
             return true
         }
         // Handle `Nullable<T>` pattern explicitly before structural unwrapping so `int?` matches `Nullable<!!0>`
@@ -4051,8 +4073,9 @@ internal shared class StatementBinderHandleQueries {
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     pattern.GetGenericArguments()[0],
                     valueUnderlying,
-                    bound,
-                    isInvariant,
+                    exactBounds,
+                    lowerBounds,
+                    upperBounds,
                     GenericParameterAttributes.None
                 )
             }
@@ -4067,8 +4090,9 @@ internal shared class StatementBinderHandleQueries {
                 return TryUnifyClrTypeWithHandleBackedSymbol(
                     patternElem,
                     actualElem,
-                    bound,
-                    isInvariant,
+                    exactBounds,
+                    lowerBounds,
+                    upperBounds,
                     GenericParameterAttributes.None
                 )
             }
@@ -4090,8 +4114,9 @@ internal shared class StatementBinderHandleQueries {
                     if !TryUnifyClrTypeWithHandleBackedSymbol(
                         patternArgs[i],
                         actualArgs[i],
-                        bound,
-                        isInvariant,
+                        exactBounds,
+                        lowerBounds,
+                        upperBounds,
                         childVariance
                     ) {
                         return false
@@ -4121,87 +4146,159 @@ internal shared class StatementBinderHandleQueries {
         }
     }
 
-    /// Reconciles repeated inference bindings of the same generic method type parameter, preserving strict
-    /// invariance and nested-nullability checks for invariant positions while supporting variance-based
-    /// lower/upper-bound widening/narrowing (e.g. `IGrouping<string, object>` -> `T = object` for
-    /// `Deconstruct<T>(this IGrouping<T, T>, ...)`).
-    private func TryReconcileRepeatedMethodTypeArgument(
-        existing TypeSymbol,
-        incoming TypeSymbol,
-        incomingVariance GenericParameterAttributes,
-        ref slotIsInvariant bool,
-        out reconciled TypeSymbol?
+    /// Solves the collected exact, lower (covariant), and upper (contravariant) inference bounds for a single
+    /// generic method type parameter, preserving strict invariance, source fixed-array lengths, and nested
+    /// `#4321` / ADR-0186 nullability contracts while supporting mixed-variance receivers such as
+    /// `IGrouping<Action<object>, List<string>>` (`T = string`) and `IGrouping<string, object>` (`T = object`).
+    private func TryResolveInferredMethodTypeArgument(
+        exactBounds List[TypeSymbol],
+        lowerBounds List[TypeSymbol],
+        upperBounds List[TypeSymbol],
+        receiverImageSet ReferenceImageSet?,
+        out resolved TypeSymbol?
     ) bool {
-        reconciled = existing
-        // 1. Same runtime type: enforce exact inner nullability & source array length identity, joining outer nullability.
-        if object.Equals(existing, incoming) || AreSameImportedRuntimeType(existing, incoming) {
-            if existing.IsValueTypeNullable != incoming.IsValueTypeNullable {
+        resolved = nil
+        if exactBounds.Count == 0 && lowerBounds.Count == 0 && upperBounds.Count == 0 {
+            return false
+        }
+        if exactBounds.Count > 0 {
+            var candidate = exactBounds[0]
+            for var i = 1; i < exactBounds.Count; i++ {
+                if !TryJoinSameRuntimeBound(candidate, exactBounds[i], out var joined) || joined == nil {
+                    return false
+                }
+                candidate = joined
+            }
+            for lower in lowerBounds {
+                if !SatisfiesDirectedBound(lower, candidate, receiverImageSet, allowLiftTargetNullability: false) {
+                    return false
+                }
+            }
+            for upper in upperBounds {
+                if !SatisfiesDirectedBound(candidate, upper, receiverImageSet, allowLiftTargetNullability: false) {
+                    return false
+                }
+            }
+            resolved = candidate
+            return true
+        }
+        if lowerBounds.Count > 0 {
+            var candidate TypeSymbol? = nil
+            for var i = 0; i < lowerBounds.Count; i++ {
+                var proposed = lowerBounds[i]
+                var allSatisfied = true
+                for var j = 0; j < lowerBounds.Count; j++ {
+                    if i == j {
+                        continue
+                    }
+                    let other = lowerBounds[j]
+                    if object.Equals(other, proposed) || AreSameImportedRuntimeType(other, proposed) {
+                        if !TryJoinSameRuntimeBound(proposed, other, out var joined) || joined == nil {
+                            allSatisfied = false
+                            break
+                        }
+                        proposed = joined
+                    } else if SatisfiesDirectedBound(
+                        other,
+                        proposed,
+                        receiverImageSet,
+                        allowLiftTargetNullability: true
+                    ) {
+                        proposed = JoinVariantBoundNullability(proposed, other)
+                    } else {
+                        allSatisfied = false
+                        break
+                    }
+                }
+                if allSatisfied {
+                    candidate = proposed
+                    break
+                }
+            }
+            if candidate == nil {
                 return false
             }
-            if !HaveSameInnerNullabilityContracts(existing, incoming) {
-                return false
+            for upper in upperBounds {
+                if !SatisfiesDirectedBound(candidate, upper, receiverImageSet, allowLiftTargetNullability: false) {
+                    return false
+                }
             }
-            if incomingVariance == GenericParameterAttributes.None {
-                slotIsInvariant = true
-            }
-            if !object.Equals(existing, incoming) {
-                let common = existing.StripReferenceNullability(deep: false)
-                reconciled = TypeSymbol.JoinReferenceNullability(common, existing, incoming)
-            }
+            resolved = candidate
             return true
         }
-        // 2. Different runtime types: only legal when variance admits a lower/upper bound relationship.
-        if slotIsInvariant && incomingVariance == GenericParameterAttributes.None {
-            return false
-        }
-        if slotIsInvariant {
-            // Existing slot is pinned by an invariant position: incoming must convert to/from existing per its variance.
-            if incomingVariance == GenericParameterAttributes.Covariant &&
-                IsVariantBoundCompatible(incoming, existing) {
-                reconciled = existing
+        // Purely contravariant upper bounds: pick a candidate that converts to every upper bound.
+        for var i = 0; i < upperBounds.Count; i++ {
+            let proposed = upperBounds[i]
+            var allSatisfied = true
+            for var j = 0; j < upperBounds.Count; j++ {
+                if i == j {
+                    continue
+                }
+                if !SatisfiesDirectedBound(
+                    proposed,
+                    upperBounds[j],
+                    receiverImageSet,
+                    allowLiftTargetNullability: false
+                ) {
+                    allSatisfied = false
+                    break
+                }
+            }
+            if allSatisfied {
+                resolved = proposed
                 return true
             }
-            if incomingVariance == GenericParameterAttributes.Contravariant &&
-                IsVariantBoundCompatible(existing, incoming) {
-                reconciled = existing
-                return true
-            }
-            return false
-        }
-        if incomingVariance == GenericParameterAttributes.None {
-            // Incoming pins the slot invariantly: earlier covariant lower bound must fit incoming.
-            if IsVariantBoundCompatible(existing, incoming) {
-                slotIsInvariant = true
-                reconciled = incoming
-                return true
-            }
-            return false
-        }
-        if incomingVariance == GenericParameterAttributes.Covariant {
-            // Covariant lower bounds: pick the wider upper bound (joining outer nullability if narrower is nullable).
-            if IsVariantBoundCompatible(existing, incoming) {
-                reconciled = JoinVariantBoundNullability(incoming, existing)
-                return true
-            }
-            if IsVariantBoundCompatible(incoming, existing) {
-                reconciled = JoinVariantBoundNullability(existing, incoming)
-                return true
-            }
-            return false
-        }
-        // Contravariant upper bounds: pick the narrower lower bound.
-        if IsVariantBoundCompatible(incoming, existing) {
-            reconciled = incoming
-            return true
-        }
-        if IsVariantBoundCompatible(existing, incoming) {
-            reconciled = existing
-            return true
         }
         return false
     }
 
-    private func IsVariantBoundCompatible(from TypeSymbol, to TypeSymbol) bool {
+    private func TryJoinSameRuntimeBound(
+        left TypeSymbol,
+        right TypeSymbol,
+        @NotNullWhen(true) out joined TypeSymbol?
+    ) bool {
+        joined = nil
+        if left.IsValueTypeNullable != right.IsValueTypeNullable {
+            return false
+        }
+        if !object.Equals(left, right) && !AreSameImportedRuntimeType(left, right) {
+            return false
+        }
+        if !HaveSameInnerNullabilityContracts(left, right) {
+            return false
+        }
+        if object.Equals(left, right) {
+            joined = left
+            return true
+        }
+        let common = left.StripReferenceNullability(deep: false)
+        joined = TypeSymbol.JoinReferenceNullability(common, left, right)
+        return true
+    }
+
+    private func SatisfiesDirectedBound(
+        from TypeSymbol,
+        to TypeSymbol,
+        receiverImageSet ReferenceImageSet?,
+        allowLiftTargetNullability bool
+    ) bool {
+        if object.Equals(from, to) || AreSameImportedRuntimeType(from, to) {
+            let effectiveTo = if allowLiftTargetNullability {
+                JoinVariantBoundNullability(to, from)
+            } else {
+                to
+            }
+            return IsCovariantNullabilityCompatible(from, effectiveTo, requireReferenceTypeForVariance: false)
+        }
+        return IsVariantBoundCompatible(from, to, receiverImageSet, allowLiftTargetNullability)
+    }
+
+    private func IsVariantBoundCompatible(
+        from TypeSymbol,
+        to TypeSymbol,
+        receiverImageSet ReferenceImageSet?,
+        allowLiftTargetNullability bool
+    ) bool {
         let fromBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(from)
         let toBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(to)
         if fromBare == nil || toBare == nil {
@@ -4212,6 +4309,8 @@ internal shared class StatementBinderHandleQueries {
             imageSet = fSet
         } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(toBare, out var tSet) {
             imageSet = tSet
+        } else {
+            imageSet = receiverImageSet
         }
         if imageSet == nil {
             return false
@@ -4221,10 +4320,12 @@ internal shared class StatementBinderHandleQueries {
             !MetadataAssignability.IsAssignableTo(imageSet, fromBare, toBare, context, allowNullableLift: false) {
             return false
         }
-        // Check nested contracts ignoring top-level Nullable->NotNull because JoinVariantBoundNullability lifts
-        // `string? + object` to `object?` (while still rejecting Platform->NotNull and nested mismatches).
-        let toLifted = JoinVariantBoundNullability(to, from)
-        return IsCovariantNullabilityCompatible(from, toLifted, requireReferenceTypeForVariance: true)
+        let effectiveTo = if allowLiftTargetNullability {
+            JoinVariantBoundNullability(to, from)
+        } else {
+            to
+        }
+        return IsCovariantNullabilityCompatible(from, effectiveTo, requireReferenceTypeForVariance: true)
     }
 
     private func JoinVariantBoundNullability(wider TypeSymbol, narrower TypeSymbol) TypeSymbol {
@@ -5196,11 +5297,16 @@ internal shared class StatementBinderHandleQueries {
         return true
     }
 
-    /// Computes member-shape bitmask (`1` = method, `2` = value) directly from handle-backed metadata.
+    /// Computes member-shape bitmask (`1` = method, `2` = value) directly from handle-backed metadata,
+    /// preserving `ClrTypeShapeCore`'s delegate-invocation classification (`Invoke`/`BeginInvoke`/`DynamicInvoke` -> `2`).
     internal func TryGetMetadataMemberShape(type TypeSymbol?, member string, out shape int32) bool {
         shape = 0
         if !TryGetMetadataDefinitionAndArgsIncludingValueNullable(type, out var firstDef, out _, out var imageSet) {
             return false
+        }
+        if IsImportedDelegateType(type) && (member is "Invoke" or "BeginInvoke" or "DynamicInvoke") {
+            shape = 2
+            return true
         }
         let context = CreateImportContext(imageSet, type)
         let queue = Queue[TypeSymbol]()
@@ -5210,6 +5316,9 @@ internal shared class StatementBinderHandleQueries {
             queue.Enqueue(bare)
         } else {
             queue.Enqueue(firstDef)
+        }
+        if firstDef.IsInterface && imageSet.GetTypeSymbol(imageSet.WellKnown.Get(SpecialType.Object)) is {} objectDef {
+            queue.Enqueue(objectDef)
         }
         while queue.Count > 0 {
             let cur = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(queue.Dequeue())
