@@ -141,16 +141,35 @@ internal shared class StatementBinderHandleQueries {
             MetadataFunctionPointerTypeSymbol
     }
 
-    /// Tells whether [`type`](paramref) or a source aggregate's nearest imported base is handle-backed.
+    /// Tells whether [`type`](paramref) or a source aggregate's imported base or implemented CLR interfaces
+    /// (including CLR base interfaces of source interfaces) are handle-backed.
     internal func IsHandleBackedOrHasHandleBackedBase(type TypeSymbol?) bool {
         if IsHandleBacked(type) {
             return true
         }
-        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        var bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare != nil && bare.TryGetStatedNullableUnderlying(out var underlying) {
+            bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(underlying)
+        }
         if bare is StructSymbol s {
             for level in s.GetHierarchy() {
-                if level.ImportedBaseType is {} impBase {
-                    return IsHandleBacked(impBase)
+                if level.ImportedBaseType is {} impBase && IsHandleBacked(impBase) {
+                    return true
+                }
+                for clrIface in level.ImplementedClrInterfaces {
+                    if IsHandleBacked(clrIface) {
+                        return true
+                    }
+                }
+                for userIface in level.Interfaces {
+                    for baseIface in userIface.SelfAndAllBaseInterfaces() {
+                        baseIface.EnsureMembersResolved()
+                        for clrBase in baseIface.BaseClrInterfaces {
+                            if IsHandleBacked(clrBase) {
+                                return true
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1557,20 +1576,10 @@ internal shared class StatementBinderHandleQueries {
 
         // 4. Pattern-based enumerable (`GetEnumerator` -> `MoveNext`/`Current`) with MetadataNullability.
         if MetadataPatternShapes.TryResolveEnumerableShape(imageSet, bare, out var shape, context) && shape != nil {
-            if shape.IsInterfaceFallback {
-                // Reject spoofed non-core IEnumerable / IEnumerable<T> interface fallbacks.
-                if !TryGetMetadataDefinitionAndArgs(
-                    shape.GetEnumerator.DeclaringType,
-                    out var fallbackDef,
-                    out _,
-                    out _
-                ) ||
-                    !(
-                    IsCoreLibraryDefinition(fallbackDef, GenericIEnumerableFullName) ||
-                        IsCoreLibraryDefinition(fallbackDef, IEnumerableFullName)
-                ) {
-                    return false
-                }
+            if shape.IsInterfaceFallback &&
+                TryGetMetadataDefinitionAndArgs(shape.GetEnumerator.DeclaringType, out var fallbackDef, out _, out _) &&
+                IsSpoofedFrameworkEnumerableInterface(fallbackDef) {
+                return false
             }
             iterationKind = ForRangeKind.PatternEnumerator
             keyType = TypeSymbol.Int32
@@ -1585,6 +1594,16 @@ internal shared class StatementBinderHandleQueries {
         }
         return false
     }
+
+    private func IsSpoofedFrameworkEnumerableInterface(definition MetadataTypeSymbol) bool ->
+    !definition.Module.IsCoreLibrary &&
+        (
+        string.Equals(definition.FullName, GenericIEnumerableFullName, StringComparison.Ordinal) || string.Equals(
+            definition.FullName,
+            IEnumerableFullName,
+            StringComparison.Ordinal
+        )
+    )
 
     private func TryGetCoreDictionaryTypes(
         imageSet ReferenceImageSet,
@@ -1832,6 +1851,131 @@ internal shared class StatementBinderHandleQueries {
             return true
         }
         return MemberLookup.TryProjectErasedClrType(type, out clrType) && clrType != nil
+    }
+
+    /// Resolves the substituted `out` parameter element type of an imported `Deconstruct` method for a
+    /// handle-backed receiver (`MetadataTypeSymbol` or `ConstructedMetadataTypeSymbol`), preserving symbolic
+    /// source-type arguments and declaration nullability (`CompilationImportContext` + `MetadataNullability`)
+    /// instead of reading erased reflection signatures.
+    internal func TryGetHandleBackedDeconstructOutParameterType(
+        receiverType TypeSymbol?,
+        method MethodInfo,
+        receiverOffset int32,
+        outIndex int32,
+        outArity int32,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
+        elementType = nil
+        if receiverType == nil || !IsHandleBacked(receiverType) {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(receiverType)
+        if !TryGetMetadataDefinitionAndArgs(bare, out var def, out var args, out var imageSet) {
+            return false
+        }
+        // Instance Deconstruct (receiverOffset == 0): resolve directly on the handle-backed hierarchy
+        // and apply MetadataNullability with CompilationImportContext.
+        if receiverOffset == 0 {
+            let context = CreateImportContext(imageSet, bare)
+            let methodDecl = method.DeclaringType
+            let openMethodDecl = if methodDecl != nil && methodDecl.IsGenericType {
+                methodDecl.GetGenericTypeDefinition()
+            } else {
+                methodDecl
+            }
+            var current TypeSymbol? = bare
+            var depth = 0
+            while current != nil && depth < MaxHierarchyDepth {
+                depth++
+                let curBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+                if curBare == nil || !TryGetMetadataDefinitionAndArgs(curBare, out var curDef, out var curArgs, out _) {
+                    break
+                }
+                if openMethodDecl == nil || MetadataDefinitionMatchesReflection(curDef, openMethodDecl) {
+                    for candidate in curDef.GetMethods("Deconstruct") {
+                        let flags = candidate.Flags
+                        if (flags & MethodAttributes.Static) != 0 ||
+                            (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                            continue
+                        }
+                        if candidate.Signature.Parameters.Length != outArity || outIndex >= outArity {
+                            continue
+                        }
+                        var allOutByRef = true
+                        for p in candidate.Signature.Parameters {
+                            if (p.Attributes & ParameterAttributes.Out) == 0 || MetadataModifiers.Strip(
+                                p.Type
+                            ) is not ByRefTypeSymbol {
+                                allOutByRef = false
+                                break
+                            }
+                        }
+                        if !allOutByRef {
+                            continue
+                        }
+                        let (_, substParams) = MetadataNullability.ApplyMethodSignature(candidate, curArgs, context)
+                        var outType = MetadataModifiers.Strip(substParams[outIndex].Type)
+                        if outType is ByRefTypeSymbol byRef {
+                            outType = MetadataModifiers.Strip(byRef.PointeeType)
+                        }
+                        elementType = outType
+                        return true
+                    }
+                }
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, curBare, context)
+            }
+            return false
+        }
+        // Extension Deconstruct (receiverOffset == 1): unify the open generic extension method's receiver
+        // parameter against the handle-backed constructed receiver's symbolic type arguments.
+        if receiverOffset == 1 && !args.IsDefaultOrEmpty && method.IsGenericMethod {
+            let openMethod = if method.IsGenericMethodDefinition {
+                method
+            } else {
+                method.GetGenericMethodDefinition()
+            }
+            let openParams = openMethod.GetParameters()
+            if openParams.Length != outArity + 1 || outIndex + 1 >= openParams.Length {
+                return false
+            }
+            let genArgs = openMethod.GetGenericArguments()
+            let bound = [genArgs.Length]TypeSymbol?
+            var recvParamClr = openParams[0].ParameterType
+            if recvParamClr.IsByRef {
+                recvParamClr = recvParamClr.GetElementType() ?? recvParamClr
+            }
+            if recvParamClr.IsGenericParameter &&
+                recvParamClr.DeclaringMethod != nil &&
+                recvParamClr.GenericParameterPosition < bound.Length {
+                bound[recvParamClr.GenericParameterPosition] = bare
+            } else if recvParamClr.IsGenericType {
+                let openRecvDef = recvParamClr.GetGenericTypeDefinition()
+                if MetadataDefinitionMatchesReflection(def, openRecvDef) {
+                    let recvParamArgs = recvParamClr.GetGenericArguments()
+                    if recvParamArgs.Length == args.Length {
+                        for var k = 0; k < recvParamArgs.Length; k++ {
+                            if recvParamArgs[k].IsGenericParameter &&
+                                recvParamArgs[k].DeclaringMethod != nil &&
+                                recvParamArgs[k].GenericParameterPosition < bound.Length {
+                                bound[recvParamArgs[k].GenericParameterPosition] = args[k]
+                            }
+                        }
+                    }
+                }
+            }
+            var outParamClr = openParams[outIndex + 1].ParameterType
+            if outParamClr.IsByRef {
+                outParamClr = outParamClr.GetElementType() ?? outParamClr
+            }
+            if outParamClr.IsGenericParameter &&
+                outParamClr.DeclaringMethod != nil &&
+                outParamClr.GenericParameterPosition < bound.Length &&
+                bound[outParamClr.GenericParameterPosition] is {} mapped {
+                elementType = mapped
+                return true
+            }
+        }
+        return false
     }
 
     /// Resolves a reflection (cref:Type) for `BoundScope.TryCreateSemanticAggregate`.
@@ -2348,19 +2492,22 @@ internal shared class StatementBinderHandleQueries {
         return 0
     }
 
-    /// Extracts substituted instance field types of a handle-backed value struct (excluding primitives,
-    /// enums, `Decimal`, `IntPtr`, `UIntPtr`) for `WrittenLocationMayHoldRoot`.
+    /// Extracts the definition, type arguments, and substituted instance field types of a handle-backed
+    /// value struct (excluding primitives, enums, `Decimal`, `IntPtr`, `UIntPtr`) for `WrittenLocationMayHoldRoot`.
     internal func TryGetHandleBackedValueStructFields(
         type TypeSymbol?,
+        @NotNullWhen(true) out definition MetadataTypeSymbol?,
         out typeArgs ImmutableArray[TypeSymbol],
         out fieldTypes List[TypeSymbol]?
     ) bool {
+        definition = nil
         typeArgs = ImmutableArray[TypeSymbol].Empty
         fieldTypes = nil
         if !TryGetMetadataDefinitionAndArgs(type, out var def, out var args, out var imageSet) ||
             !def.Kinds.IsValueType {
             return false
         }
+        definition = def
         typeArgs = args
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)!!
         if def.Kinds.IsEnum ||

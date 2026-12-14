@@ -11851,7 +11851,7 @@ internal partial class StatementBinder {
         return true
     }
 
-    private func TryBindImportedDeconstruct(
+    internal func TryBindImportedDeconstruct(
         receiver BoundExpression,
         identifiers GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[SyntaxToken],
         location TextLocation,
@@ -11995,7 +11995,16 @@ internal partial class StatementBinder {
                 // `[Nullable]` metadata dropped — while the instance arm reads it
                 // through MemberLookup. `GetParameterTypeSymbol` peels `ByRef`
                 // itself, so the element type falls out of both arms directly.
-                let parameterType = if receiverOffset == 0 {
+                let parameterType = if StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                    receiver.Type,
+                    method,
+                    receiverOffset,
+                    i,
+                    identifiers.Count,
+                    out var handleOutType
+                ) {
+                    handleOutType
+                } else if receiverOffset == 0 {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         Invariant.Required(
                             receiver.Type,

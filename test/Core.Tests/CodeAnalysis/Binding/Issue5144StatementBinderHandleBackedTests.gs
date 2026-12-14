@@ -12,6 +12,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
+import GSharpBinder = GSharp.Core.CodeAnalysis.Binding.Binder
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -1062,6 +1063,204 @@ open class Issue5144StatementBinderHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 10. Round-2 Copilot review regression tests (Findings 1–4)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_Recursive_MetadataValueStruct_CycleGuard_And_TypeArgOverlap() {
+        let recImg = BuildRecursiveValueStructImage("RecursiveValStruct5144")
+        let set = BuildImageSetWithCustomImages(recImg)
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let recMod = set.FindModule("RecursiveValStruct5144")!!
+
+        // struct Node { ImmutableArray<Node> Children; }
+        let nodeType = RequireType(recMod, "N5144.Node")
+        // struct DualHolder { ImmutableArray<int32> First; ImmutableArray<Target> Second; }
+        let dualHolder = RequireType(recMod, "N5144.DualHolder")
+        let targetType = RequireType(recMod, "N5144.Target")
+        let guidType = RequireType(coreLib, "System.Guid")
+
+        Assert.Null(nodeType.ClrType)
+        Assert.Null(dualHolder.ClrType)
+
+        using let resolver = HandleResolver()
+        let binder = CreateStatementBinderForTests(resolver)
+
+        // Must terminate without StackOverflowException on recursive struct Node -> ImmutableArray<Node> -> Node.
+        Assert.False(binder.WrittenLocationMayHoldRoot(nodeType, guidType, isElement: false))
+        // Must still detect type-argument overlap when the same generic struct (ImmutableArray<T>) appears twice
+        // with different arguments (ImmutableArray<int32> then ImmutableArray<Target>).
+        Assert.True(binder.WrittenLocationMayHoldRoot(dualHolder, targetType, isElement: false))
+    }
+
+    @Fact
+    func Round2_Finding2_HandleBacked_KeyValuePair_Deconstruct_Preserves_Symbolic_SourceType_And_Nullability() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let ctx = CompilationImportContext(set)
+
+        let sourceItem = MakeSourceClass("DeconstructItem")
+        let kvpDef = RequireType(coreLib, "System.Collections.Generic.KeyValuePair`2")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                kvpDef,
+                ImmutableArray.Create[TypeSymbol](sourceItem, TypeSymbol.Int32),
+                out var kvpType,
+                ctx
+            )
+        )
+        Assert.Null(kvpType.ClrType)
+
+        // Bind a real `let (k, v) = kvp` deconstruction through StatementBinder.TryBindImportedDeconstruct.
+        let binder = CreateStatementBinderForTests(resolver)
+        let kvpVar = LocalVariableSymbol("kvp", isReadOnly: true, kvpType)
+        let receiver = BoundVariableExpression(nil, kvpVar)
+        let tree = SyntaxTree.Parse(SourceText.From("func f() { let (k, v) = kvp }", "decon.gs"))
+        let deconStmt = tree.Root.DescendantNodes().OfType[TupleDeconstructionStatementSyntax]().First()
+
+        Assert.True(
+            binder.TryBindImportedDeconstruct(
+                receiver,
+                deconStmt.Identifiers,
+                deconStmt.Location,
+                isReadOnly: true,
+                out var boundStmts
+            )
+        )
+        let decls = boundStmts.OfType[BoundVariableDeclaration]().ToArray()
+        Assert.Equal(2, decls.Length)
+        Assert.Equal("k", decls[0].Variable.Name)
+        Assert.Same(sourceItem, decls[0].Variable.Type)
+        Assert.Equal("v", decls[1].Variable.Name)
+        Assert.Equal(TypeSymbol.Int32, decls[1].Variable.Type)
+
+        // Also verify nullable element preservation: KeyValuePair[string?, SourceItem].
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                kvpDef,
+                ImmutableArray.Create[TypeSymbol](nullableStr, sourceItem),
+                out var nullableKvp,
+                ctx
+            )
+        )
+        let kvpMethod = typeof(KeyValuePair[object, object]).GetMethod("Deconstruct")!!
+        Assert.True(
+            StatementBinderHandleQueries.TryGetHandleBackedDeconstructOutParameterType(
+                nullableKvp,
+                kvpMethod,
+                receiverOffset: 0,
+                outIndex: 0,
+                outArity: 2,
+                out var outKeyType
+            )
+        )
+        Assert.True(outKeyType.IsStatedNullable)
+        Assert.True(outKeyType.TryGetStatedNullableUnderlying(out var outKeyUnderlying))
+        Assert.Equal(TypeSymbol.String, outKeyUnderlying)
+    }
+
+    @Fact
+    func Round2_Finding3_SourceClass_ExplicitlyImplementing_HandleBacked_Disposable_Without_ImportedBase() {
+        using let resolver = HandleResolver()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let coreIDisp = RequireType(coreLib, "System.IDisposable")
+        let coreIAsyncDisp = RequireType(coreLib, "System.IAsyncDisposable")
+        Assert.Null(coreIDisp.ClrType)
+        Assert.Null(coreIAsyncDisp.ClrType)
+
+        // Case A: source class directly implementing handle-backed IDisposable & IAsyncDisposable (NO ImportedBaseType).
+        let directSource = MakeSourceClass("ExplicitDispOnly")
+        directSource.SetImplementedClrInterfaces(ImmutableArray.Create[TypeSymbol](coreIDisp, coreIAsyncDisp))
+        Assert.True(StatementBinderHandleQueries.IsHandleBackedOrHasHandleBackedBase(directSource))
+
+        let localDirect = LocalVariableSymbol("d", isReadOnly: true, directSource)
+        let diag = DiagnosticBag()
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localDirect,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var syncCall
+            )
+        )
+        Assert.Empty(diag)
+        Assert.IsType[BoundImportedInstanceCallExpression](syncCall)
+
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeAsyncCall(
+                localDirect,
+                default(TextLocation),
+                nil,
+                resolver,
+                diag,
+                out var asyncCall
+            )
+        )
+        Assert.Empty(diag)
+        Assert.IsType[BoundAwaitExpression](asyncCall)
+
+        // Case B: source class implementing a source interface whose BaseClrInterfaces contains handle-backed IDisposable.
+        let ifaceTree = SyntaxTree.Parse(SourceText.From("package Test5144\ninterface ILocalRes {}", "iface.gs"))
+        let ifaceDecl = ifaceTree.Root.Members.OfType[InterfaceDeclarationSyntax]().First()
+        let localIface = InterfaceSymbol("ILocalRes", Accessibility.Public, ifaceDecl, "Test5144")
+        localIface.SetBaseClrInterfaces(ImmutableArray.Create[TypeSymbol](coreIDisp))
+        let viaSourceIface = MakeSourceClass("ViaSourceIface")
+        viaSourceIface.SetInterfaces(ImmutableArray.Create(localIface))
+        Assert.True(StatementBinderHandleQueries.IsHandleBackedOrHasHandleBackedBase(viaSourceIface))
+
+        let localVia = LocalVariableSymbol("v", isReadOnly: true, viaSourceIface)
+        Assert.True(
+            StatementBinderHandleQueries.TryBuildHandleBackedDisposeCall(
+                localVia,
+                default(TextLocation),
+                resolver,
+                diag,
+                out var viaCall
+            )
+        )
+        Assert.Empty(diag)
+        Assert.IsType[BoundImportedInstanceCallExpression](viaCall)
+    }
+
+    @Fact
+    func Round2_Finding4_Inherited_Ordinary_Interface_GetEnumerator_Accepted_While_Spoofed_IEnumerable_Rejected() {
+        let inheritedImg = BuildInheritedPatternEnumerableInterfaceImage("InheritedEnumIface5144")
+        let spoofImg = BuildSpoofedNonGenericIEnumerableImage("SpoofNonGenIEnum5144")
+        let set = BuildImageSetWithCustomImages(inheritedImg, spoofImg)
+
+        let inhMod = set.FindModule("InheritedEnumIface5144")!!
+        let iChild = RequireType(inhMod, "N5144.IChild")
+        Assert.Null(iChild.ClrType)
+        Assert.True(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(
+                iChild,
+                out var childKind,
+                out var childKey,
+                out var childVal
+            )
+        )
+        Assert.Equal(ForRangeKind.PatternEnumerator, childKind)
+        Assert.Equal(TypeSymbol.Int32, childKey)
+        Assert.True(childVal.TryGetPlatformUnderlying(out var childUnderlying))
+        Assert.Equal(TypeSymbol.String, childUnderlying)
+
+        // Spoofed external System.Collections.IEnumerable (non-corelib) must still be rejected.
+        let spoofMod = set.FindModule("SpoofNonGenIEnum5144")!!
+        let spoofDerived = RequireType(spoofMod, "N5144.ISpoofDerived")
+        Assert.Null(spoofDerived.ClrType)
+        Assert.False(
+            StatementBinderHandleQueries.TryResolveHandleBackedForRangeShape(spoofDerived, out _, out _, out _)
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -1771,6 +1970,294 @@ open class Issue5144StatementBinderHandleBackedTests {
                 MetadataTokens.MethodDefinitionHandle(5)
             )
             let _ = mb.AddInterfaceImplementation(derivedFromSpoofDef, spoofIDispDef)
+            return SerializePe(mb)
+        }
+
+        private func CreateStatementBinderForTests(resolver ReferenceResolver) StatementBinder {
+            let rootScope = BoundScope(nil, resolver)
+            let binder = GSharpBinder(rootScope, function: nil)
+            let field = typeof(GSharpBinder).GetField("statements", BindingFlags.Instance | BindingFlags.NonPublic)!!
+            return cast[StatementBinder](field.GetValue(binder)!!)
+        }
+
+        private func BuildRecursiveValueStructImage(assemblyName string)[]uint8 {
+            let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
+            let valueTypeRef = mb.AddTypeReference(
+                runtimeRef,
+                mb.GetOrAddString("System"),
+                mb.GetOrAddString("ValueType")
+            )
+            let immRef = mb.AddAssemblyReference(
+                mb.GetOrAddString("System.Collections.Immutable"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let immArrayRef = mb.AddTypeReference(
+                immRef,
+                mb.GetOrAddString("System.Collections.Immutable"),
+                mb.GetOrAddString("ImmutableArray`1")
+            )
+
+            // TypeDef 2: N5144.Target (class)
+            // TypeDef 3: N5144.Node (struct { ImmutableArray<Node> Children; })
+            // TypeDef 4: N5144.DualHolder (struct { ImmutableArray<int32> First; ImmutableArray<Target> Second; })
+            let targetHandle = MetadataTokens.TypeDefinitionHandle(2)
+            let nodeHandle = MetadataTokens.TypeDefinitionHandle(3)
+
+            let childrenFieldSig = BlobBuilder()
+            let chEnc = BlobEncoder(childrenFieldSig).FieldSignature().GenericInstantiation(
+                immArrayRef,
+                1,
+                isValueType: true
+            )
+            chEnc.AddArgument().Type(nodeHandle, isValueType: true)
+            let childrenField = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("Children"),
+                mb.GetOrAddBlob(childrenFieldSig)
+            )
+
+            let firstFieldSig = BlobBuilder()
+            let fEnc = BlobEncoder(firstFieldSig).FieldSignature().GenericInstantiation(
+                immArrayRef,
+                1,
+                isValueType: true
+            )
+            fEnc.AddArgument().Int32()
+            let firstField = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("First"),
+                mb.GetOrAddBlob(firstFieldSig)
+            )
+
+            let secondFieldSig = BlobBuilder()
+            let sEnc = BlobEncoder(secondFieldSig).FieldSignature().GenericInstantiation(
+                immArrayRef,
+                1,
+                isValueType: true
+            )
+            sEnc.AddArgument().Type(targetHandle, isValueType: false)
+            let _ = mb.AddFieldDefinition(
+                FieldAttributes.Public,
+                mb.GetOrAddString("Second"),
+                mb.GetOrAddBlob(secondFieldSig)
+            )
+
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("Target"),
+                objRef,
+                childrenField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("Node"),
+                valueTypeRef,
+                childrenField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("DualHolder"),
+                valueTypeRef,
+                firstField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            return SerializePe(mb)
+        }
+
+        private func BuildInheritedPatternEnumerableInterfaceImage(assemblyName string)[]uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
+
+            let moveNextSig = BlobBuilder()
+            BlobEncoder(moveNextSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (p ParametersEncoder) -> { }
+            )
+            let moveNext = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("MoveNext"),
+                mb.GetOrAddBlob(moveNextSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let getCurrentSig = BlobBuilder()
+            BlobEncoder(getCurrentSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let getCurrent = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_Current"),
+                mb.GetOrAddBlob(getCurrentSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> { }
+            )
+            let currentProp = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("Current"),
+                mb.GetOrAddBlob(propSig)
+            )
+            mb.AddMethodSemantics(currentProp, MethodSemanticsAttributes.Getter, getCurrent)
+
+            let getEnumSig = BlobBuilder()
+            BlobEncoder(getEnumSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(enumeratorHandle, isValueType: false),
+                (p ParametersEncoder) -> { }
+            )
+            let parentGetEnum = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("GetEnumerator"),
+                mb.GetOrAddBlob(getEnumSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TypeDef 2: N5144.StrEnumerator
+            let enumDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("StrEnumerator"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                moveNext
+            )
+            mb.AddPropertyMap(enumDef, currentProp)
+
+            // TypeDef 3: N5144.IParent (declares GetEnumerator)
+            let iParentDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IParent"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                parentGetEnum
+            )
+            // TypeDef 4: N5144.IChild : N5144.IParent (inherits GetEnumerator)
+            let iChildDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("IChild"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(4)
+            )
+            let _ = mb.AddInterfaceImplementation(iChildDef, iParentDef)
+            return SerializePe(mb)
+        }
+
+        private func BuildSpoofedNonGenericIEnumerableImage(assemblyName string)[]uint8 {
+            let (mb, _, objRef) = InitBuilder(assemblyName)
+            let enumeratorHandle = MetadataTokens.TypeDefinitionHandle(2)
+
+            let moveNextSig = BlobBuilder()
+            BlobEncoder(moveNextSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Boolean(),
+                (p ParametersEncoder) -> { }
+            )
+            let moveNext = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("MoveNext"),
+                mb.GetOrAddBlob(moveNextSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let getCurrentSig = BlobBuilder()
+            BlobEncoder(getCurrentSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Object(),
+                (p ParametersEncoder) -> { }
+            )
+            let getCurrent = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("get_Current"),
+                mb.GetOrAddBlob(getCurrentSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let propSig = BlobBuilder()
+            BlobEncoder(propSig).PropertySignature(isInstanceProperty: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Object(),
+                (p ParametersEncoder) -> { }
+            )
+            let currentProp = mb.AddProperty(
+                PropertyAttributes.None,
+                mb.GetOrAddString("Current"),
+                mb.GetOrAddBlob(propSig)
+            )
+            mb.AddMethodSemantics(currentProp, MethodSemanticsAttributes.Getter, getCurrent)
+
+            let getEnumSig = BlobBuilder()
+            BlobEncoder(getEnumSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Type(enumeratorHandle, isValueType: false),
+                (p ParametersEncoder) -> { }
+            )
+            let spoofGetEnum = mb.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                mb.GetOrAddString("GetEnumerator"),
+                mb.GetOrAddBlob(getEnumSig),
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TypeDef 2: N5144.SpoofEnumerator
+            let enumDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("SpoofEnumerator"),
+                objRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                moveNext
+            )
+            mb.AddPropertyMap(enumDef, currentProp)
+
+            // TypeDef 3: spoofed System.Collections.IEnumerable
+            let spoofIEnumDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("System.Collections"),
+                mb.GetOrAddString("IEnumerable"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                spoofGetEnum
+            )
+            // TypeDef 4: N5144.ISpoofDerived : spoofed System.Collections.IEnumerable
+            let spoofDerivedDef = mb.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                mb.GetOrAddString("N5144"),
+                mb.GetOrAddString("ISpoofDerived"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(4)
+            )
+            let _ = mb.AddInterfaceImplementation(spoofDerivedDef, spoofIEnumDef)
             return SerializePe(mb)
         }
 

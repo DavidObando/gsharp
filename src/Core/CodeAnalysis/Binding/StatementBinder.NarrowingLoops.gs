@@ -9442,12 +9442,13 @@ internal partial class StatementBinder {
         return false
     }
 
-    private func WrittenLocationMayHoldRoot(
+    internal func WrittenLocationMayHoldRoot(
         writtenType TypeSymbol?,
         rootType TypeSymbol?,
         isElement bool,
         visitedStructs HashSet[StructSymbol]? = nil,
-        visitedClrStructs HashSet[Type]? = nil
+        visitedClrStructs HashSet[Type]? = nil,
+        visitedMetadataStructs HashSet[TypeSymbol]? = nil
     ) bool {
         if writtenType == nil || rootType == nil {
             return true
@@ -9455,10 +9456,24 @@ internal partial class StatementBinder {
         let loc = StripAllNullability(writtenType) ?? writtenType
         let root = StripAllNullability(rootType) ?? rootType
         if loc is ByRefTypeSymbol byRefLoc {
-            return WrittenLocationMayHoldRoot(byRefLoc.PointeeType, root, isElement, visitedStructs, visitedClrStructs)
+            return WrittenLocationMayHoldRoot(
+                byRefLoc.PointeeType,
+                root,
+                isElement,
+                visitedStructs,
+                visitedClrStructs,
+                visitedMetadataStructs
+            )
         }
         if root is ByRefTypeSymbol byRefRoot {
-            return WrittenLocationMayHoldRoot(loc, byRefRoot.PointeeType, isElement, visitedStructs, visitedClrStructs)
+            return WrittenLocationMayHoldRoot(
+                loc,
+                byRefRoot.PointeeType,
+                isElement,
+                visitedStructs,
+                visitedClrStructs,
+                visitedMetadataStructs
+            )
         }
         if loc == TypeSymbol.Error || root == TypeSymbol.Error {
             return true
@@ -9494,7 +9509,8 @@ internal partial class StatementBinder {
                     arrB.ElementType,
                     true,
                     visitedStructs,
-                    visitedClrStructs
+                    visitedClrStructs,
+                    visitedMetadataStructs
                 )
             }
             if loc is SliceTypeSymbol sliceA && root is SliceTypeSymbol sliceB {
@@ -9503,7 +9519,8 @@ internal partial class StatementBinder {
                     sliceB.ElementType,
                     true,
                     visitedStructs,
-                    visitedClrStructs
+                    visitedClrStructs,
+                    visitedMetadataStructs
                 )
             }
             if loc is StructSymbol sA && root is StructSymbol sB && object.ReferenceEquals(
@@ -9517,7 +9534,8 @@ internal partial class StatementBinder {
                         sB.TypeArguments[i],
                         isElement,
                         visitedStructs,
-                        visitedClrStructs
+                        visitedClrStructs,
+                        visitedMetadataStructs
                     ) {
                         return false
                     }
@@ -9535,7 +9553,8 @@ internal partial class StatementBinder {
                         impB.TypeArguments[i],
                         isElement,
                         visitedStructs,
-                        visitedClrStructs
+                        visitedClrStructs,
+                        visitedMetadataStructs
                     ) {
                         return false
                     }
@@ -9550,7 +9569,14 @@ internal partial class StatementBinder {
                 for field in valStruct.Fields {
                     if !field.IsStatic {
                         let fieldType = valStruct.SubstituteMemberType(field.Type) ?? field.Type
-                        if WrittenLocationMayHoldRoot(fieldType, root, isElement, seen, visitedClrStructs) {
+                        if WrittenLocationMayHoldRoot(
+                            fieldType,
+                            root,
+                            isElement,
+                            seen,
+                            visitedClrStructs,
+                            visitedMetadataStructs
+                        ) {
                             return true
                         }
                     }
@@ -9558,7 +9584,14 @@ internal partial class StatementBinder {
                 for prop in valStruct.Properties {
                     if !prop.IsStatic && !prop.IsIndexer && prop.GetterSymbol == nil && prop.SetterSymbol == nil {
                         let propType = valStruct.SubstituteMemberType(prop.Type) ?? prop.Type
-                        if WrittenLocationMayHoldRoot(propType, root, isElement, seen, visitedClrStructs) {
+                        if WrittenLocationMayHoldRoot(
+                            propType,
+                            root,
+                            isElement,
+                            seen,
+                            visitedClrStructs,
+                            visitedMetadataStructs
+                        ) {
                             return true
                         }
                     }
@@ -9567,25 +9600,43 @@ internal partial class StatementBinder {
         }
         if loc is TupleTypeSymbol tuple {
             for elem in tuple.ElementTypes {
-                if WrittenLocationMayHoldRoot(elem, root, isElement, visitedStructs, visitedClrStructs) {
+                if WrittenLocationMayHoldRoot(
+                    elem,
+                    root,
+                    isElement,
+                    visitedStructs,
+                    visitedClrStructs,
+                    visitedMetadataStructs
+                ) {
                     return true
                 }
             }
         }
         if StatementBinderHandleQueries.TryGetHandleBackedValueStructFields(
             loc,
+            out var mdDef,
             out var mdTypeArgs,
             out var mdFieldTypes
         ) {
-            for arg in mdTypeArgs {
-                if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs) {
-                    return true
-                }
-            }
-            if mdFieldTypes != nil {
-                for fType in mdFieldTypes {
-                    if WrittenLocationMayHoldRoot(fType, root, isElement, visitedStructs, visitedClrStructs) {
+            let seenMd = visitedMetadataStructs ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            if seenMd.Add(loc) {
+                for arg in mdTypeArgs {
+                    if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs, seenMd) {
                         return true
+                    }
+                }
+                if mdFieldTypes != nil && (object.ReferenceEquals(loc, mdDef) || seenMd.Add(mdDef)) {
+                    for fType in mdFieldTypes {
+                        if WrittenLocationMayHoldRoot(
+                            fType,
+                            root,
+                            isElement,
+                            visitedStructs,
+                            visitedClrStructs,
+                            seenMd
+                        ) {
+                            return true
+                        }
                     }
                 }
             }
@@ -9596,7 +9647,14 @@ internal partial class StatementBinder {
             impValClr.IsValueType {
             if !impVal.TypeArguments.IsDefaultOrEmpty {
                 for arg in impVal.TypeArguments {
-                    if WrittenLocationMayHoldRoot(arg, root, isElement, visitedStructs, visitedClrStructs) {
+                    if WrittenLocationMayHoldRoot(
+                        arg,
+                        root,
+                        isElement,
+                        visitedStructs,
+                        visitedClrStructs,
+                        visitedMetadataStructs
+                    ) {
                         return true
                     }
                 }
@@ -9622,7 +9680,14 @@ internal partial class StatementBinder {
                             }
                             let fType = MemberLookup.GetClrFieldTypeSymbol(impVal, clrField) ??
                                 ClrNullability.GetFieldTypeSymbol(clrField)
-                            if WrittenLocationMayHoldRoot(fType, root, isElement, visitedStructs, seenClr) {
+                            if WrittenLocationMayHoldRoot(
+                                fType,
+                                root,
+                                isElement,
+                                visitedStructs,
+                                seenClr,
+                                visitedMetadataStructs
+                            ) {
                                 return true
                             }
                         }
