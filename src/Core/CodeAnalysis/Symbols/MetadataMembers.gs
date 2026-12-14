@@ -59,6 +59,14 @@ internal class MetadataParameter {
         MetadataAttributes.ParamArrayName
     )
 
+    /// Gets whether the parameter carries `[System.Diagnostics.CodeAnalysis.AllowNullAttribute]`.
+    internal prop HasAllowNull bool -> module != nil && !Handle.IsNil && MetadataAttributes.HasAttribute(
+        module.Reader,
+        Handle,
+        MetadataAttributes.CodeAnalysisNamespace,
+        MetadataAttributes.AllowNullName
+    )
+
     /// Gets the decoded default-value metadata of the parameter (ADR-0209 Q9, Q19).
     internal prop DefaultInfo MetadataParameterDefault -> if module != nil {
         MetadataAttributes.ReadParameterDefault(module.Reader, Handle, Attributes)

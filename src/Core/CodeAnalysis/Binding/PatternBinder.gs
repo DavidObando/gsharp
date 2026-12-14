@@ -373,9 +373,9 @@ internal class PatternBinder {
             ExpressionBinder.TryAdaptIntegerLiteral(literalValue, adaptTarget, out var adaptedValue) {
             expression = BoundLiteralExpression.Adapt(syntax.Expression, adaptedValue, expression)
         }
-        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _, binderCtx.References) {
             if isNilLiteral(expression) {
-                let nullPlan = UnionTypeOperations.TryCreateNullCheckPlan(discriminantType)
+                let nullPlan = UnionTypeOperations.TryCreateNullCheckPlan(discriminantType, binderCtx.References)
                 return BoundConstantPattern(syntax, discriminantType, expression){UnionUnwrap = nullPlan}
             }
             if UnionTypeOperations.TryResolveCaseTypeForConstant(
@@ -405,7 +405,11 @@ internal class PatternBinder {
                 ) {
                     inputConversion.IsPatternInputConversion = true
                 }
-                let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(discriminantType, matchedCaseType)
+                let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(
+                    discriminantType,
+                    matchedCaseType,
+                    binderCtx.References
+                )
                 return BoundConstantPattern(syntax, discriminantType, caseValue){UnionUnwrap = valuePlan}
             }
             if expression.Type != TypeSymbol.Error && discriminantType != TypeSymbol.Error {
@@ -664,7 +668,12 @@ internal class PatternBinder {
         } else {
             BindPropertyPattern(propertyPattern, targetType, nestedBindingContext, preferTypeNames)
         }
-        let unionPlan = UnionTypeOperations.TryCreateTypePatternPlan(discriminantType, targetType, out _)
+        let unionPlan = UnionTypeOperations.TryCreateTypePatternPlan(
+            discriminantType,
+            targetType,
+            out _,
+            binderCtx.References
+        )
         return BoundTypePattern(syntax, discriminantType, targetType, variable, hasBinding, boundProperty){
             UnionUnwrap = unionPlan
         }
@@ -1024,7 +1033,14 @@ internal class PatternBinder {
         if operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken {
             return BindRelationalEqualityPatternCore(syntax, discriminantType, allowUnionUnwrap)
         }
-        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
+            discriminantType,
+            out _,
+            out _,
+            out _,
+            out _,
+            binderCtx.References
+        ) {
             let probeValue = bindExpression(syntax.Expression)
             if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
                 discriminantType,
@@ -1036,7 +1052,8 @@ internal class PatternBinder {
                 if innerPattern is BoundRelationalPattern innerRel {
                     innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
                         discriminantType,
-                        matchedCaseType
+                        matchedCaseType,
+                        binderCtx.References
                     )
                     return innerRel
                 }
@@ -1102,7 +1119,14 @@ internal class PatternBinder {
         discriminantType TypeSymbol,
         allowUnionUnwrap bool
     ) BoundPattern {
-        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(
+            discriminantType,
+            out _,
+            out _,
+            out _,
+            out _,
+            binderCtx.References
+        ) {
             let probeMark = Diagnostics.Count
             let probeValue = bindExpression(syntax.Expression)
             if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
@@ -1117,7 +1141,8 @@ internal class PatternBinder {
                 if innerPattern is BoundRelationalPattern innerRel {
                     innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
                         discriminantType,
-                        matchedCaseType
+                        matchedCaseType,
+                        binderCtx.References
                     )
                     return innerRel
                 }

@@ -83,6 +83,7 @@ internal shared class MetadataAttributes {
     internal const InteropServicesNamespace string = "System.Runtime.InteropServices"
 
     internal const ObsoleteName string = "ObsoleteAttribute"
+    internal const AllowNullName string = "AllowNullAttribute"
     internal const ParamArrayName string = "ParamArrayAttribute"
     internal const ExtensionName string = "ExtensionAttribute"
     internal const IsReadOnlyName string = "IsReadOnlyAttribute"

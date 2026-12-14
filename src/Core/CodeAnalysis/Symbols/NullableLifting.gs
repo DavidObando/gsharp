@@ -247,6 +247,10 @@ shared class NullableLifting {
             ) &&
                 !imported.TypeArguments.IsDefaultOrEmpty
         ) ||
+            (nullable.UnderlyingType is MetadataTypeSymbol metaDef && metaDef.Kinds.IsValueType) ||
+            (
+            nullable.UnderlyingType is ConstructedMetadataTypeSymbol conMeta && conMeta.Definition.Kinds.IsValueType
+        ) ||
             (nullable.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint)
     }
 

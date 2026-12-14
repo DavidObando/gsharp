@@ -5055,6 +5055,17 @@ internal class MemberLookup {
                 ) {
                     return true
                 }
+                case modified is MetadataModifiedTypeSymbol {
+                    return TryGetDelegateFunctionTypeFromSymbol(modified.Unmodified, out functionType)
+                }
+                case _ when ConversionMetadataHelpers.TryGetMetadataDelegateFunctionType(
+                    type,
+                    out functionType,
+                    out _,
+                    out _
+                ) {
+                    return true
+                }
                 default {
                     return type.ClrType != nil && TryGetDelegateFunctionType(type.ClrType, out functionType)
                 }
