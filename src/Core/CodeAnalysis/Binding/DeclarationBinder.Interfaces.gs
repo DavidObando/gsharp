@@ -184,9 +184,9 @@ internal partial class DeclarationBinder {
             }
             // An imported CLR interface (e.g. `: System.IDisposable`) is a valid
             // base interface too.
-            if resolved.ClrType != nil && resolved.ClrType.IsInterface {
-                if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
-                    resolved.ClrType,
+            if MetadataTypeSymbolQueries.IsImportedInterface(resolved) {
+                if DeclarationBinderHandleQueries.TryFindMissingHierarchyReference(
+                    resolved,
                     $scope.References,
                     out var missingBaseRef
                 ) {
