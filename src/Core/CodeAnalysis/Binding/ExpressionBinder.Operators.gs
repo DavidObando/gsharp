@@ -2347,10 +2347,15 @@ internal partial class ExpressionBinder {
         } else {
             boundRight.Type
         }
-        let nativeLeftClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(nativeEqualityLeftType, $scope.References)
+        let nativeLeftClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            nativeEqualityLeftType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         let nativeRightClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
             nativeEqualityRightType,
-            $scope.References
+            $scope.References,
+            allowSymbolicErasure: true
         )
         if (
             ManagedReferenceTypes.TryGetElement(nativeEqualityLeftType, out _, out _) &&

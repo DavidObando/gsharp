@@ -2352,7 +2352,8 @@ internal partial class OverloadResolver {
         let delegateTargetType TypeSymbol? = narrowedCallTargetType ?? delegateVar?.Type
         let delegateClrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
             delegateTargetType,
-            binderCtx.References
+            binderCtx.References,
+            allowSymbolicErasure: true
         )
         if delegateVar != nil && delegateTargetType != nil && delegateClrType != nil && ClrTypeUtilities.IsDelegateType(
             delegateClrType

@@ -5610,7 +5610,12 @@ internal partial class ExpressionBinder {
         if type is MapTypeSymbol {
             return typeof(Dictionary[_, _])
         }
-        if MemberLookupHandleQueries.TryGetReflectionType(type, $scope.References, out var clr) {
+        if MemberLookupHandleQueries.TryGetReflectionType(
+            type,
+            $scope.References,
+            out var clr,
+            allowSymbolicErasure: true
+        ) {
             return if clr.IsGenericType {
                 clr.GetGenericTypeDefinition()
             } else {
@@ -7089,7 +7094,11 @@ internal partial class ExpressionBinder {
         /// @returns The inherited CLR base type, or `null` when there is none.
         internal func GetInheritedClrBaseType(structSymbol StructSymbol, references ReferenceResolver? = nil) Type? {
             for current in structSymbol.GetHierarchy() {
-                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(current.ImportedBaseType, references)
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    current.ImportedBaseType,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr != nil {
                     return clr
                 }

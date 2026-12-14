@@ -1505,7 +1505,8 @@ internal partial class OverloadResolver {
             if MemberLookupHandleQueries.TryGetReflectionType(
                 dispatchCallee.Type,
                 binderCtx.References,
-                out var calleeClrType
+                out var calleeClrType,
+                allowSymbolicErasure: true
             ) &&
                 ClrTypeUtilities.IsDelegateType(calleeClrType) {
                 if tryBindInheritedClrInstanceCall(

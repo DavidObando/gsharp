@@ -10,7 +10,11 @@ import GSharp.Core.CodeAnalysis.Syntax
 internal partial class ExpressionBinder {
     private func BorrowManagedReference(handle BoundExpression, syntax SyntaxNode) BoundExpression {
         if !ManagedReferenceTypes.IsCompatible(
-            MemberLookupHandleQueries.GetReflectionTypeOrNull(handle.Type, $scope.References)
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                handle.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         ) {
             Diagnostics.ReportManagedReference(
                 syntax.Location,

@@ -767,7 +767,12 @@ internal partial class ExpressionBinder {
                 target.Type.HasNullabilityAnnotation ||
                 ConversionMetadataHelpers.IsHandleBackedType(target.Type)
         ) &&
-            MemberLookupHandleQueries.TryGetReflectionType(target.Type, $scope.References, out var clrTarget) {
+            MemberLookupHandleQueries.TryGetReflectionType(
+            target.Type,
+            $scope.References,
+            out var clrTarget,
+            allowSymbolicErasure: true
+        ) {
             return TryBindMultiIndexClrAssignment(
                 target,
                 clrTarget,

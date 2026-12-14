@@ -289,7 +289,11 @@ internal partial class ExpressionBinder {
             receiverType.StripReferenceNullability(deep: false).IsValueTypeNullable {
             return nil
         }
-        let receiverClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(receiverType, $scope.References)
+        let receiverClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            receiverType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         let normalized = $scope.NormalizeSemanticAggregate(receiverType, receiverClr)
         var aggregate StructSymbol? = normalized.StripNullabilityAnnotation() as StructSymbol
         // Admission needs a data shape; lowering retains the exact receiver type.
@@ -1521,7 +1525,8 @@ internal partial class ExpressionBinder {
         if noApplicableOverload && MemberLookupHandleQueries.TryGetReflectionType(
             conversionTarget,
             $scope.References,
-            out var failedCtorClr
+            out var failedCtorClr,
+            allowSymbolicErasure: true
         ) &&
             TryReportMissingAssemblyReferenceForMember(
             syntax.Identifier.Location,

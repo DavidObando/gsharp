@@ -514,7 +514,7 @@ internal partial class ExpressionBinder {
         var clrType = if isStatic {
             classSymbol?.ClassType
         } else {
-            MemberLookupHandleQueries.GetReflectionTypeOrNull(ownerType, $scope.References)
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(ownerType, $scope.References, allowSymbolicErasure: true)
         }
         if ownerType is {} nonNullOwner && (nonNullOwner is StructSymbol or InterfaceSymbol) {
             if ce.TypeArgumentList != nil || (!isStatic && HasAnyExtensionCandidateForName(nonNullOwner, methodName)) {
@@ -602,7 +602,8 @@ internal partial class ExpressionBinder {
             if nonNullOwner is StructSymbol inheritedStruct {
                 clrType = MemberLookupHandleQueries.GetReflectionTypeOrNull(
                     TypeMemberModel.GetNearestImportedBase(inheritedStruct),
-                    $scope.References
+                    $scope.References,
+                    allowSymbolicErasure: true
                 )
             } else {
                 return false
@@ -648,7 +649,8 @@ internal partial class ExpressionBinder {
             MemberLookupHandleQueries.TryGetReflectionType(
             unwrappedCallable,
             $scope.References,
-            out var importedDelegateClr
+            out var importedDelegateClr,
+            allowSymbolicErasure: true
         ) &&
             ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
             return IsImportedClrDelegateApplicable(unwrappedCallable, importedDelegateClr, ce, arguments, argumentNames)
@@ -876,7 +878,8 @@ internal partial class ExpressionBinder {
             MemberLookupHandleQueries.TryGetReflectionType(
             callableType,
             $scope.References,
-            out var importedDelegateClr
+            out var importedDelegateClr,
+            allowSymbolicErasure: true
         ) &&
             ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
             let invokeMethod = importedDelegateClr.GetMethodSafe("Invoke")
@@ -1489,7 +1492,8 @@ internal partial class ExpressionBinder {
             if !(delegateType is FunctionTypeSymbol) && MemberLookupHandleQueries.TryGetReflectionType(
                 delegateType,
                 $scope.References,
-                out var delegateClr
+                out var delegateClr,
+                allowSymbolicErasure: true
             ) &&
                 ClrTypeUtilities.IsDelegateType(delegateClr) {
                 if !overloads.TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
@@ -1714,7 +1718,8 @@ internal partial class ExpressionBinder {
             if !MemberLookupHandleQueries.TryGetReflectionType(
                 indexedType,
                 $scope.References,
-                out var indexedClrType
+                out var indexedClrType,
+                allowSymbolicErasure: true
             ) ||
                 !ClrTypeUtilities.IsDelegateType(indexedClrType) {
                 DiscardClrDelegateMember()
@@ -1957,7 +1962,8 @@ internal partial class ExpressionBinder {
             if !MemberLookupHandleQueries.TryGetReflectionType(
                 indexedType,
                 $scope.References,
-                out var indexedClrType
+                out var indexedClrType,
+                allowSymbolicErasure: true
             ) ||
                 !ClrTypeUtilities.IsDelegateType(indexedClrType) {
                 ForgetMemberCallee(ce, staticCalleeLoad)
@@ -2813,7 +2819,8 @@ internal partial class ExpressionBinder {
         result = nil
         var receiverClrType Type? = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
             receiver.Type,
-            $scope.References
+            $scope.References,
+            allowSymbolicErasure: true
         )
         if receiverClrType == nil {
             // Issue #833: a slice/sequence of an open method type parameter

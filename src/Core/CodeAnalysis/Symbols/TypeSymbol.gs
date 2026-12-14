@@ -805,14 +805,29 @@ open partial class TypeSymbol : Symbol {
         /// @param type The type to inspect.
         /// @returns Whether CLR reconstruction would discard a source tuple symbol.
         internal func ContainsTupleType(type TypeSymbol?) bool {
+            var visits = 0
+            var visited HashSet[TypeSymbol]? = nil
+            return ContainsTupleTypeCore(type, &visits, &visited)
+        }
+
+        private func ContainsTupleTypeCore(type TypeSymbol?, ref visits int32, ref visited HashSet[TypeSymbol]?) bool {
             if type is TupleTypeSymbol {
                 return true
             }
             if type == nil {
                 return false
             }
+            if visited != nil && !visited.Add(type) {
+                return false
+            }
+            visits++
+            if visited == nil && visits > 16 {
+                let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                set.Add(type)
+                visited = set
+            }
             for inner in GetWrappedTypes(type) {
-                if ContainsTupleType(inner) {
+                if ContainsTupleTypeCore(inner, &visits, &visited) {
                     return true
                 }
             }

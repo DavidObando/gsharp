@@ -2077,7 +2077,11 @@ internal partial class ExpressionBinder {
         if expression.Type == TypeSymbol.String {
             return expression
         }
-        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(expression.Type, $scope.References)
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            expression.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if clrType == nil {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type ?? TypeSymbol.Error, TypeSymbol.String)
             return BoundErrorExpression.WithFailedOperands(expression)

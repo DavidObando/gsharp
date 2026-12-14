@@ -134,8 +134,16 @@ internal shared class ClrOperatorResolution {
         if name == nil {
             return false
         }
-        let leftClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(leftType, references)
-        let rightClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(rightType, references)
+        let leftClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            leftType,
+            references,
+            allowSymbolicErasure: true
+        )
+        let rightClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            rightType,
+            references,
+            allowSymbolicErasure: true
+        )
         let candidates = List[MethodInfo]()
         CollectOperators(leftClr, name, candidates)
         CollectOperators(rightClr, name, candidates)
@@ -180,7 +188,11 @@ internal shared class ClrOperatorResolution {
         method = nil
         isAmbiguous = false
         let name string? = TryGetUnaryName(kind)
-        let operandClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(operandType, references)
+        let operandClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            operandType,
+            references,
+            allowSymbolicErasure: true
+        )
         if name == nil || operandClr == nil {
             return false
         }
@@ -225,8 +237,16 @@ internal shared class ClrOperatorResolution {
     ) bool {
         let effectiveSource = CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(sourceType, references)
         let effectiveTarget = CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(targetType, references)
-        let rawSource = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(sourceType, references)
-        let rawTarget = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(targetType, references)
+        let rawSource = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            sourceType,
+            references,
+            allowSymbolicErasure: true
+        )
+        let rawTarget = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            targetType,
+            references,
+            allowSymbolicErasure: true
+        )
         let resolved = if TryResolveConversion(
             effectiveSource,
             effectiveTarget,
@@ -249,7 +269,8 @@ internal shared class ClrOperatorResolution {
                 CallBindingHandleQueries.TryGetUnwrappedReflectionType(
                 sourceUnderlying,
                 references,
-                out var sourceUnderlyingClr
+                out var sourceUnderlyingClr,
+                allowSymbolicErasure: true
             ) &&
                 (
                 TryResolveConversion(sourceUnderlyingClr, effectiveTarget, allowExplicit, out method, out isExplicit) ||

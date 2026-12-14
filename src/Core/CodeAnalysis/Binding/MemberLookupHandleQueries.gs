@@ -147,6 +147,26 @@ internal shared class MemberLookupHandleQueries {
         allowSymbolicErasure bool,
         @NotNullWhen(true) out clrType Type?
     ) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, Type?]? = nil
+        return TryBuildTuplePreservingReflectionTypeCore(
+            type,
+            references,
+            allowSymbolicErasure,
+            &visits,
+            &memo,
+            out clrType
+        )
+    }
+
+    private func TryBuildTuplePreservingReflectionTypeCore(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
         clrType = nil
         if type == nil {
             return false
@@ -155,13 +175,50 @@ internal shared class MemberLookupHandleQueries {
         if current == nil {
             return false
         }
+        if memo != nil && memo.TryGetValue(current, out var cached) {
+            clrType = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, Type?](ReferenceEqualityComparer.Instance)
+        }
+        let ok = TryBuildTuplePreservingReflectionTypeUncached(
+            current,
+            references,
+            allowSymbolicErasure,
+            &visits,
+            &memo,
+            out clrType
+        )
+        if memo is {} activeMemo {
+            activeMemo[current] = if ok {
+                clrType
+            } else {
+                nil
+            }
+        }
+        return ok
+    }
+
+    private func TryBuildTuplePreservingReflectionTypeUncached(
+        current TypeSymbol,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && MetadataTypeSymbolQueries.IsValueType(
             nullableUnderlying
         ) {
-            if !TryBuildTuplePreservingReflectionType(
+            if !TryBuildTuplePreservingReflectionTypeCore(
                 nullableUnderlying,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var innerClr
             ) {
                 return false
@@ -190,6 +247,8 @@ internal shared class MemberLookupHandleQueries {
                         elemNullInner,
                         references,
                         allowSymbolicErasure,
+                        &visits,
+                        &memo,
                         out var innerClr
                     ) {
                         return false
@@ -198,7 +257,14 @@ internal shared class MemberLookupHandleQueries {
                     liftToNullable[i] = innerClr.IsValueType && !NullableLifting.IsValueTypeNullableClr(innerClr)
                     continue
                 }
-                if !TryResolveTupleComponentReflectionType(elem, references, allowSymbolicErasure, out var elemClr) {
+                if !TryResolveTupleComponentReflectionType(
+                    elem,
+                    references,
+                    allowSymbolicErasure,
+                    &visits,
+                    &memo,
+                    out var elemClr
+                ) {
                     return false
                 }
                 erasedElems[i] = elemClr
@@ -214,6 +280,8 @@ internal shared class MemberLookupHandleQueries {
                 metaArr.ElementType,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var elemClr
             ) {
                 return false
@@ -235,6 +303,8 @@ internal shared class MemberLookupHandleQueries {
                 rect.ElementType,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var elemClr
             ) {
                 return false
@@ -252,6 +322,8 @@ internal shared class MemberLookupHandleQueries {
                 slice.ElementType,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var elemClr
             ) {
                 return false
@@ -271,6 +343,8 @@ internal shared class MemberLookupHandleQueries {
                 arr.ElementType,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var elemClr
             ) {
                 return false
@@ -300,6 +374,8 @@ internal shared class MemberLookupHandleQueries {
                     con.TypeArguments[i],
                     references,
                     allowSymbolicErasure,
+                    &visits,
+                    &memo,
                     out var argClr
                 ) {
                     return false
@@ -396,6 +472,8 @@ internal shared class MemberLookupHandleQueries {
         component TypeSymbol,
         references ReferenceResolver?,
         allowSymbolicErasure bool,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
         @NotNullWhen(true) out componentClr Type?
     ) bool {
         if component.TryGetValueNullableUnderlying(out var valueNullInner) {
@@ -403,6 +481,8 @@ internal shared class MemberLookupHandleQueries {
                 valueNullInner,
                 references,
                 allowSymbolicErasure,
+                &visits,
+                &memo,
                 out var innerClr
             ) {
                 componentClr = nil
@@ -424,14 +504,23 @@ internal shared class MemberLookupHandleQueries {
                 return false
             }
         }
-        if MetadataTypeSymbolQueries.TryGetLegacyClrType(component, out componentClr) {
+        if !MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(component) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(component, out componentClr) {
             return true
         }
         if TypeSymbol.ContainsTupleType(component) &&
-            TryBuildTuplePreservingReflectionType(component, references, allowSymbolicErasure, out componentClr) {
+            TryBuildTuplePreservingReflectionTypeCore(
+            component,
+            references,
+            allowSymbolicErasure,
+            &visits,
+            &memo,
+            out componentClr
+        ) {
             return true
         }
-        if ContainsHandleBackedSymbol(component) && MetadataTypeSymbolQueries.TryGetReflectionType(
+        if MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(component) &&
+            MetadataTypeSymbolQueries.TryGetReflectionType(
             component,
             references,
             out componentClr,

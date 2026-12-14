@@ -1614,8 +1614,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         // 3. End-to-end G# call in Handles mode: Host[Widget, string?].M[Holder]() binds cleanly and WrongHolder fails.
         let okBound = BindProgram(
             "package demo\n" +
-                "import \"RecvConstraint5144\"\n" +
-                "public func CallOk() int32 -> RecvConstraint5144.Host[RecvConstraint5144.Widget, string?].M[RecvConstraint5144.Holder]()\n",
+                "import RecvConstraint5144\n" +
+                "public func CallOk() int32 -> Host[Widget, string?].M[Holder]()\n",
             resolver,
             "Round5Finding2Ok"
         )
@@ -1623,8 +1623,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
         let badBound = BindProgram(
             "package demo\n" +
-                "import \"RecvConstraint5144\"\n" +
-                "public func CallBad() int32 -> RecvConstraint5144.Host[RecvConstraint5144.Widget, string?].M[RecvConstraint5144.WrongHolder]()\n",
+                "import RecvConstraint5144\n" +
+                "public func CallBad() int32 -> Host[Widget, string?].M[WrongHolder]()\n",
             resolver,
             "Round5Finding2Bad"
         )
@@ -1773,17 +1773,17 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
         let bound = BindProgram(
             "package demo\n" +
-                "import \"System.Collections.Generic\"\n" +
-                "import \"MixedGeneric5144\"\n" +
+                "import System.Collections.Generic\n" +
+                "import MixedGeneric5144\n" +
                 "public class Local {\n" +
-                "    public Tag int32\n" +
+                "    public var Tag int32\n" +
                 "}\n" +
                 "public func UseMixed(\n" +
-                "    dict Generic.Dictionary[MixedGeneric5144.Widget, Local],\n" +
-                "    maybeDict Generic.Dictionary[MixedGeneric5144.Widget, Local]?,\n" +
-                "    w MixedGeneric5144.Widget,\n" +
+                "    dict Dictionary[Widget, Local],\n" +
+                "    maybeDict Dictionary[Widget, Local]?,\n" +
+                "    w Widget,\n" +
                 "    loc Local,\n" +
-                "    sink Generic.List[object]\n" +
+                "    sink List[object]\n" +
                 ") int32 {\n" +
                 "    dict.Clear()\n" +
                 "    dict.Add(w, loc)\n" +
@@ -1873,6 +1873,30 @@ open class Issue5144CallAndOperatorHandleBackedTests {
                 allowSymbolicErasure: true
             )
         )
+        Assert.True(
+            CallBindingHandleQueries.TryGetReflectionTypeExtended(
+                erasedDagNode,
+                resolver,
+                out var extendedErasedDagClr,
+                allowSymbolicErasure: true
+            )
+        )
+
+        // Also test a 30-level tuple-bearing erased shared DAG through TryGetReflectionTypeExtended
+        // (exercises both DAG-aware TypeSymbol.ContainsTupleType and memoized TryBuildTuplePreservingReflectionType).
+        var tupleDagNode TypeSymbol = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](widgetSym, openTp))
+        for var i = 0; i < 30; i++ {
+            tupleDagNode = ctx.GetConstructed(pairDef, ImmutableArray.Create[TypeSymbol](tupleDagNode, tupleDagNode))
+        }
+        Assert.True(TypeSymbol.ContainsTupleType(tupleDagNode))
+        Assert.True(
+            CallBindingHandleQueries.TryGetReflectionTypeExtended(
+                tupleDagNode,
+                resolver,
+                out var tupleDagClr,
+                allowSymbolicErasure: true
+            )
+        )
         sw.Stop()
         Assert.True(sw.ElapsedMilliseconds < 5000, "30-level shared DAG projection took ${sw.ElapsedMilliseconds}ms")
 
@@ -1889,6 +1913,8 @@ open class Issue5144CallAndOperatorHandleBackedTests {
         Assert.Same(exactDagClr.GetGenericTypeDefinition(), unwrappedDagClr.GetGenericTypeDefinition())
         Assert.Same(exactDagClr.GetGenericTypeDefinition(), extendedDagClr.GetGenericTypeDefinition())
         Assert.Equal("SharedDag5144.Pair`2", erasedDagClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("SharedDag5144.Pair`2", extendedErasedDagClr.GetGenericTypeDefinition().FullName)
+        Assert.Equal("SharedDag5144.Pair`2", tupleDagClr.GetGenericTypeDefinition().FullName)
 
         // Depth-limit preservation in HasConcreteClrBacking: exceeding MaxExactProjectionDepth still fails closed.
         var overDepth TypeSymbol = widgetSym
@@ -1896,6 +1922,75 @@ open class Issue5144CallAndOperatorHandleBackedTests {
             overDepth = SliceTypeSymbol.Get(overDepth)
         }
         Assert.False(CallBindingHandleQueries.HasConcreteClrBacking(overDepth))
+    }
+
+    @Fact
+    func Round8_Findings2Through5_MixedHandleBackedAndSource_NativeSliceManagedRefMultiIndexerAndDelegates() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace MixedSurface5144 {\n" +
+                "    public class Widget {}\n" +
+                "    public class Grid<TKey, TVal> {\n" +
+                "        private TVal _last = default!;\n" +
+                "        public TVal this[TKey key, int row] { get => _last; set => _last = value; }\n" +
+                "    }\n" +
+                "    public delegate TOut Mapper<TIn, TOut>(TIn input);\n" +
+                "    public class Holder<TIn, TOut> {\n" +
+                "        public Mapper<TIn, TOut>[] Items { get; } = System.Array.Empty<Mapper<TIn, TOut>>();\n" +
+                "        public static Mapper<TIn, TOut>[] Shared { get; } = System.Array.Empty<Mapper<TIn, TOut>>();\n" +
+                "        public Mapper<TIn, TOut> Get() => Items[0];\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "MixedSurface5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        let valuesAsmPath = Path.Combine(AppContext.BaseDirectory, "Gsharp.Runtime.Values.dll")
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath, valuesAsmPath})
+
+        let bound = BindProgram(
+            "package demo\n" +
+                "import System.Collections.Generic\n" +
+                "import MixedSurface5144\n" +
+                "public class Local {\n" +
+                "    public var Tag int32\n" +
+                "}\n" +
+                "public func ExerciseAll(\n" +
+                "    s1 slice[Dictionary[Widget, Local]],\n" +
+                "    s2 slice[Dictionary[Widget, Local]],\n" +
+                "    h1 managed[Dictionary[Widget, Local]],\n" +
+                "    h2 managed[Dictionary[Widget, Local]],\n" +
+                "    grid Grid[Widget, Local],\n" +
+                "    mapper Mapper[Widget, Local],\n" +
+                "    holder Holder[Widget, Local],\n" +
+                "    w Widget,\n" +
+                "    loc Local\n" +
+                ") int32 {\n" +
+                "    let sameSlice = s1 == s2\n" +
+                "    let diffSlice = s1 != s2\n" +
+                "    let sameHandle = h1 == h2\n" +
+                "    let diffHandle = h1 != h2\n" +
+                "    (*h1).Clear()\n" +
+                "    grid[w, 0] = loc\n" +
+                "    let r1 Local = mapper(w)\n" +
+                "    let r2 Local = holder.Get()(w)\n" +
+                "    let r3 Local = holder.Items[0](w)\n" +
+                "    let r4 Local = Holder[Widget, Local].Shared[0](w)\n" +
+                "    if sameSlice || diffSlice || sameHandle || diffHandle {\n" +
+                "        return r1.Tag + r2.Tag + r3.Tag + r4.Tag\n" +
+                "    }\n" +
+                "    return 0\n" +
+                "}\n",
+            resolver,
+            "Round8MixedSurface5144"
+        )
+        let round8Errors = bound
+            .Diagnostics
+            .Where((d Diagnostic) -> d.IsError)
+            .Select(
+            (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
+        )
+            .ToArray()
+        Assert.True(round8Errors.Length == 0, string.Join("\n", round8Errors))
     }
 
     private func CollectBoundCalls(node BoundNode?, calls List[BoundCallExpression]) {
@@ -1934,6 +2029,14 @@ open class Issue5144CallAndOperatorHandleBackedTests {
 
     private func BindProgram(source string, references ReferenceResolver, assemblyName string) BoundProgram {
         let tree = SyntaxTree.Parse(SourceText.From(source, "CallOp5144.gs"))
+        let parseErrors = tree
+            .Diagnostics
+            .Where((d Diagnostic) -> d.IsError)
+            .Select(
+            (d Diagnostic) -> "${d.Location.StartLine + 1}:${d.Location.StartCharacter + 1} ${d.Id}: ${d.Message}"
+        )
+            .ToArray()
+        Assert.True(parseErrors.Length == 0, string.Join("\n", parseErrors))
         using let compilation = Compilation(references, ownsReferences: false, tree){
             IsLibrary = true,
             AssemblyName = assemblyName

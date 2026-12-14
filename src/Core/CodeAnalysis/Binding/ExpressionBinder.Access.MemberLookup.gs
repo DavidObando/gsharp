@@ -14798,7 +14798,8 @@ internal partial class ExpressionBinder {
                 return if TypeSymbol.ContainsTypeParameter(unwrappedMapped) ||
                     TypeSymbol.IsSameCompilationUserTypeTopLevel(unwrappedMapped) ||
                     effectiveOpenType.IsGenericParameter ||
-                    effectiveOpenType.IsGenericType {
+                    effectiveOpenType.IsGenericType ||
+                    effectiveOpenType.ContainsGenericParameters {
                     mapped
                 } else {
                     default(TypeSymbol?)

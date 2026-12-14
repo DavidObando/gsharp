@@ -827,7 +827,11 @@ internal partial class ExpressionBinder {
             let enumerables = List[(TypeSymbol, Type, int32)]()
             let others = List[(TypeSymbol, Type)]()
             for implemented in interfaces {
-                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(implemented, $scope.References)
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    implemented,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
                 if clr == nil || !clr.IsInterface {
                     continue
                 }
@@ -871,7 +875,12 @@ internal partial class ExpressionBinder {
         }
         if receiverType is StructSymbol userStruct {
             if TypeMemberModel.GetNearestImportedBase(userStruct) is {} importedBase &&
-                MemberLookupHandleQueries.TryGetReflectionType(importedBase, $scope.References, out var baseClr) {
+                MemberLookupHandleQueries.TryGetReflectionType(
+                importedBase,
+                $scope.References,
+                out var baseClr,
+                allowSymbolicErasure: true
+            ) {
                 AddProjection(importedBase, baseClr)
             }
             for current in userStruct.GetHierarchy() {
@@ -886,7 +895,12 @@ internal partial class ExpressionBinder {
             AddSourceInterfaceHierarchy(userIface)
         } else if receiverType is TypeParameterSymbol tp {
             if tp.ClassConstraint is {} cc {
-                if MemberLookupHandleQueries.TryGetReflectionType(cc, $scope.References, out var ccClr) {
+                if MemberLookupHandleQueries.TryGetReflectionType(
+                    cc,
+                    $scope.References,
+                    out var ccClr,
+                    allowSymbolicErasure: true
+                ) {
                     AddProjection(cc, ccClr)
                 } else if cc is StructSymbol ccStruct {
                     for projected in CollectSourceReceiverProjectionsForImportedExtensionLambda(ccStruct) {
@@ -897,7 +911,8 @@ internal partial class ExpressionBinder {
             if tp.ClrInterfaceConstraint is {} clrIface && MemberLookupHandleQueries.TryGetReflectionType(
                 clrIface,
                 $scope.References,
-                out var clrIfaceType
+                out var clrIfaceType,
+                allowSymbolicErasure: true
             ) {
                 AddProjection(clrIface, clrIfaceType)
             }
@@ -1312,7 +1327,11 @@ internal partial class ExpressionBinder {
                 // literal against the wrong tuple.
                 argTypes[0] = ReifiedReceiverClrType(receiverType) ??
                     GetEffectiveArgumentClrType(receiverType!!) ??
-                    CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(receiverType, $scope.References)
+                    CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                    receiverType,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
             }
             var usable = true
             for var i = 0; i < boundArgs.Length; i++ {
@@ -1691,7 +1710,8 @@ internal partial class ExpressionBinder {
             if !CallBindingHandleQueries.TryGetUnwrappedReflectionType(
                 receiverType,
                 $scope.References,
-                out var receiverClrType
+                out var receiverClrType,
+                allowSymbolicErasure: true
             ) {
                 return false
             }
@@ -3836,7 +3856,8 @@ internal partial class ExpressionBinder {
             }
             let handlerClrType = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
                 expectedTarget.StripToBareShape(),
-                $scope.References
+                $scope.References,
+                allowSymbolicErasure: true
             )
             if handlerClrType != nil {
                 var handlerArgs = default(ImmutableArray[BoundExpression])
@@ -7941,7 +7962,8 @@ internal partial class ExpressionBinder {
             if MemberLookupHandleQueries.TryGetReflectionType(
                 tp.ClrInterfaceConstraint ?? tp.ClassConstraint,
                 $scope.References,
-                out var constraintClr
+                out var constraintClr,
+                allowSymbolicErasure: true
             ) {
                 candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(constraintClr, methodName))
             }
