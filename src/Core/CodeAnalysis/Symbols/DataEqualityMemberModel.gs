@@ -18,8 +18,21 @@ internal shared class DataEqualityMemberModel {
     /// @param owner The derived data class.
     /// @param importedMethod The actual imported slot, when the base is native.
     /// @returns The symbolic direct owner, or null when it has no record equality slot.
-    internal func GetDirectBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? {
+    internal func GetDirectBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? ->
+    GetDirectBase(owner, out importedMethod, out _)
+
+    /// Resolves the immediate source or imported record self-equality slot, including handle-backed metadata slots.
+    /// @param owner The derived data class.
+    /// @param importedMethod The actual legacy reflection slot, when the base is reflection-backed.
+    /// @param metadataMethod The actual handle-backed metadata slot, when the base is metadata-backed.
+    /// @returns The symbolic direct owner, or null when it has no record equality slot.
+    internal func GetDirectBase(
+        owner StructSymbol,
+        out importedMethod MethodInfo?,
+        out metadataMethod MetadataMethodSymbol?
+    ) TypeSymbol? {
         importedMethod = nil
+        metadataMethod = nil
         if !owner.IsData || !owner.IsClass {
             return nil
         }
@@ -49,6 +62,7 @@ internal shared class DataEqualityMemberModel {
                         MetadataTypeSymbolQueries.IsBoolType(method.Signature.ReturnType) &&
                         method.Signature.Parameters.Length == 1 &&
                         MatchesMetadataSelfType(method.Signature.Parameters[0].Type, metaDef) {
+                        metadataMethod = method
                         return metaBase
                     }
                 }
@@ -212,7 +226,8 @@ internal shared class DataEqualityMemberModel {
         owner StructSymbol,
         otherType TypeSymbol,
         isOverride bool,
-        importedMethod MethodInfo? = nil
+        importedMethod MethodInfo? = nil,
+        metadataMethod MetadataMethodSymbol? = nil
     ) FunctionSymbol {
         let definition = typeof(IEquatable[_])
         let method = Invariant.Required(
@@ -227,19 +242,33 @@ internal shared class DataEqualityMemberModel {
         } else {
             otherType
         }
-        let parameterType = if importedMethod == nil {
-            MemberLookup.GetClrOpenParameterTypeSymbol(
+        var parameterType TypeSymbol
+        var parameterName string
+        if metadataMethod != nil && metadataMethod.Signature.Parameters.Length == 1 {
+            let typeArgs = if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                signatureType
+            ) is ConstructedMetadataTypeSymbol con {
+                con.TypeArguments
+            } else {
+                ImmutableArray[TypeSymbol].Empty
+            }
+            let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(
+                metadataMethod.Owner.Module.Set,
+                signatureType
+            )
+            let appliedSig = MetadataNullability.ApplyMethodSignature(metadataMethod, typeArgs, context: context)
+            parameterType = MetadataModifiers.Strip(appliedSig.Parameters[0].Type)
+            parameterName = metadataMethod.Signature.Parameters[0].Name ?? "arg0"
+        } else if importedMethod == nil {
+            parameterType = MemberLookup.GetClrOpenParameterTypeSymbol(
                 method.GetParameters()[0],
                 definition,
                 ImmutableArray.Create[TypeSymbol](signatureType)
             )
+            parameterName = "other"
         } else {
-            MemberLookup.GetClrMethodParameterTypeSymbol(signatureType, importedMethod, 0)
-        }
-        let parameterName = if importedMethod == nil {
-            "other"
-        } else {
-            importedMethod.GetParameters()[0].Name ?? "arg${importedMethod.GetParameters()[0].Position}"
+            parameterType = MemberLookup.GetClrMethodParameterTypeSymbol(signatureType, importedMethod, 0)
+            parameterName = importedMethod.GetParameters()[0].Name ?? "arg${importedMethod.GetParameters()[0].Position}"
         }
         return FunctionSymbol(
             "Equals",

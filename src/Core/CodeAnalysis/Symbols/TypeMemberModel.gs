@@ -1216,10 +1216,11 @@ shared class TypeMemberModel {
                     return false
                 }
                 let metaPropType = MetadataNullability.ApplyPropertyType(metaProp, currentArgs, context)
-                let effectivePropType = if metaPropType is ByRefTypeSymbol byRefProp {
+                let strippedPropType = MetadataModifiers.Strip(metaPropType)
+                let effectivePropType = if strippedPropType is ByRefTypeSymbol byRefProp {
                     byRefProp.PointeeType
                 } else {
-                    metaPropType
+                    strippedPropType
                 }
                 if !ArePositionalRuntimeTypesEquivalent(effectivePropType, parameter.Type) {
                     return false
@@ -1245,20 +1246,10 @@ shared class TypeMemberModel {
                 } else {
                     Accessibility.Internal
                 }
-                let returnRefKind = if metaPropType is ByRefTypeSymbol {
-                    if MetadataAttributes.HasAttribute(
-                        currentDef.Module.Reader,
-                        metaProp.Getter,
-                        MetadataAttributes.CompilerServicesNamespace,
-                        MetadataAttributes.IsReadOnlyName
-                    ) {
-                        RefKind.RefReadOnly
-                    } else {
-                        RefKind.Ref
-                    }
-                } else {
-                    RefKind.None
-                }
+                let returnRefKind = DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(
+                    metaProp,
+                    metaPropType
+                )
                 let isInitOnly = visibleSetter != nil && IsMetadataInitOnlySetter(visibleSetter)
                 let isVirtual = (getterSym.Flags & MethodAttributes.Virtual) != 0
                 let isOverride = isVirtual && (getterSym.Flags & MethodAttributes.NewSlot) == 0

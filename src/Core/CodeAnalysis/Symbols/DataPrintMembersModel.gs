@@ -101,8 +101,21 @@ internal shared class DataPrintMembersModel {
     /// @param owner The data type.
     /// @param importedMethod The actual imported slot, when the base is a native record.
     /// @returns The symbolic base owner, or null when the type starts its own slot.
-    internal func GetBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? {
+    internal func GetBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? ->
+    GetBase(owner, out importedMethod, out _)
+
+    /// Resolves the base slot this type's print-members overrides, including handle-backed metadata slots.
+    /// @param owner The data type.
+    /// @param importedMethod The actual legacy reflection slot, when the base is reflection-backed.
+    /// @param metadataMethod The actual handle-backed metadata slot, when the base is metadata-backed.
+    /// @returns The symbolic base owner, or null when the type starts its own slot.
+    internal func GetBase(
+        owner StructSymbol,
+        out importedMethod MethodInfo?,
+        out metadataMethod MetadataMethodSymbol?
+    ) TypeSymbol? {
         importedMethod = nil
+        metadataMethod = nil
         if !owner.IsData || !owner.IsClass {
             return nil
         }
@@ -125,7 +138,8 @@ internal shared class DataPrintMembersModel {
             let bareImported = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
             if bareImported is {} nonNullImported &&
                 (nonNullImported is MetadataTypeSymbol || nonNullImported is ConstructedMetadataTypeSymbol) {
-                if TryFindMetadataBaseSlot(nonNullImported, out var metadataOwner, out _) {
+                if TryFindMetadataBaseSlot(nonNullImported, out var metadataOwner, out var foundMetadataMethod) {
+                    metadataMethod = foundMetadataMethod
                     return metadataOwner
                 }
                 continue
@@ -290,16 +304,15 @@ internal shared class DataPrintMembersModel {
     /// still overrides it but has no base body to call.
     /// @param owner The data type.
     /// @returns `true` when the base slot has no body.
-    internal func IsBaseSlotAbstract(owner StructSymbol) bool -> switch GetBase(owner, out var importedMethod) {
+    internal func IsBaseSlotAbstract(owner StructSymbol) bool -> switch GetBase(
+        owner,
+        out var importedMethod,
+        out var metadataMethod
+    ) {
         case nil: false
         case _ when importedMethod != nil: importedMethod.IsAbstract
+        case _ when metadataMethod != nil: (metadataMethod.Flags & MethodAttributes.Abstract) != 0
         case baseOwner is StructSymbol: FindDeclared(baseOwner)?.IsAbstract == true
-        case metaOwner is MetadataTypeSymbol: TryFindMetadataBaseSlot(metaOwner, out _, out var metaMethod) &&
-            metaMethod != nil &&
-            (metaMethod.Flags & MethodAttributes.Abstract) != 0
-        case conOwner is ConstructedMetadataTypeSymbol: TryFindMetadataBaseSlot(conOwner, out _, out var conMethod) &&
-            conMethod != nil &&
-            (conMethod.Flags & MethodAttributes.Abstract) != 0
         default: false
     }
 

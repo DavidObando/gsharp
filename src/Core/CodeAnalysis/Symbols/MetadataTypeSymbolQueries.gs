@@ -549,19 +549,24 @@ internal shared class MetadataTypeSymbolQueries {
             if !changed {
                 return true
             }
+            let builtModifiers = newModifiers.MoveToImmutable()
             if modified.OwnerImageSet is {} ownerSet {
-                let context = if ownerSet.IsConsumerIndependent(newUnmodified) {
-                    default(CompilationImportContext?)
-                } else {
-                    CompilationImportContext(ownerSet)
+                var allConsumerIndependent = ownerSet.IsConsumerIndependent(newUnmodified)
+                if allConsumerIndependent {
+                    for mod in builtModifiers {
+                        if !ownerSet.IsConsumerIndependent(mod.Type) {
+                            allConsumerIndependent = false
+                            break
+                        }
+                    }
                 }
-                result = if context != nil {
-                    context.GetModified(newUnmodified, newModifiers.MoveToImmutable())
+                result = if allConsumerIndependent {
+                    ownerSet.GetModified(newUnmodified, builtModifiers)
                 } else {
-                    ownerSet.GetModified(newUnmodified, newModifiers.MoveToImmutable())
+                    CompilationImportContext(ownerSet).GetModified(newUnmodified, builtModifiers)
                 }
             } else {
-                result = MetadataModifiedTypeSymbol(newUnmodified, newModifiers.MoveToImmutable(), nil)
+                result = MetadataModifiedTypeSymbol(newUnmodified, builtModifiers, nil)
             }
             return true
         }

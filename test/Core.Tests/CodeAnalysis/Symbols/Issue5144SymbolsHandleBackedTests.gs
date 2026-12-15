@@ -6,13 +6,16 @@ package GSharp.Core.Tests.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
+import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
@@ -106,6 +109,8 @@ open class Issue5144SymbolsHandleBackedTests {
                 "        protected internal string ProtInternalProp { get; set; } = \"\";\n" +
                 "        private protected int PrivateProtProp { get; }\n" +
                 "        internal int InternalProp { get; }\n" +
+                "        private readonly int _ro = 42;\n" +
+                "        public ref readonly int RefReadOnlyProp => ref _ro;\n" +
                 "        public int ShadowedByField;\n" +
                 "    }\n" +
                 "    public class DerivedHolder {\n" +
@@ -247,6 +252,22 @@ open class Issue5144SymbolsHandleBackedTests {
             )
         )
         Assert.Equal(Accessibility.Internal, intFriend.GetterAccessibility)
+
+        // Round-1 Finding 6: `ref readonly int` property carries a custom modifier over `ByRefTypeSymbol`;
+        // inherited positional property resolution must strip modifiers to match `int32` and retain `RefReadOnly`.
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("RefReadOnlyProp", TypeSymbol.Int32),
+                resolver,
+                out var refRoProp,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(RefKind.RefReadOnly, refRoProp.ReturnRefKind)
+        Assert.Same(TypeSymbol.Int32, refRoProp.Type)
 
         // Field with same name blocks positional property reuse.
         Assert.False(
@@ -902,9 +923,26 @@ open class Issue5144SymbolsHandleBackedTests {
         fakeAttrClass.SetImportedBaseType(fakeAttrSub)
         Assert.False(fakeAttrClass.DerivesFromSystemAttribute())
 
-        // 30-level shared generic DAG (`Pair[P, P]`) MUST complete in linear time (never exponential!).
-        var dagLeft TypeSymbol = TypeSymbol.Int32
-        var dagRight TypeSymbol = TypeSymbol.Int32
+        // Round-1 Finding 8: use a consumer-dependent source leaf so two separate CompilationImportContexts
+        // produce genuinely distinct ConstructedMetadataTypeSymbol instances (`NotSame`) at every level,
+        // bypassing the ReferenceEquals short-circuit and proving memoization handles 30-level DAGs in linear time!
+        let dagLeaf = StructSymbol(
+            name: "DagLeaf5144",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        let altContext = CompilationImportContext(set)
+        var dagLeft TypeSymbol = dagLeaf
+        var dagRight TypeSymbol = dagLeaf
         for var level = 0; level < 30; level++ {
             Assert.True(
                 MetadataTypeSubstitution.TryConstruct(
@@ -915,8 +953,6 @@ open class Issue5144SymbolsHandleBackedTests {
                     context
                 )
             )
-            // Build a distinct-instance sibling DAG of the same shape so ReferenceEquals short-circuit is bypassed!
-            let altContext = CompilationImportContext(set)
             Assert.True(
                 MetadataTypeSubstitution.TryConstruct(
                     set,
@@ -926,9 +962,11 @@ open class Issue5144SymbolsHandleBackedTests {
                     altContext
                 )
             )
+            Assert.NotSame(nextLeft, nextRight)
             dagLeft = nextLeft
             dagRight = nextRight
         }
+        Assert.NotSame(dagLeft, dagRight)
         let sw = Stopwatch.StartNew()
         Assert.True(TypeMemberModel.ArePositionalRuntimeTypesEquivalent(dagLeft, dagRight))
         Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(dagLeft, out _))
@@ -941,8 +979,323 @@ open class Issue5144SymbolsHandleBackedTests {
     }
 
     // -------------------------------------------------------------------------
+    // 6. Round-1 Copilot review regressions (Findings 1–5, 7)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round1_Findings1And2_DataClass_Inheriting_HandleBackedRecord_EmitsCleanly_InHandlesMode() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace SymEmit5144 {\n" +
+                "    public record class ImportedRec(int X, string Name);\n" +
+                "}\n",
+            assemblyName: "SymEmit5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+
+        // Verify both DataEqualityMemberModel and DataPrintMembersModel surface the handle-backed MetadataMethodSymbol.
+        let mod_ = resolver.ImageSet!!.FindModule("SymEmit5144Lib")!!
+        let importedRec = RequireType(mod_, "SymEmit5144.ImportedRec")
+        let manualDerived = StructSymbol(
+            name: "ManualDerived",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        manualDerived.SetImportedBaseType(importedRec)
+        Assert.Same(importedRec, DataEqualityMemberModel.GetDirectBase(manualDerived, out _, out var eqMetaMethod))
+        Assert.NotNull(eqMetaMethod)
+        Assert.Equal("Equals", eqMetaMethod.Name)
+        Assert.Same(importedRec, DataPrintMembersModel.GetBase(manualDerived, out _, out var pmMetaMethod))
+        Assert.NotNull(pmMetaMethod)
+        Assert.Equal("PrintMembers", pmMetaMethod.Name)
+
+        // End-to-end compile & emit of a G# data class inheriting a handle-backed C# record in handles mode.
+        let tree = SyntaxTree.Parse(`package EmitData5144
+import SymEmit5144
+public data class DerivedRec(Z int32) : ImportedRec(Z, "hi") {}
+`)
+        let compilation = Compilation(resolver, tree)
+        using let peStream = MemoryStream()
+        let emitResult = compilation.Emit(peStream)
+        Assert.True(
+            emitResult.Success,
+            "Expected clean emit in handles mode, got: " + string.Join(
+                "; ",
+                emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString())
+            )
+        )
+        Assert.True(peStream.Length > 0)
+    }
+
+    @Fact
+    func Round1_Findings3And4_FixedArrayAbi_RejectsAbsentMvidSpoof_And_Bounds22CarrierBranchDag() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace Dag5144 {\n" + "    public class Alpha {}\n" + "}\n",
+            assemblyName: "Dag5144Lib"
+        )
+        let spoofDir = Path.Combine(Path.GetDirectoryName(fixture.AssemblyPath)!!, "absent-mvid-spoof")
+        Directory.CreateDirectory(spoofDir)
+        let spoofValuesPath = Path.Combine(spoofDir, "Gsharp.Runtime.Values.dll")
+        EmitAbsentMvidFixedArraySpoofAssembly(spoofValuesPath)
+
+        let valuesPath = typeof(Gsharp.Values.Slice[_]).Assembly.Location
+        let abi = FixedArrayAbi(typeof(Gsharp.Values.Slice[_]).Assembly)
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+
+        // Finding 3: absent MVID (Guid.Empty) with matching assembly name/version/carrier name MUST be rejected!
+        using let spoofResolver = ReferenceResolver.WithReferences([]string{spoofValuesPath})
+        let spoofSet = spoofResolver.ImageSet!!
+        let spoofMod = spoofSet.FindModule(NativeSliceTypes.AssemblyName)!!
+        Assert.Equal(Guid.Empty, MetadataTypeSymbolQueries.TryGetModuleMvid(spoofMod))
+        let spoofLeafDef = RequireType(spoofMod, "Gsharp.Values.FixedArrays.V1.Leaf`1")
+        let spoofCtx = CompilationImportContext(spoofSet)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                spoofSet,
+                spoofLeafDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var spoofLeafInt,
+                spoofCtx
+            )
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(spoofLeafInt))
+
+        // Finding 4: 22-level shared Branch<E[n-1], Leaf<E[n-1]>, Leaf<E[n-1]>> DAG validates in bounded linear time!
+        using let resolver = ReferenceResolver.WithReferences([]string{valuesPath, fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let valuesMod = set.FindModule(NativeSliceTypes.AssemblyName)!!
+        let userMod = set.FindModule("Dag5144Lib")!!
+        let alpha = RequireType(userMod, "Dag5144.Alpha")
+        let leafDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Leaf`1")
+        let branchDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Branch`3")
+        let ctx = CompilationImportContext(set)
+
+        var carrier TypeSymbol = alpha
+        for var i = 0; i < 22; i++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    leafDef,
+                    ImmutableArray.Create[TypeSymbol](carrier),
+                    out var leafC,
+                    ctx
+                )
+            )
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    branchDef,
+                    ImmutableArray.Create[TypeSymbol](carrier, leafC, leafC),
+                    out var branchC,
+                    ctx
+                )
+            )
+            carrier = branchC
+        }
+        let sw = Stopwatch.StartNew()
+        abi.ValidateSignature(carrier)
+        sw.Stop()
+        Assert.True(
+            sw.ElapsedMilliseconds < 2000,
+            "22-level shared Branch DAG validation took ${sw.ElapsedMilliseconds} ms (expected bounded linear time)."
+        )
+    }
+
+    @Fact
+    func Round1_Findings5And7_ModifierSubstitutionOwnership_And_HandleBackedNullabilityAnnotatedArgs() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace Mod5144 {\n" + "    public class Marker<T> {}\n" + "}\n",
+            assemblyName: "Mod5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("Mod5144Lib")!!
+        let markerDef = RequireType(mod_, "Mod5144.Marker`1")
+        let tp = markerDef.TypeParameters[0]
+        let sourceStruct = StructSymbol(
+            name: "SourceArg5144",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: false,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        let ctx = CompilationImportContext(set)
+
+        // Finding 5: `int modopt(Marker<T>)` substituted with `T -> SourceArg5144` has consumer-independent
+        // unmodified `int32` but compilation-owned modifier `Marker<SourceArg5144>`; MUST NOT throw EnsureSetOwned!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                markerDef,
+                ImmutableArray.Create[TypeSymbol](tp),
+                out var markerOfTp,
+                ctx
+            )
+        )
+        let modified = set.GetModified(
+            TypeSymbol.Int32,
+            ImmutableArray.Create(MetadataCustomModifier(markerOfTp, isRequired: false))
+        )
+        let substCallback = func (nested TypeSymbol) TypeSymbol {
+            if object.ReferenceEquals(nested, tp) {
+                return sourceStruct
+            }
+            if MetadataTypeSymbolQueries.TrySubstituteMetadataCompositeType(
+                nested,
+                (inner TypeSymbol) -> if object.ReferenceEquals(inner, tp) {
+                    cast[TypeSymbol](sourceStruct)
+                } else {
+                    inner
+                },
+                out var sub
+            ) {
+                return sub
+            }
+            return nested
+        }
+        Assert.True(
+            MetadataTypeSymbolQueries.TrySubstituteMetadataCompositeType(modified, substCallback, out var rebuilt)
+        )
+        let rebuiltMod = Assert.IsType[MetadataModifiedTypeSymbol](rebuilt)
+        Assert.True(rebuiltMod.IsCompilationOwned)
+        Assert.Same(TypeSymbol.Int32, rebuiltMod.Unmodified)
+        let rebuiltMarker = Assert.IsType[ConstructedMetadataTypeSymbol](rebuiltMod.Modifiers[0].Type)
+        Assert.Same(sourceStruct, rebuiltMarker.TypeArguments[0])
+
+        // Finding 7: `NullabilityAnnotatedTypeSymbol` over handle-backed `List[string]` with `[1, 2]`
+        // MUST decode `string?` from both `GetTypeArgumentSymbol(0)` and `GetAnnotatedElementPositions()`!
+        let listDef = RequireCoreLibType(set, "System.Collections.Generic.List`1")
+        let kvpDef = RequireCoreLibType(set, "System.Collections.Generic.KeyValuePair`2")
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                out var listOfString,
+                ctx
+            )
+        )
+        let annotatedList = NullabilityAnnotatedTypeSymbol(listOfString, ImmutableArray.Create[uint8](1, 2))
+        let arg0 = annotatedList.GetTypeArgumentSymbol(0)
+        Assert.True(arg0.IsStatedNullable)
+        Assert.True(arg0.TryGetStatedNullableUnderlying(out var arg0Underlying))
+        Assert.Same(TypeSymbol.String, arg0Underlying)
+        let positions = annotatedList.GetAnnotatedElementPositions()
+        Assert.Equal(1, positions.Length)
+        Assert.True(positions[0].IsStatedNullable)
+
+        // Nested value-type generic `List[KeyValuePair[string, string]]` with `[1, 0, 1, 2]` must NOT wrap
+        // `KeyValuePair` in `PlatformTypeSymbol`, while still preserving `string?` at arg 1!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                kvpDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.String),
+                out var kvpSS,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                listDef,
+                ImmutableArray.Create[TypeSymbol](kvpSS),
+                out var listOfKvp,
+                ctx
+            )
+        )
+        let annotatedListKvp = NullabilityAnnotatedTypeSymbol(listOfKvp, ImmutableArray.Create[uint8](1, 0, 1, 2))
+        let kvpElem = annotatedListKvp.GetTypeArgumentSymbol(0)
+        Assert.NotEqual(ReferenceNullabilityKind.Platform, kvpElem.ReferenceNullability)
+        Assert.False(kvpElem.IsStatedNullable)
+        Assert.True(kvpElem.TryGetAnnotatedTypeArgument(0, out var kvpKey))
+        Assert.False(kvpKey.IsStatedNullable)
+        Assert.True(kvpElem.TryGetAnnotatedTypeArgument(1, out var kvpVal))
+        Assert.True(kvpVal.IsStatedNullable)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func EmitAbsentMvidFixedArraySpoofAssembly(outputPath string) {
+        let mb = MetadataBuilder()
+        // Intentionally pass default(GuidHandle) so MVID is absent (Guid.Empty)!
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString("Gsharp.Runtime.Values.dll"),
+            default(GuidHandle),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString(NativeSliceTypes.AssemblyName),
+            FixedArrayAbi.ExpectedOwnerVersion,
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let coreRef = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let valueTypeRef = mb.AddTypeReference(
+            cast[EntityHandle](coreRef),
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("ValueType")
+        )
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let leafDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+            mb.GetOrAddString("Gsharp.Values.FixedArrays.V1"),
+            mb.GetOrAddString("Leaf`1"),
+            cast[EntityHandle](valueTypeRef),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = mb.AddGenericParameter(
+            cast[EntityHandle](leafDef),
+            GenericParameterAttributes.None,
+            mb.GetOrAddString("T"),
+            0
+        )
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
 
     private func EmitFeatureAndProtocolAssembly(outputPath string, assemblyName string) {
         let mb = MetadataBuilder()

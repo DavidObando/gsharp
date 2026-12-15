@@ -50,11 +50,12 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
     /// outer CLR type is not a closed generic.
     @NullabilityFunnel
     func GetTypeArgumentSymbol(argIndex int32) TypeSymbol {
-        if BaseType is ConstructedMetadataTypeSymbol constructed {
-            if uint32(argIndex) >= uint32(constructed.TypeArguments.Length) {
+        if BaseType is ConstructedMetadataTypeSymbol {
+            let decoded = DecodeSymbolicPositions()
+            if uint32(argIndex) >= uint32(decoded.Length) {
                 return TypeSymbol.Error
             }
-            return constructed.TypeArguments[argIndex]
+            return decoded[argIndex]
         }
         let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
@@ -176,11 +177,8 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         if (BaseType is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) {
             return DecodeSymbolicPositions()
         }
-        if BaseType is MetadataArrayTypeSymbol {
+        if BaseType is MetadataArrayTypeSymbol || BaseType is ConstructedMetadataTypeSymbol {
             return DecodeSymbolicPositions()
-        }
-        if BaseType is ConstructedMetadataTypeSymbol constructed {
-            return constructed.TypeArguments
         }
         let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr?.IsArray == true && clr.GetElementType() is {} element {
@@ -220,12 +218,14 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                 ImmutableArray.CreateRange(NullableFlags.Skip(start).Take(length))
             }
         }
-        let positions = BaseType.GetElementPositions()
+        let positions = switch BaseType {
+            case constructed is ConstructedMetadataTypeSymbol: constructed.TypeArguments
+            case metaArray is MetadataArrayTypeSymbol: ImmutableArray.Create(metaArray.ElementType)
+            default: BaseType.GetElementPositions()
+        }
         if positions.IsDefaultOrEmpty || NullableFlags.IsDefaultOrEmpty {
             return positions
         }
-        // Called only for a slice/array/rectangular base: one element, laid
-        // out after the array's own byte.
         let widths = positions.Select((p TypeSymbol) -> NullableFlagsBuilder.Build(p).Length).ToImmutableArray()
         var offset = NullableFlagsBuilder.Build(BaseType).Length - widths.Sum()
         if offset < 0 {
@@ -244,7 +244,13 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
                 } else {
                     position
                 }
-                builder.Add(ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, offset)))
+                if MetadataTypeSymbolQueries.IsValueType(position) {
+                    builder.Add(core)
+                } else {
+                    builder.Add(
+                        ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, offset))
+                    )
+                }
             }
             offset += width
         }

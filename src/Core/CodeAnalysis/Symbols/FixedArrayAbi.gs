@@ -105,7 +105,9 @@ internal class FixedArrayAbi {
 
     internal func ValidateSignature(type TypeSymbol) {
         var remainingNodes = MaxNodes
-        ValidateSignatureCore(type, 0, ref remainingNodes)
+        var decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]? = nil
+        var validatedMemo Dictionary[TypeSymbol, int32]? = nil
+        let _ = ValidateSignatureCore(type, 0, ref remainingNodes, &decodeMemo, &validatedMemo)
     }
 
     private func IsCanonicalMetadataDefinition(definition MetadataTypeSymbol, expectedSimpleName string) bool {
@@ -120,22 +122,35 @@ internal class FixedArrayAbi {
             !string.IsNullOrEmpty(identity.CultureName) || !identity.PublicKeyToken.IsEmpty {
             return false
         }
-        if ownerMvid != Guid.Empty {
-            let defMvid = MetadataTypeSymbolQueries.TryGetModuleMvid(definition.Module)
-            if defMvid != Guid.Empty && defMvid != ownerMvid {
-                return false
-            }
+        if ownerMvid == Guid.Empty {
+            return false
         }
-        return true
+        let defMvid = MetadataTypeSymbolQueries.TryGetModuleMvid(definition.Module)
+        return defMvid != Guid.Empty && defMvid == ownerMvid
     }
 
-    private func DecodeMetadataCore(carrier TypeSymbol, depth int32)(Element TypeSymbol, Length int32) {
+    private func DecodeMetadataCore(
+        carrier TypeSymbol,
+        depth int32,
+        ref remainingNodes int32,
+        ref decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]?
+    )(Element TypeSymbol, Length int32, MaxSubtreeDepth int32) {
         if depth >= MaxDepth {
+            throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
+        }
+        remainingNodes--
+        if remainingNodes <= 0 {
             throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
         }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(carrier)
         if bare is not ConstructedMetadataTypeSymbol constructed {
             throw InvalidDataException("fixed-array carrier must be a canonical constructed value type")
+        }
+        if decodeMemo != nil && decodeMemo.TryGetValue(constructed, out var cached) {
+            if depth + cached.MaxSubtreeDepth >= MaxDepth {
+                throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
+            }
+            return cached
         }
         let definition = constructed.Definition
         let isEmpty = IsCanonicalMetadataDefinition(definition, "Empty`1")
@@ -155,30 +170,54 @@ internal class FixedArrayAbi {
         }
         let element = arguments[0]
         CheckElementSymbol(element)
+        var maxSubtreeDepth = 0
         if IsCandidate(element) {
-            DecodeMetadataCore(element, depth + 1)
+            let elemDecoded = DecodeMetadataCore(element, depth + 1, ref remainingNodes, &decodeMemo)
+            if elemDecoded.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = elemDecoded.MaxSubtreeDepth + 1
+            }
         }
+        var result(Element TypeSymbol, Length int32, MaxSubtreeDepth int32)
         if isEmpty {
-            return (element, 0)
+            result = (element, 0, maxSubtreeDepth)
+        } else if isLeaf {
+            result = (element, 1, maxSubtreeDepth)
+        } else {
+            let left = DecodeMetadataCore(arguments[1], depth + 1, ref remainingNodes, &decodeMemo)
+            let right = DecodeMetadataCore(arguments[2], depth + 1, ref remainingNodes, &decodeMemo)
+            if left.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = left.MaxSubtreeDepth + 1
+            }
+            if right.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = right.MaxSubtreeDepth + 1
+            }
+            let length = left.Length + right.Length
+            if length < 2 ||
+                length > MaxLength ||
+                left.Length != length / 2 ||
+                right.Length != length - length / 2 ||
+                !SameElementRuntimeType(left.Element, element) ||
+                !SameElementRuntimeType(right.Element, element) {
+                throw InvalidDataException("noncanonical fixed-array split or element identity")
+            }
+            result = (element, length, maxSubtreeDepth)
         }
-        if isLeaf {
-            return (element, 1)
-        }
-        let left = DecodeMetadataCore(arguments[1], depth + 1)
-        let right = DecodeMetadataCore(arguments[2], depth + 1)
-        let length = left.Length + right.Length
-        if length < 2 ||
-            length > MaxLength ||
-            left.Length != length / 2 ||
-            right.Length != length - length / 2 ||
-            !SameElementRuntimeType(left.Element, element) ||
-            !SameElementRuntimeType(right.Element, element) {
-            throw InvalidDataException("noncanonical fixed-array split or element identity")
-        }
-        return (element, length)
+        let activeDecodeMemo = decodeMemo ??
+            Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)](
+            ReferenceEqualityComparer.Instance
+        )
+        decodeMemo = activeDecodeMemo
+        activeDecodeMemo[constructed] = result
+        return result
     }
 
-    private func ValidateSignatureCore(type TypeSymbol, depth int32, ref remainingNodes int32) {
+    private func ValidateSignatureCore(
+        type TypeSymbol,
+        depth int32,
+        ref remainingNodes int32,
+        ref decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]?,
+        ref validatedMemo Dictionary[TypeSymbol, int32]?
+    ) int32 {
         if depth >= MaxDepth {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
@@ -186,10 +225,26 @@ internal class FixedArrayAbi {
         if remainingNodes <= 0 {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
+        if validatedMemo != nil && validatedMemo.TryGetValue(type, out var cachedDepth) {
+            if depth + cachedDepth >= MaxDepth {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            return cachedDepth
+        }
         let core = UnwrapModifiers(type).StripToBareShape()
         if core is ByRefTypeSymbol byRef {
-            ValidateSignatureCore(byRef.PointeeType, depth + 1, ref remainingNodes)
-            return
+            let innerDepth = ValidateSignatureCore(
+                byRef.PointeeType,
+                depth + 1,
+                ref remainingNodes,
+                &decodeMemo,
+                &validatedMemo
+            ) +
+                1
+            let activeValidatedMemo = validatedMemo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+            validatedMemo = activeValidatedMemo
+            activeValidatedMemo[type] = innerDepth
+            return innerDepth
         }
         let positions = GetSignatureElementPositions(type)
         let unwrappedCarrier = UnwrapCarrierForCandidateCheck(type)
@@ -209,7 +264,7 @@ internal class FixedArrayAbi {
             throw InvalidDataException("fixed-array contracts behind unmanaged pointers are unsupported")
         }
         if unwrappedCarrier is ConstructedMetadataTypeSymbol && IsCandidateMetadata(unwrappedCarrier) {
-            let decoded = DecodeMetadataCore(unwrappedCarrier, 0)
+            let decoded = DecodeMetadataCore(unwrappedCarrier, depth, ref remainingNodes, &decodeMemo)
             if positions.Length != (
                 if decoded.Length < 2 {
                     1
@@ -251,9 +306,26 @@ internal class FixedArrayAbi {
                 }
             }
         }
+        var maxSubtreeDepth = 0
         for position in positions {
-            ValidateSignatureCore(position, depth + 1, ref remainingNodes)
+            let childDepth = ValidateSignatureCore(
+                position,
+                depth + 1,
+                ref remainingNodes,
+                &decodeMemo,
+                &validatedMemo
+            ) +
+                1
+            if childDepth > maxSubtreeDepth {
+                maxSubtreeDepth = childDepth
+            }
         }
+        if !positions.IsDefaultOrEmpty {
+            let activeValidatedMemo = validatedMemo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+            validatedMemo = activeValidatedMemo
+            activeValidatedMemo[type] = maxSubtreeDepth
+        }
+        return maxSubtreeDepth
     }
 
     shared {
@@ -625,8 +697,12 @@ internal class FixedArrayAbi {
             throw BadImageFormatException("TypeSpec attribute parent exceeds depth limit")
         }
 
-        private func SameElement(left TypeSymbol, right TypeSymbol) bool -> SameElementRuntimeType(left, right) &&
-            NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))
+        private func SameElement(left TypeSymbol, right TypeSymbol) bool -> object.ReferenceEquals(left, right) ||
+            (
+            SameElementRuntimeType(left, right) && NullableFlagsBuilder.BuildBounded(left, MaxNodes).SequenceEqual(
+                NullableFlagsBuilder.BuildBounded(right, MaxNodes)
+            )
+        )
 
         private func SameElementRuntimeType(left TypeSymbol, right TypeSymbol) bool {
             if object.ReferenceEquals(left, right) {

@@ -1260,7 +1260,11 @@ class StructSymbol : TypeSymbol {
     /// Gets the compiler-owned override of a direct data base's typed equality slot.
     internal prop DataEqualsBase FunctionSymbol? {
         get {
-            let directBase TypeSymbol? = DataEqualityMemberModel.GetDirectBase(this, out var importedMethod)
+            let directBase TypeSymbol? = DataEqualityMemberModel.GetDirectBase(
+                this,
+                out var importedMethod,
+                out var metadataMethod
+            )
             if directBase == nil {
                 return nil
             }
@@ -1268,7 +1272,13 @@ class StructSymbol : TypeSymbol {
             if existing != nil && object.ReferenceEquals(existing.Owner, directBase) {
                 return existing.Value
             }
-            let computed = DataEqualityMemberModel.Create(this, directBase, isOverride: true, importedMethod)
+            let computed = DataEqualityMemberModel.Create(
+                this,
+                directBase,
+                isOverride: true,
+                importedMethod,
+                metadataMethod
+            )
             let snapshot = DataEqualsBaseSnapshot(directBase, computed)
             let prior = Interlocked.CompareExchange(&dataEqualsBase, snapshot, existing)
             if prior != nil && !object.ReferenceEquals(prior, existing) && object.ReferenceEquals(
