@@ -21,6 +21,14 @@ import System.Threading.Tasks
 import SystemObject = System.Object
 
 shared class SemanticLookup {
+    private let FallbackResolvers ConditionalWeakTable[Compilation, ReferenceResolver] = ConditionalWeakTable[
+        Compilation,
+        ReferenceResolver
+    ]()
+
+    private func GetResolver(compilation Compilation) ReferenceResolver -> compilation.References ??
+        FallbackResolvers.GetValue(compilation, (_ Compilation) -> ReferenceResolver.Default())
+
     /// ADR-0106: per-tree collected syntax nodes that the model build and
     /// reference index need. Memoized by (cref:SyntaxTree) instance so an
     /// edit only recollects the changed file's nodes (see `GetNodeBuckets`).
@@ -1208,7 +1216,7 @@ shared class SemanticLookup {
         }
         var currentType TypeSymbol? = nil
         var namespacePrefix = string.Empty
-        let resolver = compilation.References ?? ReferenceResolver.Default()
+        let resolver = GetResolver(compilation)
         for var i = 0; i < segments.Count; i++ {
             let (segName, segArity) = segments[i]
             let mangledSeg = if segArity > 0 {
@@ -1497,7 +1505,7 @@ shared class SemanticLookup {
         if string.IsNullOrEmpty(name) {
             return nil
         }
-        let resolver = compilation.References ?? ReferenceResolver.Default()
+        let resolver = GetResolver(compilation)
         for candidate in GetCandidateTypeNames(tree, name) {
             if resolver.TryResolveTypeSymbol(candidate, out var type) {
                 return type
