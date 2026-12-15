@@ -1957,6 +1957,208 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
     }
 
     // -------------------------------------------------------------------------
+    // 9. Round-4 Copilot review regressions (Findings 1–4)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round4_Finding1_ImportedClassSymbol_ThreadsActiveReferences_ForHandleBackedExternalBaseOverload() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace OverloadBase5144 {\n" +
+                "    public class ExternalBase {}\n" +
+                "    public static class Picker {\n" +
+                "        public static int Pick(object x) => 1;\n" +
+                "        public static string Pick(ExternalBase x) => \"specific\";\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "OverloadBase5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("OverloadBase5144Lib")!!
+        let externalBaseMeta = RequireType(mod_, "OverloadBase5144.ExternalBase")
+        Assert.Null(externalBaseMeta.ClrType)
+
+        let derived = StructSymbol(
+            name: "DerivedFromExternal5144",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derived.SetImportedBaseType(externalBaseMeta)
+
+        Assert.True(resolver.TryResolveType("OverloadBase5144.Picker", out var pickerClr))
+        let pickerClass = ImportedClassSymbol(pickerClr, declaration: nil, references: resolver)
+        let argVar = LocalVariableSymbol("d", isReadOnly: true, derived)
+        let callTree = SyntaxTree.Parse("package TestPkg\nfunc Main() { _ = Picker.Pick(d) }\n")
+        let callSyntax = callTree.Root.DescendantNodes().OfType[CallExpressionSyntax]().Single()
+        Assert.True(
+            pickerClass.TryLookupFunction(
+                "Pick",
+                callSyntax,
+                ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, argVar)),
+                out var resolvedFn,
+                out _,
+                out var isAmb,
+                out _,
+                out _
+            )
+        )
+        Assert.False(isAmb)
+        // Must pick `Pick(ExternalBase) -> string` over `Pick(object) -> int` using active `References`!
+        Assert.Equal("System.String", resolvedFn.Method.ReturnType.FullName)
+        Assert.Equal("OverloadBase5144.ExternalBase", resolvedFn.Method.GetParameters()[0].ParameterType.FullName)
+    }
+
+    @Fact
+    func Round4_Finding2_ManagedReferenceTypes_Borrow_SucceedsForHandleBackedManagedRefOverExternalType() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace ExtManagedRef5144 {\n" +
+                "    public class ExternalPayload { public int Value; }\n" +
+                "}\n",
+            assemblyName: "ExtManagedRef5144Lib"
+        )
+        let valuesPath = typeof(Gsharp.Values.Slice[_]).Assembly.Location
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{valuesPath, fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let valuesMod = set.FindModule(NativeSliceTypes.AssemblyName)!!
+        let extMod = set.FindModule("ExtManagedRef5144Lib")!!
+        let extPayload = RequireType(extMod, "ExtManagedRef5144.ExternalPayload")
+        let refDef = RequireType(valuesMod, "Gsharp.Values.ManagedRef`1")
+        let ctx = CompilationImportContext(set)
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                refDef,
+                ImmutableArray.Create[TypeSymbol](extPayload),
+                out var handleType,
+                ctx
+            )
+        )
+        Assert.Null(handleType.ClrType)
+
+        let handleLocal = LocalVariableSymbol("h", isReadOnly: true, handleType)
+        let handleExpr = BoundVariableExpression(nil, handleLocal)
+
+        // Both resolver-threaded Borrow and fallback Borrow(handle, nil) must succeed without throwing!
+        let borrowedWithResolver = Assert.IsType[BoundImportedInstanceCallExpression](
+            ManagedReferenceTypes.Borrow(handleExpr, resolver)
+        )
+        Assert.Equal("Borrow", borrowedWithResolver.Method.Name)
+        let retByRef = Assert.IsType[ByRefTypeSymbol](borrowedWithResolver.Type)
+        Assert.Same(extPayload, retByRef.PointeeType)
+
+        let borrowedWithoutResolver = Assert.IsType[BoundImportedInstanceCallExpression](
+            ManagedReferenceTypes.Borrow(handleExpr)
+        )
+        Assert.Equal("Borrow", borrowedWithoutResolver.Method.Name)
+        Assert.Same(extPayload, Assert.IsType[ByRefTypeSymbol](borrowedWithoutResolver.Type).PointeeType)
+    }
+
+    @Fact
+    func Round4_Finding3_NullabilityAnnotatedTypeSymbol_30LevelSharedDag_ScalarAndMultiByte_CompletesLinearly() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace AnnotDag5144 {\n" + "    public class Pair<T1, T2> {}\n" + "}\n",
+            assemblyName: "AnnotDag5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("AnnotDag5144Lib")!!
+        let pairDef = RequireType(mod_, "AnnotDag5144.Pair`2")
+        let ctx = CompilationImportContext(set)
+
+        var dag TypeSymbol = TypeSymbol.String
+        for var level = 0; level < 30; level++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    pairDef,
+                    ImmutableArray.Create[TypeSymbol](dag, dag),
+                    out var nextNode,
+                    ctx
+                )
+            )
+            dag = nextNode
+        }
+
+        let sw = Stopwatch.StartNew()
+        // Scalar single-byte `[2]` annotation over 30-level shared DAG: must complete in O(1) without expanding!
+        let scalarAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](2))
+        let scalarArg0 = scalarAnnotated.GetTypeArgumentSymbol(0)
+        Assert.True(scalarArg0.IsStatedNullable)
+        let scalarPositions = scalarAnnotated.GetAnnotatedElementPositions()
+        Assert.Equal(2, scalarPositions.Length)
+        Assert.True(scalarPositions[0].IsStatedNullable)
+        Assert.True(scalarPositions[1].IsStatedNullable)
+
+        // Multi-byte `[1, 2, 1]` annotation over 30-level shared DAG: bounded memoized width counter must not blow up!
+        let multiAnnotated = NullabilityAnnotatedTypeSymbol(dag, ImmutableArray.Create[uint8](1, 2, 1))
+        let multiArg0 = multiAnnotated.GetTypeArgumentSymbol(0)
+        Assert.True(multiArg0.IsStatedNullable)
+        let multiPositions = multiAnnotated.GetAnnotatedElementPositions()
+        Assert.Equal(2, multiPositions.Length)
+        sw.Stop()
+
+        Assert.True(
+            sw.ElapsedMilliseconds < 2000,
+            "NullabilityAnnotatedTypeSymbol on 30-level shared DAG took ${sw.ElapsedMilliseconds} ms (expected < 2000 ms)."
+        )
+    }
+
+    @Fact
+    func Round4_Finding4_SymbolSourceOrderComparer_DistinguishesManagedVsCdeclMetadataFunctionPointers() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace FnPtrOrder5144 {\n" +
+                "    public unsafe class Host {\n" +
+                "        public delegate*<int, void> ManagedPtr;\n" +
+                "        public delegate* unmanaged[Cdecl]<int, void> CdeclPtr;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "FnPtrOrder5144Lib",
+            allowUnsafe: true
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("FnPtrOrder5144Lib")!!
+        let host = RequireType(mod_, "FnPtrOrder5144.Host")
+        let managedPtr = host.GetFields("ManagedPtr")[0].FieldType
+        let cdeclPtr = host.GetFields("CdeclPtr")[0].FieldType
+        Assert.IsType[MetadataFunctionPointerTypeSymbol](managedPtr)
+        Assert.IsType[MetadataFunctionPointerTypeSymbol](cdeclPtr)
+
+        let fnManaged = FunctionSymbol(
+            "Invoke",
+            ImmutableArray.Create(ParameterSymbol("p", managedPtr)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        let fnCdecl = FunctionSymbol(
+            "Invoke",
+            ImmutableArray.Create(ParameterSymbol("p", cdeclPtr)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        let cmp = SymbolSourceOrderComparer.Instance.Compare(fnManaged, fnCdecl)
+        Assert.NotEqual(0, cmp)
+        Assert.Equal(-cmp, SymbolSourceOrderComparer.Instance.Compare(fnCdecl, fnManaged))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

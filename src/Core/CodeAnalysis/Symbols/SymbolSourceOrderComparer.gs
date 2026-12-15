@@ -275,11 +275,6 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
                     )
                     AppendTypeKey(builder, metaArray.ElementType)
                 }
-                case metaFnPtr is MetadataFunctionPointerTypeSymbol {
-                    builder.Append("meta-fnptr:")
-                    AppendTypeKey(builder, metaFnPtr.ReturnType)
-                    AppendArguments(builder, metaFnPtr.ParameterTypes)
-                }
                 case missing is MissingTypeSymbol {
                     AppendSegment(builder, "missing-assembly", missing.AssemblyIdentity?.ToString() ?? string.Empty)
                     AppendSegment(builder, "missing-type", missing.FullName)

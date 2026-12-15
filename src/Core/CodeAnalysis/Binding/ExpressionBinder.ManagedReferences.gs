@@ -22,7 +22,7 @@ internal partial class ExpressionBinder {
             )
             return BoundErrorExpression(syntax)
         }
-        return ManagedReferenceTypes.Borrow(handle)
+        return ManagedReferenceTypes.Borrow(handle, $scope.References)
     }
 
     private func BindManagedReference(syntax CallExpressionSyntax) BoundExpression {

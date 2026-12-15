@@ -266,7 +266,7 @@ internal shared class ManagedReferenceOrigins {
         }
         return BoundDereferenceExpression(
             syntax,
-            ManagedReferenceTypes.Borrow(BoundVariableExpression(syntax, alias.ManagedReferenceStorage!!))
+            ManagedReferenceTypes.Borrow(BoundVariableExpression(syntax, alias.ManagedReferenceStorage!!), references)
         )
     }
 

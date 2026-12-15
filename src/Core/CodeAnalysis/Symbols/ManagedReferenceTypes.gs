@@ -127,24 +127,43 @@ internal shared class ManagedReferenceTypes {
         )
     }
 
-    internal func Borrow(handle BoundExpression) BoundExpression {
+    internal func Borrow(handle BoundExpression, references ReferenceResolver? = nil) BoundExpression {
         TryGetElement(handle.Type, out var element, out _)
         let pointee = Invariant.Required(
             element,
             "Borrow is only constructed for a recognized non-null managed handle",
             expression: "element"
         )
-        let handleClr Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(handle.Type, out var legacyClr) {
-            legacyClr
+        var handleClr Type? = nil
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(handle.Type, out var legacyClr) {
+            handleClr = legacyClr
         } else if MetadataTypeSymbolQueries.TryGetReflectionType(
             handle.Type,
-            references: nil,
+            references,
             out var bridgedClr,
             allowSymbolicErasure: true
         ) {
-            bridgedClr
-        } else {
-            nil
+            handleClr = bridgedClr
+        } else if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+            handle.Type
+        ) is ConstructedMetadataTypeSymbol con &&
+            IsDefinition(con.Definition, out _) &&
+            MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+            con.Definition,
+            references,
+            out var openDef
+        ) &&
+            openDef.IsGenericTypeDefinition {
+            let placeholder = if references != nil && references.TryResolveType(
+                "System.Object",
+                requireExternalVisibility: false,
+                out var refObj
+            ) {
+                refObj
+            } else {
+                typeof(object)
+            }
+            handleClr = openDef.MakeGenericType(placeholder)
         }
         let method = Invariant
             .Required(handleClr, "managed handles have a runtime type", expression: "handle.Type")

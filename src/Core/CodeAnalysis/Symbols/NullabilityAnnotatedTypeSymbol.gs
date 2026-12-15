@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Emit
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 
@@ -50,12 +51,65 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
     /// outer CLR type is not a closed generic.
     @NullabilityFunnel
     func GetTypeArgumentSymbol(argIndex int32) TypeSymbol {
-        if BaseType is ConstructedMetadataTypeSymbol {
-            let decoded = DecodeSymbolicPositions()
-            if uint32(argIndex) >= uint32(decoded.Length) {
+        if BaseType is ConstructedMetadataTypeSymbol constructed {
+            let args = constructed.TypeArguments
+            if uint32(argIndex) >= uint32(args.Length) {
                 return TypeSymbol.Error
             }
-            return decoded[argIndex]
+            if NullableFlags.IsDefaultOrEmpty {
+                return args[argIndex]
+            }
+            let position = args[argIndex]
+            // Fast O(1) path for uniform scalar flags (e.g. `[2]` or `[1]`): never expand child subgraphs!
+            if NullableFlags.Length == 1 {
+                if position is NullableTypeSymbol or PlatformTypeSymbol {
+                    return position
+                }
+                let hasNested = HasNestedNullabilityPositions(position)
+                let isValue = MetadataTypeSymbolQueries.IsValueType(position)
+                if isValue && !hasNested {
+                    return position
+                }
+                let core = if hasNested {
+                    cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(position, NullableFlags))
+                } else {
+                    position
+                }
+                return if isValue {
+                    core
+                } else {
+                    ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, 0))
+                }
+            }
+            let maxCount = NullableFlags.Length + 1
+            var memo Dictionary[TypeSymbol, int32]? = nil
+            var offset = GetSymbolicBaseHeaderWidth(constructed)
+            for var i = 0; i < argIndex; i++ {
+                if offset < maxCount {
+                    let w = CountNullabilityWidthBounded(args[i], maxCount, depth: 0, &memo)
+                    let remaining = maxCount - offset
+                    offset += if w >= remaining {
+                        remaining
+                    } else {
+                        w
+                    }
+                }
+            }
+            let width = CountNullabilityWidthBounded(position, maxCount, depth: 0, &memo)
+            if width == 0 || (position is NullableTypeSymbol or PlatformTypeSymbol) {
+                return position
+            }
+            let slice = SliceFlagsBounded(offset, width)
+            let core = if width > 1 && !slice.IsEmpty {
+                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(position, slice))
+            } else {
+                position
+            }
+            return if MetadataTypeSymbolQueries.IsValueType(position) {
+                core
+            } else {
+                ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, offset))
+            }
         }
         let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
@@ -211,13 +265,6 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
     /// @returns The decoded positions.
     @NullabilityFunnel
     private func DecodeSymbolicPositions() ImmutableArray[TypeSymbol] {
-        let Slice = func (start int32, length int32) ImmutableArray[uint8] {
-            return if NullableFlags.Length <= 1 {
-                NullableFlags
-            } else {
-                ImmutableArray.CreateRange(NullableFlags.Skip(start).Take(length))
-            }
-        }
         let positions = switch BaseType {
             case constructed is ConstructedMetadataTypeSymbol: constructed.TypeArguments
             case metaArray is MetadataArrayTypeSymbol: ImmutableArray.Create(metaArray.ElementType)
@@ -226,35 +273,350 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         if positions.IsDefaultOrEmpty || NullableFlags.IsDefaultOrEmpty {
             return positions
         }
-        let widths = positions.Select((p TypeSymbol) -> NullableFlagsBuilder.Build(p).Length).ToImmutableArray()
-        var offset = NullableFlagsBuilder.Build(BaseType).Length - widths.Sum()
-        if offset < 0 {
-            return positions
-        }
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](positions.Length)
-        for var i = 0; i < positions.Length; i++ {
-            let position = positions[i]
-            let width = widths[i]
-            if width == 0 || (position is NullableTypeSymbol or PlatformTypeSymbol) {
-                // A value position has no byte; a stated `?`/`!` already speaks.
-                builder.Add(position)
-            } else {
-                let core = if width > 1 {
-                    cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(position, Slice(offset, width)))
+        // O(positions.Length) fast path for scalar flags: no child graph traversal or width counting!
+        if NullableFlags.Length == 1 {
+            let scalarBuilder = ImmutableArray.CreateBuilder[TypeSymbol](positions.Length)
+            for position in positions {
+                if position is NullableTypeSymbol or PlatformTypeSymbol {
+                    scalarBuilder.Add(position)
+                    continue
+                }
+                let hasNested = HasNestedNullabilityPositions(position)
+                let isValue = MetadataTypeSymbolQueries.IsValueType(position)
+                if isValue && !hasNested {
+                    scalarBuilder.Add(position)
+                    continue
+                }
+                let core = if hasNested {
+                    cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(position, NullableFlags))
                 } else {
                     position
                 }
-                if MetadataTypeSymbolQueries.IsValueType(position) {
-                    builder.Add(core)
+                scalarBuilder.Add(
+                    if isValue {
+                        core
+                    } else {
+                        ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, 0))
+                    }
+                )
+            }
+            return scalarBuilder.MoveToImmutable()
+        }
+        let maxCount = NullableFlags.Length + 1
+        var memo Dictionary[TypeSymbol, int32]? = nil
+        var offset = GetSymbolicBaseHeaderWidth(BaseType)
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](positions.Length)
+        for var i = 0; i < positions.Length; i++ {
+            let position = positions[i]
+            let width = CountNullabilityWidthBounded(position, maxCount, depth: 0, &memo)
+            if width == 0 || (position is NullableTypeSymbol or PlatformTypeSymbol) {
+                builder.Add(position)
+            } else {
+                let slice = SliceFlagsBounded(offset, width)
+                let core = if width > 1 && !slice.IsEmpty {
+                    cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(position, slice))
                 } else {
-                    builder.Add(
+                    position
+                }
+                builder.Add(
+                    if MetadataTypeSymbolQueries.IsValueType(position) {
+                        core
+                    } else {
                         ClrNullability.SymbolForState(core, ClrNullability.ClassifyPosition(NullableFlags, offset))
-                    )
+                    }
+                )
+            }
+            if offset < maxCount {
+                let remaining = maxCount - offset
+                offset += if width >= remaining {
+                    remaining
+                } else {
+                    width
                 }
             }
-            offset += width
         }
         return builder.MoveToImmutable()
+    }
+
+    private func SliceFlagsBounded(offset int32, width int32) ImmutableArray[uint8] {
+        if offset >= NullableFlags.Length {
+            return ImmutableArray[uint8].Empty
+        }
+        let available = NullableFlags.Length - offset
+        let take = if width < available {
+            width
+        } else {
+            available
+        }
+        return ImmutableArray.CreateRange(NullableFlags.Skip(offset).Take(take))
+    }
+
+    private func GetSymbolicBaseHeaderWidth(baseType TypeSymbol) int32 {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(baseType) ?? baseType
+        if bare is ConstructedMetadataTypeSymbol con &&
+            con.TypeArguments.Length == 1 &&
+            MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
+            return 0
+        }
+        if bare is MetadataFunctionPointerTypeSymbol || bare is FunctionPointerTypeSymbol {
+            return 0
+        }
+        return 1
+    }
+
+    private func HasNestedNullabilityPositions(type TypeSymbol) bool {
+        var current = type
+        while current is MetadataModifiedTypeSymbol modified {
+            current = modified.Unmodified
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return HasNestedNullabilityPositions(nullableUnderlying)
+        }
+        if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return HasNestedNullabilityPositions(platformUnderlying)
+        }
+        return switch current {
+            case ConstructedMetadataTypeSymbol _: true
+            case MetadataArrayTypeSymbol _: true
+            case MetadataFunctionPointerTypeSymbol _: true
+            case SliceTypeSymbol _: true
+            case ArrayTypeSymbol _: true
+            case RectangularArrayTypeSymbol _: true
+            case MapTypeSymbol _: true
+            case SequenceTypeSymbol _: true
+            case AsyncSequenceTypeSymbol _: true
+            case ChannelTypeSymbol _: true
+            case TupleTypeSymbol _: true
+            case FunctionTypeSymbol _: true
+            case FunctionPointerTypeSymbol _: true
+            case PointerTypeSymbol _: true
+            case ByRefTypeSymbol _: true
+            case ImportedTypeSymbol imp: !imp.TypeArguments.IsDefaultOrEmpty ||
+                imp.Type.IsArray ||
+                (imp.Type.IsGenericType && !imp.Type.IsGenericTypeDefinition)
+            case s is StructSymbol: !s.TypeArguments.IsDefaultOrEmpty || !s.EnclosingTypeArguments.IsDefaultOrEmpty
+            case i is InterfaceSymbol: !i.TypeArguments.IsDefaultOrEmpty || !i.EnclosingTypeArguments.IsDefaultOrEmpty
+            case d is DelegateTypeSymbol: !d.TypeArguments.IsDefaultOrEmpty
+            default: false
+        }
+    }
+
+    private func CountNullabilityWidthBounded(
+        type TypeSymbol,
+        maxCount int32,
+        depth int32,
+        ref memo Dictionary[TypeSymbol, int32]?
+    ) int32 {
+        if depth >= MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            return maxCount
+        }
+        if memo != nil && memo.TryGetValue(type, out var cached) {
+            return cached
+        }
+        let width = CountNullabilityWidthUncached(type, maxCount, depth, &memo)
+        let activeMemo = memo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+        memo = activeMemo
+        activeMemo[type] = width
+        return width
+    }
+
+    private func CountNullabilityWidthUncached(
+        type TypeSymbol,
+        maxCount int32,
+        depth int32,
+        ref memo Dictionary[TypeSymbol, int32]?
+    ) int32 {
+        var current = type
+        while current is MetadataModifiedTypeSymbol modified {
+            current = modified.Unmodified
+        }
+        if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return CountNullabilityWidthBounded(annotatedBase, maxCount, depth + 1, &memo)
+        }
+        if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return CountNullabilityWidthBounded(platformUnderlying, maxCount, depth + 1, &memo)
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return CountNullabilityWidthBounded(nullableUnderlying, maxCount, depth + 1, &memo)
+        }
+        if current is ByRefTypeSymbol byRef {
+            return CountNullabilityWidthBounded(byRef.PointeeType, maxCount, depth + 1, &memo)
+        }
+        if current is PointerTypeSymbol ptr {
+            return CountNullabilityWidthBounded(ptr.PointeeType, maxCount, depth + 1, &memo)
+        }
+        if current is ConstructedMetadataTypeSymbol con {
+            if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                con.Definition,
+                "System.Nullable`1"
+            ) {
+                return CountNullabilityWidthBounded(con.TypeArguments[0], maxCount, depth + 1, &memo)
+            }
+            var total = 1
+            for arg in con.TypeArguments {
+                if total >= maxCount {
+                    return maxCount
+                }
+                let child = CountNullabilityWidthBounded(arg, maxCount, depth + 1, &memo)
+                total = if child >= maxCount - total {
+                    maxCount
+                } else {
+                    total + child
+                }
+            }
+            return total
+        }
+        if current is MetadataArrayTypeSymbol metaArr {
+            let elem = CountNullabilityWidthBounded(metaArr.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is MetadataFunctionPointerTypeSymbol metaFp {
+            var total = CountNullabilityWidthBounded(metaFp.ReturnType, maxCount, depth + 1, &memo)
+            for p in metaFp.ParameterTypes {
+                if total >= maxCount {
+                    return maxCount
+                }
+                let child = CountNullabilityWidthBounded(p, maxCount, depth + 1, &memo)
+                total = if child >= maxCount - total {
+                    maxCount
+                } else {
+                    total + child
+                }
+            }
+            return total
+        }
+        if current is SliceTypeSymbol slice {
+            let elem = CountNullabilityWidthBounded(slice.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is ArrayTypeSymbol arr {
+            let elem = CountNullabilityWidthBounded(arr.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is RectangularArrayTypeSymbol rect {
+            let elem = CountNullabilityWidthBounded(rect.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is SequenceTypeSymbol seq {
+            let elem = CountNullabilityWidthBounded(seq.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is AsyncSequenceTypeSymbol aseq {
+            let elem = CountNullabilityWidthBounded(aseq.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is ChannelTypeSymbol ch {
+            let elem = CountNullabilityWidthBounded(ch.ElementType, maxCount, depth + 1, &memo)
+            return if elem >= maxCount - 1 {
+                maxCount
+            } else {
+                1 + elem
+            }
+        }
+        if current is MapTypeSymbol map_ {
+            var total = 1
+            let kw = CountNullabilityWidthBounded(map_.KeyType, maxCount, depth + 1, &memo)
+            total = if kw >= maxCount - total {
+                maxCount
+            } else {
+                total + kw
+            }
+            if total >= maxCount {
+                return maxCount
+            }
+            let vw = CountNullabilityWidthBounded(map_.ValueType, maxCount, depth + 1, &memo)
+            return if vw >= maxCount - total {
+                maxCount
+            } else {
+                total + vw
+            }
+        }
+        if current is TupleTypeSymbol tuple {
+            // Each 7-element ValueTuple chunk contributes 1 leading 0-placeholder byte plus its elements.
+            var total = 0
+            for var i = 0; i < tuple.ElementTypes.Length; i++ {
+                if i % 7 == 0 {
+                    total++
+                    if total >= maxCount {
+                        return maxCount
+                    }
+                }
+                let ew = CountNullabilityWidthBounded(tuple.ElementTypes[i], maxCount, depth + 1, &memo)
+                total = if ew >= maxCount - total {
+                    maxCount
+                } else {
+                    total + ew
+                }
+                if total >= maxCount {
+                    return maxCount
+                }
+            }
+            return total
+        }
+        if current is MetadataTypeSymbol metaLeaf {
+            return if metaLeaf.Kinds.IsValueType {
+                0
+            } else {
+                1
+            }
+        }
+        if current is TypeParameterSymbol tp {
+            return if tp.HasValueTypeConstraint {
+                0
+            } else {
+                1
+            }
+        }
+        if current is StructSymbol s && s.TypeArguments.IsDefaultOrEmpty && s.EnclosingTypeArguments.IsDefaultOrEmpty {
+            return if s.IsClass {
+                1
+            } else {
+                0
+            }
+        }
+        if current is EnumSymbol {
+            return 0
+        }
+        if MetadataTypeSymbolQueries.IsVoidType(current) {
+            return 0
+        }
+        if LayoutHostTypes.TryGetSpecialType(current) != SpecialType.None {
+            return if MetadataTypeSymbolQueries.IsValueType(current) {
+                0
+            } else {
+                1
+            }
+        }
+        let fallback = NullableFlagsBuilder.Build(current).Length
+        return if fallback >= maxCount {
+            maxCount
+        } else {
+            fallback
+        }
     }
 
     shared {

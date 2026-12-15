@@ -505,7 +505,7 @@ class ImportedClassSymbol : Symbol {
                     continue
                 }
                 if arguments[i].Type is StructSymbol{IsClass: true} ss {
-                    t = GetNearestImportedBaseReflectionType(ss) ?? typeof(object)
+                    t = GetNearestImportedBaseReflectionType(ss, References) ?? typeof(object)
                     hasUserClassArg = true
                 } else if arguments[i].Type is InterfaceSymbol || arguments[i].Type is DelegateTypeSymbol {
                     // Issue #1421 / ADR-0087 §3 R5: a user-defined G# interface or
@@ -619,9 +619,9 @@ class ImportedClassSymbol : Symbol {
                 arguments,
                 func (type TypeSymbol) Type? {
                     return Invariant.Required(
-                        ProjectMethodGroupType(type),
+                        ProjectMethodGroupType(type, References),
                         "an imported method-group type must be projectable",
-                        expression: "ProjectMethodGroupType(type)"
+                        expression: "ProjectMethodGroupType(type, References)"
                     )
                 }
             ),
@@ -1026,13 +1026,13 @@ class ImportedClassSymbol : Symbol {
     }
 
     shared {
-        private func ProjectMethodGroupType(type TypeSymbol) Type? {
+        private func ProjectMethodGroupType(type TypeSymbol, references ReferenceResolver?) Type? {
             let clrType Type? = NullableTypeSymbol.GetEffectiveClrType(type)
             if clrType != nil {
                 return clrType
             }
             if type is StructSymbol{IsClass: true} userClass {
-                return GetNearestImportedBaseReflectionType(userClass) ?? typeof(object)
+                return GetNearestImportedBaseReflectionType(userClass, references) ?? typeof(object)
             }
             if type is EnumSymbol {
                 return typeof(int32)
@@ -1044,7 +1044,7 @@ class ImportedClassSymbol : Symbol {
             }
         }
 
-        private func GetNearestImportedBaseReflectionType(userClass StructSymbol) Type? {
+        private func GetNearestImportedBaseReflectionType(userClass StructSymbol, references ReferenceResolver?) Type? {
             let nearestBase = TypeMemberModel.GetNearestImportedBase(userClass)
             if nearestBase == nil {
                 return nil
@@ -1054,7 +1054,7 @@ class ImportedClassSymbol : Symbol {
             }
             return if MetadataTypeSymbolQueries.TryGetReflectionType(
                 nearestBase,
-                references: nil,
+                references,
                 out var bridgedClr,
                 allowSymbolicErasure: true
             ) {
