@@ -1156,14 +1156,27 @@ shared class SymbolDisplay {
             if constructed.TypeArguments.Length != reflectionArgs.Length {
                 return false
             }
+            let openReflectionParams = reflectionDef.GetGenericArguments()
             for var i = 0; i < reflectionArgs.Length; i++ {
                 let arg = constructed.TypeArguments[i]
                 let reflArg = reflectionArgs[i]
                 if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(arg, reflArg) {
                     continue
                 }
-                // Symbolic type arguments without a CLR type are erased to System.Object in the reflected owner.
-                if reflArg.FullName == "System.Object" && MetadataTypeKeys.IsCoreLibrary(reflArg.Assembly) &&
+                // Symbolic type arguments without a CLR type are erased to System.Int32 for
+                // struct-constrained parameters and System.Object otherwise
+                // (MetadataTypeSymbolQueries.TryResolvePlaceholderReflectionType).
+                let isStructConstrained = i < openReflectionParams.Length &&
+                    (
+                    openReflectionParams[i].GenericParameterAttributes &
+                    GenericParameterAttributes.NotNullableValueTypeConstraint
+                ) != 0
+                let expectedPlaceholderName = if isStructConstrained {
+                    "System.Int32"
+                } else {
+                    "System.Object"
+                }
+                if reflArg.FullName == expectedPlaceholderName && MetadataTypeKeys.IsCoreLibrary(reflArg.Assembly) &&
                     TypeSymbol.RequiresSymbolicProjection(arg) {
                     continue
                 }

@@ -16,6 +16,7 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
+import System.Runtime.Loader
 import System.Text
 import System.Text.RegularExpressions
 import System.Threading.Tasks
@@ -344,9 +345,78 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
     }
 
     @Fact
+    func WithRuntimeReferences_UpdatedBytesAtTpaPath_DoNotReuseStaleCachedSet() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        let tpaPath = Path.GetFullPath(ReferenceResolver.HostTrustedPlatformAssemblyPaths().First())
+        using let fixtureV1 = CSharpFixture(
+            "namespace N5144TpaOverride { public class V1Type { public int A; } }",
+            assemblyName: "TpaOverride5144"
+        )
+        using let fixtureV2 = CSharpFixture(
+            "namespace N5144TpaOverride { public class V2Type { public string B = \"\"; } }",
+            assemblyName: "TpaOverride5144"
+        )
+        let bytesV1 = File.ReadAllBytes(fixtureV1.AssemblyPath)
+        let bytesV2 = File.ReadAllBytes(fixtureV2.AssemblyPath)
+
+        let alc1 = AssemblyLoadContext(nil, true)
+        let alc2 = AssemblyLoadContext(nil, true)
+        try {
+            let asmV1 = alc1.LoadFromStream(MemoryStream(bytesV1, writable: false))
+            let asmV2 = alc2.LoadFromStream(MemoryStream(bytesV2, writable: false))
+            Assert.True(ReferenceResolver.RegisterAssemblyImage(asmV1, bytesV1))
+            ReferenceResolver.RegisterAssemblyOriginalPath(asmV1, tpaPath)
+            Assert.True(ReferenceResolver.RegisterAssemblyImage(asmV2, bytesV2))
+            ReferenceResolver.RegisterAssemblyOriginalPath(asmV2, tpaPath)
+
+            // Keep r1 alive so its cached set remains reachable while r2 loads updated bytes at the same TPA path.
+            using let r1 = ReferenceResolver.WithRuntimeReferences(
+                Array.Empty[string](),
+                ImmutableArray.Create[Assembly](typeof(object).Assembly, asmV1)
+            )
+            using let r2 = ReferenceResolver.WithRuntimeReferences(
+                Array.Empty[string](),
+                ImmutableArray.Create[Assembly](typeof(object).Assembly, asmV2)
+            )
+            Assert.NotNull(r1.ImageSet)
+            Assert.NotNull(r2.ImageSet)
+            Assert.NotSame(r1.ImageSet, r2.ImageSet)
+            Assert.True(r1.TryResolveTypeSymbol("N5144TpaOverride.V1Type", out _))
+            Assert.False(r1.TryResolveTypeSymbol("N5144TpaOverride.V2Type", out _))
+            Assert.True(r2.TryResolveTypeSymbol("N5144TpaOverride.V2Type", out _))
+            Assert.False(r2.TryResolveTypeSymbol("N5144TpaOverride.V1Type", out _))
+        } finally {
+            alc1.Unload()
+            alc2.Unload()
+        }
+    }
+
+    @Fact
+    func WithRuntimeReferences_RepeatedEmptyHostSnapshot_DoesNotGrowPureHostOrderQueue() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        ReferenceResolver.ClearAllProcessCaches()
+        Assert.Equal(0, ReferenceResolver.GetPureHostImageSetOrderCountForTest())
+
+        for var i = 0; i < 64; i++ {
+            using let resolver = ReferenceResolver.WithRuntimeReferences(nil, ImmutableArray[Assembly].Empty)
+            Assert.Null(resolver.ImageSet)
+        }
+
+        Assert.Equal(0, ReferenceResolver.GetPureHostImageSetOrderCountForTest())
+    }
+
+    @Fact
     func SymbolDisplay_ImportedStaticMethod_WithHandleBackedConstructedReceiver_PreservesSymbolicDeclaringType() {
         using let fixture = CSharpFixture(
-            "namespace N5144DisplayStatic { public class Box<T> { public static T Echo(T value) => value; } }",
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144DisplayStatic {",
+                    "    public class Box<T> { public static T Echo(T value) => value; }",
+                    "    public class StructBox<T> where T : struct { public static T Echo(T value) => value; }",
+                    "}"
+                }
+            ),
             assemblyName: "DisplayStatic5144"
         )
         using let _ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -354,17 +424,18 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         let set = resolver.ImageSet!!
         let module = set.FindModule("DisplayStatic5144")!!
         Assert.True(module.TryGetDefinition("N5144DisplayStatic.Box`1", out var boxHandle))
+        Assert.True(module.TryGetDefinition("N5144DisplayStatic.StructBox`1", out var structBoxHandle))
         let boxDef = module.GetTypeSymbol(boxHandle)
+        let structBoxDef = module.GetTypeSymbol(structBoxHandle)
 
         let tree = SyntaxTree.Parse(SourceText.From("package P5144Display\nstruct LocalItem { var Id int32 }\n"))
         using let compilation = Compilation(resolver, ownsReferences: false, tree)
         let localItem = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "LocalItem")
         let importContext = compilation.GetImportContext()!!
 
-        // Handle-backed Box[LocalItem] has ClrType == nil and RequiresSymbolicProjection == true.
+        // Unconstrained Box[LocalItem] erases to System.Object in the reflected owner.
         let handleReceiver = importContext.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](localItem))
         Assert.Null(handleReceiver.ClrType)
-
         Assert.True(resolver.TryResolveType("N5144DisplayStatic.Box`1", out var openClrBox))
         let erasedClrBox = openClrBox.MakeGenericType(resolver.GetCoreType("System.Object"))
         let echoMethod = erasedClrBox.GetMethod("Echo")!!
@@ -372,9 +443,40 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         let importedFn = ImportedFunctionSymbol("Echo", importedClass, echoMethod, nil, localItem){
             SignatureReceiverType = handleReceiver
         }
+        Assert.Equal(
+            "func (N5144DisplayStatic.Box[LocalItem]) Echo(value LocalItem) LocalItem",
+            SymbolDisplay.ToDisplayString(importedFn, SymbolDisplayFormat.Hover)
+        )
 
-        let hover = SymbolDisplay.ToDisplayString(importedFn, SymbolDisplayFormat.Hover)
-        Assert.Equal("func (N5144DisplayStatic.Box[LocalItem]) Echo(value LocalItem) LocalItem", hover)
+        // Struct-constrained StructBox[LocalItem] erases to System.Int32 in the reflected owner.
+        let structHandleReceiver = importContext.GetConstructed(
+            structBoxDef,
+            ImmutableArray.Create[TypeSymbol](localItem)
+        )
+        Assert.Null(structHandleReceiver.ClrType)
+        Assert.True(resolver.TryResolveType("N5144DisplayStatic.StructBox`1", out var openClrStructBox))
+        let erasedClrStructBox = openClrStructBox.MakeGenericType(resolver.GetCoreType("System.Int32"))
+        let structEchoMethod = erasedClrStructBox.GetMethod("Echo")!!
+        let importedStructClass = ImportedClassSymbol(erasedClrStructBox, nil)
+        let importedStructFn = ImportedFunctionSymbol("Echo", importedStructClass, structEchoMethod, nil, localItem){
+            SignatureReceiverType = structHandleReceiver
+        }
+        Assert.Equal(
+            "func (N5144DisplayStatic.StructBox[LocalItem]) Echo(value LocalItem) LocalItem",
+            SymbolDisplay.ToDisplayString(importedStructFn, SymbolDisplayFormat.Hover)
+        )
+
+        // A non-placeholder concrete owner (StructBox<int64>) must not be conflated with StructBox[LocalItem].
+        let mismatchedClrStructBox = openClrStructBox.MakeGenericType(resolver.GetCoreType("System.Int64"))
+        let mismatchedEchoMethod = mismatchedClrStructBox.GetMethod("Echo")!!
+        let mismatchedClass = ImportedClassSymbol(mismatchedClrStructBox, nil)
+        let mismatchedFn = ImportedFunctionSymbol("Echo", mismatchedClass, mismatchedEchoMethod, nil, localItem){
+            SignatureReceiverType = structHandleReceiver
+        }
+        Assert.Equal(
+            "func (N5144DisplayStatic.StructBox[int64]) Echo(value LocalItem) LocalItem",
+            SymbolDisplay.ToDisplayString(mismatchedFn, SymbolDisplayFormat.Hover)
+        )
     }
 
     shared {

@@ -2801,6 +2801,9 @@ class ReferenceResolver : IDisposable {
                 ReadAssemblyBytes
             )
 
+            internal func IsExactSharedHostBytes(fullPath string, bytes[]uint8) bool ->
+            SharedHostAssemblyBytes.TryGetValue(fullPath, out var cached) && object.ReferenceEquals(cached, bytes)
+
             internal func GetOrReadSharedReferenceBytes(fullPath string)[]uint8 -> GetOrReadSharedReferenceBytes(
                 fullPath,
                 OpenReadSharedFileStream
@@ -4382,7 +4385,12 @@ class ReferenceResolver : IDisposable {
             string,
             Lazy[ReferenceImageSet?]
         ](StringComparer.Ordinal)
+        private let PureHostImageSetInFlight Dictionary[string, Lazy[ReferenceImageSet?]] = Dictionary[
+            string,
+            Lazy[ReferenceImageSet?]
+        ](StringComparer.Ordinal)
         private let PureHostImageSetOrder Queue[string] = Queue[string]()
+        private var hostImageSetCacheEpoch int64 = 0
         private let RuntimeHostImageSetCache Dictionary[string, WeakReference[ReferenceImageSet]] = Dictionary[
             string,
             WeakReference[ReferenceImageSet]
@@ -4410,10 +4418,17 @@ class ReferenceResolver : IDisposable {
 
         private func ClearHostImageSetCaches() {
             lock HostImageSetCacheGate {
+                hostImageSetCacheEpoch++
                 hostTpaValidatedImages = nil
                 PureHostImageSetCache.Clear()
                 PureHostImageSetOrder.Clear()
                 RuntimeHostImageSetCache.Clear()
+            }
+        }
+
+        internal func GetPureHostImageSetOrderCountForTest() int32 {
+            lock HostImageSetCacheGate {
+                return PureHostImageSetOrder.Count
             }
         }
 
@@ -4521,7 +4536,8 @@ class ReferenceResolver : IDisposable {
                 } else {
                     "D"
                 }
-                if image.Path is {} fullPath && hostTpaSet.Contains(fullPath) {
+                if image.Path is {} fullPath && hostTpaSet.Contains(fullPath) &&
+                    FallbackMetadataAssemblyResolver.IsExactSharedHostBytes(fullPath, image.Bytes) {
                     parts[i] = "$kind:T:$fullPath"
                 } else {
                     parts[
@@ -4541,34 +4557,55 @@ class ReferenceResolver : IDisposable {
             let hostTpaSet = HostTpaPathsSet.Value
             let hasProbeDirectories = runtimeContext != nil && runtimeContext.HasProbeDirectories
             if !hasProbeDirectories && TryBuildPureHostImageSetKey(loaded, hostTpaSet, out var pureKey) {
+                if string.IsNullOrEmpty(pureKey) {
+                    return nil
+                }
                 var lazy Lazy[ReferenceImageSet?]
+                var ownsInFlight = false
+                var epoch int64 = 0
                 lock HostImageSetCacheGate {
-                    if !PureHostImageSetCache.TryGetValue(pureKey, out var existing) {
-                        while PureHostImageSetCache.Count >= MaxPureHostImageSetCacheEntries &&
-                            PureHostImageSetOrder.Count > 0 {
-                            PureHostImageSetCache.Remove(PureHostImageSetOrder.Dequeue())
-                        }
+                    epoch = hostImageSetCacheEpoch
+                    if PureHostImageSetCache.TryGetValue(pureKey, out var existing) {
+                        lazy = existing
+                    } else if PureHostImageSetInFlight.TryGetValue(pureKey, out var existingInFlight) {
+                        lazy = existingInFlight
+                    } else {
                         let createdLazy = Lazy[ReferenceImageSet?](
                             () -> TryBuildHostImageSet(loaded, runtimeContext: nil),
                             LazyThreadSafetyMode.ExecutionAndPublication
                         )
-                        PureHostImageSetCache[pureKey] = createdLazy
-                        PureHostImageSetOrder.Enqueue(pureKey)
+                        PureHostImageSetInFlight[pureKey] = createdLazy
                         lazy = createdLazy
-                    } else {
-                        lazy = existing
+                        ownsInFlight = true
                     }
                 }
-                let result = lazy.Value
-                if result == nil {
-                    lock HostImageSetCacheGate {
-                        if PureHostImageSetCache.TryGetValue(pureKey, out var current) && object.ReferenceEquals(
-                            current,
-                            lazy
-                        ) {
-                            PureHostImageSetCache.Remove(pureKey)
+                var result ReferenceImageSet? = nil
+                try {
+                    result = lazy.Value
+                } finally {
+                    if ownsInFlight {
+                        lock HostImageSetCacheGate {
+                            if PureHostImageSetInFlight.TryGetValue(pureKey, out var current) && object.ReferenceEquals(
+                                current,
+                                lazy
+                            ) {
+                                PureHostImageSetInFlight.Remove(pureKey)
+                            }
+                            if result != nil &&
+                                !result.IsDisposed &&
+                                hostImageSetCacheEpoch == epoch &&
+                                !PureHostImageSetCache.ContainsKey(pureKey) {
+                                while PureHostImageSetCache.Count >= MaxPureHostImageSetCacheEntries &&
+                                    PureHostImageSetOrder.Count > 0 {
+                                    PureHostImageSetCache.Remove(PureHostImageSetOrder.Dequeue())
+                                }
+                                PureHostImageSetCache[pureKey] = lazy
+                                PureHostImageSetOrder.Enqueue(pureKey)
+                            }
                         }
                     }
+                }
+                if result == nil {
                     return nil
                 }
                 isShared = true
@@ -4581,7 +4618,9 @@ class ReferenceResolver : IDisposable {
             let contentKey = BuildHostImageSequenceKey(images, hostTpaSet)
             var inFlight Lazy[ReferenceImageSet?]
             var ownsInFlight = false
+            var runtimeEpoch int64 = 0
             lock HostImageSetCacheGate {
+                runtimeEpoch = hostImageSetCacheEpoch
                 if RuntimeHostImageSetCache.TryGetValue(contentKey, out var weakCached) && weakCached.TryGetTarget(
                     out var cached
                 ) &&
@@ -4611,7 +4650,7 @@ class ReferenceResolver : IDisposable {
                             object.ReferenceEquals(current, inFlight) {
                             RuntimeHostImageSetInFlight.Remove(contentKey)
                         }
-                        if built != nil && !built.IsDisposed {
+                        if built != nil && !built.IsDisposed && hostImageSetCacheEpoch == runtimeEpoch {
                             if RuntimeHostImageSetCache.Count >= MaxRuntimeHostImageSetCacheEntries {
                                 let deadKeys = List[string]()
                                 for pair in RuntimeHostImageSetCache {
@@ -5744,7 +5783,7 @@ class ReferenceResolver : IDisposable {
             }
         }
 
-        private func RegisterAssemblyOriginalPath(assembly Assembly?, path string) {
+        internal func RegisterAssemblyOriginalPath(assembly Assembly?, path string) {
             if assembly == nil || string.IsNullOrEmpty(path) {
                 return
             }
