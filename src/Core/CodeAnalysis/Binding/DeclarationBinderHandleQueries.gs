@@ -1788,7 +1788,10 @@ internal shared class DeclarationBinderHandleQueries {
         return AttrArgConvKind.NotApplicable
     }
 
-    private func TryGetVectorElementTypeForAttr(type TypeSymbol?, @NotNullWhen(true) out elementType TypeSymbol?) bool {
+    internal func TryGetVectorElementTypeForAttr(
+        type TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         switch bare {
             case mdArr is MetadataArrayTypeSymbol when mdArr.IsVector {

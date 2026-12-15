@@ -731,18 +731,19 @@ internal class SlotPlanner {
 
         private func UnwrapDelegateTarget(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
+        private func IsSystemFuncOrActionName(fullName string?) bool -> fullName != nil &&
+            (
+            fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
+                fullName.StartsWith("System.Func`", StringComparison.Ordinal)
+        )
+
         private func IsSystemFuncOrAction(clrType Type) bool {
             let def = if clrType.IsGenericType {
                 clrType.GetGenericTypeDefinition()
             } else {
                 clrType
             }
-            let fullName = def.FullName
-            return fullName != nil &&
-                (
-                fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
-                    fullName.StartsWith("System.Func`", StringComparison.Ordinal)
-            )
+            return IsSystemFuncOrActionName(def.FullName)
         }
 
         private func VisitLambdaWithTarget(lambda BoundFunctionLiteralExpression, targetType TypeSymbol) {
@@ -759,9 +760,21 @@ internal class SlotPlanner {
 
         protected override func VisitConversionExpression(node BoundConversionExpression) {
             if this.quoteDepth == 0 && node.Expression is BoundFunctionLiteralExpression literal {
-                let targetType = UnwrapDelegateTarget(node.Type)
+                let targetType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                    UnwrapDelegateTarget(node.Type)
+                ) ??
+                    UnwrapDelegateTarget(node.Type)
                 if targetType is DelegateTypeSymbol {
                     this.VisitLambdaWithTarget(literal, targetType)
+                } else if MethodBodyHandleQueries.IsHandleBackedDelegateType(targetType) {
+                    let fullName = MetadataSymbolEmitter.GetHandleBackedFullName(targetType)
+                    if fullName == "System.Delegate" ||
+                        fullName == "System.MulticastDelegate" ||
+                        IsSystemFuncOrActionName(fullName) {
+                        this.VisitLambdaWithTarget(literal, literal.FunctionType)
+                    } else {
+                        this.VisitLambdaWithTarget(literal, targetType)
+                    }
                 } else if targetType is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr) {
                     if clr.FullName == "System.Delegate" ||
                         clr.FullName == "System.MulticastDelegate" ||
@@ -796,8 +809,11 @@ internal class SlotPlanner {
             if this.quoteDepth == 0 &&
                 node.Handler is BoundFunctionLiteralExpression literal &&
                 node.EventType is {} eventType {
-                let targetType = UnwrapDelegateTarget(eventType)
-                if targetType is DelegateTypeSymbol ||
+                let targetType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                    UnwrapDelegateTarget(eventType)
+                ) ??
+                    UnwrapDelegateTarget(eventType)
+                if targetType is DelegateTypeSymbol || MethodBodyHandleQueries.IsHandleBackedDelegateType(targetType) ||
                     (targetType is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr)) {
                     this.VisitExpression(node.Receiver)
                     this.VisitLambdaWithTarget(literal, targetType)

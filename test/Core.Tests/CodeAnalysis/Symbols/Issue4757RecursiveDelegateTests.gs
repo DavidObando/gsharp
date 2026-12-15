@@ -6,6 +6,7 @@ package GSharp.Core.Tests.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -383,6 +384,15 @@ func Closed(value D[Outer[int32].Inner]) { }`))
         this.output.WriteLine("single depth=$depth; delegate visits=$visits; expected=$depth")
         Assert.Equal(depth, visits)
         Assert.Equal([]TypeParameterSymbol{actual}, sink)
+        let emitSink = List[TypeParameterSymbol]()
+        var emitVisits = 0
+        LambdaEnclosingTypeParameterCollector.CollectReferencedTypeParameters(
+            nested,
+            emitSink,
+            (_ DelegateTypeSymbol) -> emitVisits++
+        )
+        Assert.Equal(depth, emitVisits)
+        Assert.Equal([]TypeParameterSymbol{actual}, emitSink)
         Assert.True(TypeSymbol.ContainsOuterMethodTypeParameter(nested, ImmutableArray.Create(actual)))
         let unusedFormal = Tp("Unused")
         let repeated = Shell("Repeated")
@@ -407,6 +417,15 @@ func Closed(value D[Outer[int32].Inner]) { }`))
         this.output.WriteLine("repeated/unused depth=$depth; delegate visits=$visits; expected=$depth")
         Assert.Equal(depth, visits)
         Assert.Equal(expected, sink)
+        emitSink.Clear()
+        emitVisits = 0
+        LambdaEnclosingTypeParameterCollector.CollectReferencedTypeParameters(
+            nested,
+            emitSink,
+            (_ DelegateTypeSymbol) -> emitVisits++
+        )
+        Assert.Equal(depth, emitVisits)
+        Assert.Equal(expected, emitSink)
         Assert.False(
             TypeSymbol.AnyTypeParameter(
                 nested,
