@@ -761,9 +761,8 @@ internal class ClosureEmitter {
             )
         }
         LambdaEnclosingTypeParameterCollector.ExpandMetadataConstraintDependencies(metadataTypeParameters)
-        enclosingRefSink.AddRange(metadataTypeParameters)
         var origTPs = SynthesizedClosureReifier
-            .CollectOrdered(enclosingRefSink)
+            .CollectOrdered(metadataTypeParameters)
             .Where(
             (tp TypeParameterSymbol) -> excludedTypeParameters.IsDefaultOrEmpty || !excludedTypeParameters.Contains(tp)
         )

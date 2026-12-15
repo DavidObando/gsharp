@@ -809,6 +809,132 @@ class BadTarget {}
     }
 
     @Fact
+    func ClosureEmitter_NestedGenericMethod_And_LocalFunction_TieOrdinalOrder_ByteIdentical_Mlc_Handles() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace TieOrd5144 {\n" +
+                "    public delegate int Phantom<T>(int value);\n" +
+                "}\n",
+            assemblyName: "TieOrd5144Lib"
+        )
+        using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let extMod = set.Modules.Single((m MetadataModule) -> m.Identity.Name == "TieOrd5144Lib")
+        let phantomDef = RequireType(extMod, "TieOrd5144.Phantom`1")
+        Assert.True(resolver.TryResolveType("TieOrd5144.Phantom`1", out var clrPhantomOpen))
+        Assert.True(resolver.TryResolveType("System.Object", out var clrObject))
+
+        let emitWithPhantom = func (useHandleBacked bool)[]uint8 {
+            let outerT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+                IsMethodTypeParameter = true
+            }
+            let innerU = TypeParameterSymbol("U", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+                IsMethodTypeParameter = true
+            }
+            let phantomOfT TypeSymbol = if useHandleBacked {
+                let ctx = CompilationImportContext(set)
+                let sym = ctx.GetConstructed(phantomDef, ImmutableArray.Create[TypeSymbol](outerT))
+                Assert.Null(sym.ClrType)
+                sym
+            } else {
+                let sym = ImportedTypeSymbol.GetConstructed(
+                    clrPhantomOpen.MakeGenericType(clrObject),
+                    clrPhantomOpen,
+                    ImmutableArray.Create[TypeSymbol](outerT)
+                )
+                Assert.NotNull(sym.ClrType)
+                sym
+            }
+
+            let pkg = PackageSymbol("TieOrdConsumer5144", declaration: nil)
+            let hostClass = StructSymbol(
+                "Host",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                "TieOrdConsumer5144",
+                false,
+                false,
+                true,
+                ImmutableArray[ParameterSymbol].Empty,
+                false,
+                nil
+            )
+            let pPhantom = ParameterSymbol("p", phantomOfT)
+            let pU = ParameterSymbol("u", innerU)
+            let lambdaSym = FunctionSymbol("<lambda_tie>", ImmutableArray.Create(pPhantom, pU), innerU, $package: pkg){
+                LexicalEnclosingType = hostClass
+            }
+            let lambdaFnType = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](phantomOfT, innerU), innerU)
+            let lambdaBody = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, BoundVariableExpression(nil, pU)))
+            )
+            let lambdaLit = BoundFunctionLiteralExpression(
+                nil,
+                lambdaSym,
+                lambdaFnType,
+                lambdaBody,
+                ImmutableArray[VariableSymbol].Empty
+            )
+            let outerMethod = FunctionSymbol(
+                "Run",
+                ImmutableArray[ParameterSymbol].Empty,
+                lambdaFnType,
+                declaration: nil,
+                $package: pkg,
+                accessibility: Accessibility.Public,
+                receiverType: cast[TypeSymbol](hostClass)
+            ){TypeParameters = ImmutableArray.Create(outerT, innerU)}
+            hostClass.SetMethods(ImmutableArray.Create(outerMethod))
+
+            let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+            functions[outerMethod] = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, lambdaLit))
+            )
+            let program = BoundProgram(
+                pkg,
+                ImmutableArray.Create(pkg),
+                ImmutableArray[Diagnostic].Empty,
+                functions.ToImmutableDictionary(),
+                entryPoint: nil,
+                statement: BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+                structs: ImmutableArray.Create(hostClass),
+                interfaces: ImmutableArray[InterfaceSymbol].Empty
+            )
+            using let ms = MemoryStream()
+            ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: "TieOrdConsumer5144")
+            return ms.ToArray()
+        }
+
+        let mlcBytes = emitWithPhantom(false)
+        let handlesBytes = emitWithPhantom(true)
+
+        let readLambdaHostGenericParamNames = func (peBytes[]uint8) List[string] {
+            using let pe = PEReader(MemoryStream(peBytes))
+            let reader = pe.GetMetadataReader()
+            for th in reader.TypeDefinitions {
+                let td = reader.GetTypeDefinition(th)
+                if reader.GetString(td.Name).StartsWith("<lambda_host_", StringComparison.Ordinal) {
+                    let names = List[string]()
+                    for gph in td.GetGenericParameters() {
+                        names.Add(reader.GetString(reader.GetGenericParameter(gph).Name))
+                    }
+                    return names
+                }
+            }
+            return List[string]()
+        }
+
+        Assert.Equal([]string{"T", "U"}, readLambdaHostGenericParamNames(mlcBytes))
+        Assert.Equal([]string{"T", "U"}, readLambdaHostGenericParamNames(handlesBytes))
+        Assert.Equal(mlcBytes, handlesBytes)
+    }
+
+    @Fact
     func PureHandleBacked_UserDeclaredAttribute_HandleBackedEnumParam_AcceptsLegacyImportedEnumArg_AcrossAllThreePaths() {
         using let fixture = CSharpFixture(
             "#nullable enable\n" +
@@ -833,6 +959,8 @@ class BadTarget {}
         let nestedKindDef = RequireType(extMod, "MixedEnum5144.Outer`1+Kind")
         let nestedKindOfInt = set.GetConstructed(nestedKindDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
         let nestedKindOfIntVec = set.GetArray(nestedKindOfInt)
+        let nestedKindOfStr = set.GetConstructed(nestedKindDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let nestedKindOfStrVec = set.GetArray(nestedKindOfStr)
 
         Assert.True(resolver.TryResolveType("MixedEnum5144.ExtKind", out var clrExtKind))
         Assert.True(resolver.TryResolveType("MixedEnum5144.Outer`1+Kind", out var clrNestedKindOpen))
@@ -955,6 +1083,41 @@ class BadTarget {}
             "MixedNestedRejectTypedNull5144",
             nestedKindOfIntVec,
             BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(legacyNestedStrVec), annotationSyntax)
+        )
+
+        // Reverse mixed representation: legacy ImportedTypeSymbol array parameter with
+        // handle-backed typed-null argument (accepts matching enum, rejects mismatched nested enum).
+        AssertUserAttributeAcceptsMixedEnumAndNamedMember(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "ReverseMixedExtTypedNull5144",
+            legacyExtKindVec,
+            BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(extKindVec), annotationSyntax),
+            BoundAttributeArgument(
+                "KindField",
+                nil,
+                NullableTypeSymbol.Get(extKindVec),
+                annotationSyntax,
+                isMemberAssignment: true
+            )
+        )
+        AssertUserAttributeAcceptsMixedEnumAndNamedMember(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "ReverseMixedNestedTypedNull5144",
+            legacyNestedIntVec,
+            BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(nestedKindOfIntVec), annotationSyntax),
+            nil
+        )
+        AssertUserAttributeRejectsIncompatibleNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "ReverseMixedNestedRejectTypedNull5144",
+            legacyNestedIntVec,
+            BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(nestedKindOfStrVec), annotationSyntax)
         )
     }
 

@@ -4112,9 +4112,22 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.NotApplicable
                 }
             }
-            if GetOneDimensionalArrayElementType(unwrappedSupplied) is EnumSymbol ||
-                TryGetHandleBackedEnumDefinition(GetOneDimensionalArrayElementType(unwrappedSupplied), out _) {
+            let suppliedArrayElement = GetOneDimensionalArrayElementType(unwrappedSupplied)
+            if suppliedArrayElement is EnumSymbol {
                 return AttributeArgumentConversionKind.NotApplicable
+            }
+            if TryGetHandleBackedEnumDefinition(suppliedArrayElement, out _) {
+                return if paramType.IsArray && paramType.GetArrayRank() == 1 &&
+                    paramType.GetElementType() is {} paramElement && paramElement.IsEnumSafe() &&
+                    DeclarationBinderHandleQueries.MatchesReflectionType(
+                    suppliedArrayElement,
+                    paramElement,
+                    references: nil
+                ) {
+                    AttributeArgumentConversionKind.Exact
+                } else {
+                    AttributeArgumentConversionKind.NotApplicable
+                }
             }
             if IsObjectArrayType(paramType) {
                 if !TryGetAttributeEffectiveClrType(
