@@ -10,6 +10,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata.Ecma335
 
 internal enum StructuralProjectionConstructionKind {
     UserDefault,
@@ -193,13 +194,14 @@ internal class StructuralProjectionSourceMember {
 
 internal shared class StructuralProjectionPlanner {
     private let PublicInstance BindingFlags = BindingFlags.Public | BindingFlags.Instance
-    func CanProject(source TypeSymbol?, target TypeSymbol?) bool -> TryCreate(
+    func CanProject(source TypeSymbol?, target TypeSymbol?, references ReferenceResolver? = nil) bool -> TryCreate(
         source,
         target,
         strict: true,
         explicitMemberNames: nil,
         out _,
-        out _
+        out _,
+        references
     )
 
     func TryCreate(
@@ -208,7 +210,8 @@ internal shared class StructuralProjectionPlanner {
         strict bool,
         explicitMemberNames ISet[string]?,
         out plan StructuralProjectionPlan?,
-        out failure string?
+        out failure string?,
+        references ReferenceResolver? = nil
     ) bool {
         plan = nil
         failure = nil
@@ -227,9 +230,9 @@ internal shared class StructuralProjectionPlanner {
             target is TypeParameterSymbol {
             return false
         }
-        let sourceMembers = CollectSourceMembers(source)
+        let sourceMembers = CollectSourceMembers(source, references)
         if IsDistinctConstructionOfTheSameClrGeneric(source, target) &&
-            !MemberSurfaceCarriesTheDifference(sourceMembers, target) {
+            !MemberSurfaceCarriesTheDifference(sourceMembers, target, references) {
             failure = "Type '$target' is another construction of the same generic type as '$source', and the two expose an identical public member surface, so a projection between them would silently discard the state the type argument names."
             return false
         }
@@ -245,11 +248,11 @@ internal shared class StructuralProjectionPlanner {
             return false
         }
         // Imported record aggregates describe metadata, not constructors emitted by this compilation.
-        if target is StructSymbol{IsClass: true} && ImportedTypeSymbol.TryCreateSemanticAggregate(
-            target.ClrType,
-            nil,
-            out _
-        ) {
+        if target is StructSymbol{IsClass: true} targetStruct && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            targetStruct,
+            out var targetClr
+        ) &&
+            ImportedTypeSymbol.TryCreateSemanticAggregate(targetClr, nil, out _) {
             return TryCreateClrTargetPlan(
                 source,
                 target,
@@ -257,7 +260,8 @@ internal shared class StructuralProjectionPlanner {
                 strict,
                 explicitMemberNames,
                 out plan,
-                out failure
+                out failure,
+                references
             )
         }
         return if target is StructSymbol userTarget {
@@ -271,7 +275,16 @@ internal shared class StructuralProjectionPlanner {
                 out failure
             )
         } else {
-            TryCreateClrTargetPlan(source, target, sourceMembers, strict, explicitMemberNames, out plan, out failure)
+            TryCreateClrTargetPlan(
+                source,
+                target,
+                sourceMembers,
+                strict,
+                explicitMemberNames,
+                out plan,
+                out failure,
+                references
+            )
         }
     }
 
@@ -476,12 +489,36 @@ internal shared class StructuralProjectionPlanner {
         strict bool,
         explicitNames ISet[string]?,
         out plan StructuralProjectionPlan?,
-        out failure string?
+        out failure string?,
+        references ReferenceResolver? = nil
     ) bool {
         plan = nil
         failure = nil
-        let clrType Type? = target.ClrType
-        if clrType == nil || clrType.IsInterface || clrType.IsAbstract || clrType.ContainsGenericParameters {
+        let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(target, references)
+        if clrType == nil {
+            if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                target,
+                out var tgtDef,
+                out var tgtArgs,
+                out var tgtImageSet
+            ) {
+                return TryCreateMetadataTargetPlan(
+                    source,
+                    target,
+                    tgtDef,
+                    tgtArgs,
+                    tgtImageSet,
+                    sourceMembers,
+                    strict,
+                    explicitNames,
+                    out plan,
+                    out failure,
+                    references
+                )
+            }
+            return false
+        }
+        if clrType.IsInterface || clrType.IsAbstract || clrType.ContainsGenericParameters {
             return false
         }
         var constructor ConstructorInfo? = nil
@@ -522,7 +559,7 @@ internal shared class StructuralProjectionPlanner {
             if constructor == nil {
                 for candidate in constructors {
                     let candidateParameters = candidate.GetParameters()
-                    if !ParametersCanBeSupplied(candidateParameters, sourceMembers, explicitNames) {
+                    if !ParametersCanBeSupplied(target, candidate, candidateParameters, sourceMembers, explicitNames) {
                         continue
                     }
                     if constructor != nil {
@@ -538,7 +575,7 @@ internal shared class StructuralProjectionPlanner {
             if constructor == nil {
                 for candidate in constructors {
                     let candidateParameters = candidate.GetParameters()
-                    if !ParametersCanBeSupplied(candidateParameters, sourceMembers, explicitNames) {
+                    if !ParametersCanBeSupplied(target, candidate, candidateParameters, sourceMembers, explicitNames) {
                         continue
                     }
                     if constructor != nil {
@@ -699,18 +736,21 @@ internal shared class StructuralProjectionPlanner {
     }
 
     private func ParametersCanBeSupplied(
+        target TypeSymbol,
+        constructor ConstructorInfo,
         parameters[]ParameterInfo,
         sourceMembers Dictionary[string, StructuralProjectionSourceMember],
         explicitNames ISet[string]?
     ) bool {
-        for parameter in parameters {
+        for var i = 0; i < parameters.Length; i++ {
+            let parameter = parameters[i]
             if string.IsNullOrEmpty(parameter.Name) {
                 return false
             }
             if explicitNames?.Contains(parameter.Name!!) == true {
                 continue
             }
-            let targetType = ClrNullability.GetParameterTypeSymbol(parameter)
+            let targetType = MemberLookup.GetClrMethodParameterTypeSymbol(target, constructor, i)
             if !sourceMembers.TryGetValue(parameter.Name!!, out var source) ||
                 !HasImplicitMemberConversion(source.Type, targetType) {
                 if !parameter.IsOptional {
@@ -783,49 +823,8 @@ internal shared class StructuralProjectionPlanner {
     /// @param source The projection source type.
     /// @param target The projection target type.
     /// @returns `true` when the pair must not project.
-    private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool {
-        let sourceClr Type? = source.ClrType
-        let targetClr Type? = target.ClrType
-        if sourceClr == nil ||
-            targetClr == nil ||
-            !sourceClr.IsGenericType ||
-            !targetClr.IsGenericType ||
-            sourceClr.IsGenericTypeDefinition ||
-            targetClr.IsGenericTypeDefinition {
-            return false
-        }
-        // Guard test #835: reference identity is forbidden for CLR types that
-        // may have come from a MetadataLoadContext.
-        if sourceClr.IsSameAs(targetClr) {
-            return false
-        }
-        if HasErasedTypeArgument(source) || HasErasedTypeArgument(target) {
-            return false
-        }
-        return SafeGetGenericTypeDefinition(sourceClr).IsSameAs(SafeGetGenericTypeDefinition(targetClr))
-    }
-
-    /// Issue #4014: true when [`type`](paramref) is a constructed generic
-    /// carrying a SYMBOLIC type argument that its (cref:TypeSymbol.ClrType)
-    /// cannot represent — an argument with no CLR identity of its own while
-    /// binding (a same-compilation class, struct or enum). The container's
-    /// `ClrType` is then an ADR-0004 erasure surrogate rather than the
-    /// type the source actually denotes, so comparing closed CLR types across
-    /// such a pair compares surrogates. Recursive, so a nested
-    /// `List[List[Mode]]` is caught too.
-    /// @param type The candidate constructed generic.
-    /// @returns `true` when an erased argument is present.
-    private func HasErasedTypeArgument(type TypeSymbol) bool {
-        if type is not ImportedTypeSymbol imported || imported.TypeArguments.IsDefaultOrEmpty {
-            return false
-        }
-        for argument in imported.TypeArguments {
-            if argument.ClrType == nil || HasErasedTypeArgument(argument) {
-                return true
-            }
-        }
-        return false
-    }
+    private func IsDistinctConstructionOfTheSameClrGeneric(source TypeSymbol, target TypeSymbol) bool ->
+    BindingAuxHandleQueries.IsDistinctConstructionOfSameImportedGeneric(source, target)
 
     /// Issue #4014, Copilot review on PR #4029: true when the two
     /// constructions' public member surfaces THEMSELVES differ — i.e. at least
@@ -860,9 +859,10 @@ internal shared class StructuralProjectionPlanner {
     /// @returns `true` when the difference is visible in the surface.
     private func MemberSurfaceCarriesTheDifference(
         sourceMembers Dictionary[string, StructuralProjectionSourceMember],
-        target TypeSymbol
+        target TypeSymbol,
+        references ReferenceResolver? = nil
     ) bool {
-        let targetMembers = CollectSourceMembers(target)
+        let targetMembers = CollectSourceMembers(target, references)
         for (name, sourceMember) in sourceMembers {
             if !targetMembers.TryGetValue(name, out var targetMember) {
                 continue
@@ -875,6 +875,302 @@ internal shared class StructuralProjectionPlanner {
             }
         }
         return false
+    }
+
+    private func TryCreateMetadataTargetPlan(
+        source TypeSymbol,
+        target TypeSymbol,
+        tgtDef MetadataTypeSymbol,
+        tgtArgs ImmutableArray[TypeSymbol],
+        imageSet ReferenceImageSet,
+        sourceMembers Dictionary[string, StructuralProjectionSourceMember],
+        strict bool,
+        explicitNames ISet[string]?,
+        out plan StructuralProjectionPlan?,
+        out failure string?,
+        references ReferenceResolver? = nil
+    ) bool {
+        plan = nil
+        failure = nil
+        if tgtDef.IsInterface ||
+            (tgtDef.Attributes & TypeAttributes.Abstract) != 0 ||
+            (!tgtDef.GenericParameters.IsEmpty && tgtArgs.Length != tgtDef.GenericParameters.Length) ||
+            ConversionMetadataHelpers.ContainsOpenGenericParameters(target) {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, target)
+        let openTargetClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+            tgtDef,
+            references,
+            out var resolvedOpenTargetClr
+        ) {
+            resolvedOpenTargetClr
+        } else {
+            nil
+        }
+        var parameterlessCtor MetadataMethodSymbol? = nil
+        let publicCtors = List[MetadataMethodSymbol]()
+        for ctor in tgtDef.Constructors {
+            if (ctor.Flags & MethodAttributes.Static) != 0 ||
+                (ctor.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            publicCtors.Add(ctor)
+            if ctor.Signature.Parameters.IsEmpty && parameterlessCtor == nil {
+                parameterlessCtor = ctor
+            }
+        }
+        var selectedCtor MetadataMethodSymbol? = parameterlessCtor
+        var selectedCtorParams ImmutableArray[MetadataParameter] = ImmutableArray[MetadataParameter].Empty
+        if selectedCtor == nil {
+            for candidate in publicCtors {
+                let (_, candidateParams) = MetadataNullability.ApplyMethodSignature(candidate, tgtArgs, context)
+                if !MetadataParametersCanBeSupplied(candidateParams, sourceMembers, explicitNames) {
+                    continue
+                }
+                if selectedCtor != nil {
+                    failure = "Type '$target' has more than one applicable public constructor."
+                    return false
+                }
+                selectedCtor = candidate
+                selectedCtorParams = candidateParams
+            }
+        }
+        if !tgtDef.Kinds.IsValueType && selectedCtor == nil {
+            failure = "Type '$target' has no applicable public constructor."
+            return false
+        }
+        let resolvedClrCtor ConstructorInfo? = if selectedCtor != nil && openTargetClr != nil {
+            FindReflectionConstructorByToken(openTargetClr, MetadataTokens.GetToken(selectedCtor.Handle))
+        } else {
+            nil
+        }
+        let resolvedClrCtorParams = resolvedClrCtor?.GetParameters() ?? Array.Empty[ParameterInfo]()
+        let constructorSlots = ImmutableArray.CreateBuilder[StructuralProjectionSlot]()
+        let targetNames = HashSet[string](StringComparer.Ordinal)
+        if selectedCtor != nil {
+            let ctorParams = if selectedCtorParams.IsEmpty && !selectedCtor.Signature.Parameters.IsEmpty {
+                MetadataNullability.ApplyMethodSignature(selectedCtor, tgtArgs, context).Parameters
+            } else {
+                selectedCtorParams
+            }
+            for var paramIndex = 0; paramIndex < ctorParams.Length; paramIndex++ {
+                let param = ctorParams[paramIndex]
+                if string.IsNullOrEmpty(param.Name) {
+                    failure = "Type '$target' has a constructor parameter without a name."
+                    return false
+                }
+                let paramType = param.Type
+                targetNames.Add(param.Name)
+                if explicitNames?.Contains(param.Name) != true && !sourceMembers.ContainsKey(param.Name) &&
+                    param.IsOptional {
+                    let clrDefaultParam ParameterInfo? = if paramIndex < resolvedClrCtorParams.Length {
+                        resolvedClrCtorParams[paramIndex]
+                    } else {
+                        nil
+                    }
+                    constructorSlots.Add(
+                        StructuralProjectionSlot(
+                            param.Name,
+                            paramType,
+                            source: nil,
+                            clrDefaultParameter: clrDefaultParam
+                        )
+                    )
+                    continue
+                }
+                if !TryCreateSlot(
+                    param.Name,
+                    paramType,
+                    sourceMembers,
+                    explicitNames,
+                    required: true,
+                    out var slot,
+                    out failure
+                ) ||
+                    slot is not{} resolvedSlot {
+                    return false
+                }
+                constructorSlots.Add(resolvedSlot)
+            }
+        }
+        let initializerSlots = ImmutableArray.CreateBuilder[StructuralProjectionSlot]()
+        let visited = HashSet[MetadataTypeSymbol]()
+        var curDef MetadataTypeSymbol? = tgtDef
+        var curArgs = tgtArgs
+        for var depth = 0; curDef != nil && depth < 64; depth++ {
+            if !visited.Add(curDef) {
+                break
+            }
+            let curOpenClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                curDef,
+                references,
+                out var resolvedCurOpen
+            ) {
+                resolvedCurOpen
+            } else {
+                nil
+            }
+            for propSym in curDef.Properties {
+                if !propSym.Signature.Parameters.IsEmpty || propSym.Setter.IsNil {
+                    continue
+                }
+                let setterMethod = curDef.Module.GetMethodSymbol(propSym.Setter)
+                if (setterMethod.Flags & MethodAttributes.Static) != 0 ||
+                    (setterMethod.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                    continue
+                }
+                if !targetNames.Add(propSym.Name) {
+                    continue
+                }
+                let propType = MetadataNullability.ApplyPropertyType(propSym, curArgs, context)
+                if !TryCreateSlot(
+                    propSym.Name,
+                    propType,
+                    sourceMembers,
+                    explicitNames,
+                    strict,
+                    out var slot,
+                    out failure
+                ) {
+                    return false
+                }
+                if slot != nil {
+                    let clrProp MemberInfo? = if curOpenClr != nil {
+                        FindReflectionPropertyByToken(curOpenClr, MetadataTokens.GetToken(propSym.Handle))
+                    } else {
+                        nil
+                    }
+                    initializerSlots.Add(
+                        StructuralProjectionSlot(slot.Name, slot.TargetType, slot.Source, targetClrMember: clrProp)
+                    )
+                }
+            }
+            for fieldSym in curDef.Fields {
+                if (fieldSym.Flags & FieldAttributes.Static) != 0 ||
+                    (fieldSym.Flags & FieldAttributes.Literal) != 0 ||
+                    (fieldSym.Flags & FieldAttributes.InitOnly) != 0 ||
+                    (fieldSym.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
+                    continue
+                }
+                if !targetNames.Add(fieldSym.Name) {
+                    continue
+                }
+                let fieldType = MetadataNullability.ApplyFieldType(fieldSym, curArgs, context)
+                if !TryCreateSlot(
+                    fieldSym.Name,
+                    fieldType,
+                    sourceMembers,
+                    explicitNames,
+                    strict,
+                    out var slot,
+                    out failure
+                ) {
+                    return false
+                }
+                if slot != nil {
+                    let clrField MemberInfo? = if curOpenClr != nil {
+                        FindReflectionFieldByToken(curOpenClr, MetadataTokens.GetToken(fieldSym.Handle))
+                    } else {
+                        nil
+                    }
+                    initializerSlots.Add(
+                        StructuralProjectionSlot(slot.Name, slot.TargetType, slot.Source, targetClrMember: clrField)
+                    )
+                }
+            }
+            if curDef.BaseType is not{} baseSym {
+                break
+            }
+            let substitutedBase = MetadataTypeSubstitution.Substitute(
+                imageSet,
+                baseSym,
+                MetadataTypeMap.ForType(curDef, curArgs),
+                context
+            )
+            if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                substitutedBase,
+                out var nextDef,
+                out var nextArgs,
+                out _
+            ) {
+                curDef = nextDef
+                curArgs = nextArgs
+            } else {
+                break
+            }
+        }
+        let constructionKind = if selectedCtor != nil {
+            StructuralProjectionConstructionKind.ClrConstructor
+        } else {
+            StructuralProjectionConstructionKind.ClrDefaultValue
+        }
+        plan = StructuralProjectionPlan(
+            source,
+            target,
+            StructuralProjectionConstruction(constructionKind, clrConstructor: resolvedClrCtor),
+            constructorSlots.ToImmutable(),
+            initializerSlots.ToImmutable()
+        )
+        return HasMappedSlot(plan!!, explicitNames)
+    }
+
+    private func FindReflectionConstructorByToken(openClr Type, metadataToken int32) ConstructorInfo? {
+        for ctor in ClrTypeUtilities.SafeGetConstructors(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if ctor.MetadataToken == metadataToken {
+                    return ctor
+                }
+            } catch (Exception) { }
+        }
+        return nil
+    }
+
+    private func FindReflectionPropertyByToken(openClr Type, metadataToken int32) PropertyInfo? {
+        for propInfo in ClrTypeUtilities.SafeGetProperties(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if propInfo.MetadataToken == metadataToken {
+                    return propInfo
+                }
+            } catch (Exception) { }
+        }
+        return nil
+    }
+
+    private func FindReflectionFieldByToken(openClr Type, metadataToken int32) FieldInfo? {
+        for fieldInfo in ClrTypeUtilities.SafeGetFields(openClr, PublicInstance | BindingFlags.DeclaredOnly) {
+            try {
+                if fieldInfo.MetadataToken == metadataToken {
+                    return fieldInfo
+                }
+            } catch (Exception) { }
+        }
+        return nil
+    }
+
+    private func MetadataParametersCanBeSupplied(
+        parameters ImmutableArray[MetadataParameter],
+        sourceMembers Dictionary[string, StructuralProjectionSourceMember],
+        explicitNames ISet[string]?
+    ) bool {
+        if parameters.IsEmpty {
+            return true
+        }
+        for parameter in parameters {
+            if string.IsNullOrEmpty(parameter.Name) {
+                return false
+            }
+            if explicitNames?.Contains(parameter.Name) == true {
+                continue
+            }
+            if !sourceMembers.TryGetValue(parameter.Name, out var source) ||
+                !HasImplicitMemberConversion(source.Type, parameter.Type) {
+                if !parameter.IsOptional {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private func SafeGetGenericTypeDefinition(type Type) Type? {
@@ -891,20 +1187,13 @@ internal shared class StructuralProjectionPlanner {
         if type is StructSymbol aggregate {
             return !aggregate.IsInline && !aggregate.IsRefStruct
         }
-        if !(type is ImportedTypeSymbol) {
-            return false
-        }
-        let clrType Type? = type.ClrType
-        return clrType != nil && !clrType.IsSameAs(typeof(object)) && !clrType.IsSameAs(typeof(string)) &&
-            !clrType.IsPrimitive &&
-            !clrType.IsEnum &&
-            !clrType.IsArray &&
-            !clrType.IsPointer &&
-            !clrType.IsByRefLike &&
-            !ClrTypeUtilities.IsDelegateType(clrType)
+        return BindingAuxHandleQueries.IsProjectionImportedObjectType(type)
     }
 
-    private func CollectSourceMembers(source TypeSymbol) Dictionary[string, StructuralProjectionSourceMember] {
+    private func CollectSourceMembers(source TypeSymbol, references ReferenceResolver? = nil) Dictionary[
+        string,
+        StructuralProjectionSourceMember
+    ] {
         let result = Dictionary[string, StructuralProjectionSourceMember](StringComparer.Ordinal)
         if source is StructSymbol structSource {
             for current in structSource.GetHierarchy() {
@@ -964,8 +1253,100 @@ internal shared class StructuralProjectionPlanner {
             }
             return result
         }
-        let clrType Type? = source.ClrType
+        let clrType Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(source, references)
         if clrType == nil {
+            if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                source,
+                out var srcDef,
+                out var srcArgs,
+                out var srcImageSet
+            ) {
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(srcImageSet, source)
+                let visited = HashSet[MetadataTypeSymbol]()
+                var curDef MetadataTypeSymbol? = srcDef
+                var curArgs = srcArgs
+                for var depth = 0; curDef != nil && depth < 64; depth++ {
+                    if !visited.Add(curDef) {
+                        break
+                    }
+                    let curOpenClr Type? = if MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+                        curDef,
+                        references,
+                        out var resolvedCurOpen
+                    ) {
+                        resolvedCurOpen
+                    } else {
+                        nil
+                    }
+                    for propSym in curDef.Properties {
+                        if !propSym.Signature.Parameters.IsEmpty || propSym.Getter.IsNil {
+                            continue
+                        }
+                        let getterMethod = curDef.Module.GetMethodSymbol(propSym.Getter)
+                        if (getterMethod.Flags & MethodAttributes.Static) != 0 ||
+                            (getterMethod.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                            continue
+                        }
+                        if !result.ContainsKey(propSym.Name) {
+                            let clrProp MemberInfo? = if curOpenClr != nil {
+                                FindReflectionPropertyByToken(curOpenClr, MetadataTokens.GetToken(propSym.Handle))
+                            } else {
+                                nil
+                            }
+                            result.Add(
+                                propSym.Name,
+                                StructuralProjectionSourceMember(
+                                    propSym.Name,
+                                    MetadataNullability.ApplyPropertyType(propSym, curArgs, context),
+                                    clrMember: clrProp
+                                )
+                            )
+                        }
+                    }
+                    for fieldSym in curDef.Fields {
+                        if (fieldSym.Flags & FieldAttributes.Static) != 0 ||
+                            (fieldSym.Flags & FieldAttributes.Literal) != 0 ||
+                            (fieldSym.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
+                            continue
+                        }
+                        if !result.ContainsKey(fieldSym.Name) {
+                            let clrField MemberInfo? = if curOpenClr != nil {
+                                FindReflectionFieldByToken(curOpenClr, MetadataTokens.GetToken(fieldSym.Handle))
+                            } else {
+                                nil
+                            }
+                            result.Add(
+                                fieldSym.Name,
+                                StructuralProjectionSourceMember(
+                                    fieldSym.Name,
+                                    MetadataNullability.ApplyFieldType(fieldSym, curArgs, context),
+                                    clrMember: clrField
+                                )
+                            )
+                        }
+                    }
+                    if curDef.BaseType is not{} baseSym {
+                        break
+                    }
+                    let substitutedBase = MetadataTypeSubstitution.Substitute(
+                        srcImageSet,
+                        baseSym,
+                        MetadataTypeMap.ForType(curDef, curArgs),
+                        context
+                    )
+                    if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                        substitutedBase,
+                        out var nextDef,
+                        out var nextArgs,
+                        out _
+                    ) {
+                        curDef = nextDef
+                        curArgs = nextArgs
+                    } else {
+                        break
+                    }
+                }
+            }
             return result
         }
         for property in ClrTypeUtilities.SafeGetProperties(clrType, PublicInstance) {

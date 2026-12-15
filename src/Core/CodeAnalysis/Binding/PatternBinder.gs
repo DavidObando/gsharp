@@ -349,7 +349,7 @@ internal class PatternBinder {
     ) BoundPattern {
         var expression = bindExpression(syntax.Expression)
         expressionResolved = !(expression is BoundErrorExpression) && expression.Type != TypeSymbol.Error
-        if ByteStringTypes.IsDefinition(expression.Type.ClrType) {
+        if BindingAuxHandleQueries.IsByteStringType(expression.Type) {
             Diagnostics.ReportSwitchCaseValueNotConstant(syntax.Expression.Location)
             let error = BoundErrorExpression(syntax)
             error.KeepOperands(expression)
@@ -861,10 +861,14 @@ internal class PatternBinder {
                 }
             }
             let importedBase = TypeMemberModel.GetNearestImportedBase(structType)
-            if importedBase?.ClrType != nil &&
+            if importedBase != nil && BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                importedBase,
+                binderCtx.References,
+                out var importedBaseClr
+            ) &&
                 TryBindClrPropertyPatternMember(
                 importedBase,
-                importedBase.ClrType,
+                importedBaseClr,
                 syntax,
                 bindingContext,
                 preferTypeNames,
@@ -924,7 +928,11 @@ internal class PatternBinder {
                     return true
                 }
             }
-        } else if lookupType.ClrType is Type clrType &&
+        } else if BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            lookupType,
+            binderCtx.References,
+            out var clrType
+        ) &&
             TryBindClrPropertyPatternMember(
             lookupType,
             clrType,
@@ -935,8 +943,11 @@ internal class PatternBinder {
         ) {
             return true
         }
-        let directClrType Type? = lookupType.ClrType
-        if directClrType != nil &&
+        if BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            lookupType,
+            binderCtx.References,
+            out var directClrType
+        ) &&
             TryBindClrPropertyPatternMember(
             lookupType,
             directClrType,
@@ -1214,8 +1225,16 @@ internal class PatternBinder {
         // only about the underlying imported construction.
         let indexableSource = discriminantType.StripNullabilityAnnotation()
         if elementType == TypeSymbol.Error &&
-            indexableSource is ImportedTypeSymbol importedIndexable &&
-            importedIndexable.ClrType is Type indexableClr {
+            (
+            indexableSource is ImportedTypeSymbol ||
+                indexableSource is MetadataTypeSymbol ||
+                indexableSource is ConstructedMetadataTypeSymbol
+        ) &&
+            BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+            indexableSource,
+            binderCtx.References,
+            out var indexableClr
+        ) {
             let length PropertyInfo? = FindIntGetter(indexableClr, "Length") ?? FindIntGetter(indexableClr, "Count")
             let indexer PropertyInfo? = indexableClr.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(
@@ -1225,8 +1244,10 @@ internal class PatternBinder {
             if length != nil && indexer != nil {
                 elementType = if NativeSliceTypes.TryGetElement(discriminantType, out var nativeElement, out _) {
                     nativeElement
-                } else {
+                } else if indexableSource is ImportedTypeSymbol importedIndexable {
                     ExpressionBinder.MapErasedIndexerElementType(importedIndexable, indexer)
+                } else {
+                    MemberLookup.GetClrPropertyTypeSymbol(indexableSource, indexer)
                 }
                 if elementType is ByRefTypeSymbol byRefElement {
                     elementType = byRefElement.PointeeType
@@ -1497,7 +1518,7 @@ internal class PatternBinder {
             if type is InterfaceSymbol {
                 return true
             }
-            return type.ClrType is {IsValueType: false}
+            return BindingAuxHandleQueries.IsImportedReferenceType(type)
         }
 
         // Issue #1157: extract a compile-time constant INTEGER literal value from a
@@ -1565,7 +1586,7 @@ internal class PatternBinder {
             if type is StructSymbol || type is InterfaceSymbol || type is TupleTypeSymbol {
                 return true
             }
-            return type.ClrType is Type clrType && !clrType.IsPrimitive && !clrType.IsEnum
+            return BindingAuxHandleQueries.SupportsImportedPropertyPattern(type)
         }
 
         // Issue #1887: resolve a tuple's synthetic Item1..ItemN field by name so a

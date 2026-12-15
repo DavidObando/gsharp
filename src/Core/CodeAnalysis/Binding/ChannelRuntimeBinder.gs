@@ -190,23 +190,8 @@ internal class ChannelRuntimeBinder {
     /// @param type The operand's type.
     /// @param element The element the operand yields.
     /// @returns `true` when the operand is selectable.
-    func TryGetSelectableElement(type TypeSymbol?, @NotNullWhen(true) out element TypeSymbol?) bool {
-        element = nil
-        if type?.ClrType is not{} clr {
-            return false
-        }
-        for candidate in clr.GetInterfaces() {
-            if candidate.IsGenericType && candidate.GetGenericTypeDefinition()
-                .FullName == "Gsharp.Concurrency.ISelectable`1" {
-                element = TypeSymbol.FromClrTypeWithoutNullability(
-                    candidate.GetGenericArguments()[0],
-                    NullabilityFreeReason.TypeStructure
-                )
-                return true
-            }
-        }
-        return false
-    }
+    func TryGetSelectableElement(type TypeSymbol?, @NotNullWhen(true) out element TypeSymbol?) bool ->
+    BindingAuxHandleQueries.TryGetSelectableElement(type, out element)
 
     /// Binds `SelectWaiter.Rent(arms, context)` (ADR-0174 D8).
     /// @param syntax The select syntax.
@@ -508,26 +493,23 @@ internal class ChannelRuntimeBinder {
         if type == nil || type == TypeSymbol.Error || type == TypeSymbol.Void {
             return operand
         }
-        let clr Type? = type.ClrType
-        if clr == nil {
+        let hasTaskShape = BindingAuxHandleQueries.TryGetGoOperandTaskShape(
+            type,
+            out var isValueTask,
+            out var isGenericTask,
+            out var taskElementType
+        )
+        if !hasTaskShape && !MetadataTypeSymbolQueries.IsImportedOrBuiltInType(type) {
             return operand
         }
         let runtime = Required(goroutineRuntimeType)
         goroutineRuntimeClass ??= ImportedClassSymbol(runtime, declaration: nil, references: references)
-        if clr.FullName == "System.Threading.Tasks.ValueTask" {
+        if hasTaskShape && isValueTask && !isGenericTask {
             return operand
         }
-        if clr.IsGenericType && clr.GetGenericTypeDefinition().FullName == "System.Threading.Tasks.ValueTask`1" {
+        if hasTaskShape && isValueTask && isGenericTask && taskElementType is {} elementType {
             let discardOpen = runtime.GetMethod("Discard", BindingFlags.Public | BindingFlags.Static) ??
                 throw InvalidOperationException("GoroutineRuntime.Discard is missing from the channel runtime.")
-            let elementType = if type is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false} args} {
-                args[0]
-            } else {
-                TypeSymbol.FromClrTypeWithoutNullability(
-                    clr.GetGenericArguments()[0],
-                    NullabilityFreeReason.TypeStructure
-                )
-            }
             let (closedElement, symbolic) = ProjectElement(elementType)
             let closed = discardOpen.MakeGenericMethod(closedElement)
             let function = ImportedFunctionSymbol(
@@ -549,7 +531,12 @@ internal class ChannelRuntimeBinder {
                 }
             )
         }
-        if AwaitableShape.Resolve(clr) != nil && IsTask(clr) {
+        let isWrapTask = (hasTaskShape && !isValueTask) ||
+            (
+            BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(type, references, out var taskClr) &&
+                AwaitableShape.Resolve(taskClr) != nil && IsTask(taskClr)
+        )
+        if isWrapTask {
             let wrap = runtime.GetMethod("Wrap", BindingFlags.Public | BindingFlags.Static) ??
                 throw InvalidOperationException("GoroutineRuntime.Wrap is missing from the channel runtime.")
             let function = ImportedFunctionSymbol(
@@ -794,7 +781,7 @@ internal class ChannelRuntimeBinder {
         if call.Function.ImportedClass.ClassType.FullName != ChannelOpsTypeName ||
             call.Arguments.Length == 0 ||
             call.Arguments[^1] is not BoundDefaultExpression defaulted ||
-            defaulted.Type?.ClrType?.FullName != CancellationTokenTypeName {
+            !DeclarationBinderHandleQueries.IsCancellationToken(defaulted.Type) {
             return call
         }
         let element = ElementTypeOf(call)
@@ -983,7 +970,14 @@ internal class ChannelRuntimeBinder {
         // argument (CancellationToken now; the hidden Context once Phase 3
         // threads it), so both select the method.
         let ops = Required(channelOps)
-        let cancellationTypeName = arguments[^1].Type?.ClrType?.FullName ?? CancellationTokenTypeName
+        let cancellationTypeName = if MetadataTypeSymbolQueries.TryGetFullName(
+            arguments[^1].Type,
+            out var argFullName
+        ) {
+            argFullName
+        } else {
+            CancellationTokenTypeName
+        }
         let open_ = ops.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
             (m MethodInfo) -> m.Name == name && m.IsGenericMethodDefinition && m.GetParameters()
                 .Length == arguments.Length &&
@@ -1132,7 +1126,7 @@ internal class ChannelRuntimeBinder {
         /// supplied by the binder.
         func HasAuthorWrittenCancellation(call BoundImportedCallExpression) bool -> call.Arguments.Length != 0 &&
             (!(call.Arguments[^1] is BoundDefaultExpression) || call.Arguments[^1].Syntax is DefaultExpressionSyntax) &&
-            (call.Arguments[^1].Type?.ClrType?.FullName is CancellationTokenTypeName or ContextTypeName)
+            BindingAuxHandleQueries.IsCancellationOrContextType(call.Arguments[^1].Type)
 
         /// ADR-0174 D7, the cross-assembly half: supplies the ambient context to a
         /// call on an imported suspending function. The importing compilation binds
@@ -1277,17 +1271,7 @@ internal class ChannelRuntimeBinder {
             "The channel runtime is not in the reference set; callers must check IsAvailable first."
         )
 
-        private func BodyShapeOf(type TypeSymbol?) string {
-            let clr Type? = type?.ClrType
-            if clr == nil || !clr.IsGenericType {
-                return "value"
-            }
-            return switch clr.GetGenericTypeDefinition().FullName {
-                case "System.Threading.Tasks.ValueTask`1": "valuetask"
-                case "System.Threading.Tasks.Task`1": "task"
-                default: "value"
-            }
-        }
+        private func BodyShapeOf(type TypeSymbol?) string -> BindingAuxHandleQueries.GetTaskBodyShape(type)
 
         private func ParameterShapeOf(parameter Type) string {
             if !parameter.IsGenericType {

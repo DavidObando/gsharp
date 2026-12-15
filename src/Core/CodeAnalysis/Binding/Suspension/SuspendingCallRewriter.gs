@@ -645,10 +645,10 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
             return rewriter.RewriteExpression(expression)
         }
 
-        private func IsContextLocal(variable VariableSymbol) bool -> variable
-            .Type
-            .ClrType
-            ?.FullName == "Gsharp.Concurrency.Context"
+        private func IsContextLocal(variable VariableSymbol) bool -> MetadataTypeSymbolQueries.HasFullName(
+            variable.Type,
+            "Gsharp.Concurrency.Context"
+        )
 
         private func IsDeferShieldLocal(variable VariableSymbol) bool -> IsContextLocal(variable) &&
             variable.Name.StartsWith("<defer$$shield$$", StringComparison.Ordinal)

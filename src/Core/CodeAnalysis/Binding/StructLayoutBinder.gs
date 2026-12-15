@@ -194,10 +194,11 @@ internal shared class StructLayoutBinder {
         if type is StructSymbol structType {
             return !structType.IsClass &&
                 (
-                TryGetClrStorageSize(structType.ClrType, out size) || StructValue.TryGetStorageSize(
-                    structType,
-                    out size
-                )
+                (
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
+                        TryGetClrStorageSize(structClr, out size)
+                ) ||
+                    StructValue.TryGetStorageSize(structType, out size)
             )
         }
         // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
@@ -205,7 +206,8 @@ internal shared class StructLayoutBinder {
         if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
             return false
         }
-        return TryGetClrStorageSize(type?.ClrType, out size)
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
+            TryGetClrStorageSize(legacyClr, out size)
     }
 
     private func TryGetClrStorageSize(type Type?, out size int32) bool {

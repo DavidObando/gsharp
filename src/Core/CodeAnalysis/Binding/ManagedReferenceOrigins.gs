@@ -126,9 +126,8 @@ internal shared class ManagedReferenceOrigins {
     }
 
     internal func IsHandleBorrow(call BoundImportedInstanceCallExpression) bool -> call.Method.Name == "Borrow" &&
-        ManagedReferenceTypes.TryGetElement(call.Receiver.Type, out _, out _) && ManagedReferenceTypes.IsCompatible(
-        call.Receiver.Type.ClrType
-    )
+        ManagedReferenceTypes.TryGetElement(call.Receiver.Type, out _, out _) &&
+        BindingAuxHandleQueries.IsCompatibleManagedReference(call.Receiver.Type)
 
     internal func IsScopedHandle(variable VariableSymbol) bool -> variable is LocalVariableSymbol local &&
         (

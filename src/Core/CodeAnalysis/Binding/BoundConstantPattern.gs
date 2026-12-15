@@ -83,7 +83,7 @@ class BoundConstantPattern : BoundPattern {
             if valueType == TypeSymbol.Decimal {
                 return ConstantPatternTestKind.DecimalEquals
             }
-            let isObject = valueType.ClrType is {} clrType && ClrTypeInspector.IsSameAs(clrType, typeof(object))
+            let isObject = BindingAuxHandleQueries.IsObjectTypeUnwrappingNullable(valueType)
             let isValueNullable = NullableLifting.IsValueTypeNullable(valueType)
             if !isObject && !isValueNullable {
                 return ConstantPatternTestKind.PrimitiveEquals

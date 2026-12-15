@@ -139,14 +139,14 @@ internal class BlittableDetector {
             if structSym.IsGenericDefinition {
                 return false
             }
-            if structSym.ClrType is {} importedClr {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(structSym, out var importedClr) {
                 return IsImportedValueType(type, importedClr, visiting, unmanaged)
             }
             return IsBlittableStruct(structSym, visiting, unmanaged)
         }
         if unmanaged &&
             type is ImportedTypeSymbol openImported &&
-            (openImported.OpenDefinition ?? openImported.ClrType) is {IsValueType: true} openValClr {
+            (openImported.OpenDefinition ?? openImported.Type) is {IsValueType: true} openValClr {
             if openValClr.IsEnum {
                 return true
             }
@@ -162,15 +162,16 @@ internal class BlittableDetector {
             }
             return IsImportedValueType(openImported, openValClr, visiting, unmanaged: true)
         }
-        let clr Type? = type.ClrType
-        if clr?.IsPointer == true || clr?.IsFunctionPointer == true || clr?.IsEnum == true {
-            return true
-        }
-        if clr?.IsGenericParameter == true || clr?.ContainsGenericParameters == true {
-            return false
-        }
-        if clr != nil && clr.IsValueType {
-            return IsImportedValueType(type, clr, visiting, unmanaged)
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            if clr.IsPointer || clr.IsFunctionPointer || clr.IsEnum {
+                return true
+            }
+            if clr.IsGenericParameter || clr.ContainsGenericParameters {
+                return false
+            }
+            if clr.IsValueType {
+                return IsImportedValueType(type, clr, visiting, unmanaged)
+            }
         }
         return false
     }
@@ -281,7 +282,11 @@ internal class BlittableDetector {
                 return MetadataStructLayout.IsValueStruct(type)
             }
             return type is StructSymbol{IsClass: false} ||
-                (type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false} && type != TypeSymbol.Decimal)
+                (
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
+                    legacyClr is {IsValueType: true, IsPrimitive: false, IsEnum: false} &&
+                    type != TypeSymbol.Decimal
+            )
         }
 
         /// ADR-0122 §4 / issue #1034. Returns `true` when [`type`](paramref)
@@ -300,7 +305,10 @@ internal class BlittableDetector {
             let isValueStruct = (type is StructSymbol{IsClass: false}) ||
                 (type is MetadataTypeSymbol metaType && metaType.Kinds.IsValueType) ||
                 (type is ConstructedMetadataTypeSymbol constructed && constructed.Definition.Kinds.IsValueType) ||
-                (type is not StructSymbol && type.ClrType is {IsValueType: true})
+                (
+                type is not StructSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var pointeeClr) &&
+                    pointeeClr.IsValueType
+            )
             if !isValueStruct {
                 return false
             }

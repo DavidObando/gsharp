@@ -84,6 +84,25 @@ internal class DocumentTranslationState {
         LocalHoldsPromotedValueInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         EmittedLocalTypeClauses = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         InferredLocalDefaultTypedDeclarations = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        IndependentlyNullableInferredLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        BareTypeParameterContractExpressions = Dictionary[
+            Microsoft.CodeAnalysis.SyntaxNode,
+            Dictionary[ITypeParameterSymbol, bool]
+        ](ReferenceEqualityComparer.Instance)
+        BareTypeParameterContractLocals = Dictionary[ILocalSymbol, Dictionary[ITypeParameterSymbol, bool]](
+            SymbolEqualityComparer.Default
+        )
+        BareTypeParameterProjectedContractExpressions = Dictionary[
+            Microsoft.CodeAnalysis.SyntaxNode,
+            Dictionary[(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol), bool]
+        ](ReferenceEqualityComparer.Instance)
+        BareTypeParameterProjectedContractLocals = Dictionary[
+            ILocalSymbol,
+            Dictionary[(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol), bool]
+        ](SymbolEqualityComparer.Default)
+        GenericLocalStorageNullable = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        FixedGenericLocalStorage = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+        GenericLocalStorageBodies = HashSet[SyntaxNode]()
         FreshLocalArrayPromotedToNullableElement = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         EnumerateOnlyNullableElementArrayLocal = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         VarCaptureInputNonNull = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
@@ -528,6 +547,47 @@ internal class DocumentTranslationState {
         get;
     }
 
+    prop IndependentlyNullableInferredLocals Dictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop BareTypeParameterContractExpressions Dictionary[
+        Microsoft.CodeAnalysis.SyntaxNode,
+        Dictionary[ITypeParameterSymbol, bool]
+    ] {
+        get;
+    }
+
+    prop BareTypeParameterContractLocals Dictionary[ILocalSymbol, Dictionary[ITypeParameterSymbol, bool]] {
+        get;
+    }
+
+    prop BareTypeParameterProjectedContractExpressions Dictionary[
+        Microsoft.CodeAnalysis.SyntaxNode,
+        Dictionary[(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol), bool]
+    ] {
+        get;
+    }
+
+    prop BareTypeParameterProjectedContractLocals Dictionary[
+        ILocalSymbol,
+        Dictionary[(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol), bool]
+    ] {
+        get;
+    }
+
+    prop GenericLocalStorageNullable Dictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop FixedGenericLocalStorage HashSet[ILocalSymbol] {
+        get;
+    }
+
+    prop GenericLocalStorageBodies HashSet[SyntaxNode] {
+        get;
+    }
+
     // Issue #5582: whether the input of a `var` pattern capture is non-null in G#. The answer is invariant
     // per capture and each read asks it. A capture whose input is another capture asks again, so the cache
     // keeps a chain of captures linear.
@@ -814,5 +874,30 @@ internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol?, Scop
 
     shared {
         let Instance SymbolScopeKeyComparer = SymbolScopeKeyComparer()
+    }
+}
+
+internal class ProjectedBareContractKeyComparer : IEqualityComparer[
+    (Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
+] {
+    func Equals(
+        x(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol),
+        y(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
+    ) bool -> SymbolEqualityComparer
+        .IncludeNullability
+        .Equals(x.Pattern, y.Pattern) && SymbolEqualityComparer.Default.Equals(x.TargetTp, y.TargetTp) &&
+        SymbolEqualityComparer.Default.Equals(x.TargetType, y.TargetType)
+
+    func GetHashCode(
+        obj(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
+    ) int32 -> HashCode
+        .Combine(
+        SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Pattern),
+        SymbolEqualityComparer.Default.GetHashCode(obj.TargetTp),
+        SymbolEqualityComparer.Default.GetHashCode(obj.TargetType)
+    )
+
+    shared {
+        let Instance ProjectedBareContractKeyComparer = ProjectedBareContractKeyComparer()
     }
 }

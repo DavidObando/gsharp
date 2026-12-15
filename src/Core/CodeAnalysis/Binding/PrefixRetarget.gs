@@ -320,8 +320,8 @@ internal shared class PrefixRetarget {
             "Invoke",
             StringComparison.Ordinal
         ) &&
-            invoke.Receiver.Type.ClrType is {} receiverClr &&
-            ClrTypeUtilities.IsDelegateType(receiverClr) && IsNonShadowableDelegateReceiver(invoke.Receiver) {
+            MemberLookupHandleQueries.IsImportedDelegateType(invoke.Receiver.Type) &&
+            IsNonShadowableDelegateReceiver(invoke.Receiver) {
             return false
         }
         if node is BoundCallExpression call {

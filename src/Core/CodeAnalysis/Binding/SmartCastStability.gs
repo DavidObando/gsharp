@@ -358,5 +358,5 @@ internal shared class SmartCastStability {
     }
 
     private func IsInterfaceType(type TypeSymbol) bool -> type is InterfaceSymbol ||
-        (type?.ClrType is Type clr && clr.IsInterface)
+        MetadataTypeSymbolQueries.IsImportedInterface(type)
 }
