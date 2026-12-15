@@ -59,6 +59,7 @@ class ReferenceResolver : IDisposable {
     // ADR-0209 PR 1: the handle-backed reference set, built beside the MetadataLoadContext
     // when GSHARP_METADATA_MODEL is `handles` or `compare`. No binder code reads it yet.
     private var imageSet ReferenceImageSet?
+    private var ownsImageSet bool
     private let runtimeContext AssemblyLoadContext?
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
@@ -1005,6 +1006,14 @@ class ReferenceResolver : IDisposable {
             }
         }
 
+        internal prop HasProbeDirectories bool {
+            get {
+                lock probeGate {
+                    return orderedDirectories.Count > 0
+                }
+            }
+        }
+
         private func ResolveOrFreezeHostReuse(fullPath string) Assembly? {
             lock probeGate {
                 if frozenHostReuse.TryGetValue(fullPath, out var frozen) {
@@ -1230,7 +1239,10 @@ class ReferenceResolver : IDisposable {
         semanticAggregateCache.Clear()
         Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
         Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
-        Volatile.Write(&imageSet, default(ReferenceImageSet?))
+        let existingImageSet = Interlocked.Exchange(&imageSet, default(ReferenceImageSet?))
+        if ownsImageSet {
+            existingImageSet?.Dispose()
+        }
         metadataContext?.Dispose()
         runtimeContext?.Unload()
         // Kept as a call site for symmetry with the caches below, but note
@@ -2120,6 +2132,9 @@ class ReferenceResolver : IDisposable {
 
     /// Gets the handle-backed reference set, or `null` in `mlc` mode or when a reference has no image.
     internal prop ImageSet ReferenceImageSet? -> imageSet
+
+    /// Tells whether this resolver owns (cref:ImageSet) and disposes it when the resolver is disposed.
+    internal prop OwnsImageSet bool -> ownsImageSet
 
     /// Tells whether this resolver is backed by host runtime assemblies rather than a `MetadataLoadContext`.
     internal prop IsHostBacked bool -> metadataContext == nil
@@ -3858,6 +3873,7 @@ class ReferenceResolver : IDisposable {
             MemberLookup.ClearRelationshipCaches()
             FallbackMetadataAssemblyResolver.ClearSharedHostAssemblyBytes()
             ImageTypeNameIndexes.Clear()
+            ClearHostImageSetCaches()
             lock DefaultTypeNameIndexGate {
                 defaultTypeNameIndexAssemblies = ImmutableArray[Assembly].Empty
                 defaultTypeNameIndex = nil
@@ -4354,8 +4370,29 @@ class ReferenceResolver : IDisposable {
             return created
         }
 
-        // ADR-0209 §5 & §20 Q2: build the handle-backed set for host-backed resolvers (`Default()`,
-        // `WithRuntimeReferences`) by reading PE images from `Assembly.Location` via `SharedHostAssemblyBytes`.
+        // ADR-0209 §5 & §20 Q2: build and cache the handle-backed set for host-backed resolvers
+        // (`Default()`, `WithRuntimeReferences`) by reading PE images via `SharedHostAssemblyBytes`
+        // and content-verified `SharedReferenceAssemblyBytes`. Shared cached sets are never disposed
+        // by individual resolvers (`ownsImageSet = false`).
+        private const MaxPureHostImageSetCacheEntries int32 = 8
+        private const MaxRuntimeHostImageSetCacheEntries int32 = 64
+        private let HostImageSetCacheGate object = SystemObject()
+        private var hostTpaValidatedImages Lazy[ImmutableArray[ReferenceImage]]?
+        private let PureHostImageSetCache Dictionary[string, Lazy[ReferenceImageSet?]] = Dictionary[
+            string,
+            Lazy[ReferenceImageSet?]
+        ](StringComparer.Ordinal)
+        private let PureHostImageSetOrder Queue[string] = Queue[string]()
+        private let RuntimeHostImageSetCache Dictionary[string, WeakReference[ReferenceImageSet]] = Dictionary[
+            string,
+            WeakReference[ReferenceImageSet]
+        ](StringComparer.Ordinal)
+        private let RuntimeHostImageSetInFlight Dictionary[string, Lazy[ReferenceImageSet?]] = Dictionary[
+            string,
+            Lazy[ReferenceImageSet?]
+        ](StringComparer.Ordinal)
+        private let HostImageSha256Cache ConditionalWeakTable[[]uint8, string] = ConditionalWeakTable[[]uint8, string]()
+
         private let HostTpaPathsSet Lazy[ImmutableHashSet[string]] = Lazy[ImmutableHashSet[string]](
             () -> GetHostTrustedPlatformAssemblies().Select(Path.GetFullPath).ToImmutableHashSet(
                 StringComparer.Ordinal
@@ -4371,14 +4408,254 @@ class ReferenceResolver : IDisposable {
             LazyThreadSafetyMode.ExecutionAndPublication
         )
 
+        private func ClearHostImageSetCaches() {
+            lock HostImageSetCacheGate {
+                hostTpaValidatedImages = nil
+                PureHostImageSetCache.Clear()
+                PureHostImageSetOrder.Clear()
+                RuntimeHostImageSetCache.Clear()
+            }
+        }
+
+        private func GetOrComputeImageSha256(bytes[]uint8) string -> HostImageSha256Cache.GetValue(
+            bytes,
+            (key[]uint8) -> Convert.ToHexString(SHA256.HashData(key))
+        )
+
+        private func GetHostTpaValidatedImages() ImmutableArray[ReferenceImage] {
+            var lazy Lazy[ImmutableArray[ReferenceImage]]
+            lock HostImageSetCacheGate {
+                if hostTpaValidatedImages == nil {
+                    hostTpaValidatedImages = Lazy[ImmutableArray[ReferenceImage]](
+                        BuildHostTpaValidatedImages,
+                        LazyThreadSafetyMode.ExecutionAndPublication
+                    )
+                }
+                lazy = hostTpaValidatedImages!!
+            }
+            return lazy.Value
+        }
+
+        private func BuildHostTpaValidatedImages() ImmutableArray[ReferenceImage] {
+            let builder = ImmutableArray.CreateBuilder[ReferenceImage]()
+            let seen = HashSet[object](ReferenceEqualityComparer.Instance)
+            for tpaPath in GetHostTrustedPlatformAssemblies() {
+                try {
+                    let fullPath = Path.GetFullPath(tpaPath)
+                    if !File.Exists(fullPath) {
+                        continue
+                    }
+                    let image = FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
+                    if seen.Add(image) && HasAssemblyMetadata(image) {
+                        builder.Add(ReferenceImage(image, fullPath, false))
+                    }
+                } catch (ex Exception) when ex is IOException ||
+                    ex is UnauthorizedAccessException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    // Skip unreadable host TPA files without failing host set construction.
+
+                }
+            }
+            return builder.ToImmutable()
+        }
+
+        private func TryBuildPureHostImageSetKey(
+            loaded ImmutableArray[Assembly],
+            hostTpaSet ImmutableHashSet[string],
+            @NotNullWhen(true) out key string?
+        ) bool {
+            key = nil
+            let parts = List[string](loaded.Length)
+            for asm in loaded {
+                if asm.IsDynamic {
+                    continue
+                }
+                let loadContext = AssemblyLoadContext.GetLoadContext(asm)
+                if loadContext is DriverReferenceLoadContext || (loadContext?.IsCollectible ?? false) {
+                    return false
+                }
+                let hasPath = TryGetAssemblyPath(asm, out var resolvedPath) && !string.IsNullOrEmpty(resolvedPath)
+                if AssemblyImages.TryGetValue(asm, out var registered) {
+                    let pathPart = if hasPath {
+                        resolvedPath!!
+                    } else {
+                        string.Empty
+                    }
+                    parts.Add("M:$pathPart:${registered.Length}:${GetOrComputeImageSha256(registered)}")
+                    continue
+                }
+                if !hasPath {
+                    continue
+                }
+                try {
+                    let fullPath = Path.GetFullPath(resolvedPath!!)
+                    if hostTpaSet.Contains(fullPath) {
+                        parts.Add("T:$fullPath")
+                        continue
+                    }
+                    let info = FileInfo(fullPath)
+                    if !info.Exists {
+                        continue
+                    }
+                    parts.Add("F:$fullPath:${info.Length}:${info.LastWriteTimeUtc.Ticks}")
+                } catch (ex Exception) when ex is IOException ||
+                    ex is UnauthorizedAccessException ||
+                    ex is NotSupportedException {
+                    return false
+                }
+            }
+            key = string.Join("\0", parts)
+            return true
+        }
+
+        private func BuildHostImageSequenceKey(
+            images ImmutableArray[ReferenceImage],
+            hostTpaSet ImmutableHashSet[string]
+        ) string {
+            let parts = [images.Length]string
+            for var i = 0; i < images.Length; i++ {
+                let image = images[i]
+                let kind = if image.IsSearched {
+                    "S"
+                } else {
+                    "D"
+                }
+                if image.Path is {} fullPath && hostTpaSet.Contains(fullPath) {
+                    parts[i] = "$kind:T:$fullPath"
+                } else {
+                    parts[
+                        i
+                    ] = "$kind:C:${image.Path ?? string.Empty}:${image.Bytes.Length}:${GetOrComputeImageSha256(image.Bytes)}"
+                }
+            }
+            return string.Join("\0", parts)
+        }
+
+        private func GetOrBuildHostImageSet(
+            loaded ImmutableArray[Assembly],
+            runtimeContext DriverReferenceLoadContext?,
+            out isShared bool
+        ) ReferenceImageSet? {
+            isShared = false
+            let hostTpaSet = HostTpaPathsSet.Value
+            let hasProbeDirectories = runtimeContext != nil && runtimeContext.HasProbeDirectories
+            if !hasProbeDirectories && TryBuildPureHostImageSetKey(loaded, hostTpaSet, out var pureKey) {
+                var lazy Lazy[ReferenceImageSet?]
+                lock HostImageSetCacheGate {
+                    if !PureHostImageSetCache.TryGetValue(pureKey, out var existing) {
+                        while PureHostImageSetCache.Count >= MaxPureHostImageSetCacheEntries &&
+                            PureHostImageSetOrder.Count > 0 {
+                            PureHostImageSetCache.Remove(PureHostImageSetOrder.Dequeue())
+                        }
+                        let createdLazy = Lazy[ReferenceImageSet?](
+                            () -> TryBuildHostImageSet(loaded, runtimeContext: nil),
+                            LazyThreadSafetyMode.ExecutionAndPublication
+                        )
+                        PureHostImageSetCache[pureKey] = createdLazy
+                        PureHostImageSetOrder.Enqueue(pureKey)
+                        lazy = createdLazy
+                    } else {
+                        lazy = existing
+                    }
+                }
+                let result = lazy.Value
+                if result == nil {
+                    lock HostImageSetCacheGate {
+                        if PureHostImageSetCache.TryGetValue(pureKey, out var current) && object.ReferenceEquals(
+                            current,
+                            lazy
+                        ) {
+                            PureHostImageSetCache.Remove(pureKey)
+                        }
+                    }
+                    return nil
+                }
+                isShared = true
+                return result
+            }
+            let images = TryCollectHostImages(loaded, runtimeContext)
+            if images.IsDefaultOrEmpty {
+                return nil
+            }
+            let contentKey = BuildHostImageSequenceKey(images, hostTpaSet)
+            var inFlight Lazy[ReferenceImageSet?]
+            var ownsInFlight = false
+            lock HostImageSetCacheGate {
+                if RuntimeHostImageSetCache.TryGetValue(contentKey, out var weakCached) && weakCached.TryGetTarget(
+                    out var cached
+                ) &&
+                    !cached.IsDisposed {
+                    isShared = true
+                    return cached
+                }
+                if RuntimeHostImageSetInFlight.TryGetValue(contentKey, out var existingInFlight) {
+                    inFlight = existingInFlight
+                } else {
+                    let createdInFlight = Lazy[ReferenceImageSet?](
+                        () -> BuildImageSetSafe(images),
+                        LazyThreadSafetyMode.ExecutionAndPublication
+                    )
+                    RuntimeHostImageSetInFlight[contentKey] = createdInFlight
+                    inFlight = createdInFlight
+                    ownsInFlight = true
+                }
+            }
+            var built ReferenceImageSet? = nil
+            try {
+                built = inFlight.Value
+            } finally {
+                if ownsInFlight {
+                    lock HostImageSetCacheGate {
+                        if RuntimeHostImageSetInFlight.TryGetValue(contentKey, out var current) &&
+                            object.ReferenceEquals(current, inFlight) {
+                            RuntimeHostImageSetInFlight.Remove(contentKey)
+                        }
+                        if built != nil && !built.IsDisposed {
+                            if RuntimeHostImageSetCache.Count >= MaxRuntimeHostImageSetCacheEntries {
+                                let deadKeys = List[string]()
+                                for pair in RuntimeHostImageSetCache {
+                                    if !pair.Value.TryGetTarget(out var target) || target.IsDisposed {
+                                        deadKeys.Add(pair.Key)
+                                    }
+                                }
+                                for dead in deadKeys {
+                                    RuntimeHostImageSetCache.Remove(dead)
+                                }
+                                if RuntimeHostImageSetCache.Count >= MaxRuntimeHostImageSetCacheEntries {
+                                    RuntimeHostImageSetCache.Clear()
+                                }
+                            }
+                            RuntimeHostImageSetCache[contentKey] = WeakReference[ReferenceImageSet](built)
+                        }
+                    }
+                }
+            }
+            isShared = built != nil
+            return built
+        }
+
+        private func BuildImageSetSafe(images ImmutableArray[ReferenceImage]) ReferenceImageSet? {
+            try {
+                return ReferenceImageSet(images)
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                return nil
+            }
+        }
+
         private func AttachHostImageSet(created ReferenceResolver) {
             let mode = MetadataModel.Current
             if mode == MetadataModelMode.Mlc {
                 return
             }
             using let measurement = CompilationMeasurements.BeginPhase("references.image-set")
-            let set = TryBuildHostImageSet(created.assemblies, created.runtimeContext as DriverReferenceLoadContext)
+            let set = GetOrBuildHostImageSet(
+                created.assemblies,
+                created.runtimeContext as DriverReferenceLoadContext,
+                out var isShared
+            )
             created.imageSet = set
+            created.ownsImageSet = set != nil && !isShared
             if mode == MetadataModelMode.Compare {
                 MetadataModelComparison.CompareAndReport(created, set)
             }
@@ -4393,6 +4670,17 @@ class ReferenceResolver : IDisposable {
             loaded ImmutableArray[Assembly],
             runtimeContext DriverReferenceLoadContext?
         ) ReferenceImageSet? {
+            let images = TryCollectHostImages(loaded, runtimeContext)
+            if images.IsDefaultOrEmpty {
+                return nil
+            }
+            return BuildImageSetSafe(images)
+        }
+
+        private func TryCollectHostImages(
+            loaded ImmutableArray[Assembly],
+            runtimeContext DriverReferenceLoadContext?
+        ) ImmutableArray[ReferenceImage] {
             let hostTpaSet = HostTpaPathsSet.Value
             let images = ImmutableArray.CreateBuilder[ReferenceImage]()
             let seen = HashSet[object](ReferenceEqualityComparer.Instance)
@@ -4407,16 +4695,16 @@ class ReferenceResolver : IDisposable {
                     seenSimpleNames.Add(asmName)
                 }
                 images.Add(ReferenceImage(image, path, true))
-                if runtimeContext != nil {
+                if runtimeContext != nil && runtimeContext.HasProbeDirectories {
                     pending.Enqueue(image)
                 }
             }
             if images.Count == 0 {
-                return nil
+                return ImmutableArray[ReferenceImage].Empty
             }
             // Collect transitive non-framework dependency images via DriverReferenceLoadContext's directory
             // probing policy (BFS in deterministic module and AssemblyRef table order), marked non-searched.
-            if runtimeContext != nil {
+            if runtimeContext != nil && runtimeContext.HasProbeDirectories {
                 while pending.Count > 0 {
                     let current = pending.Dequeue()
                     try {
@@ -4481,29 +4769,12 @@ class ReferenceResolver : IDisposable {
                     }
                 }
             }
-            for tpaPath in GetHostTrustedPlatformAssemblies() {
-                try {
-                    let fullPath = Path.GetFullPath(tpaPath)
-                    if !File.Exists(fullPath) {
-                        continue
-                    }
-                    let image = FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
-                    if seen.Add(image) && HasAssemblyMetadata(image) {
-                        images.Add(ReferenceImage(image, fullPath, false))
-                    }
-                } catch (ex Exception) when ex is IOException ||
-                    ex is UnauthorizedAccessException ||
-                    ex is BadImageFormatException ||
-                    ex is NotSupportedException {
-                    // Skip unreadable host TPA files without failing host set construction.
-
+            for tpaImage in GetHostTpaValidatedImages() {
+                if seen.Add(tpaImage.Bytes) {
+                    images.Add(tpaImage)
                 }
             }
-            try {
-                return ReferenceImageSet(images.ToImmutable())
-            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
-                return nil
-            }
+            return images.ToImmutable()
         }
 
         private func TryReadHostAssemblyImage(
@@ -4565,6 +4836,7 @@ class ReferenceResolver : IDisposable {
             using let measurement = CompilationMeasurements.BeginPhase("references.image-set")
             let set = TryBuildImageSet(created.assemblies, supplier, resolverPaths)
             created.imageSet = set
+            created.ownsImageSet = set != nil
             if mode == MetadataModelMode.Compare {
                 MetadataModelComparison.CompareAndReport(created, set)
             }

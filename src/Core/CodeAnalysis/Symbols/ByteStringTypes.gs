@@ -19,6 +19,30 @@ internal shared class ByteStringTypes {
         !type.IsGenericType &&
         !type.IsByRefLike
 
+    internal func IsDefinition(@NotNullWhen(true) type TypeSymbol?) bool {
+        if type == nil {
+            return false
+        }
+        var current TypeSymbol = type
+        while true {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+            } else if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+            } else {
+                break
+            }
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return metadataType.FullName == "Gsharp.Values.ByteString" &&
+                metadataType.Module.Identity.Name == NativeSliceTypes.AssemblyName &&
+                metadataType.Kinds.IsValueType &&
+                metadataType.GenericParameters.IsEmpty &&
+                !metadataType.IsByRefLike
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clrType) && IsDefinition(clrType)
+    }
+
     internal func TryResolveDefinition(references ReferenceResolver, @NotNullWhen(true) out type Type?) bool {
         type = nil
         if references.GetCoreType("System.Object").Assembly.GetName().Version?.Major < 10 {

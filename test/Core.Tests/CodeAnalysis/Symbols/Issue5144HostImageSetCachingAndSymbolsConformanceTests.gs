@@ -1,0 +1,449 @@
+// <copyright file="Issue5144HostImageSetCachingAndSymbolsConformanceTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Symbols.Display
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Runtime.CompilerServices
+import System.Text
+import System.Text.RegularExpressions
+import System.Threading.Tasks
+import Xunit
+
+/// ADR-0209 PR 6i (#5144): host `ReferenceImageSet` caching, disposal ownership (`ownsImageSet`),
+/// `SymbolDisplay.gs` 0-`.ClrType` guard, and handle-backed `SymbolDisplay` / `ByteStringTypes` conformance tests.
+open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
+    @Fact
+    func No_ClrType_References_In_SymbolDisplay_And_ByteStringTypes() {
+        let guarded = []string{
+            "src/Core/CodeAnalysis/Symbols/Display/SymbolDisplay.gs",
+            "src/Core/CodeAnalysis/Symbols/ByteStringTypes.gs"
+        }
+        Assert.NotEmpty(guarded)
+        let offenders = List[string]()
+        for relative in guarded {
+            let fullPath = Path.Combine(TestSource.Root, relative)
+            Assert.True(File.Exists(fullPath), "Expected guarded file to exist: $relative")
+            ScanFileForClrType(fullPath, offenders)
+        }
+        Assert.True(
+            offenders.Count == 0,
+            "ADR-0209 PR 6i regression: found ${offenders.Count} `.ClrType` code reference(s):\n" + string.Join(
+                "\n",
+                offenders
+            )
+        )
+    }
+
+    @Fact
+    func Default_ReusesCachedHostImageSet_SurvivesDisposal_AndIsThreadSafe() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+
+        let def1 = ReferenceResolver.Default()
+        let def2 = ReferenceResolver.Default()
+        let set1 = def1.ImageSet!!
+        let set2 = def2.ImageSet!!
+
+        Assert.Same(set1, set2)
+        Assert.False(def1.OwnsImageSet)
+        Assert.False(def2.OwnsImageSet)
+        Assert.False(set1.IsDisposed)
+
+        // Disposing one Default() resolver clears its own reference without disposing the shared host set.
+        def1.Dispose()
+        Assert.Null(def1.ImageSet)
+        Assert.False(set1.IsDisposed)
+        Assert.Same(set1, def2.ImageSet)
+        Assert.True(def2.TryResolveTypeSymbol("System.Collections.Generic.List`1", out var listSym))
+        Assert.IsType[MetadataTypeSymbol](listSym)
+
+        def2.Dispose()
+        Assert.False(set1.IsDisposed)
+
+        using let def3 = ReferenceResolver.Default()
+        Assert.Same(set1, def3.ImageSet)
+        Assert.False(def3.OwnsImageSet)
+        Assert.True(def3.TryResolveTypeSymbol("System.String", out var stringSym))
+        Assert.IsType[MetadataTypeSymbol](stringSym)
+
+        // Cold-start parallel Default() calls all publish and share one exact ReferenceImageSet instance.
+        ReferenceResolver.ClearAllProcessCaches()
+        const workerCount = 16
+        let tasks = [workerCount]Task[(ReferenceResolver, ReferenceImageSet)]
+        for var i = 0; i < workerCount; i++ {
+            tasks[i] = Task.Run(
+                () -> {
+                    let r = ReferenceResolver.Default()
+                    return (r, r.ImageSet!!)
+                }
+            )
+        }
+        let results = Task.WhenAll(tasks).GetAwaiter().GetResult()
+        Assert.NotEmpty(results)
+        let expected = results[0].Item2
+        for entry in results {
+            Assert.Same(expected, entry.Item2)
+            Assert.False(entry.Item1.OwnsImageSet)
+            entry.Item1.Dispose()
+        }
+        Assert.False(expected.IsDisposed)
+        using let postDispose = ReferenceResolver.Default()
+        Assert.Same(expected, postDispose.ImageSet)
+        Assert.True(postDispose.TryResolveTypeSymbol("System.Object", out _))
+    }
+
+    @Fact
+    func WithReferences_OwnsAndDisposesItsImageSet_WhileEmptyFallbackSharesHostSet() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+
+        var ownedSet ReferenceImageSet? = nil
+        {
+            using let refs = ReferenceResolver.WithReferences([]string{typeof(ReferenceResolver).Assembly.Location})
+            Assert.True(refs.OwnsImageSet)
+            ownedSet = refs.ImageSet!!
+            Assert.False(ownedSet.IsDisposed)
+            Assert.NotEmpty(ownedSet.Modules)
+        }
+        Assert.True(ownedSet.IsDisposed)
+        Assert.All(ownedSet.Modules, (m MetadataModule) -> Assert.True(m.IsDisposed))
+
+        var fallbackSet ReferenceImageSet? = nil
+        {
+            using let fallback = ReferenceResolver.WithReferences(Array.Empty[string]())
+            Assert.False(fallback.OwnsImageSet)
+            fallbackSet = fallback.ImageSet!!
+            Assert.False(fallbackSet.IsDisposed)
+        }
+        Assert.False(fallbackSet.IsDisposed)
+        using let afterFallback = ReferenceResolver.Default()
+        Assert.Same(fallbackSet, afterFallback.ImageSet)
+    }
+
+    @Fact
+    func WithRuntimeReferences_CachesIdenticalExtraPaths_InvalidatesOnOverwrite_AndDoesNotPinDisposedFixtures() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        let directory = Path.Combine(AppContext.BaseDirectory, "host-cache-5144", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let primaryPath = Path.Combine(directory, "RuntimeCachePrimary5144.dll")
+            let otherPath = Path.Combine(directory, "RuntimeCacheOther5144.dll")
+            using let fixtureV1 = CSharpFixture(
+                "namespace N5144HostCache { public class Alpha { public int A; } }",
+                assemblyName: "RuntimeCachePrimary5144"
+            )
+            using let fixtureV2 = CSharpFixture(
+                "namespace N5144HostCache { public class Gamma { public string G = \"\"; } }",
+                assemblyName: "RuntimeCachePrimary5144"
+            )
+            using let fixtureOther = CSharpFixture(
+                "namespace N5144HostCache { public class Beta { public int B; } }",
+                assemblyName: "RuntimeCacheOther5144"
+            )
+            File.Copy(fixtureV1.AssemblyPath, primaryPath)
+            File.Copy(fixtureOther.AssemblyPath, otherPath)
+            let originalTimestamp = File.GetLastWriteTimeUtc(primaryPath)
+
+            // Repeated calls with the same unchanged runtime path reuse one shared ReferenceImageSet
+            // and survive disposal of the first resolver.
+            let rt1 = ReferenceResolver.WithRuntimeReferences([]string{primaryPath})
+            let rt2 = ReferenceResolver.WithRuntimeReferences([]string{primaryPath})
+            let set1 = rt1.ImageSet!!
+            let set2 = rt2.ImageSet!!
+            Assert.Same(set1, set2)
+            Assert.False(rt1.OwnsImageSet)
+            Assert.False(rt2.OwnsImageSet)
+
+            rt1.Dispose()
+            Assert.False(set1.IsDisposed)
+            Assert.True(rt2.TryResolveTypeSymbol("N5144HostCache.Alpha", out _))
+
+            // Different extra path never collides with the first set.
+            using let rtOther = ReferenceResolver.WithRuntimeReferences([]string{otherPath})
+            Assert.NotSame(set1, rtOther.ImageSet)
+            Assert.True(rtOther.TryResolveTypeSymbol("N5144HostCache.Beta", out _))
+
+            rt2.Dispose()
+
+            // Overwriting the DLL on disk — even preserving the exact LastWriteTimeUtc — must invalidate
+            // the cache and expose the updated type definitions.
+            File.Copy(fixtureV2.AssemblyPath, primaryPath, overwrite: true)
+            File.SetLastWriteTimeUtc(primaryPath, originalTimestamp)
+            using let rtUpdated = ReferenceResolver.WithRuntimeReferences([]string{primaryPath})
+            let updatedSet = rtUpdated.ImageSet!!
+            Assert.NotSame(set1, updatedSet)
+            Assert.True(rtUpdated.TryResolveTypeSymbol("N5144HostCache.Gamma", out _))
+            Assert.False(rtUpdated.TryResolveTypeSymbol("N5144HostCache.Alpha", out _))
+
+            // Transient runtime fixture sets use weak caching and are collected once all resolvers dispose.
+            let transientPath = Path.Combine(directory, "RuntimeCacheTransient5144.dll")
+            File.Copy(fixtureOther.AssemblyPath, transientPath)
+            let weakTransient = CreateAndDisposeRuntimeFixtureSet(transientPath)
+            CollectUntilDead(weakTransient, maxAttempts: 20)
+            Assert.False(weakTransient.IsAlive, "Transient WithRuntimeReferences ReferenceImageSet was pinned by cache")
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func SymbolDisplay_ByteString_HandleBackedMetadataType_FormatsAsBytestring_AndRejectsSpoof() {
+        using let authentic = CSharpFixture(
+            "namespace Gsharp.Values { public readonly struct ByteString { public int Length => 0; } }",
+            assemblyName: NativeSliceTypes.AssemblyName
+        )
+        using let spoof = CSharpFixture(
+            "namespace Gsharp.Values { public readonly struct ByteString { public int Length => 0; } }",
+            assemblyName: "SpoofValues5144"
+        )
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let authenticResolver = ReferenceResolver.WithReferences([]string{authentic.AssemblyPath})
+        using let spoofResolver = ReferenceResolver.WithReferences([]string{spoof.AssemblyPath})
+
+        let authenticSet = authenticResolver.ImageSet!!
+        let authenticMod = authenticSet.FindModule(NativeSliceTypes.AssemblyName)!!
+        Assert.True(authenticMod.TryGetDefinition("Gsharp.Values.ByteString", out var authHandle))
+        let authSym = authenticMod.GetTypeSymbol(authHandle)
+        Assert.Null(authSym.ClrType)
+
+        let modifier = MetadataCustomModifier(RequireCoreLibType(authenticSet, "System.Object"), isRequired: false)
+        let modifiedAuth = MetadataModifiedTypeSymbol(
+            authSym,
+            ImmutableArray.Create[MetadataCustomModifier](modifier),
+            ownerImageSet: authenticSet
+        )
+        let annotatedAuth = NullabilityAnnotatedTypeSymbol(authSym, ImmutableArray.Create[uint8](uint8(0)))
+
+        Assert.True(ByteStringTypes.IsDefinition(authSym))
+        Assert.True(ByteStringTypes.IsDefinition(modifiedAuth))
+        Assert.True(ByteStringTypes.IsDefinition(annotatedAuth))
+        Assert.Equal("bytestring", SymbolDisplay.ToTypeDisplayString(authSym))
+        Assert.Equal("bytestring", SymbolDisplay.ToTypeDisplayString(modifiedAuth))
+        Assert.Equal("bytestring", SymbolDisplay.ToTypeDisplayString(annotatedAuth))
+
+        let spoofMod = spoofResolver.ImageSet!!.FindModule("SpoofValues5144")!!
+        Assert.True(spoofMod.TryGetDefinition("Gsharp.Values.ByteString", out var spoofHandle))
+        let spoofSym = spoofMod.GetTypeSymbol(spoofHandle)
+        Assert.Null(spoofSym.ClrType)
+        Assert.False(ByteStringTypes.IsDefinition(spoofSym))
+        Assert.Equal("Gsharp.Values.ByteString", SymbolDisplay.ToTypeDisplayString(spoofSym))
+    }
+
+    @Fact
+    func SymbolDisplay_HandleBackedNullabilityAnnotatedGeneric_PreservesPlatformAndInnerNullability_ParityWithLegacy() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+
+        let listDef = RequireCoreLibType(set, "System.Collections.Generic.List`1")
+        let dictDef = RequireCoreLibType(set, "System.Collections.Generic.Dictionary`2")
+
+        let handleList = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let handleDict = set.GetConstructed(
+            dictDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.String)
+        )
+        Assert.Null(handleList.ClrType)
+        Assert.Null(handleDict.ClrType)
+
+        let legacyList = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(List[string]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let legacyDict = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(Dictionary[string, string]),
+            NullabilityFreeReason.TypeStructure
+        )
+
+        let listPlatformFlags = ImmutableArray.Create[uint8](uint8(1), uint8(0))
+        let handleAnnotatedList = NullabilityAnnotatedTypeSymbol(handleList, listPlatformFlags)
+        let legacyAnnotatedList = NullabilityAnnotatedTypeSymbol(legacyList, listPlatformFlags)
+        Assert.Equal("System.Collections.Generic.List[string!]", SymbolDisplay.ToTypeDisplayString(handleAnnotatedList))
+        Assert.Equal(
+            SymbolDisplay.ToTypeDisplayString(legacyAnnotatedList),
+            SymbolDisplay.ToTypeDisplayString(handleAnnotatedList)
+        )
+
+        let dictMixedFlags = ImmutableArray.Create[uint8](uint8(1), uint8(2), uint8(0))
+        let handleAnnotatedDict = NullabilityAnnotatedTypeSymbol(handleDict, dictMixedFlags)
+        let legacyAnnotatedDict = NullabilityAnnotatedTypeSymbol(legacyDict, dictMixedFlags)
+        Assert.Equal(
+            "System.Collections.Generic.Dictionary[string, string!]",
+            SymbolDisplay.ToTypeDisplayString(handleAnnotatedDict)
+        )
+        Assert.Equal(
+            SymbolDisplay.ToTypeDisplayString(legacyAnnotatedDict),
+            SymbolDisplay.ToTypeDisplayString(handleAnnotatedDict)
+        )
+        Assert.Equal(
+            "System.Collections.Generic.Dictionary[string?, string!]",
+            SymbolDisplay.FormatTypeWithInnerNullability(handleAnnotatedDict)
+        )
+        Assert.Equal(
+            SymbolDisplay.FormatTypeWithInnerNullability(legacyAnnotatedDict),
+            SymbolDisplay.FormatTypeWithInnerNullability(handleAnnotatedDict)
+        )
+    }
+
+    @Fact
+    func SymbolDisplay_HandleBackedNullabilityAnnotatedArray_PreservesAdr0132PositionalSpelling_ParityWithLegacy() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+
+        let handleVec = set.GetArray(TypeSymbol.String)
+        let handleNonVec = set.GetNonVectorArray(TypeSymbol.String)
+        Assert.Null(handleVec.ClrType)
+        Assert.Null(handleNonVec.ClrType)
+
+        let legacyVec = ImportedTypeSymbol.GetWithoutNullability(typeof([]string), NullabilityFreeReason.TypeStructure)
+
+        let nullableArrayFlags = ImmutableArray.Create[uint8](uint8(2), uint8(0))
+        let handleNullableVec = NullableTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(handleVec, nullableArrayFlags))
+        let legacyNullableVec = NullableTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(legacyVec, nullableArrayFlags))
+        Assert.Equal("[]?string!", SymbolDisplay.ToTypeDisplayString(handleNullableVec))
+        Assert.Equal(
+            SymbolDisplay.ToTypeDisplayString(legacyNullableVec),
+            SymbolDisplay.ToTypeDisplayString(handleNullableVec)
+        )
+
+        let platformArrayFlags = ImmutableArray.Create[uint8](uint8(0), uint8(0))
+        let handlePlatformVec = PlatformTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(handleVec, platformArrayFlags))
+        let legacyPlatformVec = PlatformTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(legacyVec, platformArrayFlags))
+        Assert.Equal("[]!string!", SymbolDisplay.ToTypeDisplayString(handlePlatformVec))
+        Assert.Equal(
+            SymbolDisplay.ToTypeDisplayString(legacyPlatformVec),
+            SymbolDisplay.ToTypeDisplayString(handlePlatformVec)
+        )
+
+        let handlePlatformNonVec = PlatformTypeSymbol.Get(
+            NullabilityAnnotatedTypeSymbol(handleNonVec, platformArrayFlags)
+        )
+        Assert.Equal("[*]!string!", SymbolDisplay.ToTypeDisplayString(handlePlatformNonVec))
+
+        let nonNullArrayOfPlatformFlags = ImmutableArray.Create[uint8](uint8(1), uint8(0))
+        let handleNonNullVecOfPlatform = NullabilityAnnotatedTypeSymbol(handleVec, nonNullArrayOfPlatformFlags)
+        let legacyNonNullVecOfPlatform = NullabilityAnnotatedTypeSymbol(legacyVec, nonNullArrayOfPlatformFlags)
+        Assert.Equal("[]string!", SymbolDisplay.ToTypeDisplayString(handleNonNullVecOfPlatform))
+        Assert.Equal(
+            SymbolDisplay.ToTypeDisplayString(legacyNonNullVecOfPlatform),
+            SymbolDisplay.ToTypeDisplayString(handleNonNullVecOfPlatform)
+        )
+    }
+
+    @Fact
+    func SymbolDisplay_ImportedStaticMethod_WithHandleBackedConstructedReceiver_PreservesSymbolicDeclaringType() {
+        using let fixture = CSharpFixture(
+            "namespace N5144DisplayStatic { public class Box<T> { public static T Echo(T value) => value; } }",
+            assemblyName: "DisplayStatic5144"
+        )
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DisplayStatic5144")!!
+        Assert.True(module.TryGetDefinition("N5144DisplayStatic.Box`1", out var boxHandle))
+        let boxDef = module.GetTypeSymbol(boxHandle)
+
+        let tree = SyntaxTree.Parse(SourceText.From("package P5144Display\nstruct LocalItem { var Id int32 }\n"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        let localItem = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "LocalItem")
+        let importContext = compilation.GetImportContext()!!
+
+        // Handle-backed Box[LocalItem] has ClrType == nil and RequiresSymbolicProjection == true.
+        let handleReceiver = importContext.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](localItem))
+        Assert.Null(handleReceiver.ClrType)
+
+        Assert.True(resolver.TryResolveType("N5144DisplayStatic.Box`1", out var openClrBox))
+        let erasedClrBox = openClrBox.MakeGenericType(resolver.GetCoreType("System.Object"))
+        let echoMethod = erasedClrBox.GetMethod("Echo")!!
+        let importedClass = ImportedClassSymbol(erasedClrBox, nil)
+        let importedFn = ImportedFunctionSymbol("Echo", importedClass, echoMethod, nil, localItem){
+            SignatureReceiverType = handleReceiver
+        }
+
+        let hover = SymbolDisplay.ToDisplayString(importedFn, SymbolDisplayFormat.Hover)
+        Assert.Equal("func (N5144DisplayStatic.Box[LocalItem]) Echo(value LocalItem) LocalItem", hover)
+    }
+
+    shared {
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreateAndDisposeRuntimeFixtureSet(path string) WeakReference {
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{path})
+            let set = resolver.ImageSet!!
+            Assert.False(resolver.OwnsImageSet)
+            return WeakReference(set)
+        }
+
+        private func CollectUntilDead(reference WeakReference, maxAttempts int32) {
+            for var attempt = 0; attempt < maxAttempts; attempt++ {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+                GC.WaitForPendingFinalizers()
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+                if !reference.IsAlive {
+                    return
+                }
+            }
+        }
+
+        private func RequireCoreLibType(set ReferenceImageSet, fullName string) MetadataTypeSymbol {
+            for mod_ in set.Modules {
+                if mod_.IsCoreLibrary && mod_.TryGetDefinition(fullName, out var handle) {
+                    return mod_.GetTypeSymbol(handle)
+                }
+            }
+            throw InvalidOperationException("Core library type '$fullName' not found in ReferenceImageSet.")
+        }
+
+        private func ScanFileForClrType(filePath string, offenders List[string]) {
+            let lines = File.ReadAllLines(filePath)
+            let relative = Path.GetRelativePath(TestSource.Root, filePath)
+            let rx = Regex("(\\.ClrType\\b|\\bClrType\\s*:)")
+            for var i = 0; i < lines.Length; i++ {
+                let stripped = StripLineCommentAndStrings(lines[i])
+                if rx.IsMatch(stripped) {
+                    offenders.Add("$relative:${i + 1}: ${lines[i].Trim()}")
+                }
+            }
+        }
+
+        private func StripLineCommentAndStrings(line string) string {
+            let sb = StringBuilder(line.Length)
+            var inString = false
+            var escaped = false
+            for var i = 0; i < line.Length; i++ {
+                let ch = line[i]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == '\\' {
+                        escaped = true
+                    } else if ch == '"' {
+                        inString = false
+                    }
+                    continue
+                }
+                if ch == '/' && i + 1 < line.Length && line[i + 1] == '/' {
+                    break
+                }
+                if ch == '"' {
+                    inString = true
+                    continue
+                }
+                sb.Append(ch)
+            }
+            return sb.ToString()
+        }
+    }
+}

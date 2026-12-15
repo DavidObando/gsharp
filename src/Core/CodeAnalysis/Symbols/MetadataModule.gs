@@ -18,8 +18,9 @@ import System.Threading
 /// @remarks The module keeps the image bytes (#853: no file handle stays open).
 /// The reader is a view over those bytes and copies nothing.
 /// ADR-0209 section 5.
-internal class MetadataModule {
+internal class MetadataModule : IDisposable {
     private let peReader PEReader
+    private var disposed int32
     private let names Lazy[MetadataModuleNames]
     private let isCoreLibrary Lazy[bool]
     private let decoder Lazy[MetadataSignatureDecoder]
@@ -255,6 +256,17 @@ internal class MetadataModule {
         }
         let created = resolve()
         return Interlocked.CompareExchange(&typeReferences[row], created, nil) ?? created
+    }
+
+    /// Gets whether this module's PE reader has been disposed.
+    internal prop IsDisposed bool -> Volatile.Read(&disposed) != 0
+
+    /// Releases the module's (cref:PEReader) and its pinned memory block.
+    func Dispose() {
+        if Interlocked.Exchange(&disposed, 1) != 0 {
+            return
+        }
+        peReader.Dispose()
     }
 
     private func DefinesObject() bool {

@@ -36,9 +36,10 @@ internal class ReferenceImage {
 /// A type reference can reach a dependency, but a name lookup does not search it.
 /// This is the partition that the `MetadataLoadContext` has today between the loaded assemblies and the resolver closure.
 /// When two modules have the same simple name, the first one owns the name (ADR-0209 section 9).
-internal class ReferenceImageSet {
+internal class ReferenceImageSet : IDisposable {
     private let modulesByName Dictionary[string, MetadataModule]
     private let indexedNames Lazy[IndexedNames]
+    private var disposed int32
     // Constructions and arrays over imported symbols only. Each key holds its parts strongly, so a table that can
     // see a compilation-owned symbol must belong to the compilation (ADR-0209 section 7c); this stage decodes
     // imported signatures only.
@@ -124,6 +125,19 @@ internal class ReferenceImageSet {
 
     /// Gets the well-known types of the set.
     internal prop WellKnown WellKnownTypes
+
+    /// Gets whether this set has been disposed.
+    internal prop IsDisposed bool -> Volatile.Read(&disposed) != 0
+
+    /// Disposes all owned (cref:MetadataModule) readers in this set.
+    func Dispose() {
+        if Interlocked.Exchange(&disposed, 1) != 0 {
+            return
+        }
+        for module in Modules {
+            module.Dispose()
+        }
+    }
 
     /// Finds the module that owns an assembly simple name. The first module with the name owns it.
     /// @returns The module, or `null` when the set has no assembly with the name.

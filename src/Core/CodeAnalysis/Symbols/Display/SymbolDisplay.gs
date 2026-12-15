@@ -95,7 +95,7 @@ shared class SymbolDisplay {
                 return ToDisplayString(symbol, format, compilation)
             }
             case importedType is ImportedTypeSymbol {
-                if importedType.ClrType is {} clrType {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedType, out var clrType) {
                     return ToDisplayString(clrType, format)
                 }
                 return ToDisplayString(importedType, format, compilation)
@@ -1067,7 +1067,7 @@ shared class SymbolDisplay {
             }
             builder.Type(
                 if declaring != nil &&
-                    (!method.IsStatic || ClrTypeUtilities.AreSame(declaring.ClrType, method.DeclaringType)) {
+                    (!method.IsStatic || DeclaringSymbolMatchesStaticMethodOwner(declaring, method.DeclaringType)) {
                     FormatType(declaring)
                 } else {
                     FormatClrTypeName(method.DeclaringType, qualifyNames: true)
@@ -1125,6 +1125,53 @@ shared class SymbolDisplay {
             builder.Space()
             builder.Type(FormatClrTypeName(nonVoidReturnType, format.QualifyNames))
         }
+    }
+
+    private func DeclaringSymbolMatchesStaticMethodOwner(declaring TypeSymbol, methodDeclaringType Type?) bool {
+        if methodDeclaringType == nil {
+            return false
+        }
+        if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(declaring, methodDeclaringType) {
+            return true
+        }
+        if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+            declaring
+        ) is ConstructedMetadataTypeSymbol constructed &&
+            methodDeclaringType.IsGenericType {
+            let reflectionDef = if methodDeclaringType.IsGenericTypeDefinition {
+                methodDeclaringType
+            } else {
+                methodDeclaringType.GetGenericTypeDefinition()
+            }
+            if !MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(
+                constructed.Definition,
+                reflectionDef
+            ) {
+                return false
+            }
+            if methodDeclaringType.IsGenericTypeDefinition {
+                return true
+            }
+            let reflectionArgs = methodDeclaringType.GetGenericArguments()
+            if constructed.TypeArguments.Length != reflectionArgs.Length {
+                return false
+            }
+            for var i = 0; i < reflectionArgs.Length; i++ {
+                let arg = constructed.TypeArguments[i]
+                let reflArg = reflectionArgs[i]
+                if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(arg, reflArg) {
+                    continue
+                }
+                // Symbolic type arguments without a CLR type are erased to System.Object in the reflected owner.
+                if reflArg.FullName == "System.Object" && MetadataTypeKeys.IsCoreLibrary(reflArg.Assembly) &&
+                    TypeSymbol.RequiresSymbolicProjection(arg) {
+                    continue
+                }
+                return false
+            }
+            return true
+        }
+        return false
     }
 
     /// Returns `true` when a reflected CLR method was compiled from an
@@ -1192,7 +1239,7 @@ shared class SymbolDisplay {
             return "void"
         }
         if !(type is NullableTypeSymbol || type is PlatformTypeSymbol) {
-            if ByteStringTypes.IsDefinition(type.ClrType) {
+            if ByteStringTypes.IsDefinition(type) {
                 return "bytestring"
             }
             if NativeSliceTypes.TryGetElement(type, out var sliceElement, out var readOnlySlice) {
@@ -1479,7 +1526,6 @@ shared class SymbolDisplay {
         includeAnnotatedNullability bool = false
     ) bool {
         formatted = nil
-        let clr = annotated.ClrType
         if TryGetImportedArrayElement(annotated, out var element, out var arrayPrefix) {
             if !includeAnnotatedNullability && !ContainsPlatformType(element) {
                 return false
@@ -1487,6 +1533,44 @@ shared class SymbolDisplay {
             formatted = "$arrayPrefix${FormatType(element, qualifyNames, includeAnnotatedNullability)}"
             return true
         }
+        if annotated.BaseType is ConstructedMetadataTypeSymbol constructed {
+            let count = constructed.TypeArguments.Length
+            if count == 0 {
+                return false
+            }
+            let arguments = ImmutableArray.CreateBuilder[TypeSymbol](count)
+            var anyPlatform = false
+            for var i = 0; i < count; i++ {
+                let argument = annotated.GetTypeArgumentSymbol(i)
+                anyPlatform |= ContainsPlatformType(argument)
+                arguments.Add(argument)
+            }
+            if !includeAnnotatedNullability && !anyPlatform {
+                return false
+            }
+            let displayArguments = if includeAnnotatedNullability {
+                arguments.MoveToImmutable()
+            } else {
+                arguments
+                    .MoveToImmutable()
+                    .Select(
+                    (argument TypeSymbol) -> if ContainsPlatformType(argument) {
+                        argument
+                    } else {
+                        argument.StripTopLevelReferenceNullability()
+                    }
+                )
+                    .ToImmutableArray()
+            }
+            formatted = FormatMetadataTypeName(
+                constructed.Definition,
+                displayArguments,
+                qualifyNames,
+                includeAnnotatedNullability
+            )
+            return true
+        }
+        let clr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(annotated)
         if !(clr != nil && clr.IsGenericType == true && clr.IsGenericTypeDefinition == false) {
             return false
         }
@@ -1538,6 +1622,18 @@ shared class SymbolDisplay {
     ) bool {
         element = nil
         prefix = string.Empty
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && MetadataMemberLookup.StripModifiers(
+            annotatedBase
+        ) is MetadataArrayTypeSymbol annotatedMetaArray &&
+            type.TryGetAnnotatedElementPositions(out var annotatedPositions) && annotatedPositions.Length == 1 {
+            element = annotatedPositions[0]
+            prefix = if annotatedMetaArray.IsVector {
+                "[]"
+            } else {
+                "[*]"
+            }
+            return true
+        }
         let stripped = MetadataMemberLookup.StripModifiers(type)
         if stripped is MetadataArrayTypeSymbol metadataArray {
             element = metadataArray.ElementType
@@ -1548,7 +1644,9 @@ shared class SymbolDisplay {
             }
             return true
         }
-        if type.ClrType is not{IsArray: true} arrayClr || arrayClr.GetElementType() is not{} elementClr {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var arrayClr) ||
+            !arrayClr.IsArray ||
+            arrayClr.GetElementType() is not{} elementClr {
             return false
         }
         if type.TryGetAnnotatedTypeArgumentForClrType(elementClr, out var annotatedElement) {
@@ -1597,7 +1695,20 @@ shared class SymbolDisplay {
             if TryGetImportedArrayElement(type, out var element, out _) {
                 return ContainsPlatformType(element)
             }
-            if type.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} clr {
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                annotatedBase is ConstructedMetadataTypeSymbol constructed {
+                let count = constructed.TypeArguments.Length
+                for var i = 0; i < count; i++ {
+                    if type.TryGetAnnotatedTypeArgument(i, out var annotatedArg) && ContainsPlatformType(annotatedArg) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type) is {
+                IsGenericType: true,
+                IsGenericTypeDefinition: false
+            } clr {
                 let count = clr.GetGenericArguments().Length
                 for var i = 0; i < count; i++ {
                     if type.TryGetAnnotatedTypeArgument(i, out var annotatedArg) && ContainsPlatformType(annotatedArg) {
@@ -1853,8 +1964,9 @@ shared class SymbolDisplay {
         qualifyNames bool = true,
         includeAnnotatedNullability bool = false
     ) string {
+        let legacyClr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(imported)
         if !imported.TypeArguments.IsDefaultOrEmpty {
-            if imported.ClrType is {IsArray: true, IsSZArray: false} nonSzClr && nonSzClr.GetArrayRank() == 1 &&
+            if legacyClr is {IsArray: true, IsSZArray: false} nonSzClr && nonSzClr.GetArrayRank() == 1 &&
                 imported.TypeArguments.Length == 1 {
                 return "[*]${FormatType(imported.TypeArguments[0], qualifyNames, includeAnnotatedNullability)}"
             }
@@ -1870,7 +1982,7 @@ shared class SymbolDisplay {
                 )
             }
         }
-        return FormatClrTypeName(imported.ClrType, qualifyNames)
+        return FormatClrTypeName(legacyClr, qualifyNames)
     }
 
     /// Strips the CLR generic-arity suffix (``1`) and normalizes nested
