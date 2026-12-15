@@ -12,6 +12,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
@@ -179,6 +180,48 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         Assert.Equal(listOfIntHash, RuntimeHelpers.GetHashCode(listOfIntAfter))
         GC.KeepAlive(sharedSet)
         GC.KeepAlive(listOfIntAfter)
+    }
+
+    @Fact
+    func ReferenceImageSet_Interning_DeepArrayChainAndSharedGenericDag_RunsInLinearTime() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let kvpDef = RequireCoreLibType(set, "System.Collections.Generic.KeyValuePair`2")
+
+        // 1. 30-level shared Pair[P, P] DAG (2^30 = 1B logical leaves): O(1) cached IsPermanentForSet
+        // keeps construction strictly linear for both permanent and wrapper-bearing leaves.
+        let sw = Stopwatch.StartNew()
+        var permanentDag TypeSymbol = TypeSymbol.Int32
+        var weakDag TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
+        for var i = 0; i < 30; i++ {
+            let pNode = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](permanentDag, permanentDag))
+            Assert.True(pNode.IsPermanentForSet)
+            permanentDag = pNode
+
+            let wNode = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](weakDag, weakDag))
+            Assert.False(wNode.IsPermanentForSet)
+            weakDag = wNode
+        }
+
+        // 2. 4,000-level nested MetadataArrayTypeSymbol chain (permanent and wrapper-bearing):
+        // O(1) cached IsPermanentForSet avoids quadratic O(N^2) descendant re-traversal.
+        var permanentArr TypeSymbol = TypeSymbol.Int32
+        var weakArr TypeSymbol = NullableTypeSymbol.Get(TypeSymbol.String)
+        for var i = 0; i < 4000; i++ {
+            let pArr = set.GetArray(permanentArr)
+            Assert.True(pArr.IsPermanentForSet)
+            permanentArr = pArr
+
+            let wArr = set.GetArray(weakArr)
+            Assert.False(wArr.IsPermanentForSet)
+            weakArr = wArr
+        }
+        sw.Stop()
+        Assert.True(
+            sw.ElapsedMilliseconds < 5000,
+            "30-level shared DAG + 4000-level array interning took ${sw.ElapsedMilliseconds}ms (expected linear O(N) time)."
+        )
     }
 
     @Fact

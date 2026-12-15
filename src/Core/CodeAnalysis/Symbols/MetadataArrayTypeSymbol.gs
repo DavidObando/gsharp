@@ -11,7 +11,8 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
         elementType TypeSymbol,
         isVector bool,
         ownerImageSet ReferenceImageSet? = nil,
-        isCompilationOwned bool = false
+        isCompilationOwned bool = false,
+        isPermanentForSet bool = false
     ) : base(
         elementType.Name + if isVector {
             "[]"
@@ -23,6 +24,7 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
         IsVector = isVector
         OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
+        IsPermanentForSet = isPermanentForSet
     }
 
     /// Gets whether this is a vector (`SZARRAY`). A rank-one `ARRAY` is not: it keeps its bounds and is a distinct type.
@@ -36,4 +38,7 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
 
     /// Gets whether this array was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool
+
+    /// Gets whether this set-owned array's element is permanent (contains no cleared process-wide wrappers).
+    internal prop IsPermanentForSet bool
 }

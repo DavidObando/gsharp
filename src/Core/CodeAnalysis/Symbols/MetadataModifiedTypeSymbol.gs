@@ -30,12 +30,14 @@ internal class MetadataModifiedTypeSymbol : TypeSymbol {
         unmodified TypeSymbol,
         modifiers ImmutableArray[MetadataCustomModifier],
         ownerImageSet ReferenceImageSet? = nil,
-        isCompilationOwned bool = false
+        isCompilationOwned bool = false,
+        isPermanentForSet bool = false
     ) : base(unmodified.Name) {
         Unmodified = unmodified
         Modifiers = modifiers
         OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
+        IsPermanentForSet = isPermanentForSet
     }
 
     /// Gets the type without its modifiers. It is never itself a modified type.
@@ -49,6 +51,9 @@ internal class MetadataModifiedTypeSymbol : TypeSymbol {
 
     /// Gets whether this symbol was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool
+
+    /// Gets whether all components of this set-owned modified type are permanent (no cleared process-wide wrappers).
+    internal prop IsPermanentForSet bool
 }
 
 /// The rules for custom modifiers. Each rule is decided here once, for the decoder, the keys and the comparison.

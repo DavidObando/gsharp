@@ -417,8 +417,11 @@ internal class ReferenceImageSet {
     /// Tells whether [`type`](paramref) is built solely from permanent built-in or set-owned symbols,
     /// without any process-wide wrapper (`NullableTypeSymbol`, `PlatformTypeSymbol`, `PointerTypeSymbol`, etc.)
     /// whose interner is cleared by (cref:ReferenceResolver.Dispose).
+    /// @remarks O(1) for every already-set-owned composite via its immutable `IsPermanentForSet` flag so
+    /// deep array chains and shared generic DAGs never re-traverse interned subgraphs.
     private func IsPermanentForSet(type TypeSymbol) bool {
         var stack Stack[TypeSymbol]? = nil
+        var visited HashSet[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
             let node = current
@@ -437,39 +440,75 @@ internal class ReferenceImageSet {
                     return false
                 }
             } else if node is ConstructedMetadataTypeSymbol constructed {
-                if constructed.IsCompilationOwned || !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
+                if constructed.IsCompilationOwned {
                     return false
                 }
-                for arg in constructed.TypeArguments {
-                    stack ??= Stack[TypeSymbol]()
-                    stack.Push(arg)
+                if constructed.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(constructed.OwnerImageSet, this) || !constructed.IsPermanentForSet {
+                        return false
+                    }
+                } else {
+                    if !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
+                        return false
+                    }
+                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    if visited.Add(constructed) {
+                        for arg in constructed.TypeArguments {
+                            stack ??= Stack[TypeSymbol]()
+                            stack.Push(arg)
+                        }
+                    }
                 }
             } else if node is MetadataArrayTypeSymbol array {
                 if array.IsCompilationOwned {
                     return false
                 }
-                current = array.ElementType
-                continue
+                if array.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(array.OwnerImageSet, this) || !array.IsPermanentForSet {
+                        return false
+                    }
+                } else {
+                    current = array.ElementType
+                    continue
+                }
             } else if node is MetadataModifiedTypeSymbol modified {
                 if modified.IsCompilationOwned {
                     return false
                 }
-                for modifier in modified.Modifiers {
-                    stack ??= Stack[TypeSymbol]()
-                    stack.Push(modifier.Type)
+                if modified.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(modified.OwnerImageSet, this) || !modified.IsPermanentForSet {
+                        return false
+                    }
+                } else {
+                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    if visited.Add(modified) {
+                        for modifier in modified.Modifiers {
+                            stack ??= Stack[TypeSymbol]()
+                            stack.Push(modifier.Type)
+                        }
+                        current = modified.Unmodified
+                        continue
+                    }
                 }
-                current = modified.Unmodified
-                continue
             } else if node is MetadataFunctionPointerTypeSymbol fp {
                 if fp.IsCompilationOwned {
                     return false
                 }
-                for paramType in fp.ParameterTypes {
-                    stack ??= Stack[TypeSymbol]()
-                    stack.Push(paramType)
+                if fp.OwnerImageSet != nil {
+                    if !object.ReferenceEquals(fp.OwnerImageSet, this) || !fp.IsPermanentForSet {
+                        return false
+                    }
+                } else {
+                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    if visited.Add(fp) {
+                        for paramType in fp.ParameterTypes {
+                            stack ??= Stack[TypeSymbol]()
+                            stack.Push(paramType)
+                        }
+                        current = fp.ReturnType
+                        continue
+                    }
                 }
-                current = fp.ReturnType
-                continue
             } else {
                 return false
             }
@@ -499,7 +538,12 @@ internal class ReferenceImageSet {
             return weakConstructions.GetOrAdd(
                 definition,
                 typeArguments,
-                () -> ConstructedMetadataTypeSymbol(definition, typeArguments, ownerImageSet: this)
+                () -> ConstructedMetadataTypeSymbol(
+                    definition,
+                    typeArguments,
+                    ownerImageSet: this,
+                    isPermanentForSet: false
+                )
             )
         }
         return constructions.GetOrAdd(
@@ -507,7 +551,8 @@ internal class ReferenceImageSet {
             (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(
                 definition,
                 typeArguments,
-                ownerImageSet: this
+                ownerImageSet: this,
+                isPermanentForSet: true
             )
         )
     }
@@ -538,7 +583,8 @@ internal class ReferenceImageSet {
                     requiredParameterCount,
                     returnType,
                     parameterTypes,
-                    ownerImageSet: this
+                    ownerImageSet: this,
+                    isPermanentForSet: false
                 )
             )
         }
@@ -553,7 +599,8 @@ internal class ReferenceImageSet {
                 requiredParameterCount,
                 returnType,
                 parameterTypes,
-                ownerImageSet: this
+                ownerImageSet: this,
+                isPermanentForSet: true
             )
         )
     }
@@ -588,7 +635,7 @@ internal class ReferenceImageSet {
                 unmodified,
                 modTypes,
                 requiredFlags,
-                () -> MetadataModifiedTypeSymbol(unmodified, modifiers, ownerImageSet: this)
+                () -> MetadataModifiedTypeSymbol(unmodified, modifiers, ownerImageSet: this, isPermanentForSet: false)
             )
         }
         return modifiedTypes.GetOrAdd(
@@ -596,7 +643,8 @@ internal class ReferenceImageSet {
             (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(
                 unmodified,
                 modifiers,
-                ownerImageSet: this
+                ownerImageSet: this,
+                isPermanentForSet: true
             )
         )
     }
@@ -607,10 +655,13 @@ internal class ReferenceImageSet {
         if !IsPermanentForSet(elementType) {
             return weakArrays.GetOrAdd(
                 elementType,
-                () -> MetadataArrayTypeSymbol(elementType, true, ownerImageSet: this)
+                () -> MetadataArrayTypeSymbol(elementType, true, ownerImageSet: this, isPermanentForSet: false)
             )
         }
-        return arrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true, ownerImageSet: this))
+        return arrays.GetOrAdd(
+            elementType,
+            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true, ownerImageSet: this, isPermanentForSet: true)
+        )
     }
 
     /// Gets the interned rank-one non-vector array of a consumer-independent element type (`ARRAY` with rank 1).
@@ -619,12 +670,12 @@ internal class ReferenceImageSet {
         if !IsPermanentForSet(elementType) {
             return weakNonVectorArrays.GetOrAdd(
                 elementType,
-                () -> MetadataArrayTypeSymbol(elementType, false, ownerImageSet: this)
+                () -> MetadataArrayTypeSymbol(elementType, false, ownerImageSet: this, isPermanentForSet: false)
             )
         }
         return nonVectorArrays.GetOrAdd(
             elementType,
-            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false, ownerImageSet: this)
+            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false, ownerImageSet: this, isPermanentForSet: true)
         )
     }
 
