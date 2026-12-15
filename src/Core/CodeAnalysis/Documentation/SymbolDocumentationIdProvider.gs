@@ -215,6 +215,18 @@ internal shared class SymbolDocumentationIdProvider {
         ownerType TypeSymbol?,
         function FunctionSymbol?
     ) {
+        if type is MetadataModifiedTypeSymbol modified {
+            AppendTypeReference(builder, modified.Unmodified, ownerType, function)
+            return
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            AppendTypeReference(builder, annotatedBase, ownerType, function)
+            return
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            AppendTypeReference(builder, platformUnderlying, ownerType, function)
+            return
+        }
         if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
             builder.Append("System.Nullable{")
             AppendTypeReference(builder, valueUnderlying, ownerType, function)
@@ -231,7 +243,7 @@ internal shared class SymbolDocumentationIdProvider {
                 return
             }
             case typeParameter is TypeParameterSymbol {
-                if IsMethodTypeParameter(typeParameter, function) {
+                if IsMethodTypeParameter(typeParameter, function) || typeParameter.IsMethodTypeParameter {
                     builder.Append("``").Append(typeParameter.Ordinal)
                 } else {
                     builder.Append('`').Append(GetTypeParameterOrdinal(typeParameter, ownerType))
@@ -241,6 +253,17 @@ internal shared class SymbolDocumentationIdProvider {
             case arrayType is ArrayTypeSymbol {
                 AppendTypeReference(builder, arrayType.ElementType, ownerType, function)
                 builder.Append("[]")
+                return
+            }
+            case metadataArray is MetadataArrayTypeSymbol {
+                AppendTypeReference(builder, metadataArray.ElementType, ownerType, function)
+                builder.Append(
+                    if metadataArray.IsVector {
+                        "[]"
+                    } else {
+                        "[0:]"
+                    }
+                )
                 return
             }
             case rectangularArrayType is RectangularArrayTypeSymbol {
@@ -280,6 +303,38 @@ internal shared class SymbolDocumentationIdProvider {
                 AppendFunctionTypeReference(builder, functionType, ownerType, function)
                 return
             }
+            case mapType is MapTypeSymbol {
+                builder.Append("System.Collections.Generic.Dictionary{")
+                AppendTypeReference(builder, mapType.KeyType, ownerType, function)
+                builder.Append(',')
+                AppendTypeReference(builder, mapType.ValueType, ownerType, function)
+                builder.Append('}')
+                return
+            }
+            case sequenceType is SequenceTypeSymbol {
+                builder.Append("System.Collections.Generic.IEnumerable{")
+                AppendTypeReference(builder, sequenceType.ElementType, ownerType, function)
+                builder.Append('}')
+                return
+            }
+            case asyncSequenceType is AsyncSequenceTypeSymbol {
+                builder.Append("System.Collections.Generic.IAsyncEnumerable{")
+                AppendTypeReference(builder, asyncSequenceType.ElementType, ownerType, function)
+                builder.Append('}')
+                return
+            }
+            case channelType is ChannelTypeSymbol {
+                builder.Append(
+                    switch channelType.Direction {
+                        case ChannelDirection.In: "System.Threading.Channels.ChannelReader{"
+                        case ChannelDirection.Out: "System.Threading.Channels.ChannelWriter{"
+                        default: "System.Threading.Channels.Channel{"
+                    }
+                )
+                AppendTypeReference(builder, channelType.ElementType, ownerType, function)
+                builder.Append('}')
+                return
+            }
             case structType is StructSymbol {
                 AppendSourceTypeReference(builder, structType, ownerType, function)
                 return
@@ -294,6 +349,20 @@ internal shared class SymbolDocumentationIdProvider {
             }
             case delegateType is DelegateTypeSymbol {
                 AppendSourceTypeReference(builder, delegateType, ownerType, function)
+                return
+            }
+            case metadataType is MetadataTypeSymbol {
+                AppendMetadataTypeDeclarationName(builder, metadataType)
+                return
+            }
+            case constructedMetadata is ConstructedMetadataTypeSymbol {
+                AppendMetadataConstructedTypeReference(
+                    builder,
+                    constructedMetadata.Definition,
+                    constructedMetadata.TypeArguments,
+                    ownerType,
+                    function
+                )
                 return
             }
             case importedType is ImportedTypeSymbol when importedType.OpenDefinition != nil &&
@@ -312,8 +381,10 @@ internal shared class SymbolDocumentationIdProvider {
                 return
             }
             default {
-                if type.ClrType != nil {
-                    AppendClrTypeReference(builder, type.ClrType)
+                if MetadataTypeKeys.IsBuiltIn(type) {
+                    builder.Append(MetadataTypeKeys.Of(type))
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
+                    AppendClrTypeReference(builder, clrType)
                 } else {
                     builder.Append(EncodeName(type.Name))
                 }
@@ -605,6 +676,78 @@ internal shared class SymbolDocumentationIdProvider {
         } else {
             parameters
         }
+    }
+
+    private func AppendMetadataTypeDeclarationName(builder StringBuilder, type MetadataTypeSymbol) {
+        let chain = MetadataNestingChain(type)
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            builder.Append(outermost.Namespace).Append('.')
+        }
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                builder.Append('.')
+            }
+            let level = chain[i]
+            builder.Append(StripArity(level.Name))
+            let arity = MetadataLevelArity(level)
+            if arity > 0 {
+                builder.Append('`').Append(arity)
+            }
+        }
+    }
+
+    private func AppendMetadataConstructedTypeReference(
+        builder StringBuilder,
+        definition MetadataTypeSymbol,
+        typeArguments ImmutableArray[TypeSymbol],
+        ownerType TypeSymbol?,
+        function FunctionSymbol?
+    ) {
+        let chain = MetadataNestingChain(definition)
+        let outermost = chain[0]
+        if !string.IsNullOrEmpty(outermost.Namespace) {
+            builder.Append(outermost.Namespace).Append('.')
+        }
+        var consumed = 0
+        for var i = 0; i < chain.Count; i++ {
+            if i > 0 {
+                builder.Append('.')
+            }
+            let level = chain[i]
+            builder.Append(StripArity(level.Name))
+            let arity = MetadataLevelArity(level)
+            if arity == 0 {
+                continue
+            }
+            if typeArguments.IsDefault || consumed + arity > typeArguments.Length {
+                builder.Append('`').Append(arity)
+                continue
+            }
+            builder.Append('{')
+            for var a = 0; a < arity; a++ {
+                if a > 0 {
+                    builder.Append(',')
+                }
+                AppendTypeReference(builder, typeArguments[consumed + a], ownerType, function)
+            }
+            builder.Append('}')
+            consumed += arity
+        }
+    }
+
+    private func MetadataNestingChain(type MetadataTypeSymbol) List[MetadataTypeSymbol] {
+        let chain = List[MetadataTypeSymbol]()
+        for var current MetadataTypeSymbol? = type; current != nil; current = current!!.EnclosingType {
+            chain.Insert(0, current)
+        }
+        return chain
+    }
+
+    private func MetadataLevelArity(level MetadataTypeSymbol) int32 {
+        let own = level.GenericParameters.Length
+        let enclosing = level.EnclosingType?.GenericParameters.Length ?? 0
+        return own - enclosing
     }
 
     private func AppendClrTypeReference(builder StringBuilder, type Type?) {

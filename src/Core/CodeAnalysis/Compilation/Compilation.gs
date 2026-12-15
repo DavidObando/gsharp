@@ -2748,8 +2748,9 @@ open class Compilation : IDisposable {
         // DefaultInterpolatedStringHandler pattern on the emit path only, before
         // the async/iterator rewriters and IL emission. The interpreter path is
         // untouched and renders the interpolation node directly.
+        let effectiveReferences = References ?? GlobalScope.References ?? ReferenceResolver.Default()
         using let interpolationPhase = CompilationMeasurements.BeginPhase("lowering.interpolated-strings")
-        program = InterpolatedStringHandlerLowerer.Lower(program, References ?? ReferenceResolver.Default())
+        program = InterpolatedStringHandlerLowerer.Lower(program, effectiveReferences)
         interpolationPhase?.Dispose()
         // Issue #3730: the lowering above resolves the handler surface from the
         // compilation's reference closure. Keep its targeted GS0545 safety gate
@@ -2785,11 +2786,11 @@ open class Compilation : IDisposable {
         using let capturePhase = CompilationMeasurements.BeginPhase("lowering.capture-boxing")
         program = CaptureBoxingRewriter.Lower(
             program,
-            (References ?? ReferenceResolver.Default()).GetTypeProjector(EffectiveConsumerAssemblyName)
+            effectiveReferences.GetTypeProjector(EffectiveConsumerAssemblyName)
         )
         capturePhase?.Dispose()
         using let managedReferencePhase = CompilationMeasurements.BeginPhase("lowering.managed-references")
-        program = ManagedReferenceLowerer.Lower(program, References ?? ReferenceResolver.Default())
+        program = ManagedReferenceLowerer.Lower(program, effectiveReferences)
         managedReferencePhase?.Dispose()
         // Issue #2130: after capture-boxing has introduced the closure cells
         // expression trees must reference, rewrite lambda-to-expression-tree
@@ -2800,7 +2801,7 @@ open class Compilation : IDisposable {
         expressionTreePhase?.Dispose()
         let (lowered, loweredProgram, lowerDiagnostics) = LowerForEmit(
             program,
-            References ?? ReferenceResolver.Default(),
+            effectiveReferences,
             RuntimeAsync,
             EffectiveConsumerAssemblyName,
             SyntaxTrees

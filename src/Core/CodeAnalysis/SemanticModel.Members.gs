@@ -13,6 +13,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata.Ecma335
 import System.Threading
 
 /// Member queries of (cref:SemanticModel) (ADR-0212 section 7b, slice S4).
@@ -102,7 +103,7 @@ partial class SemanticModel {
                     AddSourceMember(structure, SubstituteSourceMember(structure, member), name, access, result)
                 }
                 // A CLR-backed aggregate (an imported record) already holds the members it inherits.
-                if structure.ClrType == nil {
+                if !MetadataTypeSymbolQueries.IsImportedAggregate(structure) {
                     AddImportedBaseMembers(structure, name, result)
                 }
                 AddDefaultInterfaceMethods(structure, name, access, result)
@@ -124,14 +125,18 @@ partial class SemanticModel {
                 AddTypeParameterMembers(typeParameter, name, access, result)
             }
             default {
-                if receiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
-                    AddMetadataMembers(receiver, name, result)
-                } else if (receiver is MetadataArrayTypeSymbol || receiver is RectangularArrayTypeSymbol) &&
-                    TryGetMetadataArrayView(receiver) is {} arrayDef {
+                let lookupReceiver = MetadataMemberLookup.StripModifiers(receiver)
+                if lookupReceiver is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    AddMetadataMembers(lookupReceiver, name, result)
+                } else if (lookupReceiver is MetadataArrayTypeSymbol || lookupReceiver is RectangularArrayTypeSymbol) &&
+                    TryGetMetadataArrayView(lookupReceiver) is {} arrayDef {
                     AddMetadataMembers(arrayDef, name, result)
-                } else if receiver.ClrType is {} clrType {
-                    AddClrMembers(receiver, clrType, name, result)
-                } else if BuiltInView(receiver) is {} view && view.ClrType is {} viewClrType {
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(lookupReceiver, out var clrType) {
+                    AddClrMembers(lookupReceiver, clrType, name, result)
+                } else if BuiltInView(lookupReceiver) is {} view && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                    view,
+                    out var viewClrType
+                ) {
                     AddClrMembers(view, viewClrType, name, result)
                 }
             }
@@ -201,6 +206,31 @@ partial class SemanticModel {
                 name,
                 result
             )
+        }
+        var visitedMetadataInterfaces HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]? = nil
+        for iface in declared.SelfAndAllBaseInterfaces() {
+            if iface.BaseClrInterfaces.IsDefaultOrEmpty {
+                continue
+            }
+            for clrBase in iface.BaseClrInterfaces {
+                if clrBase == nil {
+                    continue
+                }
+                let stripped = MetadataMemberLookup.StripModifiers(UnwrapNullability(clrBase))
+                if stripped is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    visitedMetadataInterfaces ??= HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](
+                        MetadataConstructedTypeComparer.Instance
+                    )
+                    AddMetadataMembers(
+                        stripped,
+                        name,
+                        result,
+                        includeStatic: true,
+                        overridden: nil,
+                        visitedInterfaces: visitedMetadataInterfaces
+                    )
+                }
+            }
         }
     }
 
@@ -387,7 +417,7 @@ partial class SemanticModel {
     ) {
         let candidates = ImmutableArray.CreateBuilder[Symbol]()
         let chain = Binder.EnumerateForwardedParameterChain(typeParameter)
-        let overridden = ImportedOverrides()
+        let overridden = ImportedOverrides(compilation.References ?? compilation.GlobalScope?.References)
         for parameter in chain {
             if parameter.ClassConstraint is {} rawClass && UnwrapNullability(rawClass) is StructSymbol structure {
                 AddExternalOverrides(structure, overridden)
@@ -399,23 +429,31 @@ partial class SemanticModel {
                 AddInterfaceMembers(declared, name, access, candidates, includePrivateHelpers: false)
             }
             if parameter.ClrInterfaceConstraint is {} rawClrInterface {
-                let clrInterface = UnwrapNullability(rawClrInterface)
-                if clrInterface.ClrType is {} clrInterfaceType {
+                let clrInterface = MetadataMemberLookup.StripModifiers(UnwrapNullability(rawClrInterface))
+                if clrInterface is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    AddMetadataMembers(clrInterface, name, candidates)
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(clrInterface, out var clrInterfaceType) {
                     AddClrMembers(clrInterface, clrInterfaceType, name, candidates)
-                } else if BuiltInView(clrInterface) is {} view && view.ClrType is {} viewClrType {
+                } else if BuiltInView(clrInterface) is {} view && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                    view,
+                    out var viewClrType
+                ) {
                     AddClrMembers(view, viewClrType, name, candidates)
                 }
             }
             if parameter.ClassConstraint is {} rawClassConstraint && rawClassConstraint is not TypeParameterSymbol {
-                let classConstraint = UnwrapNullability(rawClassConstraint)
+                let classConstraint = MetadataMemberLookup.StripModifiers(UnwrapNullability(rawClassConstraint))
                 if classConstraint is StructSymbol structure {
                     hasClassConstraint = true
                     AddStructInstanceMembers(structure, name, access, candidates)
-                    if structure.ClrType == nil {
+                    if !MetadataTypeSymbolQueries.IsImportedAggregate(structure) {
                         AddImportedBaseMembers(structure, name, candidates, overridden)
                     }
                     AddDefaultInterfaceMethods(structure, name, access, candidates)
-                } else if classConstraint.ClrType is {} clrClass {
+                } else if classConstraint is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                    hasClassConstraint = true
+                    AddMetadataMembers(classConstraint, name, candidates, includeStatic: false, overridden)
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(classConstraint, out var clrClass) {
                     hasClassConstraint = true
                     AddClrMembers(classConstraint, clrClass, name, candidates, includeStatic: false, overridden)
                 }
@@ -450,6 +488,15 @@ partial class SemanticModel {
     private func SameMember(left Symbol, right Symbol) bool {
         if object.ReferenceEquals(left, right) {
             return true
+        }
+        let leftMeta = MetadataMemberOf(left)
+        let rightMeta = MetadataMemberOf(right)
+        if leftMeta != nil || rightMeta != nil {
+            return leftMeta != nil && rightMeta != nil && object.ReferenceEquals(leftMeta, rightMeta) && object.Equals(
+                left.ContainingType,
+                right.ContainingType
+            ) &&
+                object.Equals(MemberTypeOf(left), MemberTypeOf(right))
         }
         let leftImported = ImportedMemberOf(left)
         let rightImported = ImportedMemberOf(right)
@@ -492,6 +539,16 @@ partial class SemanticModel {
         }
     }
 
+    private func MetadataMemberOf(symbol Symbol) Symbol? -> switch symbol {
+        case constructed is ConstructedMetadataMethodSymbol: constructed.Definition
+        case method is MetadataMethodSymbol: method
+        case function is FunctionSymbol: function.MetadataMember
+        case property is PropertySymbol: property.MetadataMember
+        case field is FieldSymbol: field.MetadataMember
+        case clrEvent is EventSymbol: clrEvent.MetadataMember
+        default: default(Symbol?)
+    }
+
     private func ImportedMemberOf(symbol Symbol) MemberInfo? -> switch symbol {
         case function is ImportedFunctionSymbol: function.Method
         case function is FunctionSymbol: function.ImportedMember
@@ -502,6 +559,7 @@ partial class SemanticModel {
     }
 
     private func MemberTypeOf(symbol Symbol) TypeSymbol? -> switch symbol {
+        case constructed is ConstructedMetadataMethodSymbol: constructed.ReturnType
         case function is ImportedFunctionSymbol: function.Type
         case function is FunctionSymbol: function.Type
         case property is PropertySymbol: property.Type
@@ -557,15 +615,20 @@ partial class SemanticModel {
                 includeStatic: false,
                 effectiveOverridden
             )
-        } else if baseType.ClrType is {} baseClr {
-            AddClrMembers(baseType, baseClr, name, result, includeStatic: false, effectiveOverridden)
+        } else {
+            let strippedBase = MetadataMemberLookup.StripModifiers(UnwrapNullability(baseType))
+            if strippedBase is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+                AddMetadataMembers(strippedBase, name, result, includeStatic: false, effectiveOverridden)
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(baseType, out var baseClr) {
+                AddClrMembers(baseType, baseClr, name, result, includeStatic: false, effectiveOverridden)
+            }
         }
     }
 
     /// Returns the imported slots that the source members of [`structure`](paramref) and of its source bases
     /// override. The override stands for the slot: the imported member is not listed again.
     private func ExternalOverrides(structure StructSymbol) ImportedOverrides {
-        let overridden = ImportedOverrides()
+        let overridden = ImportedOverrides(compilation.References ?? compilation.GlobalScope?.References)
         AddExternalOverrides(structure, overridden)
         return overridden
     }
@@ -597,8 +660,13 @@ partial class SemanticModel {
     /// The imported methods that source members override: by the slot the binder recorded, or, for an override
     /// the compiler synthesized, by name and parameter types.
     private class ImportedOverrides {
+        private let references ReferenceResolver?
         private let slots List[MethodInfo] = List[MethodInfo]()
         private let unrecorded List[FunctionSymbol] = List[FunctionSymbol]()
+
+        init(references ReferenceResolver?) {
+            this.references = references
+        }
 
         func AddSlot(method MethodInfo?) {
             if method != nil {
@@ -623,11 +691,36 @@ partial class SemanticModel {
             )
         }
 
+        func CoversMetadata(
+            accessor MetadataMethodSymbol?,
+            typeArguments ImmutableArray[TypeSymbol],
+            importContext CompilationImportContext
+        ) bool {
+            if accessor == nil {
+                return false
+            }
+            return slots.Any((o MethodInfo) -> SameMetadataMethod(o, accessor)) || unrecorded.Any(
+                (f FunctionSymbol) -> OverridesMetadata(f, accessor, typeArguments, importContext)
+            )
+        }
+
         shared {
             internal func SameDefinition(left MemberInfo, right MemberInfo) bool {
                 try {
                     return left.MetadataToken == right.MetadataToken &&
                         left.Module.ModuleVersionId == right.Module.ModuleVersionId
+                } catch (Exception) {
+                    return false
+                }
+            }
+
+            private func SameMetadataMethod(left MethodInfo, right MetadataMethodSymbol) bool {
+                try {
+                    return left.MetadataToken == MetadataTokens.GetToken(right.Handle) &&
+                        MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(
+                        right.Owner,
+                        left.DeclaringType
+                    )
                 } catch (Exception) {
                     return false
                 }
@@ -656,14 +749,128 @@ partial class SemanticModel {
                 return false
             }
             for var i = 0; i < parameters.Length; i++ {
-                if function.Parameters[i].Type.ClrType is not{} sourceType || !ClrTypeInspector.IsSameAs(
-                    sourceType,
-                    parameters[i].ParameterType
-                ) {
+                if !MemberLookupHandleQueries.TryGetReflectionType(
+                    function.Parameters[i].Type,
+                    references,
+                    out var sourceType
+                ) ||
+                    !ClrTypeInspector.IsSameAs(sourceType, parameters[i].ParameterType) {
                     return false
                 }
             }
             return true
+        }
+
+        private func OverridesMetadata(
+            function FunctionSymbol,
+            method MetadataMethodSymbol,
+            typeArguments ImmutableArray[TypeSymbol],
+            importContext CompilationImportContext
+        ) bool {
+            var scopeNames List[string]? = nil
+            if !SemanticModel.MetadataMemberNameMatches(method.Owner, method.Name, function.Name, &scopeNames) {
+                return false
+            }
+            let arity = method.GenericParameters.Parameters.Length
+            let sourceArity = if function.TypeParameters.IsDefaultOrEmpty {
+                0
+            } else {
+                function.TypeParameters.Length
+            }
+            if arity != sourceArity {
+                return false
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                return false
+            }
+            let (_, metadataParams) = MetadataNullability.ApplyMethodSignature(method, typeArguments, importContext)
+            if metadataParams.Length != function.Parameters.Length {
+                return false
+            }
+            let set = method.Owner.Module.Set
+            for var i = 0; i < metadataParams.Length; i++ {
+                if !SameMetadataParameterType(set, function.Parameters[i].Type, metadataParams[i].Type, depth: 0) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func SameMetadataParameterType(
+            set ReferenceImageSet,
+            left TypeSymbol,
+            right TypeSymbol,
+            depth int32
+        ) bool {
+            if depth > 64 {
+                return false
+            }
+            let a = MetadataMemberLookup.StripModifiers(left.StripTopLevelReferenceNullability())
+            let b = MetadataMemberLookup.StripModifiers(right.StripTopLevelReferenceNullability())
+            if object.Equals(a, b) {
+                return true
+            }
+            if a.TryGetValueNullableUnderlying(out var aNull) && b.TryGetValueNullableUnderlying(out var bNull) {
+                return SameMetadataParameterType(set, aNull, bNull, depth + 1)
+            }
+            let aSpecial = MetadataTypeSubstitution.TryGetSpecialType(set, a)
+            if aSpecial != SpecialType.None && aSpecial == MetadataTypeSubstitution.TryGetSpecialType(set, b) {
+                return true
+            }
+            if a is MetadataTypeSymbol aDef && b is MetadataTypeSymbol bDef {
+                return MetadataTypeSymbolQueries.AreSameDefinition(aDef, bDef)
+            }
+            if a is ConstructedMetadataTypeSymbol aC && b is ConstructedMetadataTypeSymbol bC {
+                if !MetadataTypeSymbolQueries.AreSameDefinition(aC.Definition, bC.Definition) ||
+                    aC.TypeArguments.Length != bC.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < aC.TypeArguments.Length; i++ {
+                    if !SameMetadataParameterType(set, aC.TypeArguments[i], bC.TypeArguments[i], depth + 1) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if a is ByRefTypeSymbol aRef && b is ByRefTypeSymbol bRef {
+                return SameMetadataParameterType(set, aRef.PointeeType, bRef.PointeeType, depth + 1)
+            }
+            if a is PointerTypeSymbol aPtr && b is PointerTypeSymbol bPtr {
+                return SameMetadataParameterType(set, aPtr.PointeeType, bPtr.PointeeType, depth + 1)
+            }
+            if a is RectangularArrayTypeSymbol aRect && b is RectangularArrayTypeSymbol bRect {
+                return aRect.Rank == bRect.Rank &&
+                    SameMetadataParameterType(set, aRect.ElementType, bRect.ElementType, depth + 1)
+            }
+            if TryGetVectorElementType(a, out var aElem) && TryGetVectorElementType(b, out var bElem) {
+                return SameMetadataParameterType(set, aElem, bElem, depth + 1)
+            }
+            if MemberLookupHandleQueries.TryGetReflectionType(a, references, out var aClr) &&
+                MemberLookupHandleQueries.TryGetReflectionType(b, references, out var bClr) {
+                return ClrTypeInspector.IsSameAs(aClr, bClr)
+            }
+            return false
+        }
+
+        private func TryGetVectorElementType(type TypeSymbol, out elementType TypeSymbol) bool {
+            switch type {
+                case ma is MetadataArrayTypeSymbol when ma.IsVector {
+                    elementType = ma.ElementType
+                    return true
+                }
+                case arr is ArrayTypeSymbol {
+                    elementType = arr.ElementType
+                    return true
+                }
+                case slice is SliceTypeSymbol {
+                    elementType = slice.ElementType
+                    return true
+                }
+                default {
+                    elementType = TypeSymbol.Error
+                    return false
+                }
+            }
         }
     }
 
@@ -701,7 +908,8 @@ partial class SemanticModel {
     /// binder agree on `.Length` of a slice of a source class, `.Count` of a map of one, a channel and a
     /// sequence.
     private func BuiltInView(receiver TypeSymbol) ImportedTypeSymbol? {
-        if receiver.ClrType == nil && ExpressionBinder.TryNormalizeSymbolicEnumerableReceiver(receiver, out var view) {
+        if !MetadataTypeSymbolQueries.HasLegacyClrType(receiver) &&
+            ExpressionBinder.TryNormalizeSymbolicEnumerableReceiver(receiver, out var view) {
             return view as ImportedTypeSymbol
         }
         return nil
@@ -1434,11 +1642,15 @@ partial class SemanticModel {
     // An imported member can differ from its G# spelling (`@return` in metadata is `return_`).
     private func SpellsName(symbol Symbol, name string) bool {
         let member = ImportedMemberOf(symbol)
-        return if member != nil {
-            ClrTypeUtilities.EmittedMemberNameMatches(member, name)
-        } else {
-            symbol.Name == name
+        if member != nil {
+            return ClrTypeUtilities.EmittedMemberNameMatches(member, name)
         }
+        let meta = MetadataMemberOf(symbol)
+        if meta is MetadataMethodSymbol metaMethod {
+            var scopeNames List[string]? = nil
+            return MetadataMemberNameMatches(metaMethod.Owner, metaMethod.Name, name, &scopeNames)
+        }
+        return symbol.Name == name
     }
 
     private func MemberGroupToken(node SyntaxNode) SyntaxToken? {
@@ -1489,8 +1701,14 @@ partial class SemanticModel {
             }
             if member is ImportedFunctionSymbol imported {
                 ordered.Add((member, owner, string.Empty, imported.Method.MetadataToken))
+            } else if member is ConstructedMetadataMethodSymbol metaMethod {
+                ordered.Add((member, owner, string.Empty, MetadataTokens.GetToken(metaMethod.Definition.Handle)))
+            } else if member is MetadataMethodSymbol rawMetaMethod {
+                ordered.Add((member, owner, string.Empty, MetadataTokens.GetToken(rawMetaMethod.Handle)))
             } else if member is FunctionSymbol{ImportedMember: {} importedMethod} {
                 ordered.Add((member, owner, string.Empty, importedMethod.MetadataToken))
+            } else if member is FunctionSymbol{MetadataMember: {} funcMetaMethod} {
+                ordered.Add((member, owner, string.Empty, MetadataTokens.GetToken(funcMetaMethod.Handle)))
             } else if member is FunctionSymbol{Declaration: {} declaration} {
                 ordered.Add(
                     (member, owner, declaration.SyntaxTree.Text?.FileName ?? string.Empty, declaration.Span.Start)
@@ -1510,6 +1728,8 @@ partial class SemanticModel {
     // An owner is a type, not a name: `A.D` and `B.D` are two owners. A constructed type keeps its definition.
     private func OwnerKeyOf(member Symbol, extensionCall bool) object -> switch member {
         case imported is ImportedFunctionSymbol: cast[object](imported.Method.DeclaringType)
+        case metaMethod is ConstructedMetadataMethodSymbol: cast[object](metaMethod.Definition.Owner)
+        case rawMetaMethod is MetadataMethodSymbol: cast[object](rawMetaMethod.Owner)
         case function is FunctionSymbol: OwnerOf(function, extensionCall)
         default: cast[object](member)
     }
@@ -1599,13 +1819,14 @@ partial class SemanticModel {
     }
 
     private func TryGetMetadataArrayView(arrayType TypeSymbol) MetadataTypeSymbol? {
+        let effectiveImageSet = compilation.References?.ImageSet ?? compilation.GlobalScope?.References?.ImageSet
         let set ReferenceImageSet? = switch arrayType {
             case metadataArray is MetadataArrayTypeSymbol: metadataArray.OwnerImageSet ??
                 TryGetMetadataImageSet(metadataArray.ElementType) ??
-                compilation.References?.ImageSet
-            case rectArray is RectangularArrayTypeSymbol when rectArray.ClrType == nil ||
+                effectiveImageSet
+            case rectArray is RectangularArrayTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(rectArray) ||
                 TryGetMetadataImageSet(rectArray.ElementType) != nil: TryGetMetadataImageSet(rectArray.ElementType) ??
-                compilation.References?.ImageSet
+                effectiveImageSet
             default: default(ReferenceImageSet?)
         }
         if set == nil {
@@ -1722,7 +1943,9 @@ partial class SemanticModel {
         receiver TypeSymbol,
         name string?,
         result ImmutableArray[Symbol].Builder,
-        includeStatic bool = true
+        includeStatic bool = true,
+        overridden ImportedOverrides? = nil,
+        visitedInterfaces HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]? = nil
     ) {
         let (definition, typeArguments) = switch receiver {
             case def is MetadataTypeSymbol: (def, ImmutableArray[TypeSymbol].Empty)
@@ -1740,9 +1963,8 @@ partial class SemanticModel {
             CompilationImportContext(set, compilation.EffectiveConsumerAssemblyName)
         }
         if definition.Kinds.IsInterface {
-            let visited = HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](
-                MetadataConstructedTypeComparer.Instance
-            )
+            let visited = visitedInterfaces ??
+                HashSet[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])](MetadataConstructedTypeComparer.Instance)
             let queue = Queue[(MetadataTypeSymbol, ImmutableArray[TypeSymbol])]()
             queue.Enqueue((definition, typeArguments))
             while queue.Count > 0 {
@@ -1766,6 +1988,7 @@ partial class SemanticModel {
                     seenVirtualMethodSlots: nil,
                     seenPropertyNames: nil,
                     seenEventNames: nil,
+                    overridden,
                     result
                 )
                 for baseIface in MetadataTypeSubstitution.GetSubstitutedDirectInterfaces(
@@ -1809,6 +2032,7 @@ partial class SemanticModel {
                 seenVirtualMethodSlots,
                 seenPropertyNames,
                 seenEventNames,
+                overridden,
                 result
             )
             isOwnType = false
@@ -1843,6 +2067,7 @@ partial class SemanticModel {
         seenVirtualMethodSlots HashSet[MetadataMethodSymbol]?,
         seenPropertyNames HashSet[string]?,
         seenEventNames HashSet[string]?,
+        overridden ImportedOverrides?,
         result ImmutableArray[Symbol].Builder
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
@@ -1878,6 +2103,16 @@ partial class SemanticModel {
                 continue
             }
             if !isStatic && seenPropertyNames != nil && !seenPropertyNames.Add(property.Name) {
+                continue
+            }
+            if overridden != nil &&
+                (
+                overridden.CoversMetadata(getter, typeArguments, importContext) || overridden.CoversMetadata(
+                    setter,
+                    typeArguments,
+                    importContext
+                )
+            ) {
                 continue
             }
             let cachedProperty = metadataMembers.GetOrAdd(
@@ -1999,6 +2234,9 @@ partial class SemanticModel {
                 !seenVirtualMethodSlots.Add(MetadataOverrideSlots.GetVirtualBaseSlot(set, method, importContext)) {
                 continue
             }
+            if overridden != nil && overridden.CoversMetadata(method, typeArguments, importContext) {
+                continue
+            }
             let cachedMethod = metadataMembers.GetOrAdd(
                 (method, definition, typeArguments),
                 (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
@@ -2038,6 +2276,9 @@ partial class SemanticModel {
             if !isStatic && seenEventNames != nil && !seenEventNames.Add(ev.Name) {
                 continue
             }
+            if overridden != nil && overridden.CoversMetadata(adder, typeArguments, importContext) {
+                continue
+            }
             let cachedEvent = metadataMembers.GetOrAdd(
                 (ev, definition, typeArguments),
                 (_(Symbol, MetadataTypeSymbol, ImmutableArray[TypeSymbol])) -> {
@@ -2071,24 +2312,26 @@ partial class SemanticModel {
     ) != 0 &&
         (accessor.Flags & MethodAttributes.NewSlot) == 0
 
-    private func MetadataMemberNameMatches(
-        definition MetadataTypeSymbol,
-        rawName string,
-        emittedName string,
-        ref scopeNames List[string]?
-    ) bool {
-        if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
-            return true
+    shared {
+        private func MetadataMemberNameMatches(
+            definition MetadataTypeSymbol,
+            rawName string,
+            emittedName string,
+            ref scopeNames List[string]?
+        ) bool {
+            if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
+                return true
+            }
+            if !SyntaxFacts.IsReservedIdentifier(rawName, IdentifierNameContext.General) {
+                return false
+            }
+            scopeNames ??= MetadataExtensionMethodIndex.BuildReadableScopeNames(definition)
+            return string.Equals(
+                SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
+                emittedName,
+                StringComparison.Ordinal
+            )
         }
-        if !SyntaxFacts.IsReservedIdentifier(rawName, IdentifierNameContext.General) {
-            return false
-        }
-        scopeNames ??= MetadataExtensionMethodIndex.BuildReadableScopeNames(definition)
-        return string.Equals(
-            SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
-            emittedName,
-            StringComparison.Ordinal
-        )
     }
 
     private func GetMetadataPropertyReturnRefKind(

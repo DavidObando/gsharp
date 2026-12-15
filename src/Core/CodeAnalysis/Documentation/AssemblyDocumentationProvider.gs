@@ -155,7 +155,7 @@ class AssemblyDocumentationProvider {
                     }
                 }
                 case importedType is ImportedTypeSymbol {
-                    return Resolve(importedType.OpenDefinition ?? importedType.ClrType)
+                    return Resolve(importedType.OpenDefinition ?? importedType.Type)
                 }
                 case importedClass is ImportedClassSymbol {
                     return Resolve(importedClass.ClassType)
