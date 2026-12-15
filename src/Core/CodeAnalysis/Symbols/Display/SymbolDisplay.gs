@@ -1127,21 +1127,73 @@ shared class SymbolDisplay {
         }
     }
 
-    private func DeclaringSymbolMatchesStaticMethodOwner(declaring TypeSymbol, methodDeclaringType Type?) bool {
-        if methodDeclaringType == nil {
+    private func DeclaringSymbolMatchesStaticMethodOwner(declaring TypeSymbol, methodDeclaringType Type?) bool ->
+    MatchesProjectedReflectionType(
+        declaring,
+        methodDeclaringType,
+        allowPlaceholder: false,
+        isStructConstrained: false,
+        depth: 0
+    )
+
+    private func MatchesProjectedReflectionType(
+        symbol TypeSymbol?,
+        reflectionType Type?,
+        allowPlaceholder bool,
+        isStructConstrained bool,
+        depth int32
+    ) bool {
+        if symbol == nil || reflectionType == nil || depth >= MetadataTypeSymbolQueries.MaxExactProjectionDepth {
             return false
         }
-        if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(declaring, methodDeclaringType) {
+        if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(symbol, reflectionType) {
             return true
         }
-        if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
-            declaring
-        ) is ConstructedMetadataTypeSymbol constructed &&
-            methodDeclaringType.IsGenericType {
-            let reflectionDef = if methodDeclaringType.IsGenericTypeDefinition {
-                methodDeclaringType
+        let current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(symbol)
+        if current == nil {
+            return false
+        }
+        if allowPlaceholder {
+            // Symbolic type arguments without a CLR type are erased to System.Int32 for
+            // struct-constrained parameters and System.Object otherwise
+            // (MetadataTypeSymbolQueries.TryResolvePlaceholderReflectionType).
+            let expectedPlaceholderName = if isStructConstrained {
+                "System.Int32"
             } else {
-                methodDeclaringType.GetGenericTypeDefinition()
+                "System.Object"
+            }
+            if reflectionType.FullName == expectedPlaceholderName && MetadataTypeKeys.IsCoreLibrary(
+                reflectionType.Assembly
+            ) &&
+                TypeSymbol.RequiresSymbolicProjection(current) {
+                return true
+            }
+        }
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && MetadataTypeSymbolQueries.IsValueType(
+            nullableUnderlying
+        ) {
+            if !reflectionType.IsGenericType ||
+                reflectionType.IsGenericTypeDefinition ||
+                reflectionType.GetGenericTypeDefinition().FullName != "System.Nullable`1" ||
+                !MetadataTypeKeys.IsCoreLibrary(reflectionType.Assembly) {
+                return false
+            }
+            return MatchesProjectedReflectionType(
+                nullableUnderlying,
+                reflectionType.GetGenericArguments()[0],
+                allowPlaceholder: true,
+                isStructConstrained: true,
+                depth: depth + 1
+            )
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            if !reflectionType.IsGenericType {
+                return false
+            }
+            let reflectionDef = if reflectionType.IsGenericTypeDefinition {
+                reflectionType
+            } else {
+                reflectionType.GetGenericTypeDefinition()
             }
             if !MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(
                 constructed.Definition,
@@ -1149,40 +1201,92 @@ shared class SymbolDisplay {
             ) {
                 return false
             }
-            if methodDeclaringType.IsGenericTypeDefinition {
+            if reflectionType.IsGenericTypeDefinition {
                 return true
             }
-            let reflectionArgs = methodDeclaringType.GetGenericArguments()
+            let reflectionArgs = reflectionType.GetGenericArguments()
             if constructed.TypeArguments.Length != reflectionArgs.Length {
                 return false
             }
             let openReflectionParams = reflectionDef.GetGenericArguments()
             for var i = 0; i < reflectionArgs.Length; i++ {
-                let arg = constructed.TypeArguments[i]
-                let reflArg = reflectionArgs[i]
-                if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(arg, reflArg) {
-                    continue
-                }
-                // Symbolic type arguments without a CLR type are erased to System.Int32 for
-                // struct-constrained parameters and System.Object otherwise
-                // (MetadataTypeSymbolQueries.TryResolvePlaceholderReflectionType).
-                let isStructConstrained = i < openReflectionParams.Length &&
+                let paramStructConstrained = i < openReflectionParams.Length &&
                     (
                     openReflectionParams[i].GenericParameterAttributes &
                     GenericParameterAttributes.NotNullableValueTypeConstraint
                 ) != 0
-                let expectedPlaceholderName = if isStructConstrained {
-                    "System.Int32"
-                } else {
-                    "System.Object"
+                if !MatchesProjectedReflectionType(
+                    constructed.TypeArguments[i],
+                    reflectionArgs[i],
+                    allowPlaceholder: true,
+                    isStructConstrained: paramStructConstrained,
+                    depth: depth + 1
+                ) {
+                    return false
                 }
-                if reflArg.FullName == expectedPlaceholderName && MetadataTypeKeys.IsCoreLibrary(reflArg.Assembly) &&
-                    TypeSymbol.RequiresSymbolicProjection(arg) {
-                    continue
-                }
-                return false
             }
             return true
+        }
+        if current is MetadataArrayTypeSymbol metadataArray {
+            return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
+                reflectionType.IsSZArray == metadataArray.IsVector &&
+                MatchesProjectedReflectionType(
+                metadataArray.ElementType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
+        }
+        if current is RectangularArrayTypeSymbol rectArray {
+            return reflectionType.IsArray && reflectionType.GetArrayRank() == rectArray.Rank &&
+                MatchesProjectedReflectionType(
+                rectArray.ElementType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
+        }
+        if current is SliceTypeSymbol sliceType {
+            return reflectionType.IsSZArray &&
+                MatchesProjectedReflectionType(
+                sliceType.ElementType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
+        }
+        if current is ArrayTypeSymbol arrayType {
+            return reflectionType.IsSZArray &&
+                MatchesProjectedReflectionType(
+                arrayType.ElementType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
+        }
+        if current is PointerTypeSymbol ptrType {
+            return reflectionType.IsPointer &&
+                MatchesProjectedReflectionType(
+                ptrType.PointeeType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
+        }
+        if current is ByRefTypeSymbol byRefType {
+            return reflectionType.IsByRef &&
+                MatchesProjectedReflectionType(
+                byRefType.PointeeType,
+                reflectionType.GetElementType(),
+                allowPlaceholder: true,
+                isStructConstrained: false,
+                depth: depth + 1
+            )
         }
         return false
     }

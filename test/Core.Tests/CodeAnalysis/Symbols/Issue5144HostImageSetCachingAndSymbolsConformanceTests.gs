@@ -406,6 +406,68 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
     }
 
     @Fact
+    func WithRuntimeReferences_PureHostEqualLengthSameTimestampOverwrite_InvalidatesCachedSet() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        let directory = Path.Combine(AppContext.BaseDirectory, "host-eqlen-5144", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let dllPath = Path.Combine(directory, "EqLenNonTpa5144.dll")
+            using let fixtureV1 = CSharpFixture(
+                "namespace N5144EqLen { public class TypeAlpha { public int A; } }",
+                assemblyName: "EqLenNonTpa5144"
+            )
+            using let fixtureV2 = CSharpFixture(
+                "namespace N5144EqLen { public class TypeBravo { public int B; } }",
+                assemblyName: "EqLenNonTpa5144"
+            )
+            let bytesV1 = File.ReadAllBytes(fixtureV1.AssemblyPath)
+            let bytesV2 = File.ReadAllBytes(fixtureV2.AssemblyPath)
+            Assert.Equal(bytesV1.Length, bytesV2.Length)
+
+            File.WriteAllBytes(dllPath, bytesV1)
+            let originalTimestamp = File.GetLastWriteTimeUtc(dllPath)
+
+            // Non-collectible ALC loaded from stream avoids Windows file locks while still exercising
+            // TryBuildPureHostImageSetKey's disk-backed non-TPA path (no AssemblyImages registration).
+            let alc1 = AssemblyLoadContext(nil, false)
+            let asm1 = alc1.LoadFromStream(MemoryStream(bytesV1, writable: false))
+            ReferenceResolver.RegisterAssemblyOriginalPath(asm1, dllPath)
+            using let r1 = ReferenceResolver.WithRuntimeReferences(
+                nil,
+                ImmutableArray.Create[Assembly](typeof(object).Assembly, asm1)
+            )
+            let set1 = r1.ImageSet!!
+            Assert.True(r1.TryResolveTypeSymbol("N5144EqLen.TypeAlpha", out _))
+            Assert.False(r1.TryResolveTypeSymbol("N5144EqLen.TypeBravo", out _))
+
+            // Overwrite with equal-length bytes and identical LastWriteTimeUtc.
+            File.WriteAllBytes(dllPath, bytesV2)
+            File.SetLastWriteTimeUtc(dllPath, originalTimestamp)
+            let updatedInfo = FileInfo(dllPath)
+            Assert.Equal(int64(bytesV1.Length), updatedInfo.Length)
+            Assert.Equal(originalTimestamp, updatedInfo.LastWriteTimeUtc)
+
+            let alc2 = AssemblyLoadContext(nil, false)
+            let asm2 = alc2.LoadFromStream(MemoryStream(bytesV2, writable: false))
+            ReferenceResolver.RegisterAssemblyOriginalPath(asm2, dllPath)
+            using let r2 = ReferenceResolver.WithRuntimeReferences(
+                nil,
+                ImmutableArray.Create[Assembly](typeof(object).Assembly, asm2)
+            )
+            let set2 = r2.ImageSet!!
+            Assert.NotSame(set1, set2)
+            Assert.True(r2.TryResolveTypeSymbol("N5144EqLen.TypeBravo", out _))
+            Assert.False(r2.TryResolveTypeSymbol("N5144EqLen.TypeAlpha", out _))
+        } finally {
+            try {
+                if Directory.Exists(directory) {
+                    Directory.Delete(directory, recursive: true)
+                }
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func SymbolDisplay_ImportedStaticMethod_WithHandleBackedConstructedReceiver_PreservesSymbolicDeclaringType() {
         using let fixture = CSharpFixture(
             string.Join(
@@ -414,6 +476,7 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
                     "namespace N5144DisplayStatic {",
                     "    public class Box<T> { public static T Echo(T value) => value; }",
                     "    public class StructBox<T> where T : struct { public static T Echo(T value) => value; }",
+                    "    public class PairBox<T, U> { public static T First(T left, U right) => left; }",
                     "}"
                 }
             ),
@@ -476,6 +539,65 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         Assert.Equal(
             "func (N5144DisplayStatic.StructBox[int64]) Echo(value LocalItem) LocalItem",
             SymbolDisplay.ToDisplayString(mismatchedFn, SymbolDisplayFormat.Hover)
+        )
+
+        // Nested constructed arguments: Box[List[LocalItem]] projects to Box<List<object>>.
+        let listDef = RequireCoreLibType(set, "System.Collections.Generic.List`1")
+        let listOfLocal = importContext.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](localItem))
+        let nestedListReceiver = importContext.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](listOfLocal))
+        Assert.Null(nestedListReceiver.ClrType)
+        Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openClrList))
+        let erasedClrList = openClrList.MakeGenericType(resolver.GetCoreType("System.Object"))
+        let erasedNestedBox = openClrBox.MakeGenericType(erasedClrList)
+        let nestedEchoMethod = erasedNestedBox.GetMethod("Echo")!!
+        let nestedClass = ImportedClassSymbol(erasedNestedBox, nil)
+        let nestedFn = ImportedFunctionSymbol("Echo", nestedClass, nestedEchoMethod, nil, listOfLocal){
+            SignatureReceiverType = nestedListReceiver
+        }
+        Assert.Equal(
+            "func (N5144DisplayStatic.Box[System.Collections.Generic.List[LocalItem]]) Echo(value System.Collections.Generic.List[LocalItem]) System.Collections.Generic.List[LocalItem]",
+            SymbolDisplay.ToDisplayString(nestedFn, SymbolDisplayFormat.Hover)
+        )
+
+        // Nested struct-constrained argument: Box[StructBox[LocalItem]] projects to Box<StructBox<int32>>.
+        let nestedStructReceiver = importContext.GetConstructed(
+            boxDef,
+            ImmutableArray.Create[TypeSymbol](structHandleReceiver)
+        )
+        let erasedNestedStructBox = openClrBox.MakeGenericType(erasedClrStructBox)
+        let nestedStructEchoMethod = erasedNestedStructBox.GetMethod("Echo")!!
+        let nestedStructClass = ImportedClassSymbol(erasedNestedStructBox, nil)
+        let nestedStructFn = ImportedFunctionSymbol(
+            "Echo",
+            nestedStructClass,
+            nestedStructEchoMethod,
+            nil,
+            structHandleReceiver
+        ){SignatureReceiverType = nestedStructReceiver}
+        Assert.Equal(
+            "func (N5144DisplayStatic.Box[N5144DisplayStatic.StructBox[LocalItem]]) Echo(value N5144DisplayStatic.StructBox[LocalItem]) N5144DisplayStatic.StructBox[LocalItem]",
+            SymbolDisplay.ToDisplayString(nestedStructFn, SymbolDisplayFormat.Hover)
+        )
+
+        // Nested negative check: PairBox[LocalItem, List[int64]] requires symbolic projection (via LocalItem),
+        // exercising DeclaringSymbolMatchesStaticMethodOwner, which must reject List[int64] against List<object>.
+        Assert.True(module.TryGetDefinition("N5144DisplayStatic.PairBox`2", out var pairBoxHandle))
+        let pairBoxDef = module.GetTypeSymbol(pairBoxHandle)
+        let listOfInt64 = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64))
+        let pairReceiver = importContext.GetConstructed(
+            pairBoxDef,
+            ImmutableArray.Create[TypeSymbol](localItem, listOfInt64)
+        )
+        Assert.True(resolver.TryResolveType("N5144DisplayStatic.PairBox`2", out var openClrPairBox))
+        let mismatchedClrPairBox = openClrPairBox.MakeGenericType(resolver.GetCoreType("System.Object"), erasedClrList)
+        let pairFirstMethod = mismatchedClrPairBox.GetMethod("First")!!
+        let mismatchedPairClass = ImportedClassSymbol(mismatchedClrPairBox, nil)
+        let mismatchedPairFn = ImportedFunctionSymbol("First", mismatchedPairClass, pairFirstMethod, nil, localItem){
+            SignatureReceiverType = pairReceiver
+        }
+        Assert.Equal(
+            "func (N5144DisplayStatic.PairBox[object, System.Collections.Generic.List[object]]) First(left LocalItem, right System.Collections.Generic.List[object]) LocalItem",
+            SymbolDisplay.ToDisplayString(mismatchedPairFn, SymbolDisplayFormat.Hover)
         )
     }
 

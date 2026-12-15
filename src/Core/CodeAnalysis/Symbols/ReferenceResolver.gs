@@ -4509,11 +4509,11 @@ class ReferenceResolver : IDisposable {
                         parts.Add("T:$fullPath")
                         continue
                     }
-                    let info = FileInfo(fullPath)
-                    if !info.Exists {
+                    if !File.Exists(fullPath) {
                         continue
                     }
-                    parts.Add("F:$fullPath:${info.Length}:${info.LastWriteTimeUtc.Ticks}")
+                    let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
+                    parts.Add("C:$fullPath:${bytes.Length}:${GetOrComputeImageSha256(bytes)}")
                 } catch (ex Exception) when ex is IOException ||
                     ex is UnauthorizedAccessException ||
                     ex is NotSupportedException {
