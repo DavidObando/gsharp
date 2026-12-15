@@ -406,7 +406,8 @@ internal shared class LayoutHostTypes {
         if type is StructSymbol structType {
             // Preserve runtime-backed imported semantic aggregates (e.g. C# record structs loaded in a
             // runtime AssemblyLoadContext) while keeping nil fallback for source-only structs.
-            return if structType.ClrType is {} clr && ClrTypeUtilities.IsRuntimeProvidedType(clr) {
+            return if MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var clr) &&
+                ClrTypeUtilities.IsRuntimeProvidedType(clr) {
                 clr
             } else {
                 nil
@@ -435,7 +436,7 @@ internal shared class LayoutHostTypes {
                     return nil
                 }
             }
-            return TryResolveRuntimeOrHostType(importedType.ClrType)
+            return TryResolveRuntimeOrHostType(importedType.Type)
         }
         return nil
     }
@@ -539,7 +540,7 @@ internal shared class LayoutHostTypes {
     }
 
     private func TryResolveImportedHostType(imported ImportedTypeSymbol) Type? {
-        let clr = imported.ClrType
+        let clr = imported.Type
         if clr == nil {
             return nil
         }

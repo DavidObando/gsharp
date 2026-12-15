@@ -11,6 +11,9 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Runtime.CompilerServices
 
 /// ADR-0112: the single canonical member-resolution layer for user-defined G#
 /// types ((cref:StructSymbol) for class + struct,
@@ -495,14 +498,23 @@ shared class TypeMemberModel {
                 for candidate in inheritedOwner.InheritedPositionalProperties {
                     if object.ReferenceEquals(candidate, boundProperty) ||
                         (
+                        boundProperty.MetadataMember != nil && object.ReferenceEquals(
+                            candidate.MetadataMember,
+                            boundProperty.MetadataMember
+                        )
+                    ) ||
+                        (
                         boundProperty.ImportedMember != nil && candidate.ImportedMember == boundProperty.ImportedMember
                     ) {
                         property = candidate
-                        if candidate.ImportedMember is System.Reflection.PropertyInfo importedProp &&
+                        if candidate.MetadataMember is MetadataPropertySymbol metaProp &&
+                            GetNearestImportedBase(inheritedOwner) is {} nearestMetaBase &&
+                            MatchesMetadataDeclaringType(nearestMetaBase, metaProp.Owner) {
+                            declaringType = nearestMetaBase
+                        } else if candidate.ImportedMember is System.Reflection.PropertyInfo importedProp &&
                             importedProp.DeclaringType is Type declaringClr &&
                             GetNearestImportedBase(inheritedOwner) is {} importedBase &&
-                            importedBase.ClrType is Type baseClr &&
-                            ClrTypeUtilities.AreSame(baseClr, declaringClr) {
+                            MatchesLegacyDeclaringType(importedBase, declaringClr) {
                             declaringType = importedBase
                         } else {
                             declaringType = ResolveInheritedPropertyOwner(inheritedOwner, candidate)
@@ -512,17 +524,30 @@ shared class TypeMemberModel {
                 }
             }
         }
-        if boundProperty.ImportedMember is System.Reflection.PropertyInfo boundClrProp &&
-            boundClrProp.DeclaringType is Type boundDeclaringClr {
+        if boundProperty.MetadataMember is MetadataPropertySymbol boundMetaProp {
             if type is StructSymbol typeStruct &&
                 typeStruct.ImportedBaseType is {} typeImportedBase &&
-                typeImportedBase.ClrType is Type typeBaseClr &&
-                ClrTypeUtilities.AreSame(typeBaseClr, boundDeclaringClr) {
+                MatchesMetadataDeclaringType(typeImportedBase, boundMetaProp.Owner) {
                 property = boundProperty
                 declaringType = typeImportedBase
                 return true
             }
-            if type.ClrType is Type typeClr && ClrTypeUtilities.AreSame(typeClr, boundDeclaringClr) {
+            if MatchesMetadataDeclaringType(type, boundMetaProp.Owner) {
+                property = boundProperty
+                declaringType = type
+                return true
+            }
+        }
+        if boundProperty.ImportedMember is System.Reflection.PropertyInfo boundClrProp &&
+            boundClrProp.DeclaringType is Type boundDeclaringClr {
+            if type is StructSymbol typeStruct &&
+                typeStruct.ImportedBaseType is {} typeImportedBase &&
+                MatchesLegacyDeclaringType(typeImportedBase, boundDeclaringClr) {
+                property = boundProperty
+                declaringType = typeImportedBase
+                return true
+            }
+            if MatchesLegacyDeclaringType(type, boundDeclaringClr) {
                 property = boundProperty
                 declaringType = type
                 return true
@@ -531,6 +556,32 @@ shared class TypeMemberModel {
         property = nil
         declaringType = nil
         return false
+    }
+
+    private func MatchesMetadataDeclaringType(candidate TypeSymbol, expectedOwner MetadataTypeSymbol) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
+        if bare is MetadataTypeSymbol md {
+            return MetadataTypeSymbolQueries.AreSameDefinition(md, expectedOwner)
+        }
+        if bare is ConstructedMetadataTypeSymbol con {
+            return MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, expectedOwner)
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var legacyClr) &&
+            MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(
+            expectedOwner,
+            if legacyClr.IsGenericType {
+                legacyClr.GetGenericTypeDefinition()
+            } else {
+                legacyClr
+            }
+        )
+    }
+
+    private func MatchesLegacyDeclaringType(candidate TypeSymbol, declaringClr Type) bool {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var candidateClr) {
+            return ClrTypeUtilities.AreSame(candidateClr, declaringClr)
+        }
+        return MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(candidate, declaringClr)
     }
 
     /// Issue #4874: resolves an accessible inherited instance property that a derived
@@ -554,19 +605,122 @@ shared class TypeMemberModel {
         return false
     }
 
+    private class TypeSymbolPairReferenceComparer : IEqualityComparer[(TypeSymbol, TypeSymbol)] {
+        shared {
+            let Instance TypeSymbolPairReferenceComparer = TypeSymbolPairReferenceComparer()
+        }
+
+        func Equals(x(TypeSymbol, TypeSymbol), y(TypeSymbol, TypeSymbol)) bool ->
+        object.ReferenceEquals(x.Item1, y.Item1) && object.ReferenceEquals(x.Item2, y.Item2)
+
+        func GetHashCode(obj(TypeSymbol, TypeSymbol)) int32 ->
+        HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Item1), RuntimeHelpers.GetHashCode(obj.Item2))
+    }
+
     internal func ArePositionalRuntimeTypesEquivalent(left TypeSymbol?, right TypeSymbol?) bool {
+        var visits = 0
+        var memo Dictionary[(TypeSymbol, TypeSymbol), bool]? = nil
+        return ArePositionalRuntimeTypesEquivalentCore(left, right, depth: 0, &visits, &memo)
+    }
+
+    private func ArePositionalRuntimeTypesEquivalentCore(
+        left TypeSymbol?,
+        right TypeSymbol?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[(TypeSymbol, TypeSymbol), bool]?
+    ) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if left == nil || right == nil || depth >= MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            return false
+        }
+        if memo != nil && memo.TryGetValue((left, right), out var cached) {
+            return cached
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[(TypeSymbol, TypeSymbol), bool](TypeSymbolPairReferenceComparer.Instance)
+        }
+        let result = ArePositionalRuntimeTypesEquivalentUncached(left, right, depth, &visits, &memo)
+        if memo != nil {
+            memo[(left, right)] = result
+        }
+        return result
+    }
+
+    private func ArePositionalRuntimeTypesEquivalentUncached(
+        left TypeSymbol,
+        right TypeSymbol,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[(TypeSymbol, TypeSymbol), bool]?
+    ) bool {
+        let bareLeft = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left.StripToBareShape()) ??
+            left.StripToBareShape()
+        let bareRight = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right.StripToBareShape()) ??
+            right.StripToBareShape()
+        if bareLeft is MetadataTypeSymbol leftMeta && bareRight is MetadataTypeSymbol rightMeta {
+            return MetadataTypeSymbolQueries.AreSameDefinition(leftMeta, rightMeta)
+        }
+        if bareLeft is ConstructedMetadataTypeSymbol leftCon && bareRight is ConstructedMetadataTypeSymbol rightCon {
+            if !MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) ||
+                leftCon.TypeArguments.Length != rightCon.TypeArguments.Length {
+                return false
+            }
+            for var i = 0; i < leftCon.TypeArguments.Length; i++ {
+                if !ArePositionalRuntimeTypesEquivalentCore(
+                    leftCon.TypeArguments[i],
+                    rightCon.TypeArguments[i],
+                    depth + 1,
+                    &visits,
+                    &memo
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        if bareLeft is MetadataArrayTypeSymbol leftMetaArr && bareRight is MetadataArrayTypeSymbol rightMetaArr {
+            return leftMetaArr.IsVector == rightMetaArr.IsVector &&
+                ArePositionalRuntimeTypesEquivalentCore(
+                leftMetaArr.ElementType,
+                rightMetaArr.ElementType,
+                depth + 1,
+                &visits,
+                &memo
+            )
+        }
+        if bareLeft is MetadataArrayTypeSymbol leftMetaSlice &&
+            leftMetaSlice.IsVector &&
+            bareRight is SliceTypeSymbol rightSlice {
+            return ArePositionalRuntimeTypesEquivalentCore(
+                leftMetaSlice.ElementType,
+                rightSlice.ElementType,
+                depth + 1,
+                &visits,
+                &memo
+            )
+        }
+        if bareLeft is SliceTypeSymbol leftSlice &&
+            bareRight is MetadataArrayTypeSymbol rightMetaSlice &&
+            rightMetaSlice.IsVector {
+            return ArePositionalRuntimeTypesEquivalentCore(
+                leftSlice.ElementType,
+                rightMetaSlice.ElementType,
+                depth + 1,
+                &visits,
+                &memo
+            )
+        }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, right) {
             return true
         }
-        if left == nil || right == nil {
-            return false
-        }
-        let bareLeft = left.StripToBareShape()
-        let bareRight = right.StripToBareShape()
         if bareLeft is ImportedTypeSymbol leftImported && bareRight is ImportedTypeSymbol rightImported {
             let leftOpen = leftImported.OpenDefinition ??
                 (
-                if leftImported.ClrType is {IsGenericType: true} leftClr && !leftClr.IsGenericTypeDefinition {
+                if leftImported.Type is {IsGenericType: true} leftClr && !leftClr.IsGenericTypeDefinition {
                     leftClr.GetGenericTypeDefinition()
                 } else {
                     default(Type?)
@@ -574,7 +728,7 @@ shared class TypeMemberModel {
             )
             let rightOpen = rightImported.OpenDefinition ??
                 (
-                if rightImported.ClrType is {IsGenericType: true} rightClr && !rightClr.IsGenericTypeDefinition {
+                if rightImported.Type is {IsGenericType: true} rightClr && !rightClr.IsGenericTypeDefinition {
                     rightClr.GetGenericTypeDefinition()
                 } else {
                     default(Type?)
@@ -585,7 +739,13 @@ shared class TypeMemberModel {
                 let rightPositions = right.GetElementPositions()
                 if leftPositions.Length == rightPositions.Length && leftPositions.Length > 0 {
                     for var i = 0; i < leftPositions.Length; i++ {
-                        if !ArePositionalRuntimeTypesEquivalent(leftPositions[i], rightPositions[i]) {
+                        if !ArePositionalRuntimeTypesEquivalentCore(
+                            leftPositions[i],
+                            rightPositions[i],
+                            depth + 1,
+                            &visits,
+                            &memo
+                        ) {
                             return false
                         }
                     }
@@ -618,11 +778,19 @@ shared class TypeMemberModel {
         if bareLeft.GetType() == bareRight.GetType() &&
             leftElemPositions.Length == rightElemPositions.Length &&
             leftElemPositions.Length > 0 &&
-            bareLeft.ClrType != nil &&
-            bareRight.ClrType != nil &&
-            ClrTypeUtilities.AreSame(bareLeft.ClrType, bareRight.ClrType) {
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareLeft, out var bareLeftClr) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(bareRight, out var bareRightClr) && ClrTypeUtilities.AreSame(
+            bareLeftClr,
+            bareRightClr
+        ) {
             for var i = 0; i < leftElemPositions.Length; i++ {
-                if !ArePositionalRuntimeTypesEquivalent(leftElemPositions[i], rightElemPositions[i]) {
+                if !ArePositionalRuntimeTypesEquivalentCore(
+                    leftElemPositions[i],
+                    rightElemPositions[i],
+                    depth + 1,
+                    &visits,
+                    &memo
+                ) {
                     return false
                 }
             }
@@ -770,14 +938,44 @@ shared class TypeMemberModel {
                 return importedStruct
             }
         }
-        if property.ImportedMember is System.Reflection.PropertyInfo importedProp &&
-            importedProp.DeclaringType is Type declaringClrType {
-            if owner.ClrType != nil && ClrTypeUtilities.AreSame(owner.ClrType, declaringClrType) {
+        if property.MetadataMember is MetadataPropertySymbol metaProp {
+            let declaringMetaType = metaProp.Owner
+            if MatchesMetadataDeclaringType(owner, declaringMetaType) {
                 return owner
             }
             if importedBase is StructSymbol importedBaseStruct &&
-                importedBaseStruct.ClrType != nil &&
-                ClrTypeUtilities.AreSame(importedBaseStruct.ClrType, declaringClrType) {
+                MatchesMetadataDeclaringType(importedBaseStruct, declaringMetaType) {
+                return importedBaseStruct
+            }
+            let exactDeclaringMeta = if importedBase != nil {
+                ResolveMetadataDeclaringOwner(importedBase, declaringMetaType)
+            } else {
+                cast[TypeSymbol](declaringMetaType)
+            }
+            let declaringOwner = StructSymbol(
+                name: declaringMetaType.Name,
+                fields: ImmutableArray[FieldSymbol].Empty,
+                accessibility: Accessibility.Public,
+                declaration: nil,
+                packageName: declaringMetaType.Namespace,
+                isData: false,
+                isInline: false,
+                isClass: !declaringMetaType.Kinds.IsValueType,
+                primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+                isOpen: !declaringMetaType.Kinds.IsSealed,
+                baseClass: nil,
+                clrType: nil
+            )
+            declaringOwner.SetImportedBaseType(exactDeclaringMeta)
+            return declaringOwner
+        }
+        if property.ImportedMember is System.Reflection.PropertyInfo importedProp &&
+            importedProp.DeclaringType is Type declaringClrType {
+            if MatchesLegacyDeclaringType(owner, declaringClrType) {
+                return owner
+            }
+            if importedBase is StructSymbol importedBaseStruct &&
+                MatchesLegacyDeclaringType(importedBaseStruct, declaringClrType) {
                 return importedBaseStruct
             }
             let declaringOwner = StructSymbol(
@@ -855,12 +1053,26 @@ shared class TypeMemberModel {
             if current.ImportedBaseType is not{} importedBase {
                 continue
             }
-            var clrCurrent Type? = importedBase.ClrType
             let effectiveConsumer = if hasExplicitConsumerAssemblyName {
                 consumerAssemblyName
             } else {
                 consumerAssemblyName ?? references?.CurrentAssemblyName
             }
+            let bareImported = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+            if bareImported is {} nonNullImported &&
+                (nonNullImported is MetadataTypeSymbol || nonNullImported is ConstructedMetadataTypeSymbol) {
+                if TryResolveInheritedMetadataPositionalProperty(
+                    nonNullImported,
+                    parameter,
+                    effectiveConsumer,
+                    out property
+                ) {
+                    declaringType = nil
+                    return true
+                }
+                return false
+            }
+            var clrCurrent Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBase)
             while clrCurrent != nil {
                 let includeInternal = references != nil && references.CanAccessInternalMembers(
                     clrCurrent.Assembly,
@@ -954,6 +1166,193 @@ shared class TypeMemberModel {
     ) bool -> accessibility == Accessibility.Public ||
         accessibility == Accessibility.Protected ||
         (includeInternal && accessibility == Accessibility.Internal)
+
+    private func TryResolveInheritedMetadataPositionalProperty(
+        importedBase TypeSymbol,
+        parameter ParameterSymbol,
+        effectiveConsumer string?,
+        @NotNullWhen(true) out property PropertySymbol?
+    ) bool {
+        property = nil
+        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(importedBase, out var imageSet) {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        var visited HashSet[MetadataTypeSymbol]? = nil
+        var current TypeSymbol? = importedBase
+        var steps = 0
+        while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            var currentDef MetadataTypeSymbol? = nil
+            var currentArgs = ImmutableArray[TypeSymbol].Empty
+            if bare is ConstructedMetadataTypeSymbol con {
+                currentDef = con.Definition
+                currentArgs = con.TypeArguments
+            } else if bare is MetadataTypeSymbol md {
+                currentDef = md
+            }
+            if currentDef == nil {
+                break
+            }
+            if visited != nil && !visited.Add(currentDef) {
+                break
+            }
+            steps++
+            if visited == nil && steps > 16 {
+                visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                visited.Add(currentDef)
+            }
+            let includeInternal = currentDef.Module.GrantsInternalAccessTo(effectiveConsumer)
+            for metaField in currentDef.GetFields(parameter.Name) {
+                if (metaField.Flags & FieldAttributes.Static) == 0 {
+                    return false
+                }
+            }
+            for metaProp in currentDef.GetProperties(parameter.Name) {
+                if !metaProp.Signature.Parameters.IsEmpty {
+                    continue
+                }
+                if metaProp.Getter.IsNil {
+                    return false
+                }
+                let getterSym = currentDef.Module.GetMethodSymbol(metaProp.Getter)
+                if (getterSym.Flags & MethodAttributes.Static) != 0 ||
+                    !IsMetadataAccessorVisibleFromDerived(getterSym.Flags, includeInternal) {
+                    return false
+                }
+                let appliedPropType = MetadataNullability.ApplyPropertyType(metaProp, currentArgs, context)
+                let tupleNames = MemberLookupHandleQueries.ReadMetadataTupleElementNames(
+                    currentDef.Module,
+                    metaProp.Handle
+                )
+                let metaPropType = MemberLookupHandleQueries.ApplyMetadataTupleElementNames(
+                    imageSet,
+                    appliedPropType,
+                    metaProp.Signature.ReturnType,
+                    tupleNames,
+                    context,
+                    preserveModifiers: true
+                )
+                let strippedPropType = MetadataModifiers.Strip(metaPropType)
+                let effectivePropType = if strippedPropType is ByRefTypeSymbol byRefProp {
+                    byRefProp.PointeeType
+                } else {
+                    strippedPropType
+                }
+                if !ArePositionalRuntimeTypesEquivalent(effectivePropType, parameter.Type) {
+                    return false
+                }
+                let getterAcc = MapMetadataAccessorAccessibility(getterSym.Flags, includeInternal)
+                var visibleSetter MetadataMethodSymbol? = nil
+                if !metaProp.Setter.IsNil {
+                    let rawSetter = currentDef.Module.GetMethodSymbol(metaProp.Setter)
+                    if (rawSetter.Flags & MethodAttributes.Static) == 0 &&
+                        IsMetadataAccessorVisibleFromDerived(rawSetter.Flags, includeInternal) {
+                        visibleSetter = rawSetter
+                    }
+                }
+                let setterAcc = if visibleSetter == nil {
+                    getterAcc
+                } else {
+                    MapMetadataAccessorAccessibility(visibleSetter.Flags, includeInternal)
+                }
+                let propAcc = if getterAcc == Accessibility.Public || setterAcc == Accessibility.Public {
+                    Accessibility.Public
+                } else if getterAcc == Accessibility.Protected || setterAcc == Accessibility.Protected {
+                    Accessibility.Protected
+                } else {
+                    Accessibility.Internal
+                }
+                let returnRefKind = DeclarationBinderHandleQueries.GetMetadataPropertyReturnRefKind(
+                    metaProp,
+                    metaPropType
+                )
+                let isInitOnly = visibleSetter != nil && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
+                    visibleSetter
+                )
+                let isVirtual = (getterSym.Flags & MethodAttributes.Virtual) != 0
+                let isOverride = isVirtual && (getterSym.Flags & MethodAttributes.NewSlot) == 0
+                let isAbstract = (getterSym.Flags & MethodAttributes.Abstract) != 0
+                let synthesized = PropertySymbol(
+                    parameter.Name,
+                    effectivePropType,
+                    propAcc,
+                    hasGetter: true,
+                    hasSetter: visibleSetter != nil,
+                    isAutoProperty: false,
+                    isVirtual: isVirtual,
+                    isOverride: isOverride,
+                    isInitOnly: isInitOnly,
+                    getterAccessibility: getterAcc,
+                    setterAccessibility: setterAcc,
+                    metadataIsAbstract: isAbstract
+                ){ReturnRefKind = returnRefKind}
+                synthesized.MetadataMember = metaProp
+                property = synthesized
+                return true
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, bare!!, context)
+        }
+        return false
+    }
+
+    private func IsMetadataAccessorVisibleFromDerived(flags MethodAttributes, includeInternal bool) bool {
+        let access = flags & MethodAttributes.MemberAccessMask
+        return access == MethodAttributes.Public ||
+            access == MethodAttributes.Family ||
+            access == MethodAttributes.FamORAssem ||
+            (includeInternal && (access == MethodAttributes.Assembly || access == MethodAttributes.FamANDAssem))
+    }
+
+    private func MapMetadataAccessorAccessibility(flags MethodAttributes, includeInternal bool) Accessibility {
+        let access = flags & MethodAttributes.MemberAccessMask
+        if access == MethodAttributes.Public {
+            return Accessibility.Public
+        }
+        if access == MethodAttributes.FamORAssem && includeInternal {
+            return Accessibility.Internal
+        }
+        if access == MethodAttributes.Family ||
+            access == MethodAttributes.FamORAssem ||
+            access == MethodAttributes.FamANDAssem {
+            return Accessibility.Protected
+        }
+        return Accessibility.Internal
+    }
+
+    internal func ResolveMetadataDeclaringOwner(importedBase TypeSymbol, expectedOwner MetadataTypeSymbol) TypeSymbol {
+        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(importedBase, out var imageSet) {
+            return expectedOwner
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        var visited HashSet[MetadataTypeSymbol]? = nil
+        var current TypeSymbol? = importedBase
+        var steps = 0
+        while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            let currentDef = switch bare {
+                case md is MetadataTypeSymbol: md
+                case con is ConstructedMetadataTypeSymbol: con.Definition
+                default: default(MetadataTypeSymbol?)
+            }
+            if currentDef == nil {
+                break
+            }
+            if MetadataTypeSymbolQueries.AreSameDefinition(currentDef, expectedOwner) {
+                return bare!!
+            }
+            if visited != nil && !visited.Add(currentDef) {
+                break
+            }
+            steps++
+            if visited == nil && steps > 16 {
+                visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                visited.Add(currentDef)
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, bare!!, context)
+        }
+        return expectedOwner
+    }
 
     private func IsClrAccessorVisibleFromDerived(
         accessor System.Reflection.MethodInfo,
@@ -1215,8 +1614,10 @@ shared class TypeMemberModel {
     /// @returns The imported base, or null.
     func GetNearestImportedBase(type StructSymbol) TypeSymbol? {
         for c in GetHierarchy(type) {
-            if c.ImportedBaseType?.ClrType != nil {
-                return c.ImportedBaseType!!
+            if c.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
+                importedBase
+            ) {
+                return importedBase
             }
         }
         return nil

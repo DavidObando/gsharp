@@ -1555,6 +1555,37 @@ internal class UserTokenResolver {
             )
         }
         if !this.cache.PropertyAccessorHandles.TryGetValue(defProp, out var handles) {
+            if defProp.MetadataMember is MetadataPropertySymbol metaPositionalProp {
+                let accessorHandle = if wantSetter {
+                    metaPositionalProp.Setter
+                } else {
+                    metaPositionalProp.Getter
+                }
+                if !accessorHandle.IsNil {
+                    var importedOwner TypeSymbol? = nil
+                    for ancestor in containingType.GetHierarchy() {
+                        if ancestor.ImportedBaseType is {} baseType {
+                            importedOwner = TypeMemberModel.ResolveMetadataDeclaringOwner(
+                                baseType,
+                                metaPositionalProp.Owner
+                            )
+                            break
+                        }
+                    }
+                    let effectiveOwner = importedOwner ?? metaPositionalProp.Owner
+                    if this.TryGetMetadataResolver() is {} metaResolver && metaResolver.ResolvePropertyAccessorToken(
+                        metaPositionalProp,
+                        wantSetter,
+                        effectiveOwner
+                    ) is {} resolvedToken {
+                        return resolvedToken
+                    }
+                    if this.memberRefs.TryGetSymbolEmitter(metaPositionalProp.Owner.Module.Set) is {} symbolEmitter {
+                        let accessorMethod = metaPositionalProp.Owner.Module.GetMethodSymbol(accessorHandle)
+                        return symbolEmitter.GetMethodReference(accessorMethod, effectiveOwner)
+                    }
+                }
+            }
             if defProp.ImportedMember is PropertyInfo importedPositionalProp {
                 let importedAccessor MethodInfo? = if wantSetter {
                     importedPositionalProp.GetSetMethod(nonPublic: true)

@@ -118,14 +118,16 @@ class ChannelTypeSymbol : TypeSymbol {
             if type.TryGetPlatformUnderlying(out var platformUnderlying) {
                 return TryGetChannelShape(platformUnderlying, out elementType, out direction, out isConstructed)
             }
+            if type is MetadataModifiedTypeSymbol modified {
+                return TryGetChannelShape(modified.Unmodified, out elementType, out direction, out isConstructed)
+            }
             if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                 if !TryGetChannelShape(annotatedBase, out elementType, out direction, out isConstructed) {
                     return false
                 }
-                if type.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} annotatedClr &&
-                    annotatedClr.GetGenericArguments().Length == 1 && type.TryGetAnnotatedTypeArgument(
-                    0,
-                    out var annotatedArg
+                if type.TryGetAnnotatedTypeArgument(0, out var annotatedArg) && !object.ReferenceEquals(
+                    annotatedArg,
+                    TypeSymbol.Error
                 ) {
                     elementType = annotatedArg
                 }
@@ -137,10 +139,38 @@ class ChannelTypeSymbol : TypeSymbol {
                     direction = channel.Direction
                     return true
                 }
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 {
+                    {
+                        let def = constructed.Definition
+                        if def.FullName == ConstructedChannelFullName &&
+                            def.Module.Identity.Name == "Gsharp.Runtime.Channels" {
+                            isConstructed = true
+                            direction = ChannelDirection.Both
+                            elementType = constructed.TypeArguments[0]
+                            return true
+                        }
+                        if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(def, ChannelFullName) {
+                            direction = ChannelDirection.Both
+                            elementType = constructed.TypeArguments[0]
+                            return true
+                        }
+                        if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(def, ChannelReaderFullName) {
+                            direction = ChannelDirection.In
+                            elementType = constructed.TypeArguments[0]
+                            return true
+                        }
+                        if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(def, ChannelWriterFullName) {
+                            direction = ChannelDirection.Out
+                            elementType = constructed.TypeArguments[0]
+                            return true
+                        }
+                        return false
+                    }
+                }
                 case imported is ImportedTypeSymbol {
                     {
                         var open_ Type? = imported.OpenDefinition
-                        if open_ == nil && imported.ClrType is {IsGenericType: true} closed {
+                        if open_ == nil && imported.Type is {IsGenericType: true} closed {
                             open_ = closed.GetGenericTypeDefinition()
                         }
                         switch open_?.FullName {
@@ -165,7 +195,7 @@ class ChannelTypeSymbol : TypeSymbol {
                             elementType = imported.TypeArguments[0]
                             return true
                         }
-                        if imported.ClrType is {IsGenericType: true} closedShape {
+                        if imported.Type is {IsGenericType: true} closedShape {
                             elementType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                                 closedShape.GetGenericArguments()[0],
                                 openDefinition: nil,
@@ -240,7 +270,7 @@ class ChannelTypeSymbol : TypeSymbol {
         }
 
         private func MakeClrType(elementType TypeSymbol, direction ChannelDirection) Type? {
-            if elementType.ClrType == nil {
+            if !MetadataTypeSymbolQueries.HasLegacyClrType(elementType) {
                 return nil
             }
             let elementClrType Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)

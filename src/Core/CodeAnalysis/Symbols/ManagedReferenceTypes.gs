@@ -35,10 +35,36 @@ internal shared class ManagedReferenceTypes {
         return (readOnly || definition.FullName == "Gsharp.Values.ManagedRef`1") && !definition.IsValueType
     }
 
+    internal func IsDefinition(@NotNullWhen(true) definition MetadataTypeSymbol?, out readOnly bool) bool {
+        readOnly = false
+        if definition == nil ||
+            definition.GenericParameters.Length != 1 ||
+            definition.Module.Identity.Name != NativeSliceTypes.AssemblyName {
+            return false
+        }
+        readOnly = definition.FullName == "Gsharp.Values.ReadOnlyManagedRef`1"
+        return (readOnly || definition.FullName == "Gsharp.Values.ManagedRef`1") && !definition.Kinds.IsValueType
+    }
+
     internal func TryGetElement(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?, out readOnly bool) bool {
         element = nil
         readOnly = false
-        if type.IsStatedNullable || !IsDefinition(type.ClrType, out readOnly) {
+        if type.IsStatedNullable {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is ConstructedMetadataTypeSymbol constructed &&
+            constructed.TypeArguments.Length == 1 &&
+            IsDefinition(constructed.Definition, out readOnly) {
+            if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {
+                element = annotatedElement
+            } else {
+                element = constructed.TypeArguments[0]
+            }
+            return true
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) ||
+            !IsDefinition(clrType, out readOnly) {
             return false
         }
         if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {
@@ -48,7 +74,7 @@ internal shared class ManagedReferenceTypes {
                 arguments[0]
             } else {
                 TypeSymbol.FromClrTypeWithoutNullability(
-                    type.ClrType!!.GetGenericArguments()[0],
+                    clrType.GetGenericArguments()[0],
                     NullabilityFreeReason.TypeStructure
                 )
             }
@@ -82,26 +108,65 @@ internal shared class ManagedReferenceTypes {
     )
         .Value
 
-    internal func Construct(
-        definition Type,
-        element TypeSymbol,
-        references ReferenceResolver
-    ) TypeSymbol -> ImportedTypeSymbol
-        .GetConstructed(
-        definition.MakeGenericType(references.MapClrTypeToReferences(element.ClrType ?? typeof(object))!!),
-        definition,
-        ImmutableArray.Create(element)
-    )
+    internal func Construct(definition Type, element TypeSymbol, references ReferenceResolver) TypeSymbol {
+        let elementClr = if MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(element) {
+            if MetadataTypeSymbolQueries.TryGetExactReflectionType(element, references, out var exactClr) {
+                exactClr
+            } else {
+                references.MapClrTypeToReferences(typeof(object))!!
+            }
+        } else {
+            references.MapClrTypeToReferences(
+                MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(element) ?? typeof(object)
+            )!!
+        }
+        return ImportedTypeSymbol.GetConstructed(
+            definition.MakeGenericType(elementClr),
+            definition,
+            ImmutableArray.Create(element)
+        )
+    }
 
-    internal func Borrow(handle BoundExpression) BoundExpression {
+    internal func Borrow(handle BoundExpression, references ReferenceResolver? = nil) BoundExpression {
         TryGetElement(handle.Type, out var element, out _)
         let pointee = Invariant.Required(
             element,
             "Borrow is only constructed for a recognized non-null managed handle",
             expression: "element"
         )
+        var handleClr Type? = nil
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(handle.Type, out var legacyClr) {
+            handleClr = legacyClr
+        } else if MetadataTypeSymbolQueries.TryGetReflectionType(
+            handle.Type,
+            references,
+            out var bridgedClr,
+            allowSymbolicErasure: true
+        ) {
+            handleClr = bridgedClr
+        } else if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+            handle.Type
+        ) is ConstructedMetadataTypeSymbol con &&
+            IsDefinition(con.Definition, out _) &&
+            MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
+            con.Definition,
+            references,
+            out var openDef
+        ) &&
+            openDef.IsGenericTypeDefinition {
+            let placeholder = if references != nil && references.TryResolveType(
+                "System.Object",
+                requireExternalVisibility: false,
+                out var refObj
+            ) {
+                refObj
+            } else {
+                typeof(object)
+            }
+            handleClr = openDef.MakeGenericType(placeholder)
+        }
         let method = Invariant
-            .Required(handle.Type.ClrType, "managed handles have a runtime type", expression: "handle.Type.ClrType")
+            .Required(handleClr, "managed handles have a runtime type", expression: "handle.Type")
             .GetMethods()
             .Single((m MethodInfo) -> m.Name == "Borrow" && m.GetParameters().Length == 0)
         return BoundImportedInstanceCallExpression(

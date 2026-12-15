@@ -812,9 +812,16 @@ class FunctionSymbol : Symbol {
         // ADR-0174 D7: an author who writes `ctx Context` in the signature has
         // said how the context arrives. Use theirs — visible, callable from C#,
         // and passed by every caller explicitly — instead of adding a second.
-        let declaredContextTypeName string? = contextType.ClrType?.FullName
+        let declaredContextTypeName string? = if MetadataTypeSymbolQueries.TryGetFullName(
+            contextType,
+            out var ctxName
+        ) {
+            ctxName
+        } else {
+            nil
+        }
         for parameter in Parameters {
-            if declaredContextTypeName != nil && parameter.Type.ClrType?.FullName == declaredContextTypeName {
+            if MatchesContextType(parameter.Type, contextType, declaredContextTypeName) {
                 AmbientContextParameter = parameter
                 return parameter
             }
@@ -848,17 +855,41 @@ class FunctionSymbol : Symbol {
         if AmbientContextParameter is {} existing {
             return existing
         }
-        let declaredContextTypeName string? = contextType.ClrType?.FullName
+        let declaredContextTypeName string? = if MetadataTypeSymbolQueries.TryGetFullName(
+            contextType,
+            out var ctxName
+        ) {
+            ctxName
+        } else {
+            nil
+        }
         if declaredContextTypeName == nil {
             return nil
         }
         for parameter in Parameters {
-            if parameter.Type.ClrType?.FullName == declaredContextTypeName {
+            if MatchesContextType(parameter.Type, contextType, declaredContextTypeName) {
                 AmbientContextParameter = parameter
                 return parameter
             }
         }
         return nil
+    }
+
+    private func MatchesContextType(
+        parameterType TypeSymbol,
+        contextType TypeSymbol,
+        declaredContextTypeName string?
+    ) bool {
+        let paramBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(parameterType)
+        let ctxBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(contextType)
+        if paramBare is MetadataTypeSymbol paramMeta && ctxBare is MetadataTypeSymbol ctxMeta {
+            return MetadataTypeSymbolQueries.AreSameDefinition(paramMeta, ctxMeta)
+        }
+        return declaredContextTypeName != nil && MetadataTypeSymbolQueries.TryGetFullName(
+            parameterType,
+            out var paramName
+        ) &&
+            string.Equals(paramName, declaredContextTypeName, StringComparison.Ordinal)
     }
 
     internal func SetRichAnonymousReturnType(type TypeSymbol) {

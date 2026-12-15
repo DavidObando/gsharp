@@ -272,8 +272,15 @@ class TupleTypeSymbol : TypeSymbol {
         /// @returns True when [`type`](paramref) is tuple-shaped.
         func TryGetTupleShape(type TypeSymbol?, out elementTypes ImmutableArray[TypeSymbol]) bool {
             elementTypes = default(ImmutableArray[TypeSymbol])
-            let unwrapped TypeSymbol? = type?.StripNullabilityAnnotation()
-            if !((unwrapped is TupleTypeSymbol || unwrapped is ImportedTypeSymbol)) {
+            var unwrapped TypeSymbol? = type?.StripNullabilityAnnotation()
+            while unwrapped is MetadataModifiedTypeSymbol modified {
+                unwrapped = modified.Unmodified
+            }
+            if !(
+                unwrapped is TupleTypeSymbol ||
+                    unwrapped is ImportedTypeSymbol ||
+                    unwrapped is ConstructedMetadataTypeSymbol
+            ) {
                 return false
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -436,7 +443,10 @@ class TupleTypeSymbol : TypeSymbol {
             // Issues #2119/#2702: a symbolic constructed generic has a non-null but
             // object-erased ClrType. Keep the tuple symbolic so signature encoding
             // preserves the real nested generic arguments.
-            if elementTypes.Any((t TypeSymbol) -> t.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(t)) {
+            if elementTypes.Any(
+                (t TypeSymbol) -> !MetadataTypeSymbolQueries.HasLegacyClrType(t) ||
+                    TypeSymbol.RequiresSymbolicProjection(t)
+            ) {
                 return nil
             }
             // Issue #4591: a nullable value type is handed down as its underlying
@@ -446,7 +456,8 @@ class TupleTypeSymbol : TypeSymbol {
             let liftToNullable = [elementTypes.Length]bool
             for var i = 0; i < elementTypes.Length; i++ {
                 if elementTypes[i].TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                    elemUnderlying.ClrType is {IsValueType: true} underlying {
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(elemUnderlying, out var underlying) &&
+                    underlying.IsValueType {
                     clrTypes[i] = underlying
                     liftToNullable[i] = true
                 } else {
@@ -570,15 +581,27 @@ class TupleTypeSymbol : TypeSymbol {
         /// @param type The candidate tuple-shaped type.
         /// @param elements The accumulating element list.
         /// @returns Whether the type was tuple-shaped throughout.
-        private func TryFlattenTupleShape(type TypeSymbol?, elements ImmutableArray[TypeSymbol].Builder) bool {
+        private func TryFlattenTupleShape(
+            type TypeSymbol?,
+            elements ImmutableArray[TypeSymbol].Builder,
+            depth int32 = 0
+        ) bool {
+            if depth >= MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+                return false
+            }
             var annotatedArguments = ImmutableArray[TypeSymbol].Empty
             var current TypeSymbol? = type
+            while current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+            }
             if current != nil && current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-                if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} &&
-                    current.TryGetAnnotatedElementPositions(out var rawPositions) {
+                if current.TryGetAnnotatedElementPositions(out var rawPositions) && !rawPositions.IsDefaultOrEmpty {
                     annotatedArguments = rawPositions
                 }
                 current = annotatedBase
+                while current is MetadataModifiedTypeSymbol innerMod {
+                    current = innerMod.Unmodified
+                }
             }
             if current is TupleTypeSymbol tuple {
                 if !annotatedArguments.IsDefaultOrEmpty {
@@ -590,17 +613,41 @@ class TupleTypeSymbol : TypeSymbol {
                         for var i = 0; i < 7; i++ {
                             elements.Add(annotatedArguments[i])
                         }
-                        return TryFlattenTupleShape(annotatedArguments[7], elements)
+                        return TryFlattenTupleShape(annotatedArguments[7], elements, depth + 1)
                     }
                 }
                 elements.AddRange(tuple.ElementTypes)
                 return true
             }
+            if current is ConstructedMetadataTypeSymbol constructed {
+                if !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclTypePrefix(
+                    constructed.Definition,
+                    ValueTupleDefinitionPrefix
+                ) {
+                    return false
+                }
+                let arguments = if !annotatedArguments.IsDefaultOrEmpty {
+                    annotatedArguments
+                } else {
+                    constructed.TypeArguments
+                }
+                if (arguments.Length is < 1 or > 8) {
+                    return false
+                }
+                if arguments.Length <= 7 {
+                    elements.AddRange(arguments)
+                    return true
+                }
+                for var i = 0; i < 7; i++ {
+                    elements.Add(arguments[i])
+                }
+                return TryFlattenTupleShape(arguments[7], elements, depth + 1)
+            }
             if current is not ImportedTypeSymbol imported {
                 return false
             }
             var open_ Type? = imported.OpenDefinition
-            if open_ == nil && imported.ClrType is {IsGenericType: true} closed {
+            if open_ == nil && imported.Type is {IsGenericType: true} closed {
                 open_ = closed.GetGenericTypeDefinition()
             }
             if open_?.FullName?.StartsWith(ValueTupleDefinitionPrefix, StringComparison.Ordinal) != true {
@@ -612,7 +659,7 @@ class TupleTypeSymbol : TypeSymbol {
                 imported.TypeArguments
             }
             if arguments.IsDefaultOrEmpty {
-                if imported.ClrType is not{IsGenericType: true} closedShape {
+                if imported.Type is not{IsGenericType: true} closedShape {
                     return false
                 }
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -643,7 +690,7 @@ class TupleTypeSymbol : TypeSymbol {
             for var i = 0; i < 7; i++ {
                 elements.Add(arguments[i])
             }
-            return TryFlattenTupleShape(arguments[7], elements)
+            return TryFlattenTupleShape(arguments[7], elements, depth + 1)
         }
     }
 }

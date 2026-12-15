@@ -76,9 +76,28 @@ class SequenceTypeSymbol : TypeSymbol {
                     elementType = imported.TypeArguments[0]
                     return true
                 }
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    constructed.Definition,
+                    "System.Collections.Generic.IEnumerable`1"
+                ) {
+                    openDefinition = typeof(IEnumerable[_])
+                    elementType = constructed.TypeArguments[0]
+                    return true
+                }
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    constructed.Definition,
+                    "System.Collections.Generic.IAsyncEnumerable`1"
+                ) {
+                    openDefinition = typeof(IAsyncEnumerable[_])
+                    elementType = constructed.TypeArguments[0]
+                    return true
+                }
             }
-            let clrType Type? = type?.ClrType
-            if clrType != nil && clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) &&
+                clrType.IsGenericType &&
+                !clrType.IsGenericTypeDefinition {
                 let definition = clrType.GetGenericTypeDefinition()
                 if IsEnumerableInterfaceDefinition(definition) {
                     openDefinition = definition
@@ -101,7 +120,9 @@ class SequenceTypeSymbol : TypeSymbol {
         }
 
         private func MakeClrType(elementType TypeSymbol) Type? {
-            if TypeSymbol.ContainsTypeParameter(elementType) || elementType.ClrType == nil {
+            if TypeSymbol.ContainsTypeParameter(elementType) || !MetadataTypeSymbolQueries.HasLegacyClrType(
+                elementType
+            ) {
                 return nil
             }
             let elementClrType Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)
@@ -118,9 +139,11 @@ class SequenceTypeSymbol : TypeSymbol {
             )
         }
 
-        private func IsEnumerableInterfaceDefinition(
-            type Type?
-        ) bool -> type?.FullName == "System.Collections.Generic.IEnumerable`1" ||
-            type?.FullName == "System.Collections.Generic.IAsyncEnumerable`1"
+        private func IsEnumerableInterfaceDefinition(type Type?) bool -> type != nil &&
+            MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(type.Assembly) &&
+            (
+            type.FullName == "System.Collections.Generic.IEnumerable`1" ||
+                type.FullName == "System.Collections.Generic.IAsyncEnumerable`1"
+        )
     }
 }

@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Binding
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
@@ -36,8 +37,7 @@ internal shared class DataPrintMembersModel {
     /// @param type The type to test.
     /// @returns `true` when the type is a declared source data type.
     internal func IsDeclaredDataType(type StructSymbol) bool -> type.IsData &&
-        type.ClrType == nil &&
-        !type.IsAnonymousLiteral
+        !MetadataTypeSymbolQueries.IsImportedAggregate(type) && !type.IsAnonymousLiteral
 
     /// Gets the user-declared `PrintMembers(StringBuilder)` slot, when
     /// the type declares one (ADR-0199: it replaces the synthesized member).
@@ -86,17 +86,36 @@ internal shared class DataPrintMembersModel {
     /// Tests whether a type is (cref:StringBuilder) (ignoring reference nullability).
     /// @param type The type.
     /// @returns `true` for `StringBuilder`.
-    internal func IsStringBuilder(type TypeSymbol) bool -> type.ClrType is {} clr && ClrTypeUtilities.AreSame(
-        clr,
-        typeof(StringBuilder)
-    )
+    internal func IsStringBuilder(type TypeSymbol) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is MetadataTypeSymbol meta {
+            return MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(meta, "System.Text.StringBuilder")
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && ClrTypeUtilities.AreSame(
+            clr,
+            typeof(StringBuilder)
+        )
+    }
 
     /// Resolves the base slot this type's print-members overrides.
     /// @param owner The data type.
     /// @param importedMethod The actual imported slot, when the base is a native record.
     /// @returns The symbolic base owner, or null when the type starts its own slot.
-    internal func GetBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? {
+    internal func GetBase(owner StructSymbol, out importedMethod MethodInfo?) TypeSymbol? ->
+    GetBase(owner, out importedMethod, out _)
+
+    /// Resolves the base slot this type's print-members overrides, including handle-backed metadata slots.
+    /// @param owner The data type.
+    /// @param importedMethod The actual legacy reflection slot, when the base is reflection-backed.
+    /// @param metadataMethod The actual handle-backed metadata slot, when the base is metadata-backed.
+    /// @returns The symbolic base owner, or null when the type starts its own slot.
+    internal func GetBase(
+        owner StructSymbol,
+        out importedMethod MethodInfo?,
+        out metadataMethod MetadataMethodSymbol?
+    ) TypeSymbol? {
         importedMethod = nil
+        metadataMethod = nil
         if !owner.IsData || !owner.IsClass {
             return nil
         }
@@ -113,7 +132,19 @@ internal shared class DataPrintMembersModel {
             // that happens to expose a matching virtual method does not. Walk the
             // imported base chain so a non-data intermediary above an imported
             // record/data class does not hide the inherited slot (issue #4877).
-            if !(ancestor.ImportedBaseType is {ClrType: {} directClrBase} importedBase) ||
+            if ancestor.ImportedBaseType is not{} importedBase {
+                continue
+            }
+            let bareImported = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+            if bareImported is {} nonNullImported &&
+                (nonNullImported is MetadataTypeSymbol || nonNullImported is ConstructedMetadataTypeSymbol) {
+                if TryFindMetadataBaseSlot(nonNullImported, out var metadataOwner, out var foundMetadataMethod) {
+                    metadataMethod = foundMetadataMethod
+                    return metadataOwner
+                }
+                continue
+            }
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var directClrBase) ||
                 !HasImportedDataAncestor(directClrBase) {
                 continue
             }
@@ -148,6 +179,108 @@ internal shared class DataPrintMembersModel {
         return nil
     }
 
+    private func TryFindMetadataBaseSlot(
+        importedBase TypeSymbol,
+        out declaringBase TypeSymbol?,
+        out metadataMethod MetadataMethodSymbol?
+    ) bool {
+        declaringBase = nil
+        metadataMethod = nil
+        if !HasImportedMetadataDataAncestor(importedBase) {
+            return false
+        }
+        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(importedBase, out var imageSet) {
+            return false
+        }
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        var visited HashSet[MetadataTypeSymbol]? = nil
+        var current TypeSymbol? = importedBase
+        var steps = 0
+        while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            let currentDef = switch bare {
+                case md is MetadataTypeSymbol: md
+                case con is ConstructedMetadataTypeSymbol: con.Definition
+                default: default(MetadataTypeSymbol?)
+            }
+            if currentDef == nil || MetadataTypeSymbolQueries.IsObjectType(currentDef) {
+                break
+            }
+            if visited != nil && !visited.Add(currentDef) {
+                break
+            }
+            steps++
+            if visited == nil && steps > 16 {
+                visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                visited.Add(currentDef)
+            }
+            for method in currentDef.GetMethods(Name) {
+                let flags = method.Flags
+                let access = flags & MethodAttributes.MemberAccessMask
+                if (flags & MethodAttributes.Static) == 0 &&
+                    (flags & MethodAttributes.Virtual) != 0 &&
+                    method.GenericParameters.Parameters.IsEmpty &&
+                    (access == MethodAttributes.Family || access == MethodAttributes.FamORAssem) &&
+                    MetadataTypeSymbolQueries.IsBoolType(method.Signature.ReturnType) &&
+                    method.Signature.Parameters.Length == 1 &&
+                    IsStringBuilder(method.Signature.Parameters[0].Type) {
+                    if (flags & MethodAttributes.Final) != 0 {
+                        return false
+                    }
+                    declaringBase = bare
+                    metadataMethod = method
+                    return true
+                }
+            }
+            current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, bare!!, context)
+            )
+        }
+        return false
+    }
+
+    private func HasImportedMetadataDataAncestor(importedBase TypeSymbol) bool {
+        var visited HashSet[MetadataTypeSymbol]? = nil
+        var current TypeSymbol? = importedBase
+        var steps = 0
+        while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            var isConstructed = false
+            let currentDef = switch bare {
+                case md is MetadataTypeSymbol: md
+                case con is ConstructedMetadataTypeSymbol: {
+                    isConstructed = true
+                    con.Definition
+                }
+                default: default(MetadataTypeSymbol?)
+            }
+            if currentDef == nil || MetadataTypeSymbolQueries.IsObjectType(currentDef) {
+                return false
+            }
+            if (
+                ImportedAssemblySemantics.TryGetTypeSemantics(currentDef, out var semantics) ||
+                    ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(
+                    currentDef,
+                    out semantics,
+                    allowGenericDefinition: isConstructed
+                )
+            ) &&
+                semantics.IsData {
+                return true
+            }
+            if visited != nil && !visited.Add(currentDef) {
+                return false
+            }
+            steps++
+            if visited == nil && steps > 16 {
+                visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                visited.Add(currentDef)
+            }
+            current = currentDef.BaseType
+        }
+        return false
+    }
+
     private func HasImportedDataAncestor(clrType Type) bool {
         var current Type? = clrType
         while current != nil && !ClrTypeUtilities.AreSame(current, typeof(object)) {
@@ -171,9 +304,14 @@ internal shared class DataPrintMembersModel {
     /// still overrides it but has no base body to call.
     /// @param owner The data type.
     /// @returns `true` when the base slot has no body.
-    internal func IsBaseSlotAbstract(owner StructSymbol) bool -> switch GetBase(owner, out var importedMethod) {
+    internal func IsBaseSlotAbstract(owner StructSymbol) bool -> switch GetBase(
+        owner,
+        out var importedMethod,
+        out var metadataMethod
+    ) {
         case nil: false
         case _ when importedMethod != nil: importedMethod.IsAbstract
+        case _ when metadataMethod != nil: (metadataMethod.Flags & MethodAttributes.Abstract) != 0
         case baseOwner is StructSymbol: FindDeclared(baseOwner)?.IsAbstract == true
         default: false
     }
@@ -339,7 +477,7 @@ internal shared class DataPrintMembersModel {
     /// @param ancestor The ancestor class.
     /// @returns `true` for a hand-written `open` or `override` slot.
     private func DeclaresVirtualSlot(ancestor StructSymbol) bool -> !ancestor.IsData &&
-        ancestor.ClrType == nil &&
+        !MetadataTypeSymbolQueries.IsImportedAggregate(ancestor) &&
         FindDeclared(ancestor) is {} slot &&
         (slot.IsOpen || slot.IsOverride) &&
         slot.Accessibility == Accessibility.Protected &&

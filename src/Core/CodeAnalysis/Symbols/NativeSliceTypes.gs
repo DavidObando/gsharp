@@ -32,11 +32,37 @@ internal shared class NativeSliceTypes {
         return (readOnly || name == "Gsharp.Values.Slice`1") && definition.IsValueType && !definition.IsByRefLike
     }
 
+    internal func IsDefinition(@NotNullWhen(true) definition MetadataTypeSymbol?, out readOnly bool) bool {
+        readOnly = false
+        if definition == nil ||
+            definition.GenericParameters.Length != 1 ||
+            definition.Module.Identity.Name != NativeSliceTypes.AssemblyName {
+            return false
+        }
+        let name = definition.FullName
+        readOnly = name == "Gsharp.Values.ReadOnlySlice`1"
+        return (readOnly || name == "Gsharp.Values.Slice`1") && definition.Kinds.IsValueType && !definition.IsByRefLike
+    }
+
     internal func TryGetElement(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?, out readOnly bool) bool {
         element = nil
         readOnly = false
-        let clrType = type.ClrType
-        if type.IsStatedNullable || !IsDefinition(clrType, out readOnly) {
+        if type.IsStatedNullable {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        if bare is ConstructedMetadataTypeSymbol constructed &&
+            constructed.TypeArguments.Length == 1 &&
+            IsDefinition(constructed.Definition, out readOnly) {
+            if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {
+                element = annotatedElement
+                return true
+            }
+            element = constructed.TypeArguments[0]
+            return true
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) ||
+            !IsDefinition(clrType, out readOnly) {
             return false
         }
         if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {

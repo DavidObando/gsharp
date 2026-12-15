@@ -25,6 +25,7 @@ internal class FixedArrayAbi {
     private let empty Type
     private let leaf Type
     private let branch Type
+    private let ownerMvid Guid
 
     internal init(owner Assembly) {
         if owner.GetName().Name != NativeSliceTypes.AssemblyName || owner.GetName().Version != ExpectedOwnerVersion ||
@@ -37,6 +38,7 @@ internal class FixedArrayAbi {
         empty = RequireDefinition(owner, "Empty`1", 1, []string{})
         leaf = RequireDefinition(owner, "Leaf`1", 1, []string{"Item"})
         branch = RequireDefinition(owner, "Branch`3", 3, []string{"Left", "Right"})
+        ownerMvid = MetadataTypeSymbolQueries.TryGetAssemblyMvid(owner)
     }
 
     internal prop Owner Assembly -> empty.Assembly
@@ -103,10 +105,119 @@ internal class FixedArrayAbi {
 
     internal func ValidateSignature(type TypeSymbol) {
         var remainingNodes = MaxNodes
-        ValidateSignatureCore(type, 0, ref remainingNodes)
+        var decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]? = nil
+        var validatedMemo Dictionary[TypeSymbol, int32]? = nil
+        let _ = ValidateSignatureCore(type, 0, ref remainingNodes, &decodeMemo, &validatedMemo)
     }
 
-    private func ValidateSignatureCore(type TypeSymbol, depth int32, ref remainingNodes int32) {
+    private func IsCanonicalMetadataDefinition(definition MetadataTypeSymbol, expectedSimpleName string) bool {
+        if definition.EnclosingType != nil ||
+            definition.Namespace != "Gsharp.Values.FixedArrays.V1" ||
+            definition.Name != expectedSimpleName {
+            return false
+        }
+        let identity = definition.Module.Identity
+        if identity.Name != NativeSliceTypes.AssemblyName ||
+            identity.Version != ExpectedOwnerVersion ||
+            !string.IsNullOrEmpty(identity.CultureName) || !identity.PublicKeyToken.IsEmpty {
+            return false
+        }
+        if ownerMvid == Guid.Empty {
+            return false
+        }
+        let defMvid = MetadataTypeSymbolQueries.TryGetModuleMvid(definition.Module)
+        return defMvid != Guid.Empty && defMvid == ownerMvid
+    }
+
+    private func DecodeMetadataCore(
+        carrier TypeSymbol,
+        depth int32,
+        ref remainingNodes int32,
+        ref decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]?
+    )(Element TypeSymbol, Length int32, MaxSubtreeDepth int32) {
+        if depth >= MaxDepth {
+            throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
+        }
+        remainingNodes--
+        if remainingNodes <= 0 {
+            throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(carrier)
+        if bare is not ConstructedMetadataTypeSymbol constructed {
+            throw InvalidDataException("fixed-array carrier must be a canonical constructed value type")
+        }
+        if decodeMemo != nil && decodeMemo.TryGetValue(constructed, out var cached) {
+            if depth + cached.MaxSubtreeDepth >= MaxDepth {
+                throw InvalidDataException("fixed-array shape exceeds the metadata complexity limit")
+            }
+            return cached
+        }
+        let definition = constructed.Definition
+        let isEmpty = IsCanonicalMetadataDefinition(definition, "Empty`1")
+        let isLeaf = !isEmpty && IsCanonicalMetadataDefinition(definition, "Leaf`1")
+        let isBranch = !isEmpty && !isLeaf && IsCanonicalMetadataDefinition(definition, "Branch`3")
+        if !isEmpty && !isLeaf && !isBranch {
+            throw InvalidDataException("fixed-array carrier does not use the canonical ABI owner")
+        }
+        let arguments = constructed.TypeArguments
+        let expectedArity = if isBranch {
+            3
+        } else {
+            1
+        }
+        if arguments.Length != expectedArity {
+            throw InvalidDataException("fixed-array carrier must be a canonical constructed value type")
+        }
+        let element = arguments[0]
+        CheckElementSymbol(element)
+        var maxSubtreeDepth = 0
+        if IsCandidateMetadata(MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(element)) {
+            let elemDecoded = DecodeMetadataCore(element, depth + 1, ref remainingNodes, &decodeMemo)
+            if elemDecoded.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = elemDecoded.MaxSubtreeDepth + 1
+            }
+        }
+        var result(Element TypeSymbol, Length int32, MaxSubtreeDepth int32)
+        if isEmpty {
+            result = (element, 0, maxSubtreeDepth)
+        } else if isLeaf {
+            result = (element, 1, maxSubtreeDepth)
+        } else {
+            let left = DecodeMetadataCore(arguments[1], depth + 1, ref remainingNodes, &decodeMemo)
+            let right = DecodeMetadataCore(arguments[2], depth + 1, ref remainingNodes, &decodeMemo)
+            if left.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = left.MaxSubtreeDepth + 1
+            }
+            if right.MaxSubtreeDepth + 1 > maxSubtreeDepth {
+                maxSubtreeDepth = right.MaxSubtreeDepth + 1
+            }
+            let length = left.Length + right.Length
+            if length < 2 ||
+                length > MaxLength ||
+                left.Length != length / 2 ||
+                right.Length != length - length / 2 ||
+                !SameElementRuntimeType(left.Element, element) ||
+                !SameElementRuntimeType(right.Element, element) {
+                throw InvalidDataException("noncanonical fixed-array split or element identity")
+            }
+            result = (element, length, maxSubtreeDepth)
+        }
+        let activeDecodeMemo = decodeMemo ??
+            Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)](
+            ReferenceEqualityComparer.Instance
+        )
+        decodeMemo = activeDecodeMemo
+        activeDecodeMemo[constructed] = result
+        return result
+    }
+
+    private func ValidateSignatureCore(
+        type TypeSymbol,
+        depth int32,
+        ref remainingNodes int32,
+        ref decodeMemo Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)]?,
+        ref validatedMemo Dictionary[TypeSymbol, int32]?
+    ) int32 {
         if depth >= MaxDepth {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
@@ -114,27 +225,66 @@ internal class FixedArrayAbi {
         if remainingNodes <= 0 {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
-        let core = type.StripToBareShape()
-        if core is ByRefTypeSymbol byRef {
-            ValidateSignatureCore(byRef.PointeeType, depth + 1, ref remainingNodes)
-            return
+        if validatedMemo != nil && validatedMemo.TryGetValue(type, out var cachedDepth) {
+            if depth + cachedDepth >= MaxDepth {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            return cachedDepth
         }
-        let positions = type.GetElementPositions()
-        var shape = type.ClrType
+        let core = UnwrapModifiers(type).StripToBareShape()
+        if core is ByRefTypeSymbol byRef {
+            let innerDepth = ValidateSignatureCore(
+                byRef.PointeeType,
+                depth + 1,
+                ref remainingNodes,
+                &decodeMemo,
+                &validatedMemo
+            ) +
+                1
+            let activeValidatedMemo = validatedMemo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+            validatedMemo = activeValidatedMemo
+            activeValidatedMemo[type] = innerDepth
+            return innerDepth
+        }
+        let positions = GetSignatureElementPositions(type)
+        let unwrappedCarrier = UnwrapCarrierForCandidateCheck(type)
+        var shape = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
         if shape?.IsByRef == true {
             shape = shape.GetElementType()
         }
         shape = NullableLifting.GetValueTypeNullableUnderlyingClr(shape) ?? shape
         if (
             core is PointerTypeSymbol or
-                FunctionPointerTypeSymbol ||
+                FunctionPointerTypeSymbol or
+                MetadataFunctionPointerTypeSymbol ||
                 shape?.IsPointer == true ||
                 shape?.IsFunctionPointer == true
         ) &&
             ContainsCandidate(type) {
             throw InvalidDataException("fixed-array contracts behind unmanaged pointers are unsupported")
         }
-        if IsCandidate(shape) {
+        if unwrappedCarrier is ConstructedMetadataTypeSymbol && IsCandidateMetadata(unwrappedCarrier) {
+            let decoded = DecodeMetadataCore(unwrappedCarrier, depth, ref remainingNodes, &decodeMemo)
+            if positions.Length != (
+                if decoded.Length < 2 {
+                    1
+                } else {
+                    3
+                }
+            ) {
+                throw InvalidDataException("fixed-array signature has incompatible generic positions")
+            }
+            if decoded.Length >= 2 {
+                let left = GetSignatureElementPositions(positions[1])
+                let right = GetSignatureElementPositions(positions[2])
+                if left.Length == 0 ||
+                    right.Length == 0 ||
+                    !SameElement(positions[0], left[0]) ||
+                    !SameElement(positions[0], right[0]) {
+                    throw InvalidDataException("fixed-array signature has contradictory element nullability")
+                }
+            }
+        } else if IsCandidate(shape) {
             let decoded = Decode(shape!!)
             if positions.Length != (
                 if decoded.Length < 2 {
@@ -146,8 +296,8 @@ internal class FixedArrayAbi {
                 throw InvalidDataException("fixed-array signature has incompatible generic positions")
             }
             if decoded.Length >= 2 {
-                let left = positions[1].GetElementPositions()
-                let right = positions[2].GetElementPositions()
+                let left = GetSignatureElementPositions(positions[1])
+                let right = GetSignatureElementPositions(positions[2])
                 if left.Length == 0 ||
                     right.Length == 0 ||
                     !SameElement(positions[0], left[0]) ||
@@ -156,9 +306,26 @@ internal class FixedArrayAbi {
                 }
             }
         }
+        var maxSubtreeDepth = 0
         for position in positions {
-            ValidateSignatureCore(position, depth + 1, ref remainingNodes)
+            let childDepth = ValidateSignatureCore(
+                position,
+                depth + 1,
+                ref remainingNodes,
+                &decodeMemo,
+                &validatedMemo
+            ) +
+                1
+            if childDepth > maxSubtreeDepth {
+                maxSubtreeDepth = childDepth
+            }
         }
+        if !positions.IsDefaultOrEmpty {
+            let activeValidatedMemo = validatedMemo ?? Dictionary[TypeSymbol, int32](ReferenceEqualityComparer.Instance)
+            validatedMemo = activeValidatedMemo
+            activeValidatedMemo[type] = maxSubtreeDepth
+        }
+        return maxSubtreeDepth
     }
 
     shared {
@@ -175,7 +342,7 @@ internal class FixedArrayAbi {
             if remainingNodes <= 0 {
                 throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
             }
-            if IsCandidate(type.ClrType) {
+            if IsCandidate(type) {
                 return true
             }
             var hasWrapped = false
@@ -185,7 +352,113 @@ internal class FixedArrayAbi {
                     return true
                 }
             }
-            return !hasWrapped && type.ClrType is {} shape && ContainsCandidateCore(shape, depth, ref remainingNodes)
+            return !hasWrapped && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var shape) &&
+                ContainsCandidateCore(shape, depth, ref remainingNodes)
+        }
+
+        internal func IsCandidate(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let unwrapped = UnwrapCarrierForCandidateCheck(type)
+            if IsCandidateMetadata(unwrapped) {
+                return true
+            }
+            return MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var clr) && IsCandidate(clr)
+        }
+
+        private func IsCandidateMetadata(type TypeSymbol?) bool {
+            let def = switch type {
+                case con is ConstructedMetadataTypeSymbol: con.Definition
+                case md is MetadataTypeSymbol when !md.GenericParameters.IsEmpty: md
+                default: default(MetadataTypeSymbol?)
+            }
+            if def == nil || def.EnclosingType != nil || def.Namespace != "Gsharp.Values.FixedArrays.V1" {
+                return false
+            }
+            return def.Name.StartsWith("Empty`", StringComparison.Ordinal) || def.Name.StartsWith(
+                "Leaf`",
+                StringComparison.Ordinal
+            ) ||
+                def.Name.StartsWith("Branch`", StringComparison.Ordinal)
+        }
+
+        private func UnwrapModifiers(type TypeSymbol) TypeSymbol {
+            var current = type
+            while current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+            }
+            return current
+        }
+
+        private func UnwrapCarrierForCandidateCheck(type TypeSymbol) TypeSymbol {
+            var current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
+            if current is ByRefTypeSymbol byRef {
+                current = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(byRef.PointeeType) ?? byRef.PointeeType
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                MetadataTypeSymbolQueries.IsValueType(nullableUnderlying) {
+                return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(nullableUnderlying) ?? nullableUnderlying
+            }
+            if current is ConstructedMetadataTypeSymbol con &&
+                con.TypeArguments.Length == 1 &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1") {
+                return MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(con.TypeArguments[0]) ??
+                    con.TypeArguments[0]
+            }
+            return current
+        }
+
+        private func GetSignatureElementPositions(type TypeSymbol) System
+            .Collections
+            .Immutable
+            .ImmutableArray[TypeSymbol] {
+            var current = type
+            while true {
+                if current is MetadataModifiedTypeSymbol modified {
+                    current = modified.Unmodified
+                    continue
+                }
+                if current is ByRefTypeSymbol byRef {
+                    current = byRef.PointeeType
+                    continue
+                }
+                if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    current = platformUnderlying
+                    continue
+                }
+                if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    current = nullableUnderlying
+                    continue
+                }
+                break
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                let bareAnnotated = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(annotatedBase)
+                if bareAnnotated is ConstructedMetadataTypeSymbol conNull &&
+                    conNull.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(conNull.Definition, "System.Nullable`1") &&
+                    current.TryGetAnnotatedTypeArgument(0, out var annotatedInner) {
+                    return GetSignatureElementPositions(annotatedInner)
+                }
+                return current.GetElementPositions()
+            }
+            if current is ConstructedMetadataTypeSymbol con {
+                if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    con.Definition,
+                    "System.Nullable`1"
+                ) {
+                    return GetSignatureElementPositions(con.TypeArguments[0])
+                }
+                return con.TypeArguments
+            }
+            if current is MetadataArrayTypeSymbol metaArray {
+                return System.Collections.Immutable.ImmutableArray.Create(metaArray.ElementType)
+            }
+            if current is MetadataFunctionPointerTypeSymbol fnPtr {
+                return fnPtr.ParameterTypes.Add(fnPtr.ReturnType)
+            }
+            return current.GetElementPositions()
         }
 
         internal prop ExpectedOwnerVersion Version ->
@@ -447,8 +720,61 @@ internal class FixedArrayAbi {
             throw BadImageFormatException("TypeSpec attribute parent exceeds depth limit")
         }
 
-        private func SameElement(left TypeSymbol, right TypeSymbol) bool -> left.ClrType == right.ClrType &&
-            NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))
+        private func SameElement(left TypeSymbol, right TypeSymbol) bool -> object.ReferenceEquals(left, right) ||
+            (
+            SameElementRuntimeType(left, right) && NullableFlagsBuilder.BuildBounded(left, MaxNodes).SequenceEqual(
+                NullableFlagsBuilder.BuildBounded(right, MaxNodes)
+            )
+        )
+
+        private func SameElementRuntimeType(left TypeSymbol, right TypeSymbol) bool {
+            if object.ReferenceEquals(left, right) {
+                return true
+            }
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(left, out var imageSet) ||
+                MetadataTypeSymbolQueries.TryGetOwnerImageSet(right, out imageSet) {
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, left)
+                let normLeft = MetadataTypeSubstitution.NormalizeSourceLinkedType(
+                    imageSet,
+                    MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(left) ?? left,
+                    context
+                )
+                let normRight = MetadataTypeSubstitution.NormalizeSourceLinkedType(
+                    imageSet,
+                    MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(right) ?? right,
+                    context
+                )
+                return MetadataAssignability.AreStructurallyEqual(imageSet, normLeft, normRight, context)
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(left, out var leftClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(right, out var rightClr) {
+                return leftClr == rightClr
+            }
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, right)
+        }
+
+        private func CheckElementSymbol(element TypeSymbol) {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(element)
+            if bare == nil || MetadataTypeSymbolQueries.IsVoidType(bare) ||
+                bare is ByRefTypeSymbol ||
+                bare is PointerTypeSymbol ||
+                bare is FunctionPointerTypeSymbol ||
+                bare is MetadataFunctionPointerTypeSymbol {
+                throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
+            }
+            if bare is MetadataTypeSymbol metaDef && metaDef.IsByRefLike {
+                throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
+            }
+            if bare is ConstructedMetadataTypeSymbol conMeta && conMeta.Definition.IsByRefLike {
+                throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
+            }
+            if bare is TypeParameterSymbol tp && tp.AllowsByRefLike {
+                throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) {
+                CheckElement(clr)
+            }
+        }
 
         private func CheckElement(element Type) {
             if element.FullName == "System.Void" ||

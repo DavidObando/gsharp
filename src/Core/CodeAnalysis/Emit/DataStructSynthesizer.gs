@@ -1429,10 +1429,12 @@ internal class DataStructSynthesizer {
     }
 
     private func TryResolveDirectBaseEqualsToken(owner StructSymbol, out token EntityHandle) bool {
-        let directBase = DataEqualityMemberModel.GetDirectBase(owner, out var importedMethod)
+        let directBase = DataEqualityMemberModel.GetDirectBase(owner, out var importedMethod, out var metadataMethod)
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
+            case _ when metadataMethod != nil: this.RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+                .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(sourceBase, sourceBase.DataEqualsSelf)
             default: throw InvalidOperationException(
                 "Data class '${owner.Name}' has an unsupported direct equality owner."
@@ -1739,10 +1741,12 @@ internal class DataStructSynthesizer {
             token = default(EntityHandle)
             return false
         }
-        let directBase = DataPrintMembersModel.GetBase(structSym, out var importedMethod)
+        let directBase = DataPrintMembersModel.GetBase(structSym, out var importedMethod, out var metadataMethod)
         token = switch directBase {
             case nil: default(EntityHandle)
             case _ when importedMethod != nil: this.resolveImportedMethodRef(importedMethod, directBase!!)
+            case _ when metadataMethod != nil: this.RequireSymbolEmitter(metadataMethod.Owner.Module.Set)
+                .GetMethodReference(metadataMethod, directBase!!)
             case sourceBase is StructSymbol: this.resolveUserInstanceMethodToken(
                 sourceBase,
                 GetPrintMembersSlot(sourceBase)

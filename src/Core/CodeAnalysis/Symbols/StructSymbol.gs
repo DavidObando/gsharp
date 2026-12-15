@@ -1022,10 +1022,10 @@ class StructSymbol : TypeSymbol {
     /// Gets whether existing G# metadata assigns brace inputs to a primary constructor.
     internal prop HasDataConstructionPrimary bool -> UsesConstructorOwnedDataConstruction &&
         (
-        if ClrType == nil {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(this, out var legacyClr) {
             HasDeclaredPrimaryConstructor
         } else {
-            ImportedAssemblySemantics.TryGetTypeSemantics(ClrType, out var semantics) &&
+            ImportedAssemblySemantics.TryGetTypeSemantics(legacyClr, out var semantics) &&
                 !semantics.PrimaryConstructorParameterNames.IsDefaultOrEmpty
         }
     )
@@ -1036,7 +1036,7 @@ class StructSymbol : TypeSymbol {
 
     /// Selects the declaration signature before mapping it to a closed imported type.
     internal func GetDataConstructionConstructor() ConstructorInfo? {
-        if ClrType is not{} importedType {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(this, out var importedType) {
             return nil
         }
         let parameters = if HasDataConstructionPrimary {
@@ -1260,7 +1260,11 @@ class StructSymbol : TypeSymbol {
     /// Gets the compiler-owned override of a direct data base's typed equality slot.
     internal prop DataEqualsBase FunctionSymbol? {
         get {
-            let directBase TypeSymbol? = DataEqualityMemberModel.GetDirectBase(this, out var importedMethod)
+            let directBase TypeSymbol? = DataEqualityMemberModel.GetDirectBase(
+                this,
+                out var importedMethod,
+                out var metadataMethod
+            )
             if directBase == nil {
                 return nil
             }
@@ -1268,7 +1272,13 @@ class StructSymbol : TypeSymbol {
             if existing != nil && object.ReferenceEquals(existing.Owner, directBase) {
                 return existing.Value
             }
-            let computed = DataEqualityMemberModel.Create(this, directBase, isOverride: true, importedMethod)
+            let computed = DataEqualityMemberModel.Create(
+                this,
+                directBase,
+                isOverride: true,
+                importedMethod,
+                metadataMethod
+            )
             let snapshot = DataEqualsBaseSnapshot(directBase, computed)
             let prior = Interlocked.CompareExchange(&dataEqualsBase, snapshot, existing)
             if prior != nil && !object.ReferenceEquals(prior, existing) && object.ReferenceEquals(
@@ -1310,7 +1320,7 @@ class StructSymbol : TypeSymbol {
     ) {
         Definition!!.NeedsSynthesizedValueStructDefaultCtor
     } else {
-        ClrType == nil &&
+        !MetadataTypeSymbolQueries.IsImportedAggregate(this) &&
             !IsClass &&
             !IsInline &&
             (
@@ -1342,7 +1352,7 @@ class StructSymbol : TypeSymbol {
     ) {
         Definition!!.UsesOwningZeroInitializerConstructor
     } else {
-        ClrType == nil &&
+        !MetadataTypeSymbolQueries.IsImportedAggregate(this) &&
             !IsClass &&
             !IsInline &&
             (
@@ -1947,11 +1957,43 @@ class StructSymbol : TypeSymbol {
             if definition.IsAttributeClass {
                 return true
             }
-            if definition.ImportedBaseType != nil {
-                let clr = definition.ImportedBaseType!!.ClrType
-                for var t Type? = clr; t != nil; t = t!!.BaseType {
-                    if t.FullName == typeof(Attribute).FullName {
-                        return true
+            if definition.ImportedBaseType is {} importedBase {
+                let bareBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+                let startMeta = switch bareBase {
+                    case md is MetadataTypeSymbol: md
+                    case con is ConstructedMetadataTypeSymbol: con.Definition
+                    default: default(MetadataTypeSymbol?)
+                }
+                if startMeta != nil {
+                    var visited HashSet[MetadataTypeSymbol]? = nil
+                    var cur MetadataTypeSymbol? = startMeta
+                    var steps = 0
+                    while cur != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+                        if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(cur, "System.Attribute") {
+                            return true
+                        }
+                        if visited != nil && !visited.Add(cur) {
+                            return false
+                        }
+                        steps++
+                        if visited == nil && steps > 16 {
+                            visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                            visited.Add(cur)
+                        }
+                        let nextBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(cur.BaseType)
+                        cur = switch nextBase {
+                            case md is MetadataTypeSymbol: md
+                            case con is ConstructedMetadataTypeSymbol: con.Definition
+                            default: default(MetadataTypeSymbol?)
+                        }
+                    }
+                    return false
+                }
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var clr) {
+                    for var t Type? = clr; t != nil; t = t!!.BaseType {
+                        if t.IsSameAs(typeof(Attribute)) {
+                            return true
+                        }
                     }
                 }
                 return false
@@ -2004,7 +2046,7 @@ class StructSymbol : TypeSymbol {
                 }
             }
         }
-        if (IsData || IsInline) && ClrType == nil {
+        if (IsData || IsInline) && !MetadataTypeSymbolQueries.IsImportedAggregate(this) {
             if name == "Equals" {
                 method = DataEqualsSelf
                 return true
@@ -2106,7 +2148,7 @@ class StructSymbol : TypeSymbol {
     /// @param name The method name.
     /// @returns The overload set; empty if none.
     func GetMethods(name string) ImmutableArray[FunctionSymbol] {
-        if (!IsData && !IsInline) || ClrType != nil {
+        if (!IsData && !IsInline) || MetadataTypeSymbolQueries.IsImportedAggregate(this) {
             if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
                 return if methodOverlay.InstanceByName.TryGetValue(name, out var found) {
                     found
@@ -2441,7 +2483,7 @@ class StructSymbol : TypeSymbol {
     /// Gets declared source or imported instance methods, including compiler-owned data slots.
     /// @returns The declared instance method set.
     internal func GetDeclaredInstanceMethods() ImmutableArray[FunctionSymbol] {
-        if (!IsData && !IsInline) || ClrType != nil {
+        if (!IsData && !IsInline) || MetadataTypeSymbolQueries.IsImportedAggregate(this) {
             return Methods
         }
         let builder = Methods.ToBuilder()
@@ -3710,10 +3752,80 @@ class StructSymbol : TypeSymbol {
             mapClrType((Type) -> Type)? = nil,
             eraseReferenceNullability bool = false
         ) TypeSymbol {
-            // Keep recursive arms on this closure so optional substitution modes propagate.
-            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
-                return SubstituteTypeForConstruction(nested, subst, mapClrType, eraseReferenceNullability)
+            var visits = 0
+            var memo Dictionary[TypeSymbol, TypeSymbol]? = nil
+            return SubstituteTypeForConstructionCore(type, subst, mapClrType, eraseReferenceNullability, &visits, &memo)
+        }
+
+        private func SubstituteTypeForConstructionCore(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            ref visits int32,
+            ref memo Dictionary[TypeSymbol, TypeSymbol]?
+        ) TypeSymbol {
+            if memo != nil && memo.TryGetValue(type, out var cached) {
+                return cached
             }
+            visits++
+            if memo == nil && visits > 16 {
+                memo = Dictionary[TypeSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+            }
+            let result = SubstituteTypeForConstructionUncached(
+                type,
+                subst,
+                mapClrType,
+                eraseReferenceNullability,
+                &visits,
+                &memo
+            )
+            if memo is {} activeMemo {
+                activeMemo[type] = result
+            }
+            return result
+        }
+
+        private func SubstituteTypeForConstructionUncached(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            ref visits int32,
+            ref memo Dictionary[TypeSymbol, TypeSymbol]?
+        ) TypeSymbol {
+            var localVisits = visits
+            var localMemo = memo
+            // Keep recursive arms on this closure so optional substitution modes and DAG memo propagate.
+            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
+                return SubstituteTypeForConstructionCore(
+                    nested,
+                    subst,
+                    mapClrType,
+                    eraseReferenceNullability,
+                    &localVisits,
+                    &localMemo
+                )
+            }
+            let computed = SubstituteTypeForConstructionBody(
+                type,
+                subst,
+                mapClrType,
+                eraseReferenceNullability,
+                SubstituteNested
+            )
+            visits = localVisits
+            memo = localMemo
+            return computed
+        }
+
+        private func SubstituteTypeForConstructionBody(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            SubstituteNested(TypeSymbol) -> TypeSymbol
+        ) TypeSymbol {
             if eraseReferenceNullability {
                 if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                     return SubstituteNested(annotatedBase)
@@ -3772,6 +3884,13 @@ class StructSymbol : TypeSymbol {
                     )!!
                 }
             }
+            if MetadataTypeSymbolQueries.TrySubstituteMetadataCompositeType(
+                type,
+                SubstituteNested,
+                out var metaComposite
+            ) {
+                return metaComposite
+            }
             if type is ImportedTypeSymbol imported &&
                 imported.OpenDefinition != nil &&
                 !imported.TypeArguments.IsDefaultOrEmpty {
@@ -3791,7 +3910,7 @@ class StructSymbol : TypeSymbol {
                 // mapClrType fix. Without this, a raw host CLR type mixed with an
                 // MLC-resolved open definition throws ArgumentException and
                 // silently erases the substitution.
-                let existingClosedArgs = if imported.ClrType is {IsGenericType: true} existingClosed {
+                let existingClosedArgs = if imported.Type is {IsGenericType: true} existingClosed {
                     existingClosed.GetGenericArguments()
                 } else {
                     Array.Empty[Type]()
@@ -3805,7 +3924,7 @@ class StructSymbol : TypeSymbol {
                     } else if MemberLookup.TryProjectErasedClrType(substitutedArgs[i], out var projected) {
                         projected
                     } else {
-                        substitutedArgs[i].ClrType ?? typeof(object)
+                        MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(substitutedArgs[i]) ?? typeof(object)
                     }
                     resolvedClrArgs[i] = if mapClrType != nil {
                         mapClrType(clr)
@@ -3838,9 +3957,9 @@ class StructSymbol : TypeSymbol {
                     }
                     return ImportedTypeSymbol.GetConstructed(
                         Invariant.Required(
-                            imported.ClrType,
+                            imported.Type,
                             "a constructed imported type has a CLR representation",
-                            expression: "imported.ClrType"
+                            expression: "imported.Type"
                         ),
                         imported.OpenDefinition,
                         substitutedArgs.MoveToImmutable()

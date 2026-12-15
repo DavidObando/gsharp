@@ -1223,14 +1223,49 @@ class InterfaceSymbol : TypeSymbol {
             subst Dictionary[TypeParameterSymbol, TypeSymbol],
             mapClrType((Type) -> Type)?
         ) TypeSymbol {
+            var visits = 0
+            var memo Dictionary[TypeSymbol, TypeSymbol]? = nil
+            return SubstituteTypeCore(type, subst, mapClrType, &visits, &memo)
+        }
+
+        private func SubstituteTypeCore(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            ref visits int32,
+            ref memo Dictionary[TypeSymbol, TypeSymbol]?
+        ) TypeSymbol {
+            if memo != nil && memo.TryGetValue(type, out var cached) {
+                return cached
+            }
+            visits++
+            if memo == nil && visits > 16 {
+                memo = Dictionary[TypeSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+            }
+            var localVisits = visits
+            var localMemo = memo
+            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
+                return SubstituteTypeCore(nested, subst, mapClrType, &localVisits, &localMemo)
+            }
+            let computed = SubstituteTypeBody(type, subst, mapClrType, SubstituteNested)
+            visits = localVisits
+            memo = localMemo
+            if memo is {} activeMemo {
+                activeMemo[type] = computed
+            }
+            return computed
+        }
+
+        private func SubstituteTypeBody(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            SubstituteNested(TypeSymbol) -> TypeSymbol
+        ) TypeSymbol {
             if type is TypeParameterSymbol tp && subst.TryGetValue(tp, out var concrete) {
                 return concrete
             }
-            if TypeSymbol.TrySubstituteCompositeType(
-                type,
-                (nested TypeSymbol) -> SubstituteType(nested, subst, mapClrType),
-                out var composite
-            ) {
+            if TypeSymbol.TrySubstituteCompositeType(type, SubstituteNested, out var composite) {
                 return composite
             }
             // Issue #974: a constructed generic interface used as a member type
@@ -1238,32 +1273,16 @@ class InterfaceSymbol : TypeSymbol {
             // the definition's type parameters in its arguments. Recurse so they
             // are substituted with this constructed instance's type arguments.
             if type is InterfaceSymbol iface && !iface.TypeArguments.IsDefaultOrEmpty {
-                return SubstituteConstructionArguments(
-                    iface,
-                    (argument TypeSymbol) -> {
-                        return SubstituteType(argument, subst, mapClrType)
-                    },
-                    mapClrType
-                )
+                return SubstituteConstructionArguments(iface, SubstituteNested, mapClrType)
             }
             if type is InterfaceSymbol nestedIface && nestedIface.TypeArguments.IsDefaultOrEmpty {
-                let enclosingArgs = SubstituteEnclosingArguments(
-                    nestedIface,
-                    (argument TypeSymbol) -> {
-                        return SubstituteType(argument, subst, mapClrType)
-                    }
-                )
+                let enclosingArgs = SubstituteEnclosingArguments(nestedIface, SubstituteNested)
                 if !enclosingArgs.IsDefaultOrEmpty {
                     return ConstructNested(nestedIface.Definition ?? nestedIface, enclosingArgs, mapClrType)!!
                 }
             }
             if type is EnumSymbol enumType {
-                let enclosingArgs = EnumSymbol.SubstituteEnclosingArguments(
-                    enumType,
-                    (argument TypeSymbol) -> {
-                        return SubstituteType(argument, subst, mapClrType)
-                    }
-                )
+                let enclosingArgs = EnumSymbol.SubstituteEnclosingArguments(enumType, SubstituteNested)
                 return if enclosingArgs.IsDefaultOrEmpty {
                     enumType
                 } else {
@@ -1283,21 +1302,10 @@ class InterfaceSymbol : TypeSymbol {
             // implementation. Mirrors StructSymbol.SubstituteTypeForConstruction's
             // own recursive handling of nested constructed generics.
             if type is StructSymbol structType && !structType.TypeArguments.IsDefaultOrEmpty {
-                return StructSymbol.SubstituteConstructionArguments(
-                    structType,
-                    (argument TypeSymbol) -> {
-                        return SubstituteType(argument, subst, mapClrType)
-                    },
-                    mapClrType
-                )
+                return StructSymbol.SubstituteConstructionArguments(structType, SubstituteNested, mapClrType)
             }
             if type is StructSymbol nestedStruct && nestedStruct.TypeArguments.IsDefaultOrEmpty {
-                let enclosingArgs = StructSymbol.SubstituteEnclosingArguments(
-                    nestedStruct,
-                    (argument TypeSymbol) -> {
-                        return SubstituteType(argument, subst, mapClrType)
-                    }
-                )
+                let enclosingArgs = StructSymbol.SubstituteEnclosingArguments(nestedStruct, SubstituteNested)
                 if !enclosingArgs.IsDefaultOrEmpty {
                     return StructSymbol.ConstructNested(
                         nestedStruct.Definition ?? nestedStruct,
@@ -1322,7 +1330,7 @@ class InterfaceSymbol : TypeSymbol {
                 let substitutedArgs = ImmutableArray.CreateBuilder[TypeSymbol](del.TypeArguments.Length)
                 var changed = false
                 for var i = 0; i < del.TypeArguments.Length; i++ {
-                    let substituted = SubstituteType(del.TypeArguments[i], subst, mapClrType)
+                    let substituted = SubstituteNested(del.TypeArguments[i])
                     substitutedArgs.Add(substituted)
                     changed |= !object.ReferenceEquals(substituted, del.TypeArguments[i])
                 }
@@ -1331,6 +1339,13 @@ class InterfaceSymbol : TypeSymbol {
                 } else {
                     del
                 }
+            }
+            if MetadataTypeSymbolQueries.TrySubstituteMetadataCompositeType(
+                type,
+                SubstituteNested,
+                out var metaComposite
+            ) {
+                return metaComposite
             }
             // Issue #974: a member type that is a constructed imported generic over
             // the interface's type parameter (e.g. `func Iter() IEnumerator[T]`)
@@ -1344,7 +1359,7 @@ class InterfaceSymbol : TypeSymbol {
                 let substitutedArgs = ImmutableArray.CreateBuilder[TypeSymbol](imported.TypeArguments.Length)
                 var changed = false
                 for var i = 0; i < imported.TypeArguments.Length; i++ {
-                    let substituted = SubstituteType(imported.TypeArguments[i], subst, mapClrType)
+                    let substituted = SubstituteNested(imported.TypeArguments[i])
                     substitutedArgs.Add(substituted)
                     changed |= !object.ReferenceEquals(substituted, imported.TypeArguments[i])
                 }
@@ -1362,7 +1377,7 @@ class InterfaceSymbol : TypeSymbol {
                     let clr = if MemberLookup.TryProjectErasedClrType(substitutedArgs[i], out var projected) {
                         projected
                     } else {
-                        substitutedArgs[i].ClrType ?? typeof(object)
+                        MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(substitutedArgs[i]) ?? typeof(object)
                     }
                     resolvedClrArgs[i] = if mapClrType != nil {
                         mapClrType(clr)
@@ -1391,9 +1406,9 @@ class InterfaceSymbol : TypeSymbol {
                     }
                     return ImportedTypeSymbol.GetConstructed(
                         Invariant.Required(
-                            imported.ClrType,
+                            imported.Type,
                             "a constructed imported type has a CLR representation",
-                            expression: "imported.ClrType"
+                            expression: "imported.Type"
                         ),
                         imported.OpenDefinition,
                         substitutedArgs.MoveToImmutable()

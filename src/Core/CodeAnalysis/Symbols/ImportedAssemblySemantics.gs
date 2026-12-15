@@ -11,6 +11,8 @@ import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Runtime.CompilerServices
 
 internal enum ImportedInheritanceMode {
@@ -67,8 +69,17 @@ internal shared class ImportedAssemblySemantics {
         AssemblySemantics
     ]()
 
+    private let MetadataCache ConditionalWeakTable[MetadataModule, AssemblySemantics] = ConditionalWeakTable[
+        MetadataModule,
+        AssemblySemantics
+    ]()
+
     private data class RecordShape(Semantics ImportedTypeSemantics?) { }
     private let RecordShapes ConditionalWeakTable[Type, RecordShape] = ConditionalWeakTable[Type, RecordShape]()
+    private let MetadataRecordShapes ConditionalWeakTable[MetadataTypeSymbol, RecordShape] = ConditionalWeakTable[
+        MetadataTypeSymbol,
+        RecordShape
+    ]()
 
     func TryGetTypeSemantics(type Type?, @NotNullWhen(true) out semantics ImportedTypeSemantics?) bool {
         semantics = nil
@@ -83,6 +94,35 @@ internal shared class ImportedAssemblySemantics {
         } catch {
             return false
         }
+    }
+
+    internal func TryGetTypeSemantics(
+        type MetadataTypeSymbol?,
+        @NotNullWhen(true) out semantics ImportedTypeSemantics?
+    ) bool {
+        semantics = nil
+        if type == nil {
+            return false
+        }
+        let token = MetadataTokens.GetToken(type.Handle)
+        return MetadataCache
+            .GetValue(type.Module, ReadMetadataModuleSemantics)
+            .TypesByMetadataToken
+            .TryGetValue(token, out semantics)
+    }
+
+    internal func TryDetectCSharpRecordSemantics(
+        type MetadataTypeSymbol?,
+        @NotNullWhen(true) out semantics ImportedTypeSemantics?,
+        allowGenericDefinition bool = false
+    ) bool {
+        semantics = nil
+        if type == nil || (!allowGenericDefinition && !type.GenericParameters.IsEmpty) {
+            return false
+        }
+        CompilationMeasurements.Count("records.shape-queries")
+        semantics = MetadataRecordShapes.GetValue(type, DetectMetadataRecordShape).Semantics
+        return semantics != nil
     }
 
     /// Resolves primary storage within its declaring type and module, including private backing fields.
@@ -703,6 +743,261 @@ internal shared class ImportedAssemblySemantics {
             InheritanceMode: inheritanceMode
         )
         return true
+    }
+
+    private func DetectMetadataRecordShape(type MetadataTypeSymbol) RecordShape {
+        CompilationMeasurements.Count("records.shape-scans")
+        using let measurement = CompilationMeasurements.BeginPhase("references.record-shape")
+        TryDetectMetadataCSharpRecordSemanticsCore(type, out var semantics)
+        return RecordShape(semantics)
+    }
+
+    private func TryDetectMetadataCSharpRecordSemanticsCore(
+        type MetadataTypeSymbol,
+        @NotNullWhen(true) out semantics ImportedTypeSemantics?
+    ) bool {
+        semantics = nil
+        if type.IsInterface || type.Kinds.IsEnum {
+            return false
+        }
+        var hasPrintMembers = false
+        for method in type.GetMethods("PrintMembers") {
+            if (method.Flags & MethodAttributes.Static) != 0 {
+                continue
+            }
+            let sig = method.Signature
+            if sig.Parameters.Length == 1 && MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+                IsMetadataStringBuilderType(sig.Parameters[0].Type) {
+                hasPrintMembers = true
+                break
+            }
+        }
+        let hasReferenceAssemblyShape = !hasPrintMembers && HasMetadataCSharpRecordReferenceShape(type)
+        if !hasPrintMembers && !hasReferenceAssemblyShape {
+            return false
+        }
+        let isValueType = type.Kinds.IsValueType
+        if !isValueType && !hasReferenceAssemblyShape {
+            var hasCopyConstructor = false
+            for ctor in type.Constructors {
+                let sig = ctor.Signature
+                if sig.Parameters.Length == 1 && MatchesMetadataSelfType(sig.Parameters[0].Type, type) {
+                    hasCopyConstructor = true
+                    break
+                }
+            }
+            var hasClone = false
+            for method in type.GetMethods("<Clone>$$") {
+                if (method.Flags & MethodAttributes.Static) == 0 &&
+                    (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                    method.Signature.Parameters.IsEmpty &&
+                    MetadataAssignability.IsAssignableTo(
+                    type.Module.Set,
+                    type,
+                    MetadataModifiers.Strip(method.Signature.ReturnType)
+                ) {
+                    hasClone = true
+                    break
+                }
+            }
+            var hasEqualityContract = false
+            for propSym in type.GetProperties("EqualityContract") {
+                if !propSym.Signature.Parameters.IsEmpty {
+                    continue
+                }
+                let getterHandle = propSym.Getter
+                if getterHandle.IsNil {
+                    continue
+                }
+                let getterDef = type.Module.Reader.GetMethodDefinition(getterHandle)
+                if (getterDef.Attributes & MethodAttributes.Static) != 0 ||
+                    (getterDef.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public {
+                    continue
+                }
+                if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                    propSym.Signature.ReturnType
+                ) is MetadataTypeSymbol propType &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(propType, "System.Type") {
+                    hasEqualityContract = true
+                    break
+                }
+            }
+            if !hasCopyConstructor || !hasClone || !hasEqualityContract {
+                return false
+            }
+        }
+        let token = MetadataTokens.GetToken(type.Handle)
+        semantics = ImportedTypeSemantics(
+            MetadataToken: token,
+            IsValueType: isValueType,
+            IsData: true,
+            PrimaryConstructorParameterNames: ImmutableArray[string].Empty
+        )
+        return true
+    }
+
+    private func HasMetadataCSharpRecordReferenceShape(type MetadataTypeSymbol) bool {
+        if !type.Kinds.IsSealed {
+            return false
+        }
+        var implementsSelfEquatable = false
+        for iface in type.Interfaces {
+            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(iface) is ConstructedMetadataTypeSymbol con &&
+                con.TypeArguments.Length == 1 &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(con.Definition, "System.IEquatable`1") &&
+                MatchesMetadataSelfType(con.TypeArguments[0], type) {
+                implementsSelfEquatable = true
+                break
+            }
+        }
+        if !implementsSelfEquatable {
+            return false
+        }
+        let reader = type.Module.Reader
+        var hasTypedEquals = false
+        var hasEquality = false
+        var hasInequality = false
+        var hasToString = false
+        var hasGetHashCode = false
+        for method in type.Methods {
+            if (method.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                continue
+            }
+            if !MetadataAttributes.HasAttribute(
+                reader,
+                method.Handle,
+                MetadataAttributes.CompilerServicesNamespace,
+                "CompilerGeneratedAttribute"
+            ) {
+                continue
+            }
+            let isStatic = (method.Flags & MethodAttributes.Static) != 0
+            let sig = method.Signature
+            if method.Name == "Equals" &&
+                !isStatic &&
+                sig.Parameters.Length == 1 &&
+                MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+                MatchesMetadataSelfType(sig.Parameters[0].Type, type) {
+                hasTypedEquals = true
+            } else if method.Name == "op_Equality" &&
+                isStatic &&
+                sig.Parameters.Length == 2 &&
+                MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+                MatchesMetadataSelfType(sig.Parameters[0].Type, type) &&
+                MatchesMetadataSelfType(sig.Parameters[1].Type, type) {
+                hasEquality = true
+            } else if method.Name == "op_Inequality" &&
+                isStatic &&
+                sig.Parameters.Length == 2 &&
+                MetadataTypeSymbolQueries.IsBoolType(sig.ReturnType) &&
+                MatchesMetadataSelfType(sig.Parameters[0].Type, type) &&
+                MatchesMetadataSelfType(sig.Parameters[1].Type, type) {
+                hasInequality = true
+            } else if method.Name == "ToString" &&
+                !isStatic &&
+                sig.Parameters.IsEmpty &&
+                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} ret &&
+                (
+                object.ReferenceEquals(ret, TypeSymbol.String) ||
+                    (
+                    ret is MetadataTypeSymbol retMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        retMeta,
+                        "System.String"
+                    )
+                )
+            ) {
+                hasToString = true
+            } else if method.Name == "GetHashCode" &&
+                !isStatic &&
+                sig.Parameters.IsEmpty &&
+                MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} hashRet &&
+                (
+                object.ReferenceEquals(hashRet, TypeSymbol.Int32) ||
+                    (
+                    hashRet is MetadataTypeSymbol hashMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                        hashMeta,
+                        "System.Int32"
+                    )
+                )
+            ) {
+                hasGetHashCode = true
+            }
+        }
+        return hasTypedEquals && hasEquality && hasInequality && hasToString && hasGetHashCode
+    }
+
+    private func IsMetadataStringBuilderType(type TypeSymbol?) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
+        return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+            meta,
+            "System.Text.StringBuilder"
+        )
+    }
+
+    private func MatchesMetadataSelfType(candidate TypeSymbol?, selfDef MetadataTypeSymbol) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
+        if selfDef.GenericParameters.IsEmpty {
+            return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
+        }
+        if bare is not ConstructedMetadataTypeSymbol con || !MetadataTypeSymbolQueries.AreSameDefinition(
+            con.Definition,
+            selfDef
+        ) {
+            return false
+        }
+        let ownParameters = selfDef.TypeParameters
+        if con.TypeArguments.Length != ownParameters.Length {
+            return false
+        }
+        for var i = 0; i < ownParameters.Length; i++ {
+            let arg = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(con.TypeArguments[i])
+            if !object.ReferenceEquals(arg, ownParameters[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func ReadMetadataModuleSemantics(module MetadataModule) AssemblySemantics {
+        let typesByToken = Dictionary[int32, ImportedTypeSemantics]()
+        let magicCollectionFieldsByToken = Dictionary[int32, ImmutableDictionary[string, string]]()
+        let reader = module.Reader
+        for attrHandle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
+            let attribute = reader.GetCustomAttribute(attrHandle)
+            if !MetadataAttributes.IsAttribute(
+                reader,
+                attribute,
+                MetadataAttributes.ReflectionNamespace,
+                MetadataAttributes.AssemblyMetadataName
+            ) ||
+                attribute.Value.IsNil {
+                continue
+            }
+            try {
+                var blob = reader.GetBlobReader(attribute.Value)
+                if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                    continue
+                }
+                let key = blob.ReadSerializedString()
+                let value = blob.ReadSerializedString()
+                if string.Equals(key, TypeSemanticsMetadataKey, StringComparison.Ordinal) {
+                    if TryParseTypeSemantics(value, out var semantics) {
+                        typesByToken[semantics.MetadataToken] = semantics
+                    }
+                } else if string.Equals(key, MagicCollectionFieldsMetadataKey, StringComparison.Ordinal) {
+                    if TryParseMagicCollectionFields(value, out var typeToken, out var fieldKinds) {
+                        magicCollectionFieldsByToken[typeToken] = fieldKinds
+                    }
+                }
+            } catch (BadImageFormatException) {
+                continue
+            }
+        }
+        return AssemblySemantics(
+            typesByToken.ToImmutableDictionary(),
+            magicCollectionFieldsByToken.ToImmutableDictionary(),
+            module.FriendAssemblies
+        )
     }
 
     private func NormalizeAssemblyName(value string?) string? {

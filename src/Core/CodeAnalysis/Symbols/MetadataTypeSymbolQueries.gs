@@ -435,6 +435,249 @@ internal shared class MetadataTypeSymbolQueries {
         return clrType != nil
     }
 
+    /// Returns the legacy reflection (cref:Type) backing [`type`](paramref), or `null`.
+    internal func GetLegacyClrTypeOrNull(type TypeSymbol?) Type? -> type?.ClrType
+
+    /// Tells whether [`token`](paramref) is one of the canonical Microsoft BCL public key tokens.
+    internal func IsAuthenticatedMicrosoftPublicKeyToken(token ImmutableArray[uint8]) bool {
+        if token.IsDefault || token.Length != 8 {
+            return false
+        }
+        return IsAuthenticatedMicrosoftPublicKeyTokenSpan(token.AsSpan())
+    }
+
+    /// Tells whether [`token`](paramref) is one of the canonical Microsoft BCL public key tokens.
+    internal func IsAuthenticatedMicrosoftPublicKeyToken(token([]uint8)?) bool {
+        if token == nil || token.Length != 8 {
+            return false
+        }
+        return IsAuthenticatedMicrosoftPublicKeyTokenSpan(token.AsSpan())
+    }
+
+    private func IsAuthenticatedMicrosoftPublicKeyTokenSpan(span ReadOnlySpan[uint8]) bool {
+        // b03f5f7f11d50a3a (Microsoft BCL), b77a5c561934e089 (ECMA),
+        // cc7b13ffcd2ddd51 (NETStandard / System.Threading.Channels), 7cec85d7bea7798e (CoreLib).
+        let b0 = span[0]
+        if b0 == 0xb0 {
+            return span[1] == 0x3f &&
+                span[2] == 0x5f &&
+                span[3] == 0x7f &&
+                span[4] == 0x11 &&
+                span[5] == 0xd5 &&
+                span[6] == 0x0a &&
+                span[7] == 0x3a
+        }
+        if b0 == 0xb7 {
+            return span[1] == 0x7a &&
+                span[2] == 0x5c &&
+                span[3] == 0x56 &&
+                span[4] == 0x19 &&
+                span[5] == 0x34 &&
+                span[6] == 0xe0 &&
+                span[7] == 0x89
+        }
+        if b0 == 0xcc {
+            return span[1] == 0x7b &&
+                span[2] == 0x13 &&
+                span[3] == 0xff &&
+                span[4] == 0xcd &&
+                span[5] == 0x2d &&
+                span[6] == 0xdd &&
+                span[7] == 0x51
+        }
+        if b0 == 0x7c {
+            return span[1] == 0xec &&
+                span[2] == 0x85 &&
+                span[3] == 0xd7 &&
+                span[4] == 0xbe &&
+                span[5] == 0xa7 &&
+                span[6] == 0x79 &&
+                span[7] == 0x8e
+        }
+        return false
+    }
+
+    /// Tells whether [`module`](paramref) is an authenticated core library or Microsoft-signed BCL module.
+    internal func IsAuthenticatedCoreOrBclModule(module MetadataModule) bool -> IsAuthenticatedMicrosoftPublicKeyToken(
+        module.Identity.PublicKeyToken
+    )
+
+    /// Tells whether [`assembly`](paramref) is an authenticated core library or Microsoft-signed BCL assembly.
+    internal func IsAuthenticatedCoreOrBclAssembly(assembly Assembly) bool -> IsAuthenticatedMicrosoftPublicKeyToken(
+        assembly.GetName().GetPublicKeyToken()
+    )
+
+    /// Tells whether [`definition`](paramref) is an authenticated core-library or BCL type with [`expectedFullName`](paramref).
+    internal func IsAuthenticatedCoreOrBclType(
+        definition MetadataTypeSymbol,
+        expectedFullName string
+    ) bool -> IsAuthenticatedCoreOrBclModule(definition.Module) &&
+        string.Equals(definition.FullName, expectedFullName, StringComparison.Ordinal)
+
+    /// Tells whether [`definition`](paramref) is an authenticated core-library or BCL type whose full name starts with [`expectedPrefix`](paramref).
+    internal func IsAuthenticatedCoreOrBclTypePrefix(
+        definition MetadataTypeSymbol,
+        expectedPrefix string
+    ) bool -> IsAuthenticatedCoreOrBclModule(definition.Module) &&
+        definition.FullName.StartsWith(expectedPrefix, StringComparison.Ordinal)
+
+    /// Tells whether [`type`](paramref) is a constructed `System.Nullable<T>` (handle-backed or legacy).
+    internal func IsConstructedValueTypeNullable(type TypeSymbol?) bool {
+        let bare = UnwrapModifiersAndPlatform(type)
+        if bare is ConstructedMetadataTypeSymbol con {
+            return con.TypeArguments.Length == 1 && IsAuthenticatedCoreOrBclType(con.Definition, "System.Nullable`1")
+        }
+        return TryGetLegacyClrType(bare, out var clr) && NullableLifting.IsValueTypeNullableClr(clr)
+    }
+
+    /// Substitutes type arguments inside handle-backed composite metadata symbols.
+    internal func TrySubstituteMetadataCompositeType(
+        type TypeSymbol,
+        substitute(TypeSymbol) -> TypeSymbol,
+        out result TypeSymbol
+    ) bool {
+        result = type
+        if type is MetadataModifiedTypeSymbol modified {
+            let newUnmodified = substitute(modified.Unmodified)
+            let newModifiers = ImmutableArray.CreateBuilder[MetadataCustomModifier](modified.Modifiers.Length)
+            var changed = !object.ReferenceEquals(newUnmodified, modified.Unmodified)
+            for mod in modified.Modifiers {
+                let newModType = substitute(mod.Type)
+                changed |= !object.ReferenceEquals(newModType, mod.Type)
+                newModifiers.Add(MetadataCustomModifier(newModType, mod.IsRequired))
+            }
+            if !changed {
+                return true
+            }
+            let builtModifiers = newModifiers.MoveToImmutable()
+            if modified.OwnerImageSet is {} ownerSet {
+                var allConsumerIndependent = ownerSet.IsConsumerIndependent(newUnmodified)
+                if allConsumerIndependent {
+                    for mod in builtModifiers {
+                        if !ownerSet.IsConsumerIndependent(mod.Type) {
+                            allConsumerIndependent = false
+                            break
+                        }
+                    }
+                }
+                result = if allConsumerIndependent {
+                    ownerSet.GetModified(newUnmodified, builtModifiers)
+                } else {
+                    CompilationImportContext(ownerSet).GetModified(newUnmodified, builtModifiers)
+                }
+            } else {
+                result = MetadataModifiedTypeSymbol(newUnmodified, builtModifiers, nil)
+            }
+            return true
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            let args = constructed.TypeArguments
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](args.Length)
+            var changed = false
+            for var i = 0; i < args.Length; i++ {
+                let substituted = substitute(args[i])
+                builder.Add(substituted)
+                changed |= !object.ReferenceEquals(substituted, args[i])
+            }
+            if !changed {
+                return true
+            }
+            let set = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+            let newArgs = builder.MoveToImmutable()
+            var consumerIndependent = true
+            for arg in newArgs {
+                if !set.IsConsumerIndependent(arg) {
+                    consumerIndependent = false
+                    break
+                }
+            }
+            let context = if consumerIndependent {
+                default(CompilationImportContext?)
+            } else {
+                constructed.OwnerCompilationContext ?? CompilationImportContext(set)
+            }
+            if MetadataTypeSubstitution.TryConstruct(set, constructed.Definition, newArgs, out var rebuilt, context) &&
+                rebuilt != nil {
+                result = rebuilt
+            }
+            return true
+        }
+        if type is MetadataArrayTypeSymbol metaArray {
+            let newElement = substitute(metaArray.ElementType)
+            if object.ReferenceEquals(newElement, metaArray.ElementType) {
+                return true
+            }
+            if metaArray.OwnerImageSet is {} ownerSet {
+                let context = if ownerSet.IsConsumerIndependent(newElement) {
+                    default(CompilationImportContext?)
+                } else {
+                    CompilationImportContext(ownerSet)
+                }
+                result = if metaArray.IsVector {
+                    if context != nil {
+                        context.GetArray(newElement)
+                    } else {
+                        ownerSet.GetArray(newElement)
+                    }
+                } else {
+                    if context != nil {
+                        context.GetNonVectorArray(newElement)
+                    } else {
+                        ownerSet.GetNonVectorArray(newElement)
+                    }
+                }
+            } else {
+                result = MetadataArrayTypeSymbol(newElement, metaArray.IsVector, nil)
+            }
+            return true
+        }
+        if type is MetadataFunctionPointerTypeSymbol fnPtr {
+            let newReturn = substitute(fnPtr.ReturnType)
+            var changed = !object.ReferenceEquals(newReturn, fnPtr.ReturnType)
+            let newParams = ImmutableArray.CreateBuilder[TypeSymbol](fnPtr.ParameterTypes.Length)
+            for param in fnPtr.ParameterTypes {
+                let newParam = substitute(param)
+                newParams.Add(newParam)
+                changed |= !object.ReferenceEquals(newParam, param)
+            }
+            if !changed {
+                return true
+            }
+            let builtParams = newParams.MoveToImmutable()
+            if fnPtr.OwnerImageSet is {} ownerSet {
+                var consumerIndependent = ownerSet.IsConsumerIndependent(newReturn)
+                if consumerIndependent {
+                    for p in builtParams {
+                        if !ownerSet.IsConsumerIndependent(p) {
+                            consumerIndependent = false
+                            break
+                        }
+                    }
+                }
+                let context = if consumerIndependent {
+                    default(CompilationImportContext?)
+                } else {
+                    CompilationImportContext(ownerSet)
+                }
+                result = if context != nil {
+                    context.GetFunctionPointer(fnPtr.Header, fnPtr.RequiredParameterCount, newReturn, builtParams)
+                } else {
+                    ownerSet.GetFunctionPointer(fnPtr.Header, fnPtr.RequiredParameterCount, newReturn, builtParams)
+                }
+            } else {
+                result = MetadataFunctionPointerTypeSymbol(
+                    fnPtr.Header,
+                    fnPtr.RequiredParameterCount,
+                    newReturn,
+                    builtParams,
+                    nil
+                )
+            }
+            return true
+        }
+        return false
+    }
+
     /// Zero-allocation check for whether [`type`](paramref) or any nested composite/symbolic
     /// argument reaches a handle-backed metadata symbol.
     internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool {
@@ -2249,7 +2492,7 @@ internal shared class MetadataTypeSymbolQueries {
 
     /// Compares a symbol type (preserving constructed generic arguments, arrays, nullables, and declaring module MVID)
     /// against a reflection (cref:Type) declaring owner.
-    private func OwnerTypeMatchesReflectionType(symbol TypeSymbol?, reflectionType Type?) bool {
+    internal func OwnerTypeMatchesReflectionType(symbol TypeSymbol?, reflectionType Type?) bool {
         if symbol == nil || reflectionType == nil {
             return false
         }
@@ -2338,7 +2581,7 @@ internal shared class MetadataTypeSymbolQueries {
         return false
     }
 
-    private func MetadataDefinitionMatchesReflectionType(
+    internal func MetadataDefinitionMatchesReflectionType(
         definition MetadataTypeSymbol,
         reflectionDefinition Type
     ) bool {
@@ -2363,7 +2606,7 @@ internal shared class MetadataTypeSymbolQueries {
         )
     }
 
-    private func TryGetModuleMvid(module MetadataModule) Guid {
+    internal func TryGetModuleMvid(module MetadataModule) Guid {
         let handle = module.Reader.GetModuleDefinition().Mvid
         return if handle.IsNil {
             Guid.Empty
@@ -2372,7 +2615,7 @@ internal shared class MetadataTypeSymbolQueries {
         }
     }
 
-    private func TryGetAssemblyMvid(assembly Assembly) Guid {
+    internal func TryGetAssemblyMvid(assembly Assembly) Guid {
         try {
             return assembly.ManifestModule.ModuleVersionId
         } catch (Exception) {

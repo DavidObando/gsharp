@@ -224,7 +224,9 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
         let fieldReceiver = if objectRoot {
             cast[BoundExpression](retainedOwner)
         } else {
-            cast[BoundExpression](BoundDereferenceExpression(nil, ManagedReferenceTypes.Borrow(retainedOwner)))
+            cast[BoundExpression](
+                BoundDereferenceExpression(nil, ManagedReferenceTypes.Borrow(retainedOwner, this.references))
+            )
         }
         let borrowedField BoundExpression = switch field {
             case source is BoundFieldAccessExpression: cast[BoundExpression](

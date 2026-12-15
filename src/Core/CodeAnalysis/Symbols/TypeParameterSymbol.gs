@@ -336,15 +336,33 @@ class TypeParameterSymbol : TypeSymbol {
             if classConstraint == nil {
                 return false
             }
-            let unwrapped = if classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
-                nullableClass
-            } else {
-                classConstraint
+            let unwrapped = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                if classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
+                    nullableClass
+                } else {
+                    classConstraint
+                }
+            )
+            if unwrapped == nil {
+                return false
             }
             if unwrapped is StructSymbol structSym {
                 return structSym.IsClass
             }
-            if unwrapped.ClrType is {} clr {
+            let metaDef = switch unwrapped {
+                case md is MetadataTypeSymbol: md
+                case con is ConstructedMetadataTypeSymbol: con.Definition
+                default: default(MetadataTypeSymbol?)
+            }
+            if metaDef != nil {
+                if metaDef.IsInterface || metaDef.Kinds.IsValueType {
+                    return false
+                }
+                return !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(metaDef, "System.Object") &&
+                    !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(metaDef, "System.ValueType") &&
+                    !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(metaDef, "System.Enum")
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var clr) {
                 return IsNonUniversalReferenceClassConstraint(clr)
             }
             return false
