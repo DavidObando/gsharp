@@ -207,13 +207,26 @@ internal shared class DataEqualityMemberModel {
 
     private func MatchesMetadataSelfType(candidate TypeSymbol?, selfDef MetadataTypeSymbol) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
-        if bare is MetadataTypeSymbol meta {
-            return MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
+        if selfDef.GenericParameters.IsEmpty {
+            return bare is MetadataTypeSymbol meta && MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
         }
-        if bare is ConstructedMetadataTypeSymbol con {
-            return MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, selfDef)
+        if bare is not ConstructedMetadataTypeSymbol con || !MetadataTypeSymbolQueries.AreSameDefinition(
+            con.Definition,
+            selfDef
+        ) {
+            return false
         }
-        return false
+        let ownParameters = selfDef.TypeParameters
+        if con.TypeArguments.Length != ownParameters.Length {
+            return false
+        }
+        for var i = 0; i < ownParameters.Length; i++ {
+            let arg = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(con.TypeArguments[i])
+            if !object.ReferenceEquals(arg, ownParameters[i]) {
+                return false
+            }
+        }
+        return true
     }
 
     /// Creates a self or inherited typed-base equality member.

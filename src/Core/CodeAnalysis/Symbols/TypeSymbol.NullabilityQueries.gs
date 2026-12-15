@@ -294,7 +294,11 @@ open partial class TypeSymbol : Symbol {
                 return byRef.PointeeType.GetElementPositions()
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                return SpliceTupleRest(annotated.ClrType, annotated.GetAnnotatedElementPositions())
+                let annotatedPositions = annotated.GetAnnotatedElementPositions()
+                if annotated.BaseType is ConstructedMetadataTypeSymbol annotatedCon {
+                    return SpliceMetadataTupleRest(annotatedCon.Definition, annotatedPositions)
+                }
+                return SpliceTupleRest(annotated.ClrType, annotatedPositions)
             }
             case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported {
                 return SpliceTupleRest(imported.OpenDefinition ?? imported.ClrType, imported.TypeArguments)

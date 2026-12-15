@@ -947,6 +947,11 @@ shared class TypeMemberModel {
                 MatchesMetadataDeclaringType(importedBaseStruct, declaringMetaType) {
                 return importedBaseStruct
             }
+            let exactDeclaringMeta = if importedBase != nil {
+                ResolveMetadataDeclaringOwner(importedBase, declaringMetaType)
+            } else {
+                cast[TypeSymbol](declaringMetaType)
+            }
             let declaringOwner = StructSymbol(
                 name: declaringMetaType.Name,
                 fields: ImmutableArray[FieldSymbol].Empty,
@@ -961,7 +966,7 @@ shared class TypeMemberModel {
                 baseClass: nil,
                 clrType: nil
             )
-            declaringOwner.SetImportedBaseType(importedBase ?? declaringMetaType)
+            declaringOwner.SetImportedBaseType(exactDeclaringMeta)
             return declaringOwner
         }
         if property.ImportedMember is System.Reflection.PropertyInfo importedProp &&
@@ -1250,7 +1255,9 @@ shared class TypeMemberModel {
                     metaProp,
                     metaPropType
                 )
-                let isInitOnly = visibleSetter != nil && IsMetadataInitOnlySetter(visibleSetter)
+                let isInitOnly = visibleSetter != nil && DeclarationBinderHandleQueries.IsMetadataInitOnlySetter(
+                    visibleSetter
+                )
                 let isVirtual = (getterSym.Flags & MethodAttributes.Virtual) != 0
                 let isOverride = isVirtual && (getterSym.Flags & MethodAttributes.NewSlot) == 0
                 let isAbstract = (getterSym.Flags & MethodAttributes.Abstract) != 0
@@ -1301,22 +1308,38 @@ shared class TypeMemberModel {
         return Accessibility.Internal
     }
 
-    private func IsMetadataInitOnlySetter(setter MetadataMethodSymbol) bool {
-        if setter.Signature.ReturnType is not MetadataModifiedTypeSymbol modified {
-            return false
+    internal func ResolveMetadataDeclaringOwner(importedBase TypeSymbol, expectedOwner MetadataTypeSymbol) TypeSymbol {
+        if !MetadataTypeSymbolQueries.TryGetOwnerImageSet(importedBase, out var imageSet) {
+            return expectedOwner
         }
-        for mod in modified.Modifiers {
-            if mod.IsRequired && MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
-                mod.Type
-            ) is MetadataTypeSymbol modType &&
-                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                modType,
-                "System.Runtime.CompilerServices.IsExternalInit"
-            ) {
-                return true
+        let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, importedBase)
+        var visited HashSet[MetadataTypeSymbol]? = nil
+        var current TypeSymbol? = importedBase
+        var steps = 0
+        while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current)
+            let currentDef = switch bare {
+                case md is MetadataTypeSymbol: md
+                case con is ConstructedMetadataTypeSymbol: con.Definition
+                default: default(MetadataTypeSymbol?)
             }
+            if currentDef == nil {
+                break
+            }
+            if MetadataTypeSymbolQueries.AreSameDefinition(currentDef, expectedOwner) {
+                return bare!!
+            }
+            if visited != nil && !visited.Add(currentDef) {
+                break
+            }
+            steps++
+            if visited == nil && steps > 16 {
+                visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                visited.Add(currentDef)
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(imageSet, bare!!, context)
         }
-        return false
+        return expectedOwner
     }
 
     private func IsClrAccessorVisibleFromDerived(

@@ -413,8 +413,37 @@ internal class FixedArrayAbi {
             .Collections
             .Immutable
             .ImmutableArray[TypeSymbol] {
-            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
-            if bare is ConstructedMetadataTypeSymbol con {
+            var current = type
+            while true {
+                if current is MetadataModifiedTypeSymbol modified {
+                    current = modified.Unmodified
+                    continue
+                }
+                if current is ByRefTypeSymbol byRef {
+                    current = byRef.PointeeType
+                    continue
+                }
+                if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    current = platformUnderlying
+                    continue
+                }
+                if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    current = nullableUnderlying
+                    continue
+                }
+                break
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                let bareAnnotated = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(annotatedBase)
+                if bareAnnotated is ConstructedMetadataTypeSymbol conNull &&
+                    conNull.TypeArguments.Length == 1 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(conNull.Definition, "System.Nullable`1") &&
+                    current.TryGetAnnotatedTypeArgument(0, out var annotatedInner) {
+                    return GetSignatureElementPositions(annotatedInner)
+                }
+                return current.GetElementPositions()
+            }
+            if current is ConstructedMetadataTypeSymbol con {
                 if con.TypeArguments.Length == 1 && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
                     con.Definition,
                     "System.Nullable`1"
@@ -423,19 +452,13 @@ internal class FixedArrayAbi {
                 }
                 return con.TypeArguments
             }
-            if bare is MetadataArrayTypeSymbol metaArray {
+            if current is MetadataArrayTypeSymbol metaArray {
                 return System.Collections.Immutable.ImmutableArray.Create(metaArray.ElementType)
             }
-            if bare is MetadataFunctionPointerTypeSymbol fnPtr {
+            if current is MetadataFunctionPointerTypeSymbol fnPtr {
                 return fnPtr.ParameterTypes.Add(fnPtr.ReturnType)
             }
-            if bare is ByRefTypeSymbol byRef {
-                return GetSignatureElementPositions(byRef.PointeeType)
-            }
-            if bare != nil && bare.TryGetStatedNullableUnderlying(out var valueUnderlying) {
-                return GetSignatureElementPositions(valueUnderlying)
-            }
-            return type.GetElementPositions()
+            return current.GetElementPositions()
         }
 
         internal prop ExpectedOwnerVersion Version ->
@@ -723,8 +746,11 @@ internal class FixedArrayAbi {
                 )
                 return MetadataAssignability.AreStructurallyEqual(imageSet, normLeft, normRight, context)
             }
-            return MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(left) ==
-            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(right)
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(left, out var leftClr) &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(right, out var rightClr) {
+                return leftClr == rightClr
+            }
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, right)
         }
 
         private func CheckElementSymbol(element TypeSymbol) {

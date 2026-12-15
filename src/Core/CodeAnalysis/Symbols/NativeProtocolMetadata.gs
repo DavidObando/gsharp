@@ -324,22 +324,38 @@ internal shared class NativeProtocolMetadata {
         var manifestPayload string? = nil
         for attrHandle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
             let attr = reader.GetCustomAttribute(attrHandle)
-            if !MetadataAttributes.IsAttribute(
+            if attr.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeType(
                 reader,
-                attr,
-                MetadataAttributes.ReflectionNamespace,
-                MetadataAttributes.AssemblyMetadataName
-            ) ||
-                attr.Value.IsNil {
+                attr.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle,
+                out var typeHandle
+            ) {
+                continue
+            }
+            if ns != "System.Reflection" ||
+                name != "AssemblyMetadataAttribute" ||
+                !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
+                !IsCanonicalMetadataAttributeType(module, typeHandle, ns, name, assemblyMetadataOwner) {
                 continue
             }
             try {
                 var blob = reader.GetBlobReader(attr.Value)
                 if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
-                    continue
+                    return ImmutableHashSet[string].Empty
                 }
                 let key = blob.ReadSerializedString()
+                if key == nil {
+                    continue
+                }
                 let value = blob.ReadSerializedString()
+                if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                    return ImmutableHashSet[string].Empty
+                }
                 if key == FeatureKey {
                     featureCount++
                     if featureCount > 1 || value != Schema {
@@ -394,13 +410,23 @@ internal shared class NativeProtocolMetadata {
         let reader = type.Module.Reader
         for attrHandle in reader.GetCustomAttributes(type.Handle) {
             let attr = reader.GetCustomAttribute(attrHandle)
-            if !MetadataAttributes.IsAttribute(
+            if attr.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeType(
                 reader,
-                attr,
-                MetadataAttributes.CompilerServicesNamespace,
-                "CompilerFeatureRequiredAttribute"
-            ) ||
-                attr.Value.IsNil {
+                attr.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle,
+                out var typeHandle
+            ) {
+                continue
+            }
+            if ns != "System.Runtime.CompilerServices" ||
+                name != "CompilerFeatureRequiredAttribute" ||
+                !HasStringFirstParam(reader, sigHandle) ||
+                !IsCanonicalMetadataAttributeType(type.Module, typeHandle, ns, name, compilerFeatureRequiredOwner) {
                 continue
             }
             try {
@@ -416,6 +442,57 @@ internal shared class NativeProtocolMetadata {
             }
         }
         return false
+    }
+
+    private func IsCanonicalMetadataAttributeType(
+        module MetadataModule,
+        typeHandle EntityHandle,
+        expectedNs string,
+        expectedName string,
+        expectedOwner AssemblyIdentity
+    ) bool {
+        let reader = module.Reader
+        if typeHandle.Kind == HandleKind.TypeDefinition {
+            let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
+            if !td.GetDeclaringType().IsNil {
+                return false
+            }
+            return MatchesFrameworkOwner(module.Identity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(module.Identity) && module.IsCoreLibrary)
+        }
+        if typeHandle.Kind != HandleKind.TypeReference {
+            return false
+        }
+        let trHandle = cast[TypeReferenceHandle](typeHandle)
+        let tr = reader.GetTypeReference(trHandle)
+        let resScope = tr.ResolutionScope
+        if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
+            return MatchesFrameworkOwner(module.Identity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(module.Identity) && module.IsCoreLibrary)
+        }
+        if resScope.Kind != HandleKind.AssemblyReference {
+            return false
+        }
+        let refIdentity = AssemblyIdentity.FromReference(
+            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+        )
+        if !MatchesFrameworkOwner(refIdentity, expectedOwner) && !IsCanonicalCoreFrameworkIdentity(refIdentity) {
+            return false
+        }
+        let resolved = module.Set.ResolveTypeReference(module, trHandle)
+        if !resolved.IsResolved {
+            return false
+        }
+        if resolved.Module is not{} targetModule {
+            return false
+        }
+        let targetDef = targetModule.Reader.GetTypeDefinition(resolved.Handle)
+        if !targetDef.GetDeclaringType().IsNil || targetModule.Reader.GetString(targetDef.Namespace) != expectedNs ||
+            targetModule.Reader.GetString(targetDef.Name) != expectedName {
+            return false
+        }
+        return MatchesFrameworkOwner(targetModule.Identity, expectedOwner) ||
+            (IsCanonicalCoreFrameworkIdentity(targetModule.Identity) && targetModule.IsCoreLibrary)
     }
 
     private func HasStorageMarker(member MemberInfo) bool -> member.GetCustomAttributesData().Any(
@@ -441,13 +518,23 @@ internal shared class NativeProtocolMetadata {
         let reader = type.Module.Reader
         for attrHandle in reader.GetCustomAttributes(type.Handle) {
             let attr = reader.GetCustomAttribute(attrHandle)
-            if !MetadataAttributes.IsAttribute(
+            if attr.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeType(
                 reader,
-                attr,
-                MetadataAttributes.CompilerServicesNamespace,
-                "CompilerFeatureRequiredAttribute"
-            ) ||
-                attr.Value.IsNil {
+                attr.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle,
+                out var typeHandle
+            ) {
+                continue
+            }
+            if ns != "System.Runtime.CompilerServices" ||
+                name != "CompilerFeatureRequiredAttribute" ||
+                !HasStringFirstParam(reader, sigHandle) ||
+                !IsCanonicalMetadataAttributeType(type.Module, typeHandle, ns, name, compilerFeatureRequiredOwner) {
                 continue
             }
             try {

@@ -1234,8 +1234,501 @@ public data class DerivedRec(Z int32) : ImportedRec(Z, "hi") {}
     }
 
     // -------------------------------------------------------------------------
+    // 7. Round-2 Copilot review regressions (Findings 1–8)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round2_Finding1_GenericRecord_EqualsOverload_RequiresOwnTypeParameters_NotClosedInstantiation() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace GenRec5144 {\n" +
+                "    public record class GenRec<T>(T Val) {\n" +
+                "        public virtual bool Equals(GenRec<int>? other) => false;\n" +
+                "    }\n" +
+                "    public class Holder {\n" +
+                "        public GenRec<string> StrRec => null!;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "GenRec5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("GenRec5144Lib")!!
+        let holder = RequireType(mod_, "GenRec5144.Holder")
+        let strRec = holder.GetProperties("StrRec")[0].Signature.ReturnType
+        let genRecDef = RequireType(mod_, "GenRec5144.GenRec`1")
+
+        let derived = StructSymbol(
+            name: "DerivedGenRec",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derived.SetImportedBaseType(strRec)
+
+        Assert.Same(strRec, DataEqualityMemberModel.GetDirectBase(derived, out _, out var eqMeta))
+        Assert.NotNull(eqMeta)
+        let paramBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(eqMeta.Signature.Parameters[0].Type)
+        let paramCon = Assert.IsType[ConstructedMetadataTypeSymbol](paramBare)
+        // Must pick `Equals(GenRec<T>)`, NOT the earlier `Equals(GenRec<int>)` overload!
+        Assert.Same(genRecDef.TypeParameters[0], paramCon.TypeArguments[0])
+
+        let created = DataEqualityMemberModel.Create(derived, strRec, isOverride: true, nil, eqMeta)
+        let createdParamBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(created.Parameters[0].Type)
+        let createdParamCon = Assert.IsType[ConstructedMetadataTypeSymbol](createdParamBare)
+        Assert.Same(TypeSymbol.String, createdParamCon.TypeArguments[0])
+    }
+
+    @Fact
+    func Round2_Finding2_NativeProtocolMetadata_RejectsForgedUnsignedAssemblyMetadataAndFeatureAttributes() {
+        using let anchor = CSharpFixture("namespace Anchor5144 { public class X {} }", assemblyName: "Anchor5144")
+        let dir = Path.Combine(Path.GetDirectoryName(anchor.AssemblyPath)!!, "forged-proto")
+        Directory.CreateDirectory(dir)
+        let forgedDll = Path.Combine(dir, "ForgedProto5144Lib.dll")
+        EmitForgedNativeProtocolAssembly(forgedDll, "ForgedProto5144Lib")
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{forgedDll})
+        let mod_ = resolver.ImageSet!!.FindModule("ForgedProto5144Lib")!!
+        let forgedManifest = RequireType(mod_, "ForgedProto5144.IForgedManifestProto")
+        let forgedFeature = RequireType(mod_, "ForgedProto5144.IForgedFeatureProto")
+
+        Assert.False(NativeProtocolMetadata.IsProtocol(forgedManifest))
+        Assert.False(NativeProtocolMetadata.HasFeatureMarker(forgedFeature))
+        Assert.False(NativeProtocolMetadata.IsProtocol(forgedFeature))
+    }
+
+    @Fact
+    func Round2_Finding3_DataClass_Reusing_HandleBackedPositionalProperty_EmitsDeconstructCleanly() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace ReuseEmit5144 {\n" +
+                "    public record class ImportedRec(int X, string Name);\n" +
+                "}\n",
+            assemblyName: "ReuseEmit5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let tree = SyntaxTree.Parse(`package ReuseDataEmit5144
+import ReuseEmit5144
+public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
+`)
+        let compilation = Compilation(resolver, tree)
+        using let peStream = MemoryStream()
+        let emitResult = compilation.Emit(peStream)
+        Assert.True(
+            emitResult.Success,
+            "Expected clean emit for reused handle-backed positional property + Deconstruct, got: " + string.Join(
+                "; ",
+                emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString())
+            )
+        )
+        Assert.True(peStream.Length > 0)
+    }
+
+    @Fact
+    func Round2_Findings4And5_FixedArrayAbi_RejectsAnnotatedContradictoryNullability_And_DistinctSourceClasses() {
+        let valuesPath = typeof(Gsharp.Values.Slice[_]).Assembly.Location
+        let abi = FixedArrayAbi(typeof(Gsharp.Values.Slice[_]).Assembly)
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{valuesPath})
+        let set = resolver.ImageSet!!
+        let valuesMod = set.FindModule(NativeSliceTypes.AssemblyName)!!
+        let leafDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Leaf`1")
+        let branchDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Branch`3")
+        let ctx = CompilationImportContext(set)
+
+        // Finding 4: lazy NullabilityAnnotatedTypeSymbol `[0, 1, 0, 1, 0, 2]` on `Branch<string, Leaf<string>, Leaf<string>>`
+        // carries a contradictory nullable element on the right leaf and MUST throw InvalidDataException!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                out var leafStr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, leafStr, leafStr),
+                out var branchStr,
+                ctx
+            )
+        )
+        let contradictoryAnnotated = NullabilityAnnotatedTypeSymbol(
+            branchStr,
+            ImmutableArray.CreateRange([]uint8{0, 1, 0, 1, 0, 2})
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(contradictoryAnnotated))
+
+        let consistentAnnotated = NullabilityAnnotatedTypeSymbol(
+            branchStr,
+            ImmutableArray.CreateRange([]uint8{0, 1, 0, 1, 0, 1})
+        )
+        abi.ValidateSignature(consistentAnnotated)
+
+        // Finding 5: compilation-owned `Branch<SourceA, Leaf<SourceB>, Leaf<SourceB>>` with two distinct source classes
+        // (both `ClrType == nil` and no `ReferenceImageSet`) MUST throw InvalidDataException!
+        let sourceA = StructSymbol(
+            name: "SourceA5144",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        let sourceB = StructSymbol(
+            name: "SourceB5144",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](sourceA),
+                out var leafA,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](sourceB),
+                out var leafB,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](sourceA, leafB, leafB),
+                out var distinctSourceBranch,
+                ctx
+            )
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(distinctSourceBranch))
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](sourceA, leafA, leafA),
+                out var sameSourceBranch,
+                ctx
+            )
+        )
+        abi.ValidateSignature(sameSourceBranch)
+    }
+
+    @Fact
+    func Round2_Findings6And7And8_ProxyAccessibility_ElementPositions_And_EmbeddedIsExternalInit() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Collections.Generic;\n" +
+                "namespace System.Runtime.CompilerServices {\n" +
+                "    internal static class IsExternalInit {}\n" +
+                "}\n" +
+                "namespace R2Props5144 {\n" +
+                "    public class GrandBase {\n" +
+                "        protected int ProtectedGrandProp { get; }\n" +
+                "        public int EmbeddedInitProp { get; init; }\n" +
+                "        public string[] NonNullItems { get; } = System.Array.Empty<string>();\n" +
+                "        public string?[] NullableItems { get; } = System.Array.Empty<string?>();\n" +
+                "        public List<string> NonNullList { get; } = new List<string>();\n" +
+                "        public List<string?> NullableList { get; } = new List<string?>();\n" +
+                "    }\n" +
+                "    public class MidBase : GrandBase {}\n" +
+                "}\n",
+            assemblyName: "R2Props5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("R2Props5144Lib")!!
+        let grandBase = RequireType(mod_, "R2Props5144.GrandBase")
+        let midBase = RequireType(mod_, "R2Props5144.MidBase")
+
+        let derived = StructSymbol(
+            name: "DerivedR2",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derived.SetImportedBaseType(midBase)
+
+        let unrelated = StructSymbol(
+            name: "UnrelatedR2",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+
+        // Finding 6: ResolveInheritedPropertyOwner proxy for protected property on GrandBase MUST be
+        // accessible from DerivedR2 and inaccessible from UnrelatedR2!
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("ProtectedGrandProp", TypeSymbol.Int32),
+                resolver,
+                out var protProp,
+                out _
+            )
+        )
+        let proxyOwner = TypeMemberModel.ResolveInheritedPropertyOwner(derived, protProp)
+        Assert.True(AccessibilityChecker.IsAccessibleFromType(Accessibility.Protected, proxyOwner, derived))
+        Assert.False(AccessibilityChecker.IsAccessibleFromType(Accessibility.Protected, proxyOwner, unrelated))
+
+        // Finding 8: netstandard2.0-style embedded `IsExternalInit` polyfill MUST still be recognized as init-only!
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("EmbeddedInitProp", TypeSymbol.Int32),
+                resolver,
+                out var polyInitProp,
+                out _
+            )
+        )
+        Assert.True(polyInitProp.IsInitOnly)
+
+        // Finding 7: `GetElementPositions()` on handle-backed `MetadataArrayTypeSymbol` and `ConstructedMetadataTypeSymbol`
+        // enables `PositionalTypeSatisfiedByInheritedGetter` for `string[]` vs `[]string` and nested generic nullability!
+        let ctx = CompilationImportContext(set)
+        let nonNullArrType = MetadataNullability.ApplyPropertyType(
+            grandBase.GetProperties("NonNullItems")[0],
+            ImmutableArray[TypeSymbol].Empty,
+            ctx
+        )
+        let nullableArrType = MetadataNullability.ApplyPropertyType(
+            grandBase.GetProperties("NullableItems")[0],
+            ImmutableArray[TypeSymbol].Empty,
+            ctx
+        )
+        let nonNullListType = MetadataNullability.ApplyPropertyType(
+            grandBase.GetProperties("NonNullList")[0],
+            ImmutableArray[TypeSymbol].Empty,
+            ctx
+        )
+        let nullableListType = MetadataNullability.ApplyPropertyType(
+            grandBase.GetProperties("NullableList")[0],
+            ImmutableArray[TypeSymbol].Empty,
+            ctx
+        )
+
+        Assert.Equal(1, nonNullArrType.GetElementPositions().Length)
+        Assert.Equal(1, nonNullListType.GetElementPositions().Length)
+        Assert.True(
+            TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(
+                nonNullArrType,
+                SliceTypeSymbol.Get(TypeSymbol.String)
+            )
+        )
+        Assert.False(
+            TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(
+                nullableArrType,
+                SliceTypeSymbol.Get(TypeSymbol.String)
+            )
+        )
+        Assert.True(TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(nonNullListType, nonNullListType))
+        Assert.False(TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(nullableListType, nonNullListType))
+        Assert.True(TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(nullableListType, nullableListType))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func EmitForgedNativeProtocolAssembly(outputPath string, assemblyName string) {
+        let mb = MetadataBuilder()
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString("$assemblyName.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let coreRef = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrRef = mb.AddTypeReference(
+            cast[EntityHandle](coreRef),
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("Attribute")
+        )
+
+        let asmMetaSig = BlobBuilder()
+        BlobEncoder(asmMetaSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let cfrSig = BlobBuilder()
+        BlobEncoder(cfrSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().String()
+        )
+
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Forged local System.Reflection.AssemblyMetadataAttribute (MethodDef #1)
+        let forgedAsmMetaCtor = mb.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString(".ctor"),
+            mb.GetOrAddBlob(asmMetaSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            mb.GetOrAddString("System.Reflection"),
+            mb.GetOrAddString("AssemblyMetadataAttribute"),
+            cast[EntityHandle](attrRef),
+            MetadataTokens.FieldDefinitionHandle(1),
+            forgedAsmMetaCtor
+        )
+        // Forged local System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute (MethodDef #2)
+        let forgedCfrCtor = mb.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString(".ctor"),
+            mb.GetOrAddBlob(cfrSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            mb.GetOrAddString("System.Runtime.CompilerServices"),
+            mb.GetOrAddString("CompilerFeatureRequiredAttribute"),
+            cast[EntityHandle](attrRef),
+            MetadataTokens.FieldDefinitionHandle(1),
+            forgedCfrCtor
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("ForgedProto5144"),
+            mb.GetOrAddString("IForgedManifestProto"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(3)
+        )
+        let forgedFeatureDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("ForgedProto5144"),
+            mb.GetOrAddString("IForgedFeatureProto"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(3)
+        )
+
+        let BuildPairAttr = func (k string, v string) BlobHandle {
+            let b = BlobBuilder()
+            b.WriteUInt16(1)
+            b.WriteSerializedString(k)
+            b.WriteSerializedString(v)
+            b.WriteUInt16(0)
+            return mb.GetOrAddBlob(b)
+        }
+        let BuildSingleAttr = func (v string) BlobHandle {
+            let b = BlobBuilder()
+            b.WriteUInt16(1)
+            b.WriteSerializedString(v)
+            b.WriteUInt16(0)
+            return mb.GetOrAddBlob(b)
+        }
+        let _ = mb.AddCustomAttribute(
+            EntityHandle.AssemblyDefinition,
+            cast[EntityHandle](forgedAsmMetaCtor),
+            BuildPairAttr(NativeProtocolMetadata.FeatureKey, NativeProtocolMetadata.Schema)
+        )
+        let _ = mb.AddCustomAttribute(
+            EntityHandle.AssemblyDefinition,
+            cast[EntityHandle](forgedAsmMetaCtor),
+            BuildPairAttr(
+                NativeProtocolMetadata.Key,
+                "{\"schema\":\"6b105e95-6860-496a-9acb-d81bc250a275/1\",\"declarations\":[{\"type\":\"ForgedProto5144.IForgedManifestProto\",\"slots\":[]}],\"entries\":[]}"
+            )
+        )
+        let _ = mb.AddCustomAttribute(
+            cast[EntityHandle](forgedFeatureDef),
+            cast[EntityHandle](forgedCfrCtor),
+            BuildSingleAttr(NativeProtocolMetadata.FeatureName)
+        )
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
 
     private func EmitAbsentMvidFixedArraySpoofAssembly(outputPath string) {
         let mb = MetadataBuilder()

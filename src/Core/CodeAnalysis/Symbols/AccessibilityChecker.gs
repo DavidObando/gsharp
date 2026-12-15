@@ -161,6 +161,14 @@ internal shared class AccessibilityChecker {
         if enclosingType == nil {
             return false
         }
+        if declaringType.Declaration == nil && !MetadataTypeSymbolQueries.HasLegacyClrType(declaringType) &&
+            declaringType.ImportedBaseType is {} proxyImportedBase {
+            let bareProxyBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(proxyImportedBase)
+            if bareProxyBase is {} nonNullProxyBase &&
+                (nonNullProxyBase is MetadataTypeSymbol || nonNullProxyBase is ConstructedMetadataTypeSymbol) {
+                return IsMetadataTypeAccessibleFromType(accessibility, nonNullProxyBase, enclosingType)
+            }
+        }
         for t in enclosingType.GetHierarchy() {
             if SameDeclaringType(t, declaringType) {
                 return true
