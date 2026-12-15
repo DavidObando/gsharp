@@ -2159,6 +2159,114 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
     }
 
     // -------------------------------------------------------------------------
+    // 10. Round-5 Copilot review regressions (CountNullabilityWidthBounded parity)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round5_Findings1To3_NullabilityAnnotatedTypeSymbol_CountsPointer_FnPtr_And_StructTypeParamPlaceholders() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace R5Width5144 {\n" +
+                "    public class Triple<T1, T2, T3> {}\n" +
+                "    public class Pair<T1, T2> {}\n" +
+                "    public unsafe class Host<TStruct> where TStruct : struct {\n" +
+                "        public int*[] IntPtrArray = null!;\n" +
+                "        public delegate*<void>[] VoidFnPtrArray = null!;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "R5Width5144Lib",
+            allowUnsafe: true
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("R5Width5144Lib")!!
+        let tripleDef = RequireType(mod_, "R5Width5144.Triple`3")
+        let pairDef = RequireType(mod_, "R5Width5144.Pair`2")
+        let hostDef = RequireType(mod_, "R5Width5144.Host`1")
+        let ctx = CompilationImportContext(set)
+
+        let intPtrArray = hostDef.GetFields("IntPtrArray")[0].FieldType
+        let voidFnPtrArray = hostDef.GetFields("VoidFnPtrArray")[0].FieldType
+        let structTp = hostDef.TypeParameters[0]
+        Assert.True(structTp.HasValueTypeConstraint)
+
+        // Finding 1: Triple<int*[], string, string> with [1(Triple), 1(arr), 0(int*), 1(str), 2(str?)] -> arg 2 is string?
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                tripleDef,
+                ImmutableArray.Create[TypeSymbol](intPtrArray, TypeSymbol.String, TypeSymbol.String),
+                out var triplePtr,
+                ctx
+            )
+        )
+        let annotPtr = NullabilityAnnotatedTypeSymbol(triplePtr, ImmutableArray.CreateRange([]uint8{1, 1, 0, 1, 2}))
+        Assert.False(annotPtr.GetTypeArgumentSymbol(1).IsStatedNullable)
+        Assert.True(annotPtr.GetTypeArgumentSymbol(2).IsStatedNullable)
+        let ptrPositions = annotPtr.GetAnnotatedElementPositions()
+        Assert.Equal(3, ptrPositions.Length)
+        Assert.False(ptrPositions[1].IsStatedNullable)
+        Assert.True(ptrPositions[2].IsStatedNullable)
+
+        // Finding 2: Triple<delegate*<void>[], string, string> with [1(Triple), 1(arr), 0(fnptr), 1(str), 2(str?)] -> arg 2 is string?
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                tripleDef,
+                ImmutableArray.Create[TypeSymbol](voidFnPtrArray, TypeSymbol.String, TypeSymbol.String),
+                out var tripleFnPtr,
+                ctx
+            )
+        )
+        let annotFnPtr = NullabilityAnnotatedTypeSymbol(tripleFnPtr, ImmutableArray.CreateRange([]uint8{1, 1, 0, 1, 2}))
+        Assert.False(annotFnPtr.GetTypeArgumentSymbol(1).IsStatedNullable)
+        Assert.True(annotFnPtr.GetTypeArgumentSymbol(2).IsStatedNullable)
+        let fnPtrPositions = annotFnPtr.GetAnnotatedElementPositions()
+        Assert.Equal(3, fnPtrPositions.Length)
+        Assert.False(fnPtrPositions[1].IsStatedNullable)
+        Assert.True(fnPtrPositions[2].IsStatedNullable)
+
+        // Also verify source FunctionPointerTypeSymbol width counting matches MetadataFunctionPointerTypeSymbol!
+        let srcFnPtr = FunctionPointerTypeSymbol.Get(
+            System.Runtime.InteropServices.CallingConvention.Cdecl,
+            ImmutableArray[TypeSymbol].Empty,
+            TypeSymbol.Void
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                tripleDef,
+                ImmutableArray.Create[TypeSymbol](SliceTypeSymbol.Get(srcFnPtr), TypeSymbol.String, TypeSymbol.String),
+                out var tripleSrcFnPtr,
+                ctx
+            )
+        )
+        let annotSrcFnPtr = NullabilityAnnotatedTypeSymbol(
+            tripleSrcFnPtr,
+            ImmutableArray.CreateRange([]uint8{1, 1, 0, 1, 2})
+        )
+        Assert.False(annotSrcFnPtr.GetTypeArgumentSymbol(1).IsStatedNullable)
+        Assert.True(annotSrcFnPtr.GetTypeArgumentSymbol(2).IsStatedNullable)
+
+        // Finding 3: Pair<TStruct, string> (TStruct : struct) with [1(Pair), 0(TStruct), 2(str?)] -> arg 1 is string?
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                pairDef,
+                ImmutableArray.Create[TypeSymbol](structTp, TypeSymbol.String),
+                out var pairStructTp,
+                ctx
+            )
+        )
+        let annotStructTp = NullabilityAnnotatedTypeSymbol(pairStructTp, ImmutableArray.CreateRange([]uint8{1, 0, 2}))
+        Assert.True(annotStructTp.GetTypeArgumentSymbol(1).IsStatedNullable)
+        let structTpPositions = annotStructTp.GetAnnotatedElementPositions()
+        Assert.Equal(2, structTpPositions.Length)
+        Assert.True(structTpPositions[1].IsStatedNullable)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
