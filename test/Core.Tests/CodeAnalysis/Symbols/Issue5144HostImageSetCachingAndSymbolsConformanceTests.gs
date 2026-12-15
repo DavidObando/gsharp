@@ -468,6 +468,54 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
     }
 
     @Fact
+    func PureHostCache_FileModifiedBetweenKeyAndBuild_NeverPublishesV2UnderV1Key() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        let directory = Path.Combine(AppContext.BaseDirectory, "host-toctou-5144", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let dllPath = Path.Combine(directory, "ToctouNonTpa5144.dll")
+            using let fixtureV1 = CSharpFixture(
+                "namespace N5144Toctou { public class TypeAlpha { public int A; } }",
+                assemblyName: "ToctouNonTpa5144"
+            )
+            using let fixtureV2 = CSharpFixture(
+                "namespace N5144Toctou { public class TypeBravo { public int B; } }",
+                assemblyName: "ToctouNonTpa5144"
+            )
+            let bytesV1 = File.ReadAllBytes(fixtureV1.AssemblyPath)
+            let bytesV2 = File.ReadAllBytes(fixtureV2.AssemblyPath)
+            File.WriteAllBytes(dllPath, bytesV1)
+
+            let alc = AssemblyLoadContext(nil, false)
+            let asm = alc.LoadFromStream(MemoryStream(bytesV1, writable: false))
+            ReferenceResolver.RegisterAssemblyOriginalPath(asm, dllPath)
+            let snapshot = ImmutableArray.Create[Assembly](typeof(object).Assembly, asm)
+
+            ReferenceResolver.ClearAllProcessCaches()
+            // Overwrite dllPath with V2 after key hashing has captured V1 bytes, before the set is built.
+            let builtSet = ReferenceResolver.GetOrBuildPureHostImageSetForTest(
+                snapshot,
+                beforeBuild: () -> File.WriteAllBytes(dllPath, bytesV2)
+            )!!
+            Assert.NotNull(builtSet.TryResolveName("N5144Toctou.TypeAlpha"))
+            Assert.Null(builtSet.TryResolveName("N5144Toctou.TypeBravo"))
+
+            // Restoring V1 on disk hits V1's cached set and MUST still resolve TypeAlpha (never V2's TypeBravo).
+            File.WriteAllBytes(dllPath, bytesV1)
+            using let restored = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+            Assert.Same(builtSet, restored.ImageSet)
+            Assert.True(restored.TryResolveTypeSymbol("N5144Toctou.TypeAlpha", out _))
+            Assert.False(restored.TryResolveTypeSymbol("N5144Toctou.TypeBravo", out _))
+        } finally {
+            try {
+                if Directory.Exists(directory) {
+                    Directory.Delete(directory, recursive: true)
+                }
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func SymbolDisplay_ImportedStaticMethod_WithHandleBackedConstructedReceiver_PreservesSymbolicDeclaringType() {
         using let fixture = CSharpFixture(
             string.Join(
