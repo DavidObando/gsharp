@@ -67,7 +67,13 @@ internal partial class ExpressionBinder {
             if boundTarget == nil || boundTarget == TypeSymbol.Error {
                 return BoundErrorExpression(syntax)
             }
-            if boundTarget is not ImportedTypeSymbol target || target.ClrType is not{} clrType {
+            if !BindingAuxHandleQueries.TryGetSpanConstructorReflectionType(
+                boundTarget,
+                binderCtx.References,
+                out var clrType,
+                out var openDefinition,
+                out var spanTypeArguments
+            ) {
                 Diagnostics.ReportNativeSpanType(
                     spanType.Location,
                     "span constructor heads require a non-nullable CLR span type"
@@ -80,9 +86,9 @@ internal partial class ExpressionBinder {
                 out var result,
                 out var noApplicableOverload,
                 out var arguments,
-                clrType.GetGenericTypeDefinition(),
-                target.ConstructedTypeArguments,
-                resultTypeOverride: target
+                openDefinition,
+                spanTypeArguments,
+                resultTypeOverride: boundTarget
             ) {
                 return Invariant.Required(
                     result,
@@ -90,7 +96,14 @@ internal partial class ExpressionBinder {
                     expression: "result"
                 )
             }
-            FinishClrConstructorBindingFailure(ordinary, target.Name, noApplicableOverload, arguments, &result, target)
+            FinishClrConstructorBindingFailure(
+                ordinary,
+                boundTarget.Name,
+                noApplicableOverload,
+                arguments,
+                &result,
+                boundTarget
+            )
             return result ?? BoundErrorExpression(syntax)
         }
         if syntax.ConversionTypeClause is {
@@ -219,14 +232,11 @@ internal partial class ExpressionBinder {
         }
         for argument in arguments {
             var sourceElement TypeSymbol? = GetArraySliceElementType(argument.Type)
-            if name == "TryFromMemory" &&
-                argument.Type.ClrType is {IsGenericType: true} clr &&
-                (clr.GetGenericTypeDefinition().FullName is "System.Memory`1" or "System.ReadOnlyMemory`1") {
-                sourceElement = if argument.Type.TryGetAnnotatedTypeArgument(0, out var annotatedElem) {
-                    annotatedElem
-                } else {
-                    argument.Type.ConstructedTypeArguments[0]
-                }
+            if name == "TryFromMemory" && BindingAuxHandleQueries.TryGetCoreMemoryElementType(
+                argument.Type,
+                out var memoryElement
+            ) {
+                sourceElement = memoryElement
             }
             if sourceElement != nil && !NullableFlagsBuilder.Build(sourceElement).SequenceEqual(
                 NullableFlagsBuilder.Build(targetElement)
@@ -282,10 +292,10 @@ internal partial class ExpressionBinder {
             "native index read/write dispatch calls this helper only after TryGetElement succeeds",
             expression: "element"
         )
-        let clrType = Invariant.Required(
-            target.Type.ClrType,
-            "native index read/write dispatch verifies the runtime type with TryGetElement",
-            expression: "target.Type.ClrType"
+        let clrType = BindingAuxHandleQueries.GetRequiredReflectionTypeForMemberLookup(
+            target.Type,
+            binderCtx.References,
+            "native index read/write dispatch verifies the runtime type with TryGetElement"
         )
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         let saved = DeclareRangeTemp("src", target.Type, target, statements)
@@ -304,7 +314,7 @@ internal partial class ExpressionBinder {
         } else {
             let originalIndex = boundIndex ?? BindExpression(syntax)
             var index = originalIndex
-            if ClrTypeUtilities.AreSame(index.Type.ClrType, typeof(Range)) {
+            if MemberLookupHandleQueries.IsWellKnownSystemRange(index.Type) {
                 ApplySubExpressionNarrowingEffects(syntax, index)
                 let method = clrType.GetMethods().Single(
                     (m MethodInfo) -> m.Name == "Subslice" && m.GetParameters().Length == 1
@@ -321,7 +331,7 @@ internal partial class ExpressionBinder {
                     )
                 ){CapturedIndexExpression = originalIndex}
             }
-            let isIndex = ClrTypeUtilities.AreSame(index.Type.ClrType, typeof(Index))
+            let isIndex = MemberLookupHandleQueries.IsWellKnownSystemIndex(index.Type)
             if !isIndex {
                 index = conversions.BindConversion(syntax.Location, index, TypeSymbol.Int32)
             }
@@ -516,17 +526,17 @@ internal partial class ExpressionBinder {
         }
         // A symbolic declaring-type receiver keeps T in FromArray's MemberRef,
         // including source-defined value types whose CLR type does not exist yet.
-        let clrType = Invariant.Required(
-            type.ClrType,
-            "TryGetElement selected the native runtime type after the array-literal branch returned",
-            expression: "type.ClrType"
+        let clrType = BindingAuxHandleQueries.GetRequiredReflectionTypeForMemberLookup(
+            type,
+            binderCtx.References,
+            "TryGetElement selected the native runtime type after the array-literal branch returned"
         )
         let method = Invariant.Required(
             clrType.GetMethod("FromArray", BindingFlags.Public | BindingFlags.Static),
             "native type binding selects the SDK Slice/ReadOnlySlice definition, whose ABI declares public static FromArray",
             expression: "clrType.GetMethod(\"FromArray\", BindingFlags.Public | BindingFlags.Static)"
         )
-        let container = $scope.CreateImportedClassSymbol(clrType, nil, cast[ImportedTypeSymbol](type))
+        let container = $scope.CreateImportedClassSymbol(clrType, nil, type as ImportedTypeSymbol)
         let function = ImportedFunctionSymbol("FromArray", container, method, nil, type)
         return BoundImportedCallExpression(
             syntax,
@@ -540,10 +550,10 @@ internal partial class ExpressionBinder {
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         let saved = DeclareRangeTemp("src", target.Type, target, statements)
         let receiver = BoundVariableExpression(nil, saved)
-        let clrType = Invariant.Required(
-            target.Type.ClrType,
-            "BindRangeSlice dispatches here only after TryGetElement verifies the runtime type",
-            expression: "target.Type.ClrType"
+        let clrType = BindingAuxHandleQueries.GetRequiredReflectionTypeForMemberLookup(
+            target.Type,
+            binderCtx.References,
+            "BindRangeSlice dispatches here only after TryGetElement verifies the runtime type"
         )
         let lengthProperty = Invariant.Required(
             clrType.GetProperty("Length"),

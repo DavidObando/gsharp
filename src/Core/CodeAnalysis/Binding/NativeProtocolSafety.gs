@@ -105,7 +105,7 @@ internal shared class NativeProtocolSafety {
     internal func ContainsSavedProtocol(type TypeSymbol) bool {
         let memo = memoSaved
         if memo == nil {
-            return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[System.Type]())
+            return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[object]())
         }
         return QueryMemoized(type, true, memo)
     }
@@ -113,7 +113,7 @@ internal shared class NativeProtocolSafety {
     internal func ContainsProtocol(type TypeSymbol) bool {
         let memo = memoAny
         if memo == nil {
-            return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[System.Type]())
+            return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[object]())
         }
         return QueryMemoized(type, false, memo)
     }
@@ -129,7 +129,7 @@ internal shared class NativeProtocolSafety {
         walkVisited = visited
         var found = false
         try {
-            found = ContainsDependency(type, includeStorage, HashSet[TypeSymbol](), HashSet[System.Type]())
+            found = ContainsDependency(type, includeStorage, HashSet[TypeSymbol](), HashSet[object]())
         } finally {
             walkVisited = outer
         }
@@ -175,7 +175,7 @@ internal shared class NativeProtocolSafety {
         type TypeSymbol,
         includeStorage bool,
         seen HashSet[TypeSymbol],
-        importedDelegates HashSet[System.Type]
+        importedDelegates HashSet[object]
     ) bool {
         var type = type
         while true {
@@ -248,9 +248,8 @@ internal shared class NativeProtocolSafety {
                         return true
                     }
                 }
-                if aggregate.ClrType is {} importedAggregate && NativeProtocolMetadata.HasFeatureMarker(
-                    importedAggregate
-                ) {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(aggregate, out var importedAggregate) &&
+                    NativeProtocolMetadata.HasFeatureMarker(importedAggregate) {
                     return true
                 }
                 // Declaration scheduling permits deep base chains. Follow this edge without a native-stack continuation.
@@ -284,7 +283,18 @@ internal shared class NativeProtocolSafety {
             ) {
                 return true
             }
-            if type.ClrType is {} imported && ClrTypeUtilities.IsDelegateType(imported) && importedDelegates.Add(
+            if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(type, out var delegateDef, out _, out _) &&
+                delegateDef.Kinds.IsDelegate &&
+                importedDelegates.Add(delegateDef) && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                type,
+                out var metaSignature
+            ) &&
+                metaSignature is {} targetMetaSignature {
+                if ContainsDependency(targetMetaSignature, includeStorage, seen, importedDelegates) {
+                    return true
+                }
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) &&
+                ClrTypeUtilities.IsDelegateType(imported) && importedDelegates.Add(
                 if imported.IsGenericType {
                     imported.GetGenericTypeDefinition()
                 } else {
@@ -297,7 +307,7 @@ internal shared class NativeProtocolSafety {
                     return true
                 }
             }
-            return includeStorage && type.ClrType is {} marked && NativeProtocolMetadata.HasFeatureMarker(marked)
+            return includeStorage && BindingAuxHandleQueries.HasNativeProtocolFeatureMarker(type)
         }
     }
 
@@ -413,7 +423,8 @@ internal shared class NativeProtocolSafety {
                 "native protocol boundaries require explicit P/P? presence, not an oblivious platform contract"
             )
         }
-        if NativeProtocolOperations.GetProtocol(type)?.ClrType is {} imported &&
+        if NativeProtocolOperations.GetProtocol(type) is {} protocolType &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(protocolType, out var imported) &&
             !NativeProtocolMetadata
             .Read(imported.Assembly)
             .Protocols
@@ -424,17 +435,11 @@ internal shared class NativeProtocolSafety {
             )
         }
         let shape = StorageShape(type)
-        let tuple = shape is TupleTypeSymbol ||
-            shape.ClrType is {IsGenericType: true} generic &&
-            generic.GetGenericTypeDefinition().FullName is {} name && name.StartsWith(
-            "System.ValueTuple`",
-            System.StringComparison.Ordinal
-        )
+        let tuple = shape is TupleTypeSymbol || MemberLookupHandleQueries.IsCoreLibValueTuple(shape)
         if (
-            shape is FunctionTypeSymbol ||
-                shape is DelegateTypeSymbol ||
-                shape.ClrType is {} clr &&
-                ClrTypeUtilities.IsDelegateType(clr) ||
+            shape is FunctionTypeSymbol || shape is DelegateTypeSymbol || ConversionMetadataHelpers.IsDelegateType(
+                shape
+            ) ||
                 shape is MapTypeSymbol ||
                 shape is ChannelTypeSymbol ||
                 shape is SequenceTypeSymbol ||
@@ -567,7 +572,7 @@ internal shared class NativeProtocolSafety {
                     diagnostics.ReportNativeProtocol(location, "native-bearing aggregate equality/hash is not admitted")
                 }
                 if NativeProtocolOperations.GetProtocol(call.Receiver.Type) is {} protocol {
-                    if call.Method.DeclaringType != protocol.ClrType {
+                    if !ConversionMetadataHelpers.SymbolMatchesReflectionType(protocol, call.Method.DeclaringType) {
                         diagnostics.ReportNativeProtocol(
                             location,
                             "only declared native protocol slots may be called; object/equality/hash escapes are unsupported"

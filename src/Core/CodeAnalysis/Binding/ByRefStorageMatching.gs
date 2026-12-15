@@ -265,6 +265,11 @@ internal shared class ByRefStorageMatching {
         if TryMatchFunctionShape(bareStorage, bareParameter) {
             return true
         }
+        if bareStorage is ConstructedMetadataTypeSymbol storageCon &&
+            bareParameter is ConstructedMetadataTypeSymbol parameterCon {
+            return MetadataTypeSymbolQueries.AreSameDefinition(storageCon.Definition, parameterCon.Definition) &&
+                AreSameRuntimeElementSequence(storageCon.TypeArguments, parameterCon.TypeArguments)
+        }
         if TryGetConstructedImportedGenericShape(bareStorage, out var storageOpenDef, out var storageTypeArgs) &&
             TryGetConstructedImportedGenericShape(bareParameter, out var parameterOpenDef, out var parameterTypeArgs) {
             return ClrTypeUtilities.AreSame(storageOpenDef, parameterOpenDef) &&
@@ -274,10 +279,8 @@ internal shared class ByRefStorageMatching {
             return false
         }
         // Two representations of one non-erased CLR type, such as a built-in
-        // primitive symbol and an ImportedTypeSymbol for the same CLR Type.
-        let storageClr Type? = bareStorage.ClrType
-        let parameterClr Type? = bareParameter.ClrType
-        return storageClr != nil && parameterClr != nil && ClrTypeUtilities.AreSame(storageClr, parameterClr)
+        // primitive symbol and an ImportedTypeSymbol or MetadataTypeSymbol for the same CLR type.
+        return BindingAuxHandleQueries.AreSameImportedRuntimeIdentity(bareStorage, bareParameter)
     }
 
     private func AreSameRuntimeElementSequence(left ImmutableArray[TypeSymbol], right ImmutableArray[TypeSymbol]) bool {
@@ -301,7 +304,15 @@ internal shared class ByRefStorageMatching {
     }
 
     private func TryGetImportedSzArrayElement(type TypeSymbol, out elementType TypeSymbol?) bool {
-        if type is ImportedTypeSymbol imported && imported.ClrType is {IsSZArray: true} szArrayClr {
+        if type is MetadataArrayTypeSymbol metaSz && metaSz.IsVector {
+            elementType = metaSz.ElementType
+            return true
+        }
+        if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            imported,
+            out var szArrayClr
+        ) &&
+            szArrayClr.IsSZArray {
             if !imported.TypeArguments.IsDefaultOrEmpty && imported.TypeArguments.Length == 1 {
                 elementType = imported.TypeArguments[0]
                 return true
@@ -636,7 +647,16 @@ internal shared class ByRefStorageMatching {
             rank = rectangular.Rank
             return true
         }
-        if type is ImportedTypeSymbol imported && imported.ClrType is {IsArray: true, IsSZArray: false} arrayClr {
+        if type is MetadataArrayTypeSymbol metaArray && !metaArray.IsVector {
+            elementType = metaArray.ElementType
+            rank = 1
+            return true
+        }
+        if type is ImportedTypeSymbol imported && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            imported,
+            out var arrayClr
+        ) &&
+            arrayClr is {IsArray: true, IsSZArray: false} {
             let positions = imported.GetElementPositions()
             if positions.Length == 1 {
                 elementType = if arrayClr.GetElementType() is {} elemClr {
@@ -662,56 +682,12 @@ internal shared class ByRefStorageMatching {
         return TryMatchNaturalDelegate(left, right) || TryMatchNaturalDelegate(right, left)
     }
 
-    private func TryMatchNaturalDelegate(source TypeSymbol, target TypeSymbol) bool {
-        if source is not FunctionTypeSymbol sourceFunction ||
-            sourceFunction.HasVariadic ||
-            sourceFunction.Arity > 16 ||
-            target.ClrType == nil {
-            return false
-        }
-        let isVoid = FunctionTypeSymbol.IsVoidReturn(sourceFunction.ReturnType)
-        let naturalFullName = if isVoid {
-            (
-                if sourceFunction.Arity == 0 {
-                    "System.Action"
-                } else {
-                    "System.Action`" + sourceFunction.Arity.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                }
-            )
-        } else {
-            "System.Func`" + (sourceFunction.Arity + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
-        }
-        let targetDefinition = if target.ClrType!!.IsGenericType {
-            target.ClrType!!.GetGenericTypeDefinition()
-        } else {
-            target.ClrType!!
-        }
-        let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
-        if !string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) ||
-            baseType == nil ||
-            !string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) || !string.Equals(
-            targetDefinition.Assembly.FullName,
-            baseType.Assembly.FullName,
-            StringComparison.Ordinal
-        ) {
-            return false
-        }
-        let targetArgs = target.ConstructedTypeArguments
-        let expectedArgCount = if isVoid {
-            sourceFunction.Arity
-        } else {
-            sourceFunction.Arity + 1
-        }
-        if targetArgs.Length != expectedArgCount {
-            return false
-        }
-        for var i = 0; i < sourceFunction.Arity; i++ {
-            if !IsSameRuntimeType(sourceFunction.ParameterTypes[i], targetArgs[i]) {
-                return false
-            }
-        }
-        return isVoid || IsSameRuntimeType(sourceFunction.ReturnType, targetArgs[sourceFunction.Arity])
-    }
+    private func TryMatchNaturalDelegate(source TypeSymbol, target TypeSymbol) bool ->
+    source is FunctionTypeSymbol sourceFunction && BindingAuxHandleQueries.TryMatchNaturalDelegateForByRef(
+        sourceFunction,
+        target,
+        IsSameRuntimeType
+    )
 
     private func TryGetConstructedImportedGenericShape(
         type TypeSymbol,
@@ -724,7 +700,8 @@ internal shared class ByRefStorageMatching {
                 typeArguments = imported.TypeArguments
                 return true
             }
-            if imported.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} genericClr {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(imported, out var genericClr) &&
+                genericClr is {IsGenericType: true, IsGenericTypeDefinition: false} {
                 openDefinition = genericClr.GetGenericTypeDefinition()
                 let rawArguments = imported.ConstructedTypeArguments
                 let clrArguments = genericClr.GetGenericArguments()

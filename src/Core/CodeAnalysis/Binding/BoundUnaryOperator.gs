@@ -85,7 +85,7 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
             // a value type. Resolve the underlying operation first so invalid
             // combinations (for example, +bool? or !int32?) still fail normally.
             if operandType.TryGetStatedNullableUnderlying(out var liftedUnderlying) &&
-                liftedUnderlying?.ClrType is {IsValueType: true} {
+                StatementBinderHandleQueries.IsImportedOrBuiltInValueType(liftedUnderlying) {
                 let underlyingOperator BoundUnaryOperator? = Bind(syntaxKind, liftedUnderlying)
                 if underlyingOperator != nil {
                     return BoundUnaryOperator(

@@ -41,8 +41,10 @@ internal shared class RendezvousBatchAnalyzer {
             // capacity. The binder has already reported GS0548 there; this only
             // remembers which locals it applies to.
             if node.Initializer is BoundClrConstructorCallExpression construction &&
-                construction.ClrType.IsGenericType &&
-                construction.ClrType.GetGenericTypeDefinition().FullName == RendezvousBatchAnalyzer.ChanTypeName &&
+                BindingAuxHandleQueries.IsBoundClrConstructorForGenericDefinition(
+                construction,
+                RendezvousBatchAnalyzer.ChanTypeName
+            ) &&
                 construction.Arguments.Length == 1 &&
                 (construction.Arguments[0] is BoundLiteralExpression and {Value: 0}) {
                 rendezvous.Add(node.Variable)

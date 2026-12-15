@@ -312,16 +312,7 @@ internal shared class DiagnosticPayloads {
         if SymbolDocumentationIdProvider.GetDocumentationId(type: unwrapped) is {Length: > 0} sourceDocId {
             return sourceDocId
         }
-        if unwrapped is ImportedTypeSymbol imported {
-            let clr = imported.OpenDefinition ?? imported.Type ?? imported.ClrType
-            if clr != nil {
-                return DocumentationIdProvider.GetDocumentationId(clr)
-            }
-        }
-        if unwrapped.ClrType is {} clrType {
-            return DocumentationIdProvider.GetDocumentationId(clrType)
-        }
-        return nil
+        return BindingAuxHandleQueries.GetImportedTypeDocId(unwrapped)
     }
 
     private func IsSyntheticFunction(function FunctionSymbol) bool -> function.IsTopLevelEntryPoint ||

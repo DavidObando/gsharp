@@ -99,7 +99,7 @@ class BoundStructLiteralExpression : BoundExpression {
         StructType.UsesConstructorOwnedDataConstruction
 
     internal func IsInTypeZeroInitializer(initializer BoundFieldInitializer) bool -> IsZeroInitialization &&
-        StructType.ClrType == nil &&
+        !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
         (StructType.Definition ?? StructType).ValueStructDefaultCtorIsZeroInitialization &&
         (StructType.Definition ?? StructType).NeedsSynthesizedValueStructDefaultCtor &&
         initializer.Field is {} field &&
@@ -119,7 +119,10 @@ class BoundStructLiteralExpression : BoundExpression {
             if initializer.Field is not{} field ||
                 CanWriteInitializerField(initializer.FieldDeclaringType ?? StructType, field) ||
                 IsInTypeZeroInitializer(initializer) ||
-                (IsZeroInitialization && StructType.ClrType == nil && StructType.GetDefinitionField(field) != nil) ||
+                (
+                IsZeroInitialization && !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
+                    StructType.GetDefinitionField(field) != nil
+            ) ||
                 (CallsPrimaryConstructor && GetPrimaryMember(StructType, field.Name) == field) {
                 continue
             }
@@ -156,7 +159,7 @@ class BoundStructLiteralExpression : BoundExpression {
     ] {
         // Imported positional literals already carry their CLR constructor's
         // property arguments; they do not have compiler-owned storage fields.
-        if StructType.ClrType != nil {
+        if MetadataTypeSymbolQueries.IsImportedAggregate(StructType) {
             return ImmutableArray[(Field FieldSymbol, Value BoundExpression, IsSupplied bool)].Empty
         }
         let arguments = ImmutableArray.CreateBuilder[(Field FieldSymbol, Value BoundExpression, IsSupplied bool)](
@@ -181,14 +184,15 @@ class BoundStructLiteralExpression : BoundExpression {
 
     shared {
         internal func UsesPrimaryConstructor(type StructSymbol) bool -> if type.IsClass {
-            type.ClrType == nil && (type.Definition ?? type).HasDeclaredPrimaryConstructor
+            !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
+                (type.Definition ?? type).HasDeclaredPrimaryConstructor
         } else {
             type.HasDataConstructionPrimary
         }
 
         internal func CanWriteInitializerField(type StructSymbol, field FieldSymbol) bool ->
-        !(type.ClrType != nil && field.Accessibility == Accessibility.Private) &&
-            (!field.IsReadOnly || type.ClrType == nil)
+        !(MetadataTypeSymbolQueries.IsImportedAggregate(type) && field.Accessibility == Accessibility.Private) &&
+            (!field.IsReadOnly || !MetadataTypeSymbolQueries.IsImportedAggregate(type))
 
         internal func ValidateDataConstructor(
             type StructSymbol,
@@ -203,7 +207,7 @@ class BoundStructLiteralExpression : BoundExpression {
                 return true
             }
             var valid = true
-            if type.ClrType is {} imported {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) {
                 let constructor = type.GetDataConstructionConstructor()
                 valid = if constructor != nil {
                     !checkAccessibility ||
@@ -255,8 +259,7 @@ class BoundStructLiteralExpression : BoundExpression {
                     )
                     if missingDeclarationShape ||
                         parameter.Type.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
-                        parameter.Type.ClrType?.IsArray == true &&
-                        zero == nil {
+                        ConversionMetadataHelpers.IsAnyArrayType(parameter.Type) && zero == nil {
                         valid = false
                         break
                     }

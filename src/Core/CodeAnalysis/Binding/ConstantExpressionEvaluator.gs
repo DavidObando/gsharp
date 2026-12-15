@@ -494,7 +494,7 @@ internal shared class ConstantExpressionEvaluator {
             return true
         }
         if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
-            targetUnderlying.ClrType is {IsValueType: true} {
+            StatementBinderHandleQueries.IsImportedOrBuiltInValueType(targetUnderlying) {
             return false
         }
         return TryGetRuntimeType(targetType, out var runtimeType) &&
@@ -521,7 +521,7 @@ internal shared class ConstantExpressionEvaluator {
             (
             Conversion.IsReferenceLikeTarget(bare) ||
                 type.IsValueTypeNullable ||
-                NullableLifting.IsValueTypeNullableClr(type.ClrType)
+                ConversionMetadataHelpers.IsValueTypeNullable(type)
         )
     }
 
@@ -608,8 +608,11 @@ internal shared class ConstantExpressionEvaluator {
         if operandType != TypeSymbol.Float64 && operandType != TypeSymbol.Float32 {
             return false
         }
-        let targetType = GetFloatingConstantConversionStorageType(conversion.Type).ClrType
-        return targetType != nil && IsIntegralConstantTarget(targetType)
+        return BindingAuxHandleQueries.TryGetHostRuntimeTypeForConstant(
+            GetFloatingConstantConversionStorageType(conversion.Type),
+            out var targetType
+        ) &&
+            IsIntegralConstantTarget(targetType)
     }
 
     /// Folds a bound conversion of a constant `float32` or `float64` operand to a fixed-width integer type,
@@ -638,10 +641,16 @@ internal shared class ConstantExpressionEvaluator {
         if !TryEvaluate(conversion.Expression, out var value) || value == nil {
             return false
         }
+        if !BindingAuxHandleQueries.TryGetHostRuntimeTypeForConstant(
+            GetFloatingConstantConversionStorageType(conversion.Type),
+            out var targetRuntimeType
+        ) {
+            return false
+        }
         operandValue = value
         return TryConvertFloatingConstant(
             Convert.ToDouble(value, CultureInfo.InvariantCulture),
-            GetFloatingConstantConversionStorageType(conversion.Type).ClrType!!,
+            targetRuntimeType,
             out converted,
             out inRange
         )
@@ -835,12 +844,7 @@ internal shared class ConstantExpressionEvaluator {
             runtimeType = typeof(object)
             return true
         }
-        if type.ClrType != nil {
-            runtimeType = type.ClrType
-            return true
-        }
-        runtimeType = nil
-        return false
+        return BindingAuxHandleQueries.TryGetHostRuntimeTypeForConstant(type, out runtimeType)
     }
 
     private func IsStringLike(type TypeSymbol) bool -> type == TypeSymbol.String ||

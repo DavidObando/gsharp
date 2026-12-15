@@ -488,7 +488,7 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case structLit is BoundStructLiteralExpression {
-                if structLit.StructType.ClrType != nil {
+                if MetadataTypeSymbolQueries.IsImportedAggregate(structLit.StructType) {
                     CheckTypeSymbol(location, structLit.StructType)
                 }
             }
@@ -635,7 +635,13 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 if part.IsLiteral || part.Value is not{} value || !TypeSymbol.IsByRefLike(value.Type) {
                     continue
                 }
-                if value.Type.ClrType is {} byRefClr && byRefClr.GetMethod(
+                if BindingAuxHandleQueries.TryCheckMetadataByRefToStringFeature(
+                    value.Type,
+                    out var metaToStringUnsupported
+                ) {
+                    ReportOnce(part.HoleSyntax?.Location ?? value.Syntax?.Location ?? location, metaToStringUnsupported)
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(value.Type, out var byRefClr) &&
+                    byRefClr.GetMethod(
                     "ToString",
                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
                     nil,
@@ -702,7 +708,17 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
 
     private func CheckAwaitExpression(location TextLocation, node BoundAwaitExpression) {
         let awaitableType = node.Expression.Type
-        var awaitableClr = awaitableType.ClrType
+        if StatementBinderHandleQueries.IsHandleBacked(awaitableType) {
+            if BindingAuxHandleQueries.TryCheckMetadataAwaitableFeatures(awaitableType, out var metaUnsupported) {
+                ReportOnce(location, metaUnsupported)
+            }
+            return
+        }
+        var awaitableClr Type? = if MetadataTypeSymbolQueries.TryGetLegacyClrType(awaitableType, out var legacyClr) {
+            legacyClr
+        } else {
+            nil
+        }
         if awaitableClr != nil && ClrTypeUtilities.IsTypeBuilderInstantiation(awaitableClr) &&
             awaitableType is ImportedTypeSymbol imported &&
             imported.OpenDefinition is {} openDef {

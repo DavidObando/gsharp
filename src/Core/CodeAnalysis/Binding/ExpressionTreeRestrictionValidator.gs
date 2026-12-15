@@ -486,7 +486,7 @@ internal shared class ExpressionTreeRestrictionValidator {
             }
             case structLiteral is BoundStructLiteralExpression {
                 if structLiteral.CopySource != nil {
-                    if structLiteral.StructType.ClrType != nil {
+                    if MetadataTypeSymbolQueries.IsImportedAggregate(structLiteral.StructType) {
                         diagnostics.ReportExpressionTreeUnsupported(
                             LocationOf(expression.Syntax),
                             "an imported data copy"

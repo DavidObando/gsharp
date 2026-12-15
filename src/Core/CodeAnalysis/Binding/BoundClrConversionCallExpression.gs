@@ -398,26 +398,10 @@ class BoundClrConversionCallExpression : BoundExpression {
 
         private func TryFindMatchingClosedOwner(candidate TypeSymbol, closedDeclaring Type) TypeSymbol? {
             let unwrapped = UnwrapOperatorOwnerCandidate(candidate)
-            let candidateClr = unwrapped.ClrType ?? MemberLookup.GetProjectionReceiverImportedType(unwrapped)?.ClrType
-            if DerivesFromClrType(candidateClr, closedDeclaring) {
+            if BindingAuxHandleQueries.DerivesFromReflectionType(unwrapped, closedDeclaring) {
                 return unwrapped
             }
             return nil
-        }
-
-        private func DerivesFromClrType(type Type?, declaringType Type) bool {
-            var current = type
-            while current != nil {
-                if ClrTypeUtilities.AreSame(current, declaringType) {
-                    return true
-                }
-                try {
-                    current = current.BaseType
-                } catch {
-                    return false
-                }
-            }
-            return false
         }
 
         private func WrapNonNullableValueOperand(source BoundExpression, method MethodInfo?) BoundExpression {

@@ -495,7 +495,11 @@ internal partial class ExpressionBinder {
                 compoundResult is {} resolvedCompoundResult {
                 return resolvedCompoundResult
             }
-            if TypeMemberModel.GetNearestImportedBase(staticStruct)?.ClrType is Type importedBaseClr {
+            if BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                TypeMemberModel.GetNearestImportedBase(staticStruct),
+                binderCtx.References,
+                out var importedBaseClr
+            ) {
                 receiverClrType = importedBaseClr
                 flags = BindingFlags.Public | BindingFlags.Static
             } else {
@@ -603,8 +607,11 @@ internal partial class ExpressionBinder {
                 ctorCompound is {} resolvedCtorCompound {
                 return resolvedCtorCompound
             }
-            if ctorStruct != nil && TypeMemberModel.GetNearestImportedBase(ctorStruct)
-                ?.ClrType is Type constructedImportedBase {
+            if ctorStruct != nil && BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                TypeMemberModel.GetNearestImportedBase(ctorStruct),
+                binderCtx.References,
+                out var constructedImportedBase
+            ) {
                 receiverClrType = constructedImportedBase
                 flags = BindingFlags.Public | BindingFlags.Static
             } else if ctorImported != nil {
@@ -780,7 +787,11 @@ internal partial class ExpressionBinder {
             if isEventCapableOperator &&
                 boundReceiver.Type is TypeParameterSymbol tpReceiver &&
                 tpReceiver.ClrInterfaceConstraint is TypeSymbol clrInterfaceConstraint &&
-                clrInterfaceConstraint.ClrType is Type clrInterface &&
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
+                clrInterfaceConstraint,
+                binderCtx.References,
+                out var clrInterface
+            ) &&
                 clrInterface.IsInterface {
                 let constrainedEvent EventInfo? = ClrTypeUtilities.SafeGetEventIncludingInterfaces(
                     clrInterface,
@@ -834,7 +845,7 @@ internal partial class ExpressionBinder {
             // which shares this binder.
             importedEventTarget = boundReceiver.Type
             receiverClrType = if CanBindClrInstanceMember(boundReceiver) {
-                importedEventTarget?.ClrType
+                BindingAuxHandleQueries.GetReflectionTypeOrNull(importedEventTarget, binderCtx.References)
             } else {
                 default(Type?)
             }
@@ -842,7 +853,7 @@ internal partial class ExpressionBinder {
                 boundReceiver.Type is StructSymbol sourceReceiver &&
                 TypeMemberModel.GetNearestImportedBase(sourceReceiver) is TypeSymbol importedBase {
                 importedEventTarget = importedBase
-                receiverClrType = importedBase.ClrType
+                receiverClrType = BindingAuxHandleQueries.GetReflectionTypeOrNull(importedBase, binderCtx.References)
             }
             if receiverClrType == nil {
                 // Issue #648 (generalized by #2154): compound assignment fallback for
@@ -901,10 +912,16 @@ internal partial class ExpressionBinder {
                         out var resolvedImportedEventTarget
                     )
                     importedEventTarget = resolvedImportedEventTarget
-                    receiverClrType = resolvedImportedEventTarget?.ClrType
+                    receiverClrType = BindingAuxHandleQueries.GetReflectionTypeOrNull(
+                        resolvedImportedEventTarget,
+                        binderCtx.References
+                    )
                 }
                 if eventInfo == nil {
-                    let derivedBaseClr Type? = boundReceiver?.Type?.ClrType ??
+                    let derivedBaseClr Type? = BindingAuxHandleQueries.GetReflectionTypeOrNull(
+                        boundReceiver?.Type,
+                        binderCtx.References
+                    ) ??
                         (
                         if boundReceiver?.Type is StructSymbol derivedStruct {
                             GetInheritedClrBaseType(derivedStruct)
@@ -1750,7 +1767,7 @@ internal partial class ExpressionBinder {
                 !importedAwaitable.TypeArguments.Any(IsAwaiterTypeArgumentCandidate) {
                 return nil
             }
-            let shape = AwaitableShape.Resolve(importedAwaitable.ClrType)
+            let shape = AwaitableShape.Resolve(importedAwaitable.Type)
             if shape?.AwaiterType == nil || !shape.AwaiterType.IsConstructedGenericType {
                 return nil
             }

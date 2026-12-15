@@ -308,6 +308,17 @@ open partial class TypeSymbol : Symbol {
             case rectangular is RectangularArrayTypeSymbol {
                 return ImmutableArray.Create(rectangular.ElementType)
             }
+            case metadataArray is MetadataArrayTypeSymbol {
+                return ImmutableArray.Create(metadataArray.ElementType)
+            }
+            case modified is MetadataModifiedTypeSymbol {
+                return modified.Unmodified.GetElementPositions()
+            }
+            case constructedMetadata is ConstructedMetadataTypeSymbol when !constructedMetadata
+                .TypeArguments
+                .IsDefaultOrEmpty {
+                return SpliceMetadataTupleRest(constructedMetadata.Definition, constructedMetadata.TypeArguments)
+            }
             case map_ is MapTypeSymbol {
                 return ImmutableArray.Create(map_.KeyType, map_.ValueType)
             }
@@ -788,6 +799,29 @@ open partial class TypeSymbol : Symbol {
                     }
                 ).FullName is {} restName &&
                     restName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
+            )
+            return if restIsTuple {
+                positions.RemoveAt(7).AddRange(rest.GetElementPositions())
+            } else {
+                positions
+            }
+        }
+
+        private func SpliceMetadataTupleRest(
+            definition MetadataTypeSymbol,
+            positions ImmutableArray[TypeSymbol]
+        ) ImmutableArray[TypeSymbol] {
+            if positions.Length != 8 ||
+                !definition.Module.IsCoreLibrary ||
+                definition.FullName != "System.ValueTuple`8" {
+                return positions
+            }
+            let rest = positions[7]
+            let restIsTuple = rest is TupleTypeSymbol ||
+                (
+                rest is ConstructedMetadataTypeSymbol restCon &&
+                    restCon.Definition.Module.IsCoreLibrary &&
+                    restCon.Definition.FullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
             )
             return if restIsTuple {
                 positions.RemoveAt(7).AddRange(rest.GetElementPositions())

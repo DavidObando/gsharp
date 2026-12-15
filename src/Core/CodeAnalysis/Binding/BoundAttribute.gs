@@ -100,7 +100,18 @@ class BoundAttribute : BoundNode {
     /// @param argument A constructor argument.
     /// @returns The CLR parameter name, or the bound name when no imported constructor matches.
     func GetConstructorParameterMetadataName(argument BoundAttributeArgument) string? {
-        if argument.Name is not{} argumentName || AttributeType.ClrType is not{} clrType {
+        if argument.Name is not{} argumentName {
+            return argument.Name
+        }
+        if BindingAuxHandleQueries.TryGetMetadataAttributeConstructorParameterName(
+            AttributeType,
+            this,
+            argumentName,
+            out var metadataParamName
+        ) {
+            return metadataParamName
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(AttributeType, out var clrType) {
             return argument.Name
         }
         let constructor ConstructorInfo? = CustomAttributeEncoder.TryResolveImportedAttributeConstructor(

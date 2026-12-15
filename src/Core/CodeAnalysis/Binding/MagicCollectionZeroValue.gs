@@ -178,9 +178,8 @@ internal shared class MagicCollectionZeroValue {
                 default(ConstructorInfo?)
             }
         )
-        if primaryCtor != nil && owner.ClrType is {} importedForDefault && type.TryGetStatedNullableUnderlying(
-            out var liftedNullableUnderlying
-        ) {
+        if primaryCtor != nil && MetadataTypeSymbolQueries.HasLegacyClrType(owner) &&
+            type.TryGetStatedNullableUnderlying(out var liftedNullableUnderlying) {
             let indexForDefault = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let ctorParameters = primaryCtor.GetParameters()
             if uint32(indexForDefault) < uint32(ctorParameters.Length) {
@@ -214,7 +213,7 @@ internal shared class MagicCollectionZeroValue {
         if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || type.IsValueTypeNullable {
             return nil
         }
-        if owner.ClrType is {} imported {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(owner, out var imported) {
             let index = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let field = owner.GetDataConstructionPrimaryField(imported, index)
             if field != nil && ImportedAssemblySemantics.TryGetMagicCollectionFields(imported, out var kinds) &&
@@ -286,7 +285,7 @@ internal shared class MagicCollectionZeroValue {
         return literal.Initializers.All(
             (initializer BoundFieldInitializer) ->
             (
-                literal.StructType.ClrType == nil ||
+                !MetadataTypeSymbolQueries.IsImportedAggregate(literal.StructType) ||
                     initializer.Field == nil ||
                     BoundStructLiteralExpression.CanWriteInitializerField(literal.StructType, initializer.Field)
             ) &&
@@ -377,7 +376,7 @@ internal shared class MagicCollectionZeroValue {
         // StructSymbol.
         if string.Equals(markerKind, "struct", StringComparison.Ordinal) {
             let zero = TrySynthesizeEmptyInstanceForImportedStruct(
-                fieldType?.ClrType ?? fieldInfo.FieldType,
+                BindingAuxHandleQueries.GetReflectionTypeOrNull(fieldType, references: nil) ?? fieldInfo.FieldType,
                 out missingDeclarationShape,
                 receiverType: fieldType,
                 requiresDeclarationShape: true
@@ -626,7 +625,7 @@ internal shared class MagicCollectionZeroValue {
                 )
             }
             case structType is StructSymbol when !structType.IsClass && !structType.IsInline {
-                if structType.ClrType is {} imported {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var imported) {
                     return TrySynthesizeEmptyInstanceForImportedStruct(
                         imported,
                         out missingDeclarationShape,

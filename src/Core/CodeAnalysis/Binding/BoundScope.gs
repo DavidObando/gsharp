@@ -2008,7 +2008,7 @@ partial class BoundScope {
         if !hasCandidates {
             if trackHiding && container is StructSymbol cs && (cs.BaseClass != nil || cs.ImportedBaseType != nil) {
                 let baseChain = cs.GetHierarchy()
-                if baseChain[baseChain.Count - 1].ImportedBaseType?.ClrType != nil {
+                if MetadataTypeSymbolQueries.IsImportedOrBuiltInType(baseChain[baseChain.Count - 1].ImportedBaseType) {
                     for var level = 0; level < baseChain.Count; level++ {
                         if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
                             blockedByHiding = true
@@ -2375,7 +2375,7 @@ partial class BoundScope {
         if !HasNestedTypeAliasCandidates(simpleName) {
             if trackHiding && (container.BaseClass != nil || container.ImportedBaseType != nil) {
                 let baseChain = container.GetHierarchy()
-                if baseChain[baseChain.Count - 1].ImportedBaseType?.ClrType != nil {
+                if MetadataTypeSymbolQueries.IsImportedOrBuiltInType(baseChain[baseChain.Count - 1].ImportedBaseType) {
                     for var level = 1; level < baseChain.Count; level++ {
                         if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
                             blockedByHiding = true
@@ -3608,10 +3608,12 @@ partial class BoundScope {
             if TryGetAliasDeclaringPackageInChain(pair.Key, out _) {
                 continue
             }
-            if pair.Value is StructSymbol{ClrType: not nil} || !object.ReferenceEquals(
-                TypeDefinition(pair.Value),
-                pair.Value
-            ) {
+            if (
+                pair.Value is StructSymbol candidateStruct && MetadataTypeSymbolQueries.IsImportedAggregate(
+                    candidateStruct
+                )
+            ) ||
+                !object.ReferenceEquals(TypeDefinition(pair.Value), pair.Value) {
                 continue
             }
             if pair.Value is TSymbol typed && seen.Add(typed) {
@@ -3936,10 +3938,11 @@ partial class BoundScope {
             if declaredReceiverType == receiverType {
                 return true
             }
-            if declaredReceiverType?.ClrType is Type declaredClr && receiverType?.ClrType is Type receiverClr {
-                return declaredClr.IsSameAs(receiverClr)
-            }
-            return false
+            return BindingAuxHandleQueries.AreSameImportedRuntimeIdentity(
+                declaredReceiverType,
+                receiverType,
+                unwrapStatedNullable: true
+            )
         }
 
         /// Issue #1548: determines whether a CONCRETE declared extension receiver
@@ -4315,9 +4318,7 @@ partial class BoundScope {
                     (
                     structX.Declaration == nil &&
                         structY.Declaration == nil &&
-                        structX.ClrType != nil &&
-                        structY.ClrType != nil &&
-                        ClrTypeUtilities.AreSame(structX.ClrType, structY.ClrType)
+                        BindingAuxHandleQueries.AreSameImportedAggregateDefinition(structX, structY)
                 )
                 return sameDef &&
                     SigTypeArgumentsEquivalent(
@@ -4353,6 +4354,33 @@ partial class BoundScope {
                 ) &&
                     SigTypeArgumentsEquivalent(delX.TypeArguments, delY.TypeArguments, fx, fy)
             }
+            if x is MetadataArrayTypeSymbol || y is MetadataArrayTypeSymbol {
+                if x is not MetadataArrayTypeSymbol arrX || y is not MetadataArrayTypeSymbol arrY {
+                    return false
+                }
+                return arrX.IsVector == arrY.IsVector && SigTypesEquivalent(arrX.ElementType, arrY.ElementType, fx, fy)
+            }
+            if x is MetadataTypeSymbol ||
+                y is MetadataTypeSymbol ||
+                x is ConstructedMetadataTypeSymbol ||
+                y is ConstructedMetadataTypeSymbol {
+                if !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    x,
+                    out var metaDefX,
+                    out var argsX,
+                    out _
+                ) ||
+                    !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
+                    y,
+                    out var metaDefY,
+                    out var argsY,
+                    out _
+                ) {
+                    return BindingAuxHandleQueries.AreSameImportedRuntimeIdentity(x, y)
+                }
+                return MetadataTypeSymbolQueries.AreSameDefinition(metaDefX, metaDefY) &&
+                    SigTypeArgumentsEquivalent(argsX, argsY, fx, fy)
+            }
             if x is ImportedTypeSymbol || y is ImportedTypeSymbol {
                 if x is not ImportedTypeSymbol importedX || y is not ImportedTypeSymbol importedY {
                     return false
@@ -4382,13 +4410,11 @@ partial class BoundScope {
                         fy
                     )
                 }
-                return importedX.ClrType != nil && importedY.ClrType != nil && ClrTypeUtilities.AreSame(
-                    importedX.ClrType,
-                    importedY.ClrType
-                )
+                return ClrTypeUtilities.AreSame(importedX.Type, importedY.Type)
             }
-            if x.ClrType != nil && y.ClrType != nil {
-                return ClrTypeUtilities.AreSame(x.ClrType, y.ClrType)
+            if MetadataTypeSymbolQueries.IsImportedOrBuiltInType(x) &&
+                MetadataTypeSymbolQueries.IsImportedOrBuiltInType(y) {
+                return BindingAuxHandleQueries.AreSameImportedRuntimeIdentity(x, y)
             }
             return x.GetType() == y.GetType() && string.Equals(x.Name, y.Name, StringComparison.Ordinal)
         }
