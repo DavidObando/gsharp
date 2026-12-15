@@ -194,7 +194,10 @@ open class Issue5960GenericLocalStorageTests {
             } else if shape == "projected-tuple-local" {
                 Assert.Equal("True:True:True:True:True:True" + Environment.NewLine, expected)
             } else if shape == "projected-indexer" {
-                Assert.Equal("True:True:True:True:True:True:True:True:True" + Environment.NewLine, expected)
+                Assert.Equal(
+                    "True:True:True:True:True:True:True:True:True:True:True:True" + Environment.NewLine,
+                    expected
+                )
             } else if shape == "deep-projected-depth" {
                 Assert.Equal("True" + Environment.NewLine, expected)
             } else {
@@ -449,6 +452,62 @@ open class Issue5960GenericLocalStorageTests {
                 Assert.True(
                     work <= previous * 3,
                     "Doubling cyclic branching aliases must retain linear origin scan work: $previous -> $work."
+                )
+            }
+            previous = work
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ProjectedContainerAliasChains_KeepLinearContractWork(branching bool) {
+        var previous int64 = 0
+        for count in[]int32{32, 64, 128} {
+            let declarations = StringBuilder()
+            declarations.AppendLine("var x0 = Wrap(p);")
+            let observations = StringBuilder()
+            if !branching {
+                observations.AppendLine("string result = Id<T>(x0[0]);")
+            }
+            for var i = 1; i <= count; i++ {
+                let previousName = "x${i - 1}"
+                if branching {
+                    declarations.AppendLine("var x$i = Merge($previousName, $previousName);")
+                } else {
+                    declarations.AppendLine("var x$i = $previousName;")
+                    observations.AppendLine("result += \":\" + Id<T>(x$i[0]);")
+                }
+            }
+            let body = if branching {
+                declarations.ToString() + "return Id<T>(x$count[0]);"
+            } else {
+                declarations.ToString() + observations.ToString() + "return result;"
+            }
+            let source = "#nullable enable\npublic static class P {\n" +
+                "static System.Collections.Generic.List<U> Wrap<U>(U x) => new System.Collections.Generic.List<U> { x };\n" +
+                "static System.Collections.Generic.List<U> Merge<U>(System.Collections.Generic.List<U> a, System.Collections.Generic.List<U> b) => a;\n" +
+                "static string Id<U>(U value) => (value is null).ToString();\n" +
+                "public static string Run<T>(T p) where T : class {\n" +
+                body +
+                "\n} }"
+            let project = CSharpProjectLoader.LoadInMemory([](string, string){("ProjectedChain.cs", source)})
+            Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let translator = CSharpToGSharpTranslator()
+            let printed = GSharpPrinter.Print(translator.TranslateDocument(document, context))
+            TranslationTestValidation.AssertBinds(printed)
+            Assert.DoesNotContain("!!", printed)
+            let work = translator.LastLocalStorageScanWork
+            this.output.WriteLine(
+                "$count projected container aliases, branching=$branching: $work projected contract steps"
+            )
+            Assert.True(work >= count, "The resource oracle must count projected contract checks across the chain.")
+            if previous > 0 {
+                Assert.True(
+                    work > previous && work <= previous * 3,
+                    "Doubling projected container alias chain length must retain linear work: $previous -> $work."
                 )
             }
             previous = work
@@ -1031,8 +1090,24 @@ public static class P
         public (B, X) Pair<X>(X other) => (Value, other);
         public B? GetNullable<X>(X ignored) => Value;
     }
+    static U Id<U>(U x) => x;
     static System.Collections.Generic.List<U> Wrap<U>(U x) => new System.Collections.Generic.List<U> { x };
     static Boxed<U> Box<U>(U x) => new Boxed<U>(x);
+    static T MakeIdentityWrappedIndexer<T>() where T : class
+    {
+        T value = default(T);
+        return Id(Wrap(value))[0];
+    }
+    static T MakeNestedIdentityWrappedIndexer<T>() where T : class
+    {
+        T value = default(T);
+        return Id(Id(Wrap(value)))[0];
+    }
+    static T? MakeNullableIdentityWrappedIndexer<T>() where T : class
+    {
+        T kept = default(T);
+        return Id(Wrap(kept))[0];
+    }
     static T MakeIndexer<T>() where T : class
     {
         T value = default(T);
@@ -1088,6 +1163,9 @@ public static class P
         System.Console.WriteLine(
             (MakeIndexer<string>() is null) + ":" +
             (MakeDirectIndexer<string>() is null) + ":" +
+            (MakeIdentityWrappedIndexer<string>() is null) + ":" +
+            (MakeNestedIdentityWrappedIndexer<string>() is null) + ":" +
+            (MakeNullableIdentityWrappedIndexer<string>() is null) + ":" +
             (MakeItemAliasIndexer<string>() is null) + ":" +
             (MakeBoxMember<string>() is null) + ":" +
             (MakeBoxGenericMethod<string>() is null) + ":" +

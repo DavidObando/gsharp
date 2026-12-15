@@ -11534,6 +11534,47 @@ partial class CSharpToGSharpTranslator {
             out hitCycle bool
         ) bool {
             hitCycle = false
+            if expr == nil {
+                return false
+            }
+            let canMemoize = this.genericLocalStorageEvaluation == nil
+            let cacheKey = (declaredPattern, targetTp, targetType)
+            if canMemoize &&
+                this.state.BareTypeParameterProjectedContractExpressions.TryGetValue(expr, out var cachedByKey) &&
+                cachedByKey.TryGetValue(cacheKey, out var cached) {
+                return cached
+            }
+            this.localStorageScanWork++
+            let result = this.ExpressionKeepsBareTypeParameterInProjectedResultCore(
+                expr,
+                declaredPattern,
+                targetTp,
+                targetType,
+                inProgressLocals,
+                out hitCycle
+            )
+            if canMemoize && !hitCycle {
+                if !this.state.BareTypeParameterProjectedContractExpressions.TryGetValue(expr, out var byKey) {
+                    byKey = Dictionary[
+                        (Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol),
+                        bool
+                    ](ProjectedBareContractKeyComparer.Instance)
+                    this.state.BareTypeParameterProjectedContractExpressions.Add(expr, byKey)
+                }
+                byKey[cacheKey] = result
+            }
+            return result
+        }
+
+        private func ExpressionKeepsBareTypeParameterInProjectedResultCore(
+            expr Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            declaredPattern ITypeSymbol,
+            targetTp ITypeParameterSymbol,
+            targetType ITypeParameterSymbol,
+            inProgressLocals HashSet[ILocalSymbol],
+            out hitCycle bool
+        ) bool {
+            hitCycle = false
             var unwrapped = expr
             while (
                 unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
@@ -11589,35 +11630,52 @@ partial class CSharpToGSharpTranslator {
             }
             let unwrappedSymbol = this.context.GetSymbolInfo(unwrapped).Symbol
             if unwrappedSymbol is ILocalSymbol local {
+                let canMemoize = this.genericLocalStorageEvaluation == nil
+                let cacheKey = (declaredPattern, targetTp, targetType)
+                if canMemoize &&
+                    this.state.BareTypeParameterProjectedContractLocals.TryGetValue(local, out var cachedByKey) &&
+                    cachedByKey.TryGetValue(cacheKey, out var cachedLocal) {
+                    return cachedLocal
+                }
+                this.localStorageScanWork++
+                var localResult = false
                 if !IsImplicitlyTypedLocal(local) || this.ShouldPromoteToNullableReference(local) ||
                     this.IsTranslatorWidenedDeclaration(local) || this.LocalHoldsPromotedValue(local) ||
                     (this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var nilLocal) && nilLocal) ||
                     this.InferredLocalDeclarationIsNullable(local) || this.InferredLocalHasNonInitializerWrite(local) {
-                    return false
-                }
-                let initializer = local
+                    localResult = false
+                } else if local
                     .DeclaringSyntaxReferences
                     .FirstOrDefault()
-                    ?.GetSyntax() as VariableDeclaratorSyntax
-                if initializer?.Initializer?.Value is not{} initExpr {
-                    return false
+                    ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initExpr}} {
+                    if !inProgressLocals.Add(local) {
+                        hitCycle = true
+                        return false
+                    }
+                    try {
+                        localResult = this.ExpressionKeepsBareTypeParameterInProjectedResult(
+                            initExpr,
+                            declaredPattern,
+                            targetTp,
+                            targetType,
+                            inProgressLocals,
+                            out hitCycle
+                        )
+                    } finally {
+                        inProgressLocals.Remove(local)
+                    }
                 }
-                if !inProgressLocals.Add(local) {
-                    hitCycle = true
-                    return false
+                if canMemoize && !hitCycle {
+                    if !this.state.BareTypeParameterProjectedContractLocals.TryGetValue(local, out var byKey) {
+                        byKey = Dictionary[
+                            (Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol),
+                            bool
+                        ](ProjectedBareContractKeyComparer.Instance)
+                        this.state.BareTypeParameterProjectedContractLocals.Add(local, byKey)
+                    }
+                    byKey[cacheKey] = localResult
                 }
-                try {
-                    return this.ExpressionKeepsBareTypeParameterInProjectedResult(
-                        initExpr,
-                        declaredPattern,
-                        targetTp,
-                        targetType,
-                        inProgressLocals,
-                        out hitCycle
-                    )
-                } finally {
-                    inProgressLocals.Remove(local)
-                }
+                return localResult
             }
             if unwrapped is ElementAccessExpressionSyntax elementAccess {
                 if unwrappedSymbol is IPropertySymbol indexer {
@@ -11814,19 +11872,6 @@ partial class CSharpToGSharpTranslator {
                         ) {
                             return false
                         }
-                    } else if SymbolEqualityComparer.Default.Equals(innerPattern, declaredPattern) {
-                        if !this.CallArgumentsKeepBareTypeParameterContract(
-                            innerInvocation,
-                            innerMethod,
-                            innerTp,
-                            targetType,
-                            inProgressLocals,
-                            out var innerCycle
-                        ) {
-                            hitCycle |= innerCycle
-                            return false
-                        }
-                        hitCycle |= innerCycle
                     } else {
                         let innerIsReduced = innerMethod.ReducedFrom != nil
                         var matched = false
