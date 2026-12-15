@@ -39,6 +39,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="GSharp.Compiler.Tests" />
     <InternalsVisibleTo Include="GSharp.Sdk.Tests" />
+    <!-- The option-table types that every tool shares (#6529). -->
+    <Compile Include="../Shared/OptionTable.gs" Link="OptionTable.gs" />
   </ItemGroup>
 
   <Import Project="../../build/sdk-publish.targets" Condition="'$(ImportDirectoryBuildProps)' != 'false'" />

@@ -31,7 +31,13 @@ CONTRACT_INPUTS = {
     "docs/cs2gs-coverage-matrix.md": "cs2gs",
     "docs/diagnostics.md": "core",
     "website/docs/ref/diagnostics.md": "core",
+    "website/docs/tooling/cs2gs.md": "cs2gs",
+    "website/docs/tooling/debugging.md": "compiler",
+    "website/docs/tooling/gsc.md": "compiler",
+    "website/docs/tooling/gsfmt.md": "formatting",
+    "website/docs/tooling/lsp.md": "language-server",
     "website/docs/tooling/repl.md": "interpreter",
+    "website/docs/tooling/sdk-projects.md": "sdk",
 }
 # Every code block in the current documentation is an example for the
 # in-tree compiler: DocCodeBlockTests compiles it and DocTranscriptTests runs
