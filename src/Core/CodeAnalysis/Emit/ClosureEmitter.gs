@@ -485,9 +485,10 @@ internal class ClosureEmitter {
                 NullabilityFreeReason.TypeLiteral
             )
             let returnType = valueTaskType
-            let yieldsValueTask = go_.Expression.Type?.ClrType?.FullName == "System.Threading.Tasks.ValueTask" ||
-                MetadataSymbolEmitter.GetHandleBackedFullName(go_.Expression.Type?.UnwrapAnyNullability()) ==
-            "System.Threading.Tasks.ValueTask"
+            let yieldsValueTask = EmitMetadataHelpers.IsAuthenticatedBclType(
+                go_.Expression.Type,
+                "System.Threading.Tasks.ValueTask"
+            )
             let body = if yieldsValueTask {
                 BoundBlockStatement(
                     nil,
@@ -1065,8 +1066,9 @@ internal class ClosureEmitter {
                 let fullName = MetadataSymbolEmitter.GetHandleBackedFullName(bare)
                 return fullName != "System.Delegate" && fullName != "System.MulticastDelegate"
             }
-            if bare is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr) {
-                return clr.FullName != "System.Delegate" && clr.FullName != "System.MulticastDelegate"
+            if bare is ImportedTypeSymbol imported && ClrTypeUtilities.IsDelegateType(imported.Type) {
+                return imported.Type.FullName != "System.Delegate" &&
+                    imported.Type.FullName != "System.MulticastDelegate"
             }
             return false
         }
@@ -1084,9 +1086,7 @@ internal class ClosureEmitter {
                 MetadataFunctionPointerTypeSymbol {
                 return false
             }
-            if MetadataSymbolEmitter.IsHandleBackedByRefLike(type) ||
-                (type is StructSymbol s && s.IsRefStruct) ||
-                ClrTypeUtilities.IsByRefLike(type.ClrType) {
+            if EmitMetadataHelpers.IsByRefLike(type) {
                 return false
             }
             return true

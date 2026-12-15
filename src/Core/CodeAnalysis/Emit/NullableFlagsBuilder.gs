@@ -85,7 +85,7 @@ internal shared class NullableFlagsBuilder {
                 }
             }
         }
-        if !hasWrapped && type.ClrType is {} clrType {
+        if !hasWrapped && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
             CheckBoundedClrType(clrType, depth, ref remaining)
         }
     }
@@ -152,7 +152,8 @@ internal shared class NullableFlagsBuilder {
                 case _ is TupleTypeSymbol: true
                 case md is MetadataTypeSymbol: md.Kinds.IsValueType
                 case cmd is ConstructedMetadataTypeSymbol: cmd.Definition.Kinds.IsValueType
-                default: ClrTypeUtilities.SafeIsValueType(projected.ClrType)
+                default: MetadataTypeSymbolQueries.TryGetLegacyClrType(projected, out var projectedClr) &&
+                    ClrTypeUtilities.SafeIsValueType(projectedClr)
             }
             return if isValueType {
                 projected
@@ -250,7 +251,7 @@ internal shared class NullableFlagsBuilder {
                 // `T? Echo<T>` with `T Echo<T>` this way.
                 let parameterFlag = literalFlags[position++]
                 let unsubstituted = !(projected is TypeParameterSymbol) &&
-                    projected.ClrType is {} self &&
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(projected, out var self) &&
                     NullabilityImportRule.IsUnsubstitutedSlot(self, layout)
                 if !unsubstituted {
                     return NullabilityImportRule.ApplyOpenSlot(projected, ClrNullability.ClassifyFlag(parameterFlag))
@@ -279,10 +280,9 @@ internal shared class NullableFlagsBuilder {
                 let nullable NullableTypeSymbol? = projected as NullableTypeSymbol
                 let core = nullable?.UnderlyingType ?? projected
                 let hasRetainedNonSzElement = (
-                    core is ImportedTypeSymbol{
-                        ClrType: {IsArray: true, IsSZArray: false} nonSzCheck,
-                        TypeArguments: {Length: 1}
-                    } &&
+                    core is ImportedTypeSymbol nonSzCheckSym &&
+                        nonSzCheckSym.Type is {IsArray: true, IsSZArray: false} nonSzCheck &&
+                        nonSzCheckSym.TypeArguments.Length == 1 &&
                         nonSzCheck.GetArrayRank() == 1
                 ) ||
                     core is MetadataArrayTypeSymbol
@@ -319,7 +319,7 @@ internal shared class NullableFlagsBuilder {
                             isCompilationOwned: mdArr.IsCompilationOwned
                         )
                     )
-                    case szImported is ImportedTypeSymbol when szImported.ClrType is {IsArray: true, IsSZArray: true}:
+                    case szImported is ImportedTypeSymbol when szImported.Type is {IsArray: true, IsSZArray: true}:
                     cast[TypeSymbol](
                         SliceTypeSymbol.Get(
                             Merge(
@@ -338,11 +338,16 @@ internal shared class NullableFlagsBuilder {
                     case rectangular is RectangularArrayTypeSymbol: cast[TypeSymbol](
                         RectangularArrayTypeSymbol.Get(Merge(rectangular.ElementType, elementLayout), rectangular.Rank)
                     )
-                    case ImportedTypeSymbol{
-                        ClrType: {IsArray: true, IsSZArray: false} nonSzClr,
-                        TypeArguments: {Length: 1} nonSzArguments
-                    } when nonSzClr.GetArrayRank() == 1:
-                    MemberLookup.ConstructRankOneNonSzArray(Merge(nonSzArguments[0], elementLayout), nonSzClr)
+                    case nonSzImported is ImportedTypeSymbol when nonSzImported.Type is {
+                        IsArray: true,
+                        IsSZArray: false
+                    } nonSzClr &&
+                        nonSzImported.TypeArguments.Length == 1 &&
+                        nonSzClr.GetArrayRank() == 1:
+                    MemberLookup.ConstructRankOneNonSzArray(
+                        Merge(nonSzImported.TypeArguments[0], elementLayout),
+                        nonSzClr
+                    )
                     default: SkipChildren(core, elementLayout)
                 }
                 if nullable != nil {
@@ -410,7 +415,8 @@ internal shared class NullableFlagsBuilder {
                             position += ClrNullability.CountNullabilityBytes(argument)
                         }
                     }
-                } else if core is ImportedTypeSymbol imported && imported.ClrType is Type importedClr {
+                } else if core is ImportedTypeSymbol imported {
+                    let importedClr = imported.Type
                     var projectedArguments = imported.TypeArguments
                     if projectedArguments.IsDefaultOrEmpty &&
                         importedClr.IsGenericType &&
@@ -558,8 +564,8 @@ internal shared class NullableFlagsBuilder {
         if type is NullabilityAnnotatedTypeSymbol annotated {
             if isRoot && !annotated.NullableFlags.IsDefaultOrEmpty {
                 builder.AddRange(annotated.NullableFlags)
-            } else if annotated.ClrType != nil {
-                builder.AddRange(ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags))
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
+                builder.AddRange(ClrNullability.ExpandNullableFlags(annotatedClr, annotated.NullableFlags))
             } else {
                 builder.AddRange(ExpandMetadataNullableFlags(annotated.BaseType, annotated.NullableFlags))
             }
@@ -701,7 +707,9 @@ internal shared class NullableFlagsBuilder {
             let start = builder.Count
             builder.Add(NotAnnotated)
             AppendGenericArguments(function, builder)
-            if isRoot && function.ClrType == nil && builder.Skip(start).All((flag uint8) -> flag == NotAnnotated) {
+            if isRoot && !MetadataTypeSymbolQueries.HasLegacyClrType(function) && builder.Skip(start).All(
+                (flag uint8) -> flag == NotAnnotated
+            ) {
                 // A scalar applies to the entire root type, preserving the
                 // existing symbolic-delegate context-selection encoding.
                 builder.Count = start + 1
@@ -752,8 +760,8 @@ internal shared class NullableFlagsBuilder {
             return
         }
         if type is ImportedTypeSymbol imported {
-            let clr Type? = imported.ClrType
-            if clr?.IsGenericParameter == true {
+            let clr Type = imported.Type
+            if clr.IsGenericParameter {
                 builder.Add(
                     if ClrNullability.IsNotNullableValueTypeParameter(clr) {
                         Oblivious
@@ -767,7 +775,7 @@ internal shared class NullableFlagsBuilder {
             if !isValueType {
                 builder.Add(NotAnnotated)
             } else if (!imported.TypeArguments.IsDefaultOrEmpty) ||
-                (clr != nil && clr.IsGenericType && !clr.IsGenericTypeDefinition) {
+                (clr.IsGenericType && !clr.IsGenericTypeDefinition) {
                 builder.Add(Oblivious)
             }
             // Prefer the symbolic TypeArguments — they preserve in-scope
@@ -777,9 +785,9 @@ internal shared class NullableFlagsBuilder {
                 for arg in imported.TypeArguments {
                     Append(arg, builder)
                 }
-            } else if clr != nil && clr.IsArray {
+            } else if clr.IsArray {
                 AppendClrType(clr.GetElementType(), builder)
-            } else if clr != nil && clr.IsGenericType && !clr.IsGenericTypeDefinition {
+            } else if clr.IsGenericType && !clr.IsGenericTypeDefinition {
                 for clrArg in clr.GetGenericArguments() {
                     AppendClrType(clrArg, builder)
                 }
@@ -787,8 +795,7 @@ internal shared class NullableFlagsBuilder {
             return
         }
         // Fallback: dispatch via the CLR type when present.
-        let clrFallback Type? = type.ClrType
-        if clrFallback != nil {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrFallback) {
             AppendClrType(clrFallback, builder)
             return
         }
@@ -814,8 +821,8 @@ internal shared class NullableFlagsBuilder {
         allowScalarCompression bool,
         uniformFlag uint8 = 2
     ) {
-        let expanded = if annotated.ClrType != nil {
-            ClrNullability.ExpandNullableFlags(annotated.ClrType, annotated.NullableFlags)
+        let expanded = if MetadataTypeSymbolQueries.TryGetLegacyClrType(annotated, out var annotatedClr) {
+            ClrNullability.ExpandNullableFlags(annotatedClr, annotated.NullableFlags)
         } else {
             ExpandMetadataNullableFlags(annotated.BaseType, annotated.NullableFlags)
         }
@@ -1023,7 +1030,7 @@ internal shared class NullableFlagsBuilder {
             }
             return
         }
-        if type.ClrType is {} clr {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
             // Probe with nonzero scalar [1] so only mandatory oblivious (0) placeholders
             // compare equal to Oblivious; empty flags fill reference slots with 0 too.
             let expanded = ClrNullability.ExpandNullableFlags(clr, ImmutableArray.Create[uint8](NotAnnotated))
@@ -1241,20 +1248,21 @@ internal shared class NullableFlagsBuilder {
                 }
                 return
             }
-            let clr Type? = imported.ClrType
-            if clr != nil && clr.IsArray {
+            let clr Type = imported.Type
+            if clr.IsArray {
                 AppendClrType(clr.GetElementType(), builder)
                 return
             }
-            if clr != nil && clr.IsGenericType && !clr.IsGenericTypeDefinition {
+            if clr.IsGenericType && !clr.IsGenericTypeDefinition {
                 for clrArg in clr.GetGenericArguments() {
                     AppendClrType(clrArg, builder)
                 }
             }
             return
         }
-        let fallbackClr Type? = type.ClrType
-        if fallbackClr != nil && fallbackClr.IsGenericType && !fallbackClr.IsGenericTypeDefinition {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var fallbackClr) &&
+            fallbackClr.IsGenericType &&
+            !fallbackClr.IsGenericTypeDefinition {
             for clrArg in fallbackClr.GetGenericArguments() {
                 AppendClrType(clrArg, builder)
             }
@@ -1328,7 +1336,9 @@ internal shared class NullableFlagsBuilder {
         if core is MetadataFunctionPointerTypeSymbol {
             return true
         }
-        if ClrTypeUtilities.SafeIsValueType(core?.ClrType) {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(core, out var coreClr) && ClrTypeUtilities.SafeIsValueType(
+            coreClr
+        ) {
             return true
         }
         if core is StructSymbol s && !s.IsClass {

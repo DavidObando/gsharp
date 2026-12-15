@@ -442,12 +442,14 @@ internal class MetadataCustomAttributeEncoder {
     )(Name string, Assembly string) {
         let builtInSpecial = MetadataTypeSubstitution.TryGetBuiltInSpecialType(type)
         if builtInSpecial != SpecialType.None {
-            // Legacy CustomAttributeEncoder.GetSerializedTypeParts falls back to `type.ClrType.Assembly`
-            // (the host runtime corelib) for built-in TypeSymbol instances in source/mixed-source
-            // constructions (such as `typeof(Dictionary[int32, Local])` and source-written
-            // `typeof(System.Tuple[int32])`), whereas decoded imported constructions such as `List<int>`
-            // use the target reference-set corelib.
-            if this.legacyParity && useLegacyHostCoreLib && type.ClrType is {} legacyClr {
+            // Legacy CustomAttributeEncoder.GetSerializedTypeParts falls back to the host runtime
+            // corelib for built-in TypeSymbol instances in source/mixed-source constructions (such as
+            // `typeof(Dictionary[int32, Local])` and source-written `typeof(System.Tuple[int32])`),
+            // whereas decoded imported constructions such as `List<int>` use the target reference-set corelib.
+            if this.legacyParity && useLegacyHostCoreLib && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                type,
+                out var legacyClr
+            ) {
                 return (
                     legacyClr.FullName ?? legacyClr.Name,
                     legacyClr.Assembly.FullName ?? legacyClr.Assembly.GetName().Name ?? this.compilationAssemblyName

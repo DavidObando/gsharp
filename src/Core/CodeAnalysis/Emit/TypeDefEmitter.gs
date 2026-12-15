@@ -573,7 +573,10 @@ internal class TypeDefEmitter {
                 this.cache.StructTypeDefs.TryGetValue(structSym.BaseClass!!, out var baseHandle) {
                 baseType = baseHandle
             } else if structSym.ImportedBaseType is {} importedBase &&
-                (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
+                (
+                MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
+                    MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
+            ) {
                 // Issue #296: the class inherits from an imported CLR base
                 // class; reference it as the TypeDef's base type so the emitted
                 // metadata extends the imported base.
@@ -733,9 +736,8 @@ internal class TypeDefEmitter {
                 baseType = baseHandle
             } else if structSym.ImportedBaseType is {} nestedImportedBase &&
                 (
-                nestedImportedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(
-                    nestedImportedBase
-                )
+                MetadataSymbolEmitter.IsHandleBackedImportedType(nestedImportedBase) ||
+                    MetadataTypeSymbolQueries.HasLegacyClrType(nestedImportedBase)
             ) {
                 // Issue #296: nested class inheriting an imported CLR base.
                 baseType = this.GetImportedBaseTypeHandle(nestedImportedBase)
@@ -2034,7 +2036,10 @@ internal class TypeDefEmitter {
             return this.wellKnown.GetSystemAttributeCtorRef()
         }
         if classSym.ImportedBaseType is {} importedBase &&
-            (importedBase.ClrType != nil || MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase)) {
+            (
+            MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
+                MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
+        ) {
             // Issue #296: chain the generated ctor to the imported CLR base's
             // accessible parameterless constructor.
             return this.GetImportedBaseDefaultCtorReference(importedBase)
@@ -2062,9 +2067,9 @@ internal class TypeDefEmitter {
         }
         return this.getImportedTypeHandle(
             Invariant.Required(
-                importedBaseType.ClrType,
+                MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBaseType),
                 "an imported base type has a CLR representation",
-                expression: "importedBaseType.ClrType"
+                expression: "MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBaseType)"
             )
         )
     }
@@ -2075,11 +2080,7 @@ internal class TypeDefEmitter {
     /// MetadataLoadContext). Falls back to a synthesized parameterless ctor
     /// reference when no explicit parameterless ctor is discoverable.
     private func GetImportedBaseDefaultCtorReference(importedBaseType TypeSymbol) EntityHandle {
-        if importedBaseType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-            importedBaseType,
-            out var mdBaseDef,
-            out _
-        ) {
+        if MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBaseType, out var mdBaseDef, out _) {
             var mdCtor MetadataMethodSymbol? = nil
             for ctor in mdBaseDef.Methods {
                 if ctor.Name != ".ctor" ||
@@ -2114,9 +2115,9 @@ internal class TypeDefEmitter {
             )
         }
         let importedBaseClr = Invariant.Required(
-            importedBaseType.ClrType,
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBaseType),
             "an imported base type has a CLR representation",
-            expression: "importedBaseType.ClrType"
+            expression: "MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBaseType)"
         )
         var parameterless ConstructorInfo? = nil
         for ctor in importedBaseClr.GetConstructors(
@@ -2418,10 +2419,12 @@ internal class TypeDefEmitter {
         if field.FixedBufferElementType is not{} elementType {
             throw InvalidOperationException("Fixed-buffer field is missing its element type.")
         }
-        valueBlob.WriteSerializedString(
-            elementType.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(elementType) ??
-                elementType.Name
-        )
+        let elementFullName = if MetadataTypeSymbolQueries.TryGetFullName(elementType, out var fullName) {
+            fullName
+        } else {
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)?.FullName ?? elementType.Name
+        }
+        valueBlob.WriteSerializedString(elementFullName)
         valueBlob.WriteInt32(field.FixedBufferLength)
         valueBlob.WriteUInt16(0)
         this

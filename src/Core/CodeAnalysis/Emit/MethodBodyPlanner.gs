@@ -694,15 +694,11 @@ internal class MethodBodyPlanner {
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
             elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                (
-                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
-                    elemUnderlying
-                )
-            )
+                EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
         ) {
             default(Type?)
         } else {
-            elementType.ClrType
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)
         }
         var enumerableHandle EntityHandle
         var enumeratorHandle EntityHandle
@@ -766,15 +762,11 @@ internal class MethodBodyPlanner {
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
             elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                (
-                elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
-                    elemUnderlying
-                )
-            )
+                EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
         ) {
             default(Type?)
         } else {
-            elementType.ClrType
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)
         }
         var asyncEnumeratorHandle EntityHandle
         var asyncEnumerableHandle EntityHandle

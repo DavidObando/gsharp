@@ -288,10 +288,11 @@ internal class AssemblyAttributeEmitter {
         if type == nil {
             return nil
         }
-        if MetadataSymbolEmitter.GetHandleBackedFullName(type.UnwrapAnyNullability()) is {} handleName {
-            return handleName
+        let unwrapped = type.UnwrapAnyNullability()
+        if MetadataTypeSymbolQueries.TryGetFullName(unwrapped, out var fullName) {
+            return fullName
         }
-        return type.ClrType?.FullName
+        return MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(unwrapped)?.FullName
     }
 
     /// Emits every user-declared `@module:` annotation on the module row.

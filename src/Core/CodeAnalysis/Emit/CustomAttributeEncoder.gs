@@ -710,11 +710,13 @@ internal class CustomAttributeEncoder {
         // constructor. Mirror that path symbolically instead so a plain
         // `@Note("x")` on a user `NoteAttribute` round-trips into a real
         // CustomAttribute row the same way a BCL attribute does.
-        if attr.AttributeType is StructSymbol userAttrType && userAttrType.ClrType == nil {
+        if attr.AttributeType is StructSymbol userAttrType && !MetadataTypeSymbolQueries.IsImportedAggregate(
+            userAttrType
+        ) {
             this.EmitUserBoundAttribute(parent, userAttrType, attr)
             return
         }
-        if attr.AttributeType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+        if MetadataSymbolEmitter.TryGetHandleBackedDefinition(
             attr.AttributeType,
             out var attrDef,
             out var attrTypeArgs
@@ -722,7 +724,7 @@ internal class CustomAttributeEncoder {
             this.EmitMetadataBoundAttribute(parent, attrDef, attrTypeArgs, attr)
             return
         }
-        let clrType Type? = attr.AttributeType.ClrType
+        let clrType Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(attr.AttributeType)
         if clrType == nil {
             return
         }
@@ -912,8 +914,8 @@ internal class CustomAttributeEncoder {
         type TypeSymbol
     ) TypeSymbol {
         let core = MetadataModifiers.Strip(type.UnwrapAnyNullability())
-        if core is ImportedTypeSymbol imp && imp.ClrType is {} clrEnum && clrEnum.IsEnumSafe() {
-            if TryResolveMetadataTypeFromClr(imageSet, clrEnum) is {} mdEnum {
+        if core is ImportedTypeSymbol imp && imp.Type.IsEnumSafe() {
+            if TryResolveMetadataTypeFromClr(imageSet, imp.Type) is {} mdEnum {
                 return mdEnum
             }
         }
@@ -1067,10 +1069,10 @@ internal class CustomAttributeEncoder {
         }
         let unwrappedArg = MetadataModifiers.Strip(memberArgument.Type.UnwrapAnyNullability())
         let unwrappedTarget = MetadataModifiers.Strip(memberType.UnwrapAnyNullability())
-        if encoder.IsEnumType(unwrappedArg) || unwrappedArg.ClrType?.IsEnumSafe() == true || encoder.IsEnumType(
+        if encoder.IsEnumType(unwrappedArg) || EmitMetadataHelpers.IsEnumType(unwrappedArg) || encoder.IsEnumType(
             unwrappedTarget
         ) ||
-            unwrappedTarget.ClrType?.IsEnumSafe() == true {
+            EmitMetadataHelpers.IsEnumType(unwrappedTarget) {
             return false
         }
         let argSpecial = MetadataTypeSubstitution.TryGetSpecialType(imageSet, unwrappedArg)
@@ -1543,7 +1545,7 @@ internal class CustomAttributeEncoder {
         // 3. Enum identity (validate declared enum type before inspecting boxed numeric values).
         let paramIsEnum = encoder.TryGetEnumUnderlyingType(unwrappedParam, out var enumUnderlying)
         let argIsEnum = argIsTyped &&
-            (encoder.IsEnumType(unwrappedArg!!) || unwrappedArg?.ClrType?.IsEnumSafe() == true)
+            (encoder.IsEnumType(unwrappedArg!!) || EmitMetadataHelpers.IsEnumType(unwrappedArg))
         if argIsTyped {
             if paramIsEnum != argIsEnum {
                 return AttributeArgumentConversionKind.NotApplicable
@@ -1636,8 +1638,9 @@ internal class CustomAttributeEncoder {
 
         // 5. System.Type parameter.
         if IsMetadataSystemType(unwrappedParam) {
-            if argIsTyped && !IsMetadataSystemType(unwrappedArg!!) && unwrappedArg?.ClrType?.IsSameAs(typeof(Type)) !=
-            true {
+            if argIsTyped && !IsMetadataSystemType(unwrappedArg!!) && !EmitMetadataHelpers.IsAuthenticatedBclSystemType(
+                unwrappedArg
+            ) {
                 return AttributeArgumentConversionKind.NotApplicable
             }
             return if value is TypeSymbol || value is Type {
@@ -1737,7 +1740,7 @@ internal class CustomAttributeEncoder {
                 SpecialType.IntPtr or
                 SpecialType.UIntPtr or
                 SpecialType.Decimal: true
-            default: stripped.ClrType?.IsValueType == true
+            default: EmitMetadataHelpers.IsImportedOrBuiltInValueType(stripped)
         }
     }
 
@@ -1757,16 +1760,23 @@ internal class CustomAttributeEncoder {
         if specialA != SpecialType.None && specialA == specialB {
             return true
         }
-        if IsMetadataSystemType(a) && (IsMetadataSystemType(b) || b.ClrType?.IsSameAs(typeof(Type)) == true) {
+        if (IsMetadataSystemType(a) || EmitMetadataHelpers.IsAuthenticatedBclSystemType(a)) &&
+            (IsMetadataSystemType(b) || EmitMetadataHelpers.IsAuthenticatedBclSystemType(b)) {
             return true
         }
         if TryGetMetadataArrayElementType(a, out var elemA) && TryGetMetadataArrayElementType(b, out var elemB) {
             return MetadataTypesMatchForAttribute(imageSet, importContext, elemA!!, elemB!!)
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            b,
+            out var clrB
+        ) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            a,
+            out var clrA
+        ) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         return MetadataAssignability.AreStructurallyEqual(imageSet, a, b, importContext)
@@ -2089,12 +2099,7 @@ internal class CustomAttributeEncoder {
         }
         if value is BoundAttributeArgument argument {
             let unwrappedArgumentType = UnwrapAttributeReferenceNullability(argument.Type) ?? argument.Type
-            if paramType.IsSameAs(typeof(object)) &&
-                (
-                unwrappedArgumentType is EnumSymbol ||
-                    TryGetHandleBackedEnumDefinition(unwrappedArgumentType, out _) ||
-                    unwrappedArgumentType.ClrType?.IsEnum == true
-            ) &&
+            if paramType.IsSameAs(typeof(object)) && EmitMetadataHelpers.IsEnumType(unwrappedArgumentType) &&
                 TryGetAttributeParameterWriteType(unwrappedArgumentType, out var enumType) {
                 // A boxed enum's tag names the enum, not its integer payload.
                 bb.WriteByte(0x55)
@@ -2103,12 +2108,7 @@ internal class CustomAttributeEncoder {
                 return
             }
             let arrayElement TypeSymbol? = GetOneDimensionalArrayElementType(argument.Type)
-            if paramType.IsSameAs(typeof(object)) &&
-                (
-                arrayElement is EnumSymbol ||
-                    TryGetHandleBackedEnumDefinition(arrayElement, out _) ||
-                    arrayElement?.ClrType?.IsEnum == true
-            ) &&
+            if paramType.IsSameAs(typeof(object)) && EmitMetadataHelpers.IsEnumType(arrayElement) &&
                 TryGetAttributeParameterWriteType(arrayElement, out var elementWriteType) {
                 // The array's runtime container stores integers, but its boxed
                 // metadata tag must retain the source enum element identity.
@@ -2336,8 +2336,8 @@ internal class CustomAttributeEncoder {
                         this.CompilationAssemblyName()
                 )
             }
-            case StructSymbol{ClrType: nil} structType when !structType.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                !structType.TypeArguments.IsDefaultOrEmpty {
+            case structType is StructSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(structType) &&
+                (!structType.EnclosingTypeArguments.IsDefaultOrEmpty || !structType.TypeArguments.IsDefaultOrEmpty) {
                 return (
                     GetMetadataTypeName(structType.Definition!!) + this.BuildArgumentList(
                         Flatten(structType.EnclosingTypeArguments, structType.TypeArguments)
@@ -2345,10 +2345,12 @@ internal class CustomAttributeEncoder {
                     this.CompilationAssemblyName()
                 )
             }
-            case InterfaceSymbol{ClrType: nil} interfaceType when !interfaceType
-                .EnclosingTypeArguments
-                .IsDefaultOrEmpty ||
-                !interfaceType.TypeArguments.IsDefaultOrEmpty {
+            case interfaceType is InterfaceSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
+                interfaceType
+            ) &&
+                (
+                !interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty || !interfaceType.TypeArguments.IsDefaultOrEmpty
+            ) {
                 return (
                     GetMetadataTypeName(interfaceType.Definition ?? interfaceType) + this.BuildArgumentList(
                         Flatten(interfaceType.EnclosingTypeArguments, interfaceType.TypeArguments)
@@ -2356,7 +2358,10 @@ internal class CustomAttributeEncoder {
                     this.CompilationAssemblyName()
                 )
             }
-            case DelegateTypeSymbol{ClrType: nil} delegateType when !delegateType.TypeArguments.IsDefaultOrEmpty {
+            case delegateType is DelegateTypeSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
+                delegateType
+            ) &&
+                !delegateType.TypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(delegateType.Definition ?? delegateType) + this.BuildArgumentList(
                         delegateType.TypeArguments
@@ -2364,7 +2369,8 @@ internal class CustomAttributeEncoder {
                     this.CompilationAssemblyName()
                 )
             }
-            case EnumSymbol{ClrType: nil} enumType when !enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
+            case enumType is EnumSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(enumType) &&
+                !enumType.EnclosingTypeArguments.IsDefaultOrEmpty {
                 return (
                     GetMetadataTypeName(enumType.Definition ?? enumType) + this.BuildArgumentList(
                         enumType.EnclosingTypeArguments
@@ -2372,20 +2378,24 @@ internal class CustomAttributeEncoder {
                     this.CompilationAssemblyName()
                 )
             }
-            case structSymbol is StructSymbol when structSymbol.ClrType == nil {
+            case structSymbol is StructSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(structSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
-            case interfaceSymbol is InterfaceSymbol when interfaceSymbol.ClrType == nil {
+            case interfaceSymbol is InterfaceSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
+                interfaceSymbol
+            ) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
-            case enumSymbol is EnumSymbol when enumSymbol.ClrType == nil {
+            case enumSymbol is EnumSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(enumSymbol) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
-            case delegateTypeSymbol is DelegateTypeSymbol when delegateTypeSymbol.ClrType == nil {
+            case delegateTypeSymbol is DelegateTypeSymbol when EmitMetadataHelpers.IsSameCompilationUserAggregate(
+                delegateTypeSymbol
+            ) {
                 return (GetMetadataTypeName(type), this.CompilationAssemblyName())
             }
         }
-        if type.ClrType is {} clrType {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
             return (
                 clrType.FullName ?? clrType.Name,
                 clrType.Assembly.FullName ?? clrType.Assembly.GetName().Name ?? this.CompilationAssemblyName()
@@ -2992,7 +3002,7 @@ internal class CustomAttributeEncoder {
             for field in enumDef.Fields {
                 if (field.Flags & FieldAttributes.Static) == 0 && field.Name == "value__" {
                     let underlying = MetadataModifiers.Strip(field.FieldType)
-                    if underlying.ClrType is {} directClr {
+                    if MetadataTypeSymbolQueries.TryGetLegacyClrType(underlying, out var directClr) {
                         underlyingClr = directClr
                         return true
                     }
@@ -3017,7 +3027,7 @@ internal class CustomAttributeEncoder {
 
         private func TryGetAttributeEffectiveClrType(type TypeSymbol?, @NotNullWhen(true) out clr Type?) bool {
             let unwrapped = UnwrapAttributeReferenceNullability(type)
-            if unwrapped?.ClrType is {} direct {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var direct) {
                 clr = direct
                 return true
             }
@@ -3064,7 +3074,10 @@ internal class CustomAttributeEncoder {
                 writeType = declared
                 return true
             }
-            if unwrapped is EnumSymbol sourceEnum && sourceEnum.UnderlyingType.ClrType is {} underlying {
+            if unwrapped is EnumSymbol sourceEnum && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                sourceEnum.UnderlyingType,
+                out var underlying
+            ) {
                 writeType = underlying
                 return true
             }
@@ -3278,13 +3291,20 @@ internal class CustomAttributeEncoder {
             }
             let unwrappedSupplied = UnwrapAttributeReferenceNullability(memberArgument.Type)
             let unwrappedDeclared = UnwrapAttributeReferenceNullability(declaredMemberType)
-            if unwrappedSupplied is EnumSymbol ||
-                unwrappedDeclared is EnumSymbol ||
-                TryGetHandleBackedEnumDefinition(unwrappedSupplied, out _) ||
-                TryGetHandleBackedEnumDefinition(unwrappedDeclared, out _) ||
-                unwrappedSupplied?.ClrType is not{} suppliedClr ||
-                suppliedClr.IsEnumSafe() || !NumericWideningLattice.IsNumericPrimitive(suppliedClr.FullName) ||
+            if EmitMetadataHelpers.IsEnumType(unwrappedSupplied) || EmitMetadataHelpers.IsEnumType(unwrappedDeclared) ||
                 writeType.IsEnumSafe() {
+                return false
+            }
+            var suppliedClr Type? = nil
+            if MethodBodyHandleQueries.TryGetNumericSpecialType(unwrappedSupplied, out var suppliedSpecial) &&
+                MethodBodyHandleQueries.TryGetHostNumericType(suppliedSpecial, out var hostNumeric) {
+                suppliedClr = hostNumeric
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrappedSupplied, out var legacySuppliedClr) {
+                suppliedClr = legacySuppliedClr
+            }
+            if suppliedClr == nil || suppliedClr.IsEnumSafe() || !NumericWideningLattice.IsNumericPrimitive(
+                suppliedClr.FullName
+            ) {
                 return false
             }
             let normalizedSource = NormalizeWellKnownType(suppliedClr)!!
@@ -3378,7 +3398,21 @@ internal class CustomAttributeEncoder {
                     return true
                 }
                 if current.ImportedBaseType is {} importedBaseType {
-                    if importedBaseType.ClrType is {} importedBaseClr &&
+                    if MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBaseType, out var baseDef, out _) &&
+                        owner.GetOrCreateMetadataAttributeEncoder(baseDef.Module.Set).TryResolveImportedNamedMember(
+                        importedBaseType,
+                        emittedName,
+                        out memberType,
+                        out isProperty,
+                        out metadataName
+                    ) {
+                        if !TryGetAttributeParameterWriteType(memberType, out writeType) {
+                            hasInvalidMemberType = true
+                            return false
+                        }
+                        return true
+                    }
+                    if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBaseType, out var importedBaseClr) &&
                         TryResolveNamedMember(importedBaseClr, argument, out var clrMember, out metadataName) {
                         if clrMember is PropertyInfo clrProperty {
                             isProperty = true
@@ -3388,24 +3422,6 @@ internal class CustomAttributeEncoder {
                             isProperty = false
                             memberType = MemberLookup.GetClrFieldTypeSymbol(importedBaseType, clrField)
                         }
-                        if !TryGetAttributeParameterWriteType(memberType, out writeType) {
-                            hasInvalidMemberType = true
-                            return false
-                        }
-                        return true
-                    }
-                    if importedBaseType.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
-                        importedBaseType,
-                        out var baseDef,
-                        out _
-                    ) &&
-                        owner.GetOrCreateMetadataAttributeEncoder(baseDef.Module.Set).TryResolveImportedNamedMember(
-                        importedBaseType,
-                        emittedName,
-                        out memberType,
-                        out isProperty,
-                        out metadataName
-                    ) {
                         if !TryGetAttributeParameterWriteType(memberType, out writeType) {
                             hasInvalidMemberType = true
                             return false
@@ -3939,7 +3955,7 @@ internal class CustomAttributeEncoder {
                 return AttributeArgumentConversionKind.NotApplicable
             }
             if unwrappedSupplied != nil {
-                let suppliedClr = unwrappedSupplied.ClrType
+                let suppliedClr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(unwrappedSupplied)
                 let suppliedHasMdEnum = TryGetHandleBackedEnumDefinition(unwrappedSupplied, out _)
                 let suppliedIsEnum = suppliedHasMdEnum || (suppliedClr != nil && suppliedClr.IsEnumSafe())
                 let paramIsEnum = paramType.IsEnumSafe()
@@ -3961,7 +3977,7 @@ internal class CustomAttributeEncoder {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
                 let suppliedElementType = GetOneDimensionalArrayElementType(unwrappedSupplied)
-                let suppliedElementClr = suppliedElementType?.ClrType
+                let suppliedElementClr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(suppliedElementType)
                 let suppliedElementHasMdEnum = TryGetHandleBackedEnumDefinition(suppliedElementType, out _)
                 let suppliedElementIsEnum = suppliedElementHasMdEnum ||
                     (suppliedElementClr != nil && suppliedElementClr.IsEnumSafe())
@@ -4264,7 +4280,7 @@ internal class CustomAttributeEncoder {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case mdArray is MetadataArrayTypeSymbol when mdArray.IsVector: mdArray.ElementType
-            case imp is ImportedTypeSymbol when imp.ClrType is {IsSZArray: true} szClr &&
+            case imp is ImportedTypeSymbol when imp.Type is {IsSZArray: true} szClr &&
                 szClr.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
                 elemClr,
                 NullabilityFreeReason.TypeStructure
@@ -4477,9 +4493,7 @@ internal class CustomAttributeEncoder {
             if supplied == nil || supplied is Type || supplied is TypeSymbol {
                 return true
             }
-            if unwrappedType is EnumSymbol ||
-                TryGetHandleBackedEnumDefinition(unwrappedType, out _) ||
-                unwrappedType?.ClrType?.IsEnumSafe() == true {
+            if EmitMetadataHelpers.IsEnumType(unwrappedType) {
                 return TryGetAttributeParameterWriteType(unwrappedType, out _) &&
                     IsValidBoxedAttributeValue(supplied, nil)
             }

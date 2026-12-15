@@ -1040,8 +1040,9 @@ internal class UserTokenResolver {
         if ReflectionMetadataEmitter.IsUserGenericTypeReference(containingType) {
             return this.GetUserStructFieldRef(containingType, field)
         }
-        if !this.cache.StructFieldDefs.TryGetValue(field, out var fieldHandle) && containingType.ClrType != nil {
-            let importedField FieldInfo? = containingType.ClrType.GetField(
+        if !this.cache.StructFieldDefs.TryGetValue(field, out var fieldHandle) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
+            let importedField FieldInfo? = containingClr.GetField(
                 field.Name,
                 BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
             )
@@ -1317,9 +1318,10 @@ internal class UserTokenResolver {
                 method = definition.DataDeconstruct
             }
         }
-        if !this.cache.MethodHandles.TryGetValue(method, out var openDef) && containingType.ClrType != nil {
+        if !this.cache.MethodHandles.TryGetValue(method, out var openDef) &&
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
             let importedMethod MethodInfo? = ReflectionMetadataEmitter.FindImportedMethod(
-                containingType.ClrType,
+                containingClr,
                 method,
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
             )
@@ -1397,9 +1399,9 @@ internal class UserTokenResolver {
     internal func ResolveUserStaticMethodToken(containingType StructSymbol, method FunctionSymbol) EntityHandle {
         if !this.cache.MethodHandles.TryGetValue(method, out var openDef) &&
             !this.cache.FunctionHandles.TryGetValue(method, out openDef) {
-            if containingType.ClrType != nil {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
                 let importedMethod MethodInfo? = ReflectionMetadataEmitter.FindImportedMethod(
-                    containingType.ClrType,
+                    containingClr,
                     method,
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
                 )
@@ -1607,7 +1609,7 @@ internal class UserTokenResolver {
                     }
                 }
             }
-            if containingType.ClrType != nil {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
                 let bindingFlags = (
                     if property.IsStatic {
                         BindingFlags.Static
@@ -1617,10 +1619,7 @@ internal class UserTokenResolver {
                 ) | BindingFlags.Public | BindingFlags.NonPublic
                 // ADR-0187: an overloaded indexer shares its `Item` name with
                 // its siblings, so match the index-parameter list as well.
-                let importedProperty = containingType
-                    .ClrType
-                    .GetProperties(bindingFlags)
-                    .FirstOrDefault(
+                let importedProperty = containingClr.GetProperties(bindingFlags).FirstOrDefault(
                     (candidate PropertyInfo) -> candidate.Name == defProp.Name &&
                         IndexParametersMatch(
                         candidate.GetIndexParameters(),
@@ -2212,7 +2211,7 @@ internal class UserTokenResolver {
         if ReflectionMetadataEmitter.IsUserGenericTypeReference(structType) {
             return this.GetUserStructTypeSpec(structType)
         }
-        if structType.ClrType != nil {
+        if MetadataTypeSymbolQueries.IsImportedAggregate(structType) {
             return this.memberRefs.GetElementTypeToken(structType)
         }
         return this.cache.StructTypeDefs[structType]
@@ -2302,7 +2301,12 @@ internal class UserTokenResolver {
         // the historical IL byte-identical.
         return typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
             (
-            substituted.ClrType is {} substitutedClr && !ClrTypeUtilities.AreSame(substitutedClr, property.PropertyType)
+            MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
+                !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, property.PropertyType)
+        ) ||
+            (
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
+                !ClrTypeUtilities.AreSame(substitutedClr, property.PropertyType)
         )
     }
 
@@ -2382,7 +2386,14 @@ internal class UserTokenResolver {
         // `Dictionary[int32, V]`); see the property variant above for the
         // rationale.
         return typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
-            (substituted.ClrType is {} substitutedClr && !ClrTypeUtilities.AreSame(substitutedClr, method.ReturnType))
+            (
+            MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
+                !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, method.ReturnType)
+        ) ||
+            (
+            MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
+                !ClrTypeUtilities.AreSame(substitutedClr, method.ReturnType)
+        )
     }
 
     /// Issue #903: when a generic imported (extension) call — e.g. a LINQ
@@ -2656,7 +2667,11 @@ internal class UserTokenResolver {
                 if actual is ArrayTypeSymbol aArrEnum {
                     return TryUnify(fseqAny.ElementType, aArrEnum.ElementType, tp, out inferred)
                 }
-                if actual?.ClrType is {} actualClrSeq {
+                if EmitMetadataHelpers.TryGetHandleBackedSequenceElementType(actual, out var mdSeqElem) &&
+                    TryUnify(fseqAny.ElementType, mdSeqElem, tp, out inferred) {
+                    return true
+                }
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(actual, out var actualClrSeq) {
                     let openIEnumerable = typeof(System.Collections.Generic.IEnumerable[_])
                     var matched Type? = nil
                     if actualClrSeq.IsArray {
@@ -2691,26 +2706,32 @@ internal class UserTokenResolver {
             // Issue #814: mirror of the synchronous sequence-vs-enumerable
             // unification above for `async sequence[T]` receivers against
             // any CLR generic implementing `IAsyncEnumerable<T>`.
-            if formal is AsyncSequenceTypeSymbol faseqAny && actual?.ClrType is {} actualClrAseq {
-                let openIAsync = typeof(System.Collections.Generic.IAsyncEnumerable[_])
-                var matched Type? = nil
-                if actualClrAseq.IsGenericType && actualClrAseq.GetGenericTypeDefinition() == openIAsync {
-                    matched = actualClrAseq
-                } else {
-                    for iface in actualClrAseq.GetInterfaces() {
-                        if iface.IsGenericType && iface.GetGenericTypeDefinition() == openIAsync {
-                            matched = iface
-                            break
+            if formal is AsyncSequenceTypeSymbol faseqAny {
+                if EmitMetadataHelpers.TryGetHandleBackedAsyncSequenceElementType(actual, out var mdAsyncElem) &&
+                    TryUnify(faseqAny.ElementType, mdAsyncElem, tp, out inferred) {
+                    return true
+                }
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(actual, out var actualClrAseq) {
+                    let openIAsync = typeof(System.Collections.Generic.IAsyncEnumerable[_])
+                    var matched Type? = nil
+                    if actualClrAseq.IsGenericType && actualClrAseq.GetGenericTypeDefinition() == openIAsync {
+                        matched = actualClrAseq
+                    } else {
+                        for iface in actualClrAseq.GetInterfaces() {
+                            if iface.IsGenericType && iface.GetGenericTypeDefinition() == openIAsync {
+                                matched = iface
+                                break
+                            }
                         }
                     }
-                }
-                if matched != nil {
-                    let elementSym = TypeSymbol.FromClrTypeWithoutNullability(
-                        matched.GetGenericArguments()[0],
-                        NullabilityFreeReason.TypeStructure
-                    )
-                    if TryUnify(faseqAny.ElementType, elementSym, tp, out inferred) {
-                        return true
+                    if matched != nil {
+                        let elementSym = TypeSymbol.FromClrTypeWithoutNullability(
+                            matched.GetGenericArguments()[0],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                        if TryUnify(faseqAny.ElementType, elementSym, tp, out inferred) {
+                            return true
+                        }
                     }
                 }
             }
@@ -2735,7 +2756,10 @@ internal class UserTokenResolver {
                 var actualElements = default(ImmutableArray[TypeSymbol])
                 if actual is TupleTypeSymbol atup && ftup.ElementTypes.Length == atup.ElementTypes.Length {
                     actualElements = atup.ElementTypes
-                } else if actual?.ClrType is {} actualClr &&
+                } else if EmitMetadataHelpers.TryGetHandleBackedValueTupleElements(actual, out var mdTupleElems) &&
+                    mdTupleElems.Length == ftup.ElementTypes.Length {
+                    actualElements = mdTupleElems
+                } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(actual, out var actualClr) &&
                     actualClr.IsGenericType &&
                     IsValueTupleOpenDefinition(actualClr.GetGenericTypeDefinition()) &&
                     actualClr.GenericTypeArguments.Length == ftup.ElementTypes.Length {
@@ -2767,11 +2791,26 @@ internal class UserTokenResolver {
             // generic-method-spec construction can recover `T` from a
             // slice argument when the type parameter only appears in an
             // interface-typed formal parameter (no `T` in the return).
+            if formal is ConstructedMetadataTypeSymbol formalMd &&
+                formalMd.Definition.Kinds.IsInterface &&
+                formalMd.TypeArguments.Length == 1 &&
+                EmitMetadataHelpers.IsAuthenticatedArrayVectorGenericInterface(formalMd.Definition) {
+                let actualElem TypeSymbol? = switch actual {
+                    case s is SliceTypeSymbol: s.ElementType
+                    case a is ArrayTypeSymbol: a.ElementType
+                    case mdArr is MetadataArrayTypeSymbol when mdArr.IsVector: mdArr.ElementType
+                    default: default(TypeSymbol?)
+                }
+                if actualElem != nil && TryUnify(formalMd.TypeArguments[0], actualElem, tp, out inferred) {
+                    return true
+                }
+            }
             if formal is ImportedTypeSymbol formalImported &&
-                formalImported.ClrType is {IsInterface: true, IsGenericType: true} formalIface &&
+                formalImported.Type is {IsInterface: true, IsGenericType: true} formalIface &&
                 !formalImported.TypeArguments.IsDefaultOrEmpty &&
                 (actual is SliceTypeSymbol || actual is ArrayTypeSymbol) &&
-                actual?.ClrType is {IsArray: true} actualClrArray {
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(actual, out var actualClrArray) &&
+                actualClrArray.IsArray {
                 var matched Type? = nil
                 for iface in actualClrArray.GetInterfaces() {
                     if iface.IsGenericType && ClrTypeUtilities.AreSame(
@@ -2855,6 +2894,7 @@ internal class UserTokenResolver {
                 return true
             }
             if type is ConstructedMetadataTypeSymbol constructed &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclModule(constructed.Definition.Module) &&
                 constructed.Definition.Namespace == "System" &&
                 (
                 constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
@@ -2867,7 +2907,7 @@ internal class UserTokenResolver {
             // Its CLR generic arguments are already laid out as
             // [parameter types..., return type] for `Func` and
             // [parameter types...] for `Action`, matching the native slot order.
-            let clr Type? = type?.ClrType
+            let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
             if clr != nil && clr.IsGenericType && IsFuncOrActionDefinition(clr.GetGenericTypeDefinition()) {
                 slots = GetGenericTypeArguments(type)
                 return !slots.IsDefaultOrEmpty
@@ -2923,7 +2963,7 @@ internal class UserTokenResolver {
             // Recover them by inspecting `ClrType.GenericTypeArguments` so
             // structural unification still succeeds for `List[int32]` /
             // `Dictionary[string, int32]` actual arguments.
-            let clr Type? = type?.ClrType
+            let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
             if clr != nil && clr.IsGenericType && !clr.IsGenericTypeDefinition {
                 let clrArgs = clr.GenericTypeArguments
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
@@ -3034,7 +3074,10 @@ internal class UserTokenResolver {
                 }
                 return IndexParameterTypeMatches(clrParameterType, nullableUnderlying, declaringTypeParameters)
             }
-            if parameterType.ClrType is {} parameterClrType {
+            if MetadataSymbolEmitter.IsHandleBackedImportedType(parameterType) {
+                return ReflectionMetadataEmitter.MetadataMatchesReflectionType(parameterType, clrParameterType)
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(parameterType, out var parameterClrType) {
                 return ClrTypeUtilities.AreSame(clrParameterType, parameterClrType)
             }
             switch parameterType {
