@@ -18,6 +18,7 @@ internal shared class MetadataTypeSymbolQueries {
     BindingFlags.NonPublic |
     BindingFlags.Static |
     BindingFlags.FlattenHierarchy
+    internal const MaxExactProjectionDepth int32 = 512
 
     /// Unwraps custom modifiers, lazy nullability annotations, platform wrappers,
     /// and reference-type nullable wrappers while keeping value-type `Nullable<V>` intact.
@@ -434,6 +435,789 @@ internal shared class MetadataTypeSymbolQueries {
         return clrType != nil
     }
 
+    /// Zero-allocation check for whether [`type`](paramref) or any nested composite/symbolic
+    /// argument reaches a handle-backed metadata symbol.
+    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool {
+        var branchVisits = 0
+        var visited HashSet[TypeSymbol]? = nil
+        return ContainsHandleBackedSymbolCore(type, depth: 0, &branchVisits, &visited)
+    }
+
+    private func ContainsHandleBackedSymbolCore(
+        type TypeSymbol?,
+        depth int32,
+        ref branchVisits int32,
+        ref visited HashSet[TypeSymbol]?
+    ) bool {
+        var current = type
+        var steps = depth
+        while current != nil && steps < MaxExactProjectionDepth {
+            if current is MetadataTypeSymbol ||
+                current is ConstructedMetadataTypeSymbol ||
+                current is MetadataArrayTypeSymbol ||
+                current is MetadataFunctionPointerTypeSymbol ||
+                (current is TypeParameterSymbol tp && tp.OwnerImageSet != nil) {
+                return true
+            }
+            if visited != nil && !visited.Add(current) {
+                return false
+            }
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                steps++
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                steps++
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                steps++
+                continue
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                current = nullableUnderlying
+                steps++
+                continue
+            }
+            if current is SliceTypeSymbol slice {
+                current = slice.ElementType
+                steps++
+                continue
+            }
+            if current is ArrayTypeSymbol arr {
+                current = arr.ElementType
+                steps++
+                continue
+            }
+            if current is RectangularArrayTypeSymbol rect {
+                current = rect.ElementType
+                steps++
+                continue
+            }
+            if current is PointerTypeSymbol ptr {
+                current = ptr.PointeeType
+                steps++
+                continue
+            }
+            if current is ByRefTypeSymbol byRef {
+                current = byRef.PointeeType
+                steps++
+                continue
+            }
+            if current is SequenceTypeSymbol seq {
+                current = seq.ElementType
+                steps++
+                continue
+            }
+            if current is AsyncSequenceTypeSymbol aseq {
+                current = aseq.ElementType
+                steps++
+                continue
+            }
+            if current is ChannelTypeSymbol ch {
+                current = ch.ElementType
+                steps++
+                continue
+            }
+            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+                if imp.TypeArguments.Length == 1 {
+                    current = imp.TypeArguments[0]
+                    steps++
+                    continue
+                }
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
+                let nextDepth = steps + 1
+                for arg in imp.TypeArguments {
+                    if ContainsHandleBackedSymbolCore(arg, nextDepth, &branchVisits, &visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is MapTypeSymbol map_ {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
+                let nextDepth = steps + 1
+                return ContainsHandleBackedSymbolCore(map_.KeyType, nextDepth, &branchVisits, &visited) ||
+                    ContainsHandleBackedSymbolCore(map_.ValueType, nextDepth, &branchVisits, &visited)
+            }
+            if current is TupleTypeSymbol tuple {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
+                let nextDepth = steps + 1
+                for elem in tuple.ElementTypes {
+                    if ContainsHandleBackedSymbolCore(elem, nextDepth, &branchVisits, &visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is FunctionTypeSymbol fn {
+                branchVisits++
+                if visited == nil && branchVisits > 16 {
+                    let set = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    set.Add(current)
+                    visited = set
+                }
+                let nextDepth = steps + 1
+                if ContainsHandleBackedSymbolCore(fn.ReturnType, nextDepth, &branchVisits, &visited) {
+                    return true
+                }
+                for p in fn.ParameterTypes {
+                    if ContainsHandleBackedSymbolCore(p, nextDepth, &branchVisits, &visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            return false
+        }
+        // Fail closed on depth exhaustion: an unexamined tail may contain a handle-backed symbol,
+        // so callers must not trust cached legacy backing for deeply wrapped composites.
+        return current != nil
+    }
+
+    /// Recursively resolves an exact, shape-preserving reflection (cref:Type) for [`type`](paramref)
+    /// in [`references`](paramref)'s load context without EVER substituting placeholder erasures (`object`/`int`).
+    /// Preserves `Nullable<V>`, tuples (`ValueTuple<...>`), maps (`Dictionary<,>`), sequences, channels,
+    /// function types, arrays, pointers, by-refs, and constructed metadata/imported generics.
+    /// Returns `false` if [`type`](paramref) or any nested component is a same-compilation user type,
+    /// an open type parameter, or otherwise lacks an exact reflection projection.
+    internal func TryGetExactReflectionType(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, Type?]? = nil
+        var hitDepthLimit = false
+        return TryGetExactReflectionTypeCore(type, references, depth: 0, &visits, &memo, &hitDepthLimit, out clrType)
+    }
+
+    private func TryGetExactReflectionTypeCore(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        if type == nil {
+            return false
+        }
+        if depth >= MaxExactProjectionDepth {
+            hitDepthLimit = true
+            return false
+        }
+        let current = UnwrapModifiersAndPlatform(type)
+        if current == nil {
+            return false
+        }
+        if memo != nil && memo.TryGetValue(current, out var cached) {
+            clrType = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, Type?](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = TryGetExactReflectionTypeUncached(
+            current,
+            references,
+            depth,
+            &visits,
+            &memo,
+            &subHitDepthLimit,
+            out clrType
+        )
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[current] = clrType
+            } else if !subHitDepthLimit {
+                activeMemo[current] = nil
+            }
+        }
+        return ok
+    }
+
+    private func TryGetExactReflectionTypeUncached(
+        current TypeSymbol,
+        references ReferenceResolver?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
+            if !TryGetExactReflectionTypeCore(
+                nullableUnderlying,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var innerClr
+            ) {
+                return false
+            }
+            if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
+                return false
+            }
+            try {
+                clrType = nullableOpen.MakeGenericType(innerClr)
+                return true
+            } catch (ArgumentException) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ImportedTypeSymbol imp &&
+            imp.OpenDefinition is {} impOpenDef &&
+            !imp.TypeArguments.IsDefaultOrEmpty {
+            let openMapped = MapToReferencesPreservingArrayShape(impOpenDef, references)
+            let args = [imp.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                if !TryGetExactReflectionTypeCore(
+                    imp.TypeArguments[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var argClr
+                ) {
+                    return false
+                }
+                args[i] = argClr
+            }
+            try {
+                clrType = openMapped.MakeGenericType(args)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ImportedTypeSymbol impArr &&
+            impArr.ClrType is {IsArray: true} impArrClr &&
+            !impArr.TypeArguments.IsDefaultOrEmpty &&
+            impArr.TypeArguments.Length == 1 {
+            if !TryGetExactReflectionTypeCore(
+                impArr.TypeArguments[0],
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
+                return false
+            }
+            try {
+                clrType = if impArrClr.IsSZArray {
+                    elemClr.MakeArrayType()
+                } else {
+                    elemClr.MakeArrayType(impArrClr.GetArrayRank())
+                }
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is MetadataTypeSymbol metadataType {
+            return TryResolveMetadataDefinitionReflectionType(metadataType, references, out clrType)
+        }
+        if current is ConstructedMetadataTypeSymbol constructed {
+            if !TryResolveMetadataDefinitionReflectionType(constructed.Definition, references, out var openClr) ||
+                !openClr.IsGenericTypeDefinition {
+                return false
+            }
+            let args = [constructed.TypeArguments.Length]Type
+            for var i = 0; i < args.Length; i++ {
+                if !TryGetExactReflectionTypeCore(
+                    constructed.TypeArguments[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var argClr
+                ) {
+                    return false
+                }
+                args[i] = argClr
+            }
+            try {
+                clrType = openClr.MakeGenericType(args)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is TupleTypeSymbol tuple {
+            let elemTypes = tuple.ElementTypes
+            if elemTypes.IsDefaultOrEmpty {
+                return false
+            }
+            let elemClrs = [elemTypes.Length]Type
+            for var i = 0; i < elemTypes.Length; i++ {
+                if !TryGetExactReflectionTypeCore(
+                    elemTypes[i],
+                    references,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var elemClr
+                ) {
+                    return false
+                }
+                elemClrs[i] = elemClr
+            }
+            return TryBuildExactValueTupleChain(elemClrs, startIndex: 0, references, out clrType)
+        }
+        if current is MapTypeSymbol map_ {
+            if !TryGetExactReflectionTypeCore(
+                map_.KeyType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var keyClr
+            ) ||
+                !TryGetExactReflectionTypeCore(
+                map_.ValueType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var valClr
+            ) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.Dictionary`2",
+                typeof(Dictionary[_, _]),
+                []Type{keyClr, valClr},
+                references,
+                out clrType
+            )
+        }
+        if current is SequenceTypeSymbol seq {
+            if !TryGetExactReflectionTypeCore(
+                seq.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var seqElem
+            ) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.IEnumerable`1",
+                typeof(IEnumerable[_]),
+                []Type{seqElem},
+                references,
+                out clrType
+            )
+        }
+        if current is AsyncSequenceTypeSymbol aseq {
+            if !TryGetExactReflectionTypeCore(
+                aseq.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var aseqElem
+            ) {
+                return false
+            }
+            return TryMakeExactGeneric(
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                typeof(System.Collections.Generic.IAsyncEnumerable[_]),
+                []Type{aseqElem},
+                references,
+                out clrType
+            )
+        }
+        if current is ChannelTypeSymbol ch {
+            if !TryGetExactReflectionTypeCore(
+                ch.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var chElem
+            ) {
+                return false
+            }
+            let openHost = ChannelTypeSymbol.OpenClrDefinition(ch.Direction)
+            return TryMakeExactGeneric(
+                openHost.FullName ?? string.Empty,
+                openHost,
+                []Type{chElem},
+                references,
+                out clrType
+            )
+        }
+        if current is FunctionTypeSymbol fn {
+            return TryBuildExactFunctionReflectionType(
+                fn,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out clrType
+            )
+        }
+        if current is MetadataArrayTypeSymbol metadataArray {
+            if !TryGetExactReflectionTypeCore(
+                metadataArray.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
+                return false
+            }
+            try {
+                clrType = if metadataArray.IsVector {
+                    elemClr.MakeArrayType()
+                } else {
+                    elemClr.MakeArrayType(1)
+                }
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is RectangularArrayTypeSymbol rectArray {
+            if !TryGetExactReflectionTypeCore(
+                rectArray.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType(rectArray.Rank)
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is SliceTypeSymbol sliceType {
+            if !TryGetExactReflectionTypeCore(
+                sliceType.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ArrayTypeSymbol arrayType {
+            if !TryGetExactReflectionTypeCore(
+                arrayType.ElementType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var elemClr
+            ) {
+                return false
+            }
+            try {
+                clrType = elemClr.MakeArrayType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is PointerTypeSymbol pointerType {
+            if !TryGetExactReflectionTypeCore(
+                pointerType.PointeeType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pointeeClr
+            ) {
+                return false
+            }
+            try {
+                clrType = pointeeClr.MakePointerType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        if current is ByRefTypeSymbol byRefType {
+            if !TryGetExactReflectionTypeCore(
+                byRefType.PointeeType,
+                references,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pointeeClr
+            ) {
+                return false
+            }
+            try {
+                clrType = pointeeClr.MakeByRefType()
+                return true
+            } catch (Exception) {
+                clrType = nil
+                return false
+            }
+        }
+        // Only trust cached reflection backing for leaf symbols after all composite/symbolic arms above.
+        if current.ClrType is {} existing {
+            if TypeSymbol.ContainsTypeParameter(current) || TypeSymbol.ContainsSameCompilationUserType(current) {
+                return false
+            }
+            clrType = MapToReferencesPreservingArrayShape(existing, references)
+            return true
+        }
+        return false
+    }
+
+    private func TryMakeExactGeneric(
+        fullName string,
+        hostFallback Type,
+        args[]Type,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out result Type?
+    ) bool {
+        result = nil
+        var openType Type? = nil
+        if references != nil && !string.IsNullOrEmpty(fullName) && references.TryResolveType(
+            fullName,
+            requireExternalVisibility: false,
+            out var resolvedOpen
+        ) {
+            openType = resolvedOpen
+        }
+        openType ??= hostFallback
+        try {
+            result = openType.MakeGenericType(args)
+            return true
+        } catch (Exception) {
+            result = nil
+            return false
+        }
+    }
+
+    private func TryBuildExactValueTupleChain(
+        elements[]Type,
+        startIndex int32,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out tupleClr Type?
+    ) bool {
+        tupleClr = nil
+        let remaining = elements.Length - startIndex
+        if remaining <= 0 {
+            return false
+        }
+        if remaining <= 7 {
+            let openName = "System.ValueTuple`" + remaining.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            var openVt Type? = nil
+            if references != nil && references.TryResolveType(
+                openName,
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
+                openVt = resolved
+            } else {
+                openVt = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
+            }
+            if openVt == nil {
+                return false
+            }
+            let slice = [remaining]Type
+            for var i = 0; i < remaining; i++ {
+                slice[i] = elements[startIndex + i]
+            }
+            try {
+                tupleClr = openVt.MakeGenericType(slice)
+                return true
+            } catch (Exception) {
+                return false
+            }
+        }
+        if !TryBuildExactValueTupleChain(elements, startIndex + 7, references, out var restClr) || restClr == nil {
+            return false
+        }
+        var openVt8 Type? = nil
+        if references != nil && references.TryResolveType(
+            "System.ValueTuple`8",
+            requireExternalVisibility: false,
+            out var resolved8
+        ) {
+            openVt8 = resolved8
+        } else {
+            openVt8 = typeof(object).Assembly.GetType("System.ValueTuple`8", throwOnError: false, ignoreCase: false)
+        }
+        if openVt8 == nil {
+            return false
+        }
+        let args = [8]Type
+        for var i = 0; i < 7; i++ {
+            args[i] = elements[startIndex + i]
+        }
+        args[7] = restClr
+        try {
+            tupleClr = openVt8.MakeGenericType(args)
+            return true
+        } catch (Exception) {
+            return false
+        }
+    }
+
+    private func TryBuildExactFunctionReflectionType(
+        fn FunctionTypeSymbol,
+        references ReferenceResolver?,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
+        let isVoid = fn.ReturnType == TypeSymbol.Void
+        let paramCount = fn.ParameterTypes.Length
+        if paramCount > 16 {
+            return false
+        }
+        if isVoid && paramCount == 0 {
+            if references != nil && references.TryResolveType(
+                "System.Action",
+                requireExternalVisibility: false,
+                out var actionClr
+            ) {
+                clrType = actionClr
+                return true
+            }
+            clrType = typeof(Action)
+            return true
+        }
+        let totalArgs = if isVoid {
+            paramCount
+        } else {
+            paramCount + 1
+        }
+        let openName = if isVoid {
+            "System.Action`$totalArgs"
+        } else {
+            "System.Func`$totalArgs"
+        }
+        var openDef Type? = nil
+        if references != nil && references.TryResolveType(
+            openName,
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
+            openDef = resolved
+        } else {
+            openDef = typeof(object).Assembly.GetType(openName, throwOnError: false, ignoreCase: false)
+        }
+        if openDef == nil {
+            return false
+        }
+        let args = [totalArgs]Type
+        for var i = 0; i < paramCount; i++ {
+            if !TryGetExactReflectionTypeCore(
+                fn.ParameterTypes[i],
+                references,
+                depth,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var pClr
+            ) {
+                return false
+            }
+            args[i] = pClr
+        }
+        if !isVoid {
+            if !TryGetExactReflectionTypeCore(
+                fn.ReturnType,
+                references,
+                depth,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var rClr
+            ) {
+                return false
+            }
+            args[paramCount] = rClr
+        }
+        try {
+            clrType = openDef.MakeGenericType(args)
+            return true
+        } catch (Exception) {
+            clrType = nil
+            return false
+        }
+    }
+
     /// Resolves a reflection (cref:Type) for [`type`](paramref), bridging handle-backed symbols by declaring module MVID.
     internal func TryGetReflectionType(
         type TypeSymbol?,
@@ -441,22 +1225,100 @@ internal shared class MetadataTypeSymbolQueries {
         @NotNullWhen(true) out clrType Type?,
         allowSymbolicErasure bool = false
     ) bool {
+        var visits = 0
+        var memo Dictionary[TypeSymbol, Type?]? = nil
+        var hitDepthLimit = false
+        return TryGetReflectionTypeCore(
+            type,
+            references,
+            allowSymbolicErasure,
+            depth: 0,
+            &visits,
+            &memo,
+            &hitDepthLimit,
+            out clrType
+        )
+    }
+
+    private func TryGetReflectionTypeCore(
+        type TypeSymbol?,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if type == nil {
-            clrType = nil
+            return false
+        }
+        if depth >= MaxExactProjectionDepth {
+            hitDepthLimit = true
             return false
         }
         let current = UnwrapModifiersAndPlatform(type)
         if current == nil {
-            clrType = nil
             return false
         }
+        if memo != nil && memo.TryGetValue(current, out var cached) {
+            clrType = cached
+            return cached != nil
+        }
+        visits++
+        if memo == nil && visits > 16 {
+            memo = Dictionary[TypeSymbol, Type?](ReferenceEqualityComparer.Instance)
+        }
+        var subHitDepthLimit = false
+        let ok = TryGetReflectionTypeUncached(
+            current,
+            references,
+            allowSymbolicErasure,
+            depth,
+            &visits,
+            &memo,
+            &subHitDepthLimit,
+            out clrType
+        )
+        if subHitDepthLimit {
+            hitDepthLimit = true
+        }
+        if memo is {} activeMemo {
+            if ok {
+                activeMemo[current] = clrType
+            } else if !subHitDepthLimit {
+                activeMemo[current] = nil
+            }
+        }
+        return ok
+    }
+
+    private func TryGetReflectionTypeUncached(
+        current TypeSymbol,
+        references ReferenceResolver?,
+        allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
+        @NotNullWhen(true) out clrType Type?
+    ) bool {
+        clrType = nil
         if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) && IsValueType(nullableUnderlying) {
-            if !TryGetReflectionType(nullableUnderlying, references, out var innerClr, allowSymbolicErasure) {
-                clrType = nil
+            if !TryGetReflectionTypeCore(
+                nullableUnderlying,
+                references,
+                allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
+                out var innerClr
+            ) {
                 return false
             }
             if !TryResolveNullableOpenReflectionType(references, out var nullableOpen) {
-                clrType = nil
                 return false
             }
             let mapped = MapToReferencesPreservingArrayShape(innerClr, references)
@@ -478,7 +1340,6 @@ internal shared class MetadataTypeSymbolQueries {
         if current is ConstructedMetadataTypeSymbol constructed {
             if !TryResolveMetadataDefinitionReflectionType(constructed.Definition, references, out var openClr) ||
                 !openClr.IsGenericTypeDefinition {
-                clrType = nil
                 return false
             }
             let openParams = openClr.GetGenericArguments()
@@ -494,11 +1355,14 @@ internal shared class MetadataTypeSymbolQueries {
                     constructed.TypeArguments[i],
                     references,
                     allowSymbolicErasure,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
                     out var argClr,
                     out var erasedToPlaceholder,
                     openParam
                 ) {
-                    clrType = nil
                     return false
                 }
                 usedPlaceholder |= erasedToPlaceholder
@@ -524,9 +1388,12 @@ internal shared class MetadataTypeSymbolQueries {
                 metadataArray.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -546,9 +1413,12 @@ internal shared class MetadataTypeSymbolQueries {
                 rectArray.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -564,9 +1434,12 @@ internal shared class MetadataTypeSymbolQueries {
                 sliceType.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -582,9 +1455,12 @@ internal shared class MetadataTypeSymbolQueries {
                 arrayType.ElementType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var elemClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -600,9 +1476,12 @@ internal shared class MetadataTypeSymbolQueries {
                 pointerType.PointeeType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var pointeeClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -618,9 +1497,12 @@ internal shared class MetadataTypeSymbolQueries {
                 byRefType.PointeeType,
                 references,
                 allowSymbolicErasure,
+                depth + 1,
+                &visits,
+                &memo,
+                &hitDepthLimit,
                 out var pointeeClr
             ) {
-                clrType = nil
                 return false
             }
             try {
@@ -631,7 +1513,6 @@ internal shared class MetadataTypeSymbolQueries {
                 return false
             }
         }
-        clrType = nil
         return false
     }
 
@@ -639,19 +1520,47 @@ internal shared class MetadataTypeSymbolQueries {
         arg TypeSymbol,
         references ReferenceResolver?,
         allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out argClr Type?
-    ) bool -> TryResolveArgumentReflectionType(arg, references, allowSymbolicErasure, out argClr, out _, openParam: nil)
+    ) bool -> TryResolveArgumentReflectionType(
+        arg,
+        references,
+        allowSymbolicErasure,
+        depth,
+        &visits,
+        &memo,
+        &hitDepthLimit,
+        out argClr,
+        out _,
+        openParam: nil
+    )
 
     private func TryResolveArgumentReflectionType(
         arg TypeSymbol,
         references ReferenceResolver?,
         allowSymbolicErasure bool,
+        depth int32,
+        ref visits int32,
+        ref memo Dictionary[TypeSymbol, Type?]?,
+        ref hitDepthLimit bool,
         @NotNullWhen(true) out argClr Type?,
         out erasedToPlaceholder bool,
         openParam Type?
     ) bool {
         erasedToPlaceholder = false
-        if TryGetReflectionType(arg, references, out var resolved, allowSymbolicErasure) {
+        if TryGetReflectionTypeCore(
+            arg,
+            references,
+            allowSymbolicErasure,
+            depth,
+            &visits,
+            &memo,
+            &hitDepthLimit,
+            out var resolved
+        ) {
             argClr = MapToReferencesPreservingArrayShape(resolved, references)
             return true
         }
@@ -686,7 +1595,7 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     internal func MapToReferencesPreservingArrayShape(type Type, references ReferenceResolver?) Type {
-        if references == nil || references.IsHostBacked {
+        if references == nil || references.IsHostBacked || IsOwnedByResolverMetadataContext(type, references) {
             return type
         }
         if type.IsArray {
@@ -753,8 +1662,15 @@ internal shared class MetadataTypeSymbolQueries {
                 return true
             }
         }
-        if type.FullName is {} fullName && references.TryResolveType(fullName, out var inResolver) {
-            return object.ReferenceEquals(inResolver.Assembly, asm)
+        if !type.IsArray && !type.IsByRef && !type.IsPointer {
+            let probe = if type.IsGenericType && !type.IsGenericTypeDefinition {
+                type.GetGenericTypeDefinition()
+            } else {
+                type
+            }
+            if probe.FullName is {} fullName && references.TryResolveType(fullName, out var inResolver) {
+                return object.ReferenceEquals(inResolver.Assembly, asm)
+            }
         }
         return false
     }

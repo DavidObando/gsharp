@@ -243,7 +243,7 @@ internal partial class ExpressionBinder {
             return false
         }
         let hasInheritedClrIndexer = receiverType is StructSymbol structReceiver &&
-            GetInheritedClrBaseType(structReceiver) is {} inheritedClrTarget &&
+            GetInheritedClrBaseType(structReceiver, $scope.References) is {} inheritedClrTarget &&
             memberLookup.HasVisibleClrIndexer(receiverType, inheritedClrTarget)
         let arityMatches = ImmutableArray.CreateBuilder[VisibleUserIndexer]()
         for candidate in visible {
@@ -762,8 +762,17 @@ internal partial class ExpressionBinder {
         if indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
             PrefixRetarget.NoteIndexTarget(indexNode, target.Type)
         }
-        if (target.Type is ImportedTypeSymbol || target.Type.HasNullabilityAnnotation) &&
-            target.Type.ClrType is {} clrTarget {
+        if (
+            target.Type is ImportedTypeSymbol ||
+                target.Type.HasNullabilityAnnotation ||
+                ConversionMetadataHelpers.IsHandleBackedType(target.Type)
+        ) &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+            target.Type,
+            $scope.References,
+            out var clrTarget,
+            allowSymbolicErasure: true
+        ) {
             return TryBindMultiIndexClrAssignment(
                 target,
                 clrTarget,
@@ -804,7 +813,7 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             if target.Type is StructSymbol structTarget &&
-                GetInheritedClrBaseType(structTarget) is {} inheritedClrTarget {
+                GetInheritedClrBaseType(structTarget, $scope.References) is {} inheritedClrTarget {
                 return TryBindMultiIndexClrAssignment(
                     target,
                     inheritedClrTarget,

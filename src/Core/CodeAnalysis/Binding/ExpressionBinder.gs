@@ -3220,7 +3220,7 @@ internal partial class ExpressionBinder {
     /// matching an argument in overload resolution. Delegates to
     /// (cref:NullableTypeSymbol.GetEffectiveClrType).
     internal func GetEffectiveArgumentClrType(typeSymbol TypeSymbol) Type? {
-        return NullableTypeSymbol.GetEffectiveClrType(typeSymbol)
+        return CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(typeSymbol, $scope.References)
     }
 
     /// Issue #658: returns a CLR (cref:Type) suitable for overload
@@ -3386,7 +3386,12 @@ internal partial class ExpressionBinder {
         // `EntityTypeBuilder<Book>.HasOne((e) -> e.Conversion)` where the
         // navigation property is nullable).
         if isStatedNullable && statedNullableUnderlying is StructSymbol{IsClass: true} nullableUserClass {
-            return TypeMemberModel.GetNearestImportedBase(nullableUserClass)?.ClrType ?? typeof(object)
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                TypeMemberModel.GetNearestImportedBase(nullableUserClass),
+                $scope.References,
+                allowSymbolicErasure: true
+            ) ??
+                typeof(object)
         }
         // A nullable user value struct / interface / named delegate rides
         // through the same `object` boundary as its non-nullable form.
@@ -3409,7 +3414,12 @@ internal partial class ExpressionBinder {
             // projecting an interface unconditionally breaks calls that bind
             // today (#2840). The projection is applied only on the FAILURE path
             // — see TryProjectUserClassArgumentInterfaces.
-            return TypeMemberModel.GetNearestImportedBase(ss)?.ClrType ?? typeof(object)
+            return MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                TypeMemberModel.GetNearestImportedBase(ss),
+                $scope.References,
+                allowSymbolicErasure: true
+            ) ??
+                typeof(object)
         }
         // ADR-0087 §3 R5 / issue #765: a user-defined G# data struct (value
         // type) appearing as an argument to an imported CLR generic method —
@@ -3450,6 +3460,24 @@ internal partial class ExpressionBinder {
         if functionType != nil && TryBuildErasedDelegateClrType(functionType, out var erasedDelegate) {
             return erasedDelegate
         }
+        // Symbolic imported constructions mixing handle-backed and source-defined arguments
+        // (e.g. `Dictionary[Widget, Local]`) fail exact projection above; fall back to erased
+        // reflection backing after the source-array/channel/map/user-type fallbacks so overload
+        // applicability still sees the constructed imported shape.
+        let bareForImported = (
+            if isStatedNullable {
+                statedNullableUnderlying
+            } else {
+                typeSymbol
+            }
+        )?.StripToBareShape()
+        if bareForImported is ImportedTypeSymbol or ConstructedMetadataTypeSymbol {
+            return CallBindingHandleQueries.GetEffectiveReflectionTypeOrNull(
+                typeSymbol,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
+        }
         return nil
     }
 
@@ -3487,7 +3515,8 @@ internal partial class ExpressionBinder {
             current?.LexicalEnclosingType ??
             GetEffectiveThisParameter()?.Type
         for var type TypeSymbol? = enclosing; type != nil; type = type!!.ContainingType {
-            if type is StructSymbol{IsClass: true} classSymbol && GetInheritedClrBaseType(classSymbol) is {} clrBase {
+            if type is StructSymbol{IsClass: true} classSymbol &&
+                GetInheritedClrBaseType(classSymbol, $scope.References) is {} clrBase {
                 return clrBase
             }
         }
@@ -3520,7 +3549,7 @@ internal partial class ExpressionBinder {
             GetEffectiveThisParameter()?.Type
         for var type TypeSymbol? = start; type != nil; type = type!!.ContainingType {
             if type is not StructSymbol{IsClass: true} enclosingClass ||
-                GetInheritedClrBaseType(enclosingClass) is not{} familyBase ||
+                GetInheritedClrBaseType(enclosingClass, $scope.References) is not{} familyBase ||
                 !IsSameOrDerivedClrType(familyBase, declaringType) {
                 continue
             }
@@ -3938,26 +3967,15 @@ internal partial class ExpressionBinder {
             }
             erasedReturn = TypeSymbol.FromClrTypeWithoutNullability(returnClr, NullabilityFreeReason.CompilerProduced)
         }
-        erased = FunctionTypeSymbol.Get(erasedParameters.ToImmutable(), erasedReturn).ClrType
+        erased = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            FunctionTypeSymbol.Get(erasedParameters.ToImmutable(), erasedReturn),
+            $scope.References
+        )
         return erased != nil
     }
 
-    /// Issue #1502: erases an inner parameter/return type of a delegate shape
-    /// for overload resolution. Same-compilation user value types (a G# enum or
-    /// `UserEnum?`) have no (cref:TypeSymbol.ClrType). By default
-    /// they ride through as their scalar CLR backing (`int`/`int?`,
-    /// issue #661) so that LINQ/extension generic-method inference unifies the
-    /// lambda parameter with an `IEnumerable<int>` source. When the
-    /// delegate is instead a constructor argument of a constructed-generic type
-    /// (e.g. `Lazy[Color]` closes to `Lazy<object>` whose ctor
-    /// wants `Func<object>`), value types are not covariant so
-    /// `Func<int>` would mis-resolve; in that context the caller sets
-    /// (cref:eraseDelegateInnerEnumToObject) so the enum erases to
-    /// `object` instead. The real type is recovered downstream via the
-    /// symbolic delegate-target binding and symbolic ctor emit.
     private func EraseDelegateInnerClrTypeForOverloadResolution(typeSymbol TypeSymbol) Type? {
-        if eraseDelegateInnerEnumToObject &&
-            typeSymbol.ClrType == nil &&
+        if eraseDelegateInnerEnumToObject && !CallBindingHandleQueries.HasConcreteClrBacking(typeSymbol) &&
             (
             typeSymbol is EnumSymbol ||
                 (
@@ -4284,7 +4302,7 @@ internal partial class ExpressionBinder {
             return resolvedFrom is FunctionPointerTypeSymbol ||
                 resolvedFrom == TypeSymbol.NInt ||
                 resolvedFrom == TypeSymbol.Object ||
-                resolvedFrom.ClrType?.FullName == "System.ValueType"
+                ConversionMetadataHelpers.IsValueTypeBaseType(resolvedFrom)
         }
         if resolvedFrom is FunctionPointerTypeSymbol {
             return CanConvertViaAsCore(TypeSymbol.NInt, targetType, substitutions)
@@ -4432,8 +4450,8 @@ internal partial class ExpressionBinder {
             if tpIsVal {
                 if TryGetTypeParameterEffectiveClassBound(otherTp) is {} otherClassBound &&
                     otherClassBound != TypeSymbol.Object &&
-                    otherClassBound.ClrType?.FullName != "System.ValueType" &&
-                    otherClassBound.ClrType?.FullName != "System.Enum" {
+                    !ConversionMetadataHelpers.IsValueTypeBaseType(otherClassBound) &&
+                    !ConversionMetadataHelpers.IsEnumBaseType(otherClassBound) {
                     return false
                 }
                 return true
@@ -4441,8 +4459,8 @@ internal partial class ExpressionBinder {
             if otherIsVal {
                 if TryGetTypeParameterEffectiveClassBound(tp) is {} tpClassBound &&
                     tpClassBound != TypeSymbol.Object &&
-                    tpClassBound.ClrType?.FullName != "System.ValueType" &&
-                    tpClassBound.ClrType?.FullName != "System.Enum" {
+                    !ConversionMetadataHelpers.IsValueTypeBaseType(tpClassBound) &&
+                    !ConversionMetadataHelpers.IsEnumBaseType(tpClassBound) {
                     return false
                 }
                 return true
@@ -4455,7 +4473,7 @@ internal partial class ExpressionBinder {
             return true
         }
         if IsTypeParameterConstrainedToValueType(tp) {
-            if other.ClrType?.FullName == "System.ValueType" || other.ClrType?.FullName == "System.Enum" {
+            if ConversionMetadataHelpers.IsValueTypeBaseType(other) || ConversionMetadataHelpers.IsEnumBaseType(other) {
                 return true
             }
             if other.IsValueType || other is TupleTypeSymbol || other is FunctionPointerTypeSymbol {
@@ -4739,16 +4757,21 @@ internal partial class ExpressionBinder {
 
     private func HasSymbolicReferenceSupertypeConversion(sub TypeSymbol, sup TypeSymbol) bool {
         if sub is FunctionTypeSymbol || sub is DelegateTypeSymbol {
-            return sup.ClrType is {} supClr && ClrTypeUtilities.IsAssignableByName(
-                supClr,
-                typeof(System.MulticastDelegate)
-            )
+            if ConversionMetadataHelpers.IsObjectType(sup) || ConversionMetadataHelpers.IsSystemDelegateBaseType(sup) {
+                return true
+            }
+            return MemberLookupHandleQueries.TryGetReflectionType(sup, $scope.References, out var supClr) &&
+                ClrTypeUtilities.IsAssignableByName(supClr, typeof(System.MulticastDelegate))
         }
         if sub is SliceTypeSymbol || sub is ArrayTypeSymbol || sub is RectangularArrayTypeSymbol {
             if sup is SliceTypeSymbol || sup is ArrayTypeSymbol || sup is RectangularArrayTypeSymbol {
                 return false
             }
-            return sup.ClrType is {} supClr &&
+            if ConversionMetadataHelpers.IsObjectType(sup) || ConversionMetadataHelpers.IsArrayBaseType(sup) ||
+                ConversionMetadataHelpers.IsElementIndependentArrayInterface(sup) {
+                return true
+            }
+            return MemberLookupHandleQueries.TryGetReflectionType(sup, $scope.References, out var supClr) &&
                 !supClr.IsArray &&
                 !supClr.IsGenericType &&
                 ClrTypeUtilities.IsAssignableByName(supClr, typeof(int32).MakeArrayType())
@@ -4762,11 +4785,11 @@ internal partial class ExpressionBinder {
         hasTypeParameter bool,
         substitutions Dictionary[TypeParameterSymbol, TypeSymbol]
     ) bool {
-        if referenceType == TypeSymbol.Object || referenceType.ClrType?.FullName == "System.ValueType" {
+        if referenceType == TypeSymbol.Object || ConversionMetadataHelpers.IsValueTypeBaseType(referenceType) {
             return true
         }
-        if referenceType.ClrType?.FullName == "System.Enum" {
-            return valueType is EnumSymbol || valueType.ClrType?.IsEnum == true
+        if ConversionMetadataHelpers.IsEnumBaseType(referenceType) {
+            return ConversionMetadataHelpers.IsEnumType(valueType)
         }
         if !Conversion.IsInterfaceLikeType(referenceType) {
             return false
@@ -4980,12 +5003,12 @@ internal partial class ExpressionBinder {
                             return true
                         }
                     }
-                    if !openIface.IsGenericType && importedBase.ClrType is {} baseClr {
-                        for clrIface in ClrTypeUtilities.SafeGetInterfaces(baseClr) {
-                            if !clrIface.IsGenericType && ClrTypeUtilities.AreSame(clrIface, openIface) {
-                                return true
-                            }
-                        }
+                    if CallBindingHandleQueries.ImplementsNonGenericReflectionInterface(
+                        importedBase,
+                        openIface,
+                        $scope.References
+                    ) {
+                        return true
                     }
                 }
             }
@@ -5005,14 +5028,7 @@ internal partial class ExpressionBinder {
                 return true
             }
         }
-        if !openIface.IsGenericType && valueType.ClrType is {} valClr {
-            for clrIface in ClrTypeUtilities.SafeGetInterfaces(valClr) {
-                if !clrIface.IsGenericType && ClrTypeUtilities.AreSame(clrIface, openIface) {
-                    return true
-                }
-            }
-        }
-        return false
+        return CallBindingHandleQueries.ImplementsNonGenericReflectionInterface(valueType, openIface, $scope.References)
     }
 
     private func CanOpenReferenceTypesMatchForAs(
@@ -5596,7 +5612,12 @@ internal partial class ExpressionBinder {
         if type is MapTypeSymbol {
             return typeof(Dictionary[_, _])
         }
-        if type.ClrType is {} clr {
+        if MemberLookupHandleQueries.TryGetReflectionType(
+            type,
+            $scope.References,
+            out var clr,
+            allowSymbolicErasure: true
+        ) {
             return if clr.IsGenericType {
                 clr.GetGenericTypeDefinition()
             } else {
@@ -5733,16 +5754,11 @@ internal partial class ExpressionBinder {
                 return false
             }
             for var i = 0; i < parms.Length; i++ {
-                if !(fn.ParameterTypes[i]?.ClrType).IsSameAs(parms[i]) {
+                if !CallBindingHandleQueries.SymbolMatchesDelegateReflectionSlot(fn.ParameterTypes[i], parms[i]) {
                     return false
                 }
             }
-            let fnRetClr = if fn.ReturnType == TypeSymbol.Void {
-                typeof(Void)
-            } else {
-                fn.ReturnType?.ClrType
-            }
-            return fnRetClr.IsSameAs(invokeReturn)
+            return CallBindingHandleQueries.SymbolMatchesDelegateReflectionSlot(fn.ReturnType, invokeReturn)
         }
 
         /// ADR-0039: Determines whether an expression is an lvalue (can have its address taken).
@@ -5923,10 +5939,10 @@ internal partial class ExpressionBinder {
                     let unboxesToValueType = bve.NarrowedType != nil && !ReflectionMetadataEmitter.IsValueTypeSymbol(
                         declaredType
                     ) &&
-                        declaredType?.ClrType?.IsValueType != true &&
+                        !MemberLookupHandleQueries.IsImportedValueType(declaredType) &&
                         (
                         ReflectionMetadataEmitter.IsValueTypeSymbol(effectiveType) ||
-                            effectiveType?.ClrType?.IsValueType == true
+                            MemberLookupHandleQueries.IsImportedValueType(effectiveType)
                     )
                     return if unboxesToValueType {
                         effectiveType
@@ -6507,57 +6523,7 @@ internal partial class ExpressionBinder {
             // itself (via GetTypeArgumentSymbol, which both applies the
             // [NullableAttribute] flags AND transfers tuple element names from
             // the symbolic base) can answer both concerns together. Unwrapping
-            // and indexing the raw TypeArguments silently dropped nullability on
-            // every reference-typed awaited element that needed the wrapper at
-            // all (a named tuple element being only the case that surfaced it in
-            // practice) — this is the actual fix for #4159, not a tuple-only fix.
-            let symbolicAwaitableCandidate = type.StripNullabilityAnnotation()
-            if symbolicAwaitableCandidate is ImportedTypeSymbol{
-                TypeArguments: {IsDefaultOrEmpty: false}
-            } symbolicAwaitable &&
-                symbolicAwaitable.ClrType is Type importedTaskClr &&
-                importedTaskClr.IsGenericType &&
-                !importedTaskClr.IsGenericTypeDefinition {
-                let openDef = importedTaskClr.GetGenericTypeDefinition()
-                let openShape = AwaitableShape.Resolve(openDef)
-                if openShape?.ResultType is Type openResult &&
-                    openResult.IsGenericParameter &&
-                    openResult.DeclaringType.IsSameAs(openDef) &&
-                    openResult.GenericParameterPosition >= 0 &&
-                    openResult.GenericParameterPosition < symbolicAwaitable.TypeArguments.Length {
-                    element = if type.TryGetAnnotatedTypeArgument(
-                        openResult.GenericParameterPosition,
-                        out var annotatedElement
-                    ) {
-                        annotatedElement
-                    } else {
-                        symbolicAwaitable.TypeArguments[openResult.GenericParameterPosition]
-                    }
-                    return true
-                }
-            }
-            let clr Type? = type?.ClrType
-            if clr == nil {
-                return false
-            }
-            // Use the general awaitable-shape resolver: any type with a conforming
-            // GetAwaiter()/IsCompleted/GetResult() triple is awaitable (C# spec §12.9.8).
-            let shape AwaitableShape? = AwaitableShape.Resolve(clr)
-            if shape == nil {
-                return false
-            }
-            let resultClrType = shape.ResultType
-            if resultClrType.IsSameAs(typeof(Void)) {
-                element = TypeSymbol.Void
-            } else if type.TryGetAnnotatedTypeArgumentForClrType(resultClrType, out var annotatedResult) {
-                element = annotatedResult
-            } else {
-                // ADR-0193 Phase 2: the awaiter's GetResult declaration, read
-                // through the funnel. This read `resultClrType` erased, so an
-                // awaiter declaring `string? GetResult()` awaited as `string`.
-                element = ClrNullability.GetReturnTypeSymbol(shape.GetResultMethod)
-            }
-            return true
+            return CallBindingHandleQueries.TryGetAwaitableResultType(type, out element)
         }
 
         private func IsMethodGroupCandidateUsable(function FunctionSymbol) bool {
@@ -7128,9 +7094,13 @@ internal partial class ExpressionBinder {
         /// derives only from other user classes / `System.Object`.
         /// @param structSymbol The user class to resolve the inherited CLR base for.
         /// @returns The inherited CLR base type, or `null` when there is none.
-        internal func GetInheritedClrBaseType(structSymbol StructSymbol) Type? {
+        internal func GetInheritedClrBaseType(structSymbol StructSymbol, references ReferenceResolver? = nil) Type? {
             for current in structSymbol.GetHierarchy() {
-                let clr Type? = current.ImportedBaseType?.ClrType
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    current.ImportedBaseType,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr != nil {
                     return clr
                 }
@@ -7234,7 +7204,7 @@ internal partial class ExpressionBinder {
             if effThis?.Type is not StructSymbol thisStruct {
                 return false
             }
-            if GetInheritedClrBaseType(thisStruct) is not Type clrBase {
+            if GetInheritedClrBaseType(thisStruct, binderCtx.References) is not Type clrBase {
                 return false
             }
             let canAccessInternals = (clrType Type?) -> clrType?.Assembly is {} assembly &&
@@ -7289,7 +7259,7 @@ internal partial class ExpressionBinder {
                 return true
             }
             // CLR value types resolved via imports.
-            if type.ClrType is {IsValueType: true} {
+            if MemberLookupHandleQueries.IsImportedValueType(type) {
                 return true
             }
             return false

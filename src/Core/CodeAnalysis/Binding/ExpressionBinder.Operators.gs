@@ -124,11 +124,13 @@ internal partial class ExpressionBinder {
             // Stream C: fall back to a public-static unary `op_*` method on
             // the operand's CLR type (`-time`, `~bits`, ...).
             var ambiguous = false
-            if boundOperand.Type?.ClrType != nil && ClrOperatorResolution.TryResolveUnary(
+            if CallBindingHandleQueries.HasConcreteClrBacking(boundOperand.Type) &&
+                ClrOperatorResolution.TryResolveUnary(
                 syntax.OperatorToken.Kind,
                 boundOperand.Type,
                 out var clrMethod,
-                out ambiguous
+                out ambiguous,
+                $scope.References
             ) {
                 return BoundClrUnaryOperatorExpression(
                     nil,
@@ -670,19 +672,11 @@ internal partial class ExpressionBinder {
         }
         let exceptionType TypeSymbol? = ResolveExceptionType()
         if exceptionType != nil && expression.Type != TypeSymbol.Error {
-            var argClr Type? = expression.Type?.ClrType
-            // Issue #319: a GSharp class that inherits an imported CLR Exception
-            // type has no concrete ClrType until emit time; walk its
-            // ImportedBaseType transitively to determine assignability.
-            if argClr == nil && expression.Type is StructSymbol throwStruct {
-                for t in throwStruct.GetHierarchy() {
-                    if t.ImportedBaseType?.ClrType is Type clrBase {
-                        argClr = clrBase
-                        break
-                    }
-                }
-            }
-            if argClr == nil || !ClrTypeUtilities.IsAssignableByName(exceptionType.ClrType, argClr) {
+            if !CallBindingHandleQueries.IsAssignableToExceptionType(
+                expression.Type,
+                exceptionType,
+                $scope.References
+            ) {
                 Diagnostics.ReportCannotConvert(
                     syntax.Expression.Location,
                     expression.Type ?? TypeSymbol.Error,
@@ -2353,13 +2347,23 @@ internal partial class ExpressionBinder {
         } else {
             boundRight.Type
         }
+        let nativeLeftClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            nativeEqualityLeftType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
+        let nativeRightClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            nativeEqualityRightType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if (
             ManagedReferenceTypes.TryGetElement(nativeEqualityLeftType, out _, out _) &&
-                !ManagedReferenceTypes.IsCompatible(nativeEqualityLeftType.ClrType)
+                !ManagedReferenceTypes.IsCompatible(nativeLeftClr)
         ) ||
             (
             ManagedReferenceTypes.TryGetElement(nativeEqualityRightType, out _, out _) &&
-                !ManagedReferenceTypes.IsCompatible(nativeEqualityRightType.ClrType)
+                !ManagedReferenceTypes.IsCompatible(nativeRightClr)
         ) {
             Diagnostics.ReportManagedReference(
                 location,
@@ -2386,14 +2390,10 @@ internal partial class ExpressionBinder {
                 "op_Inequality"
             }
             let method = Invariant.Required(
-                Invariant.Required(
-                    nativeEqualityLeftType.ClrType,
-                    "managed handles have a CLR type",
-                    expression: "nativeEqualityLeftType.ClrType"
-                )
+                Invariant.Required(nativeLeftClr, "managed handles have a CLR type", expression: "nativeLeftClr")
                     .GetMethod(name),
                 "the runtime declares location equality",
-                expression: "Invariant.Required(nativeEqualityLeftType.ClrType, \"managed handles have a CLR type\").GetMethod(name)"
+                expression: "Invariant.Required(nativeLeftClr, \"managed handles have a CLR type\").GetMethod(name)"
             )
             return BoundClrBinaryOperatorExpression(
                 syntax,
@@ -2425,9 +2425,9 @@ internal partial class ExpressionBinder {
                 "op_Inequality"
             }
             let clrType = Invariant.Required(
-                nativeEqualityLeftType.ClrType,
+                nativeLeftClr,
                 "the enclosing TryGetElement success establishes the native CLR type",
-                expression: "nativeEqualityLeftType.ClrType"
+                expression: "nativeLeftClr"
             )
             let method = Invariant.Required(
                 clrType.GetMethod(methodName, BindingFlags.Public | BindingFlags.Static),
@@ -3085,12 +3085,18 @@ internal partial class ExpressionBinder {
         }
         // Stream C: fall back to a public-static `op_*` method on either
         // operand's CLR type (TimeSpan + TimeSpan, BigInteger * int, ...).
-        if (left.Type?.ClrType != nil || right.Type?.ClrType != nil) && ClrOperatorResolution.TryResolveBinary(
+        if (
+            CallBindingHandleQueries.HasConcreteClrBacking(left.Type) || CallBindingHandleQueries.HasConcreteClrBacking(
+                right.Type
+            )
+        ) &&
+            ClrOperatorResolution.TryResolveBinary(
             opKind,
             left.Type,
             right.Type,
             out var clrMethod,
-            out ambiguous
+            out ambiguous,
+            $scope.References
         ) {
             let clrParameters = clrMethod.GetParameters()
             let leftParameterType = ClrNullability.GetParameterTypeSymbol(clrParameters[0])
@@ -3525,7 +3531,7 @@ internal partial class ExpressionBinder {
         if boundOperator == nil {
             if boundLeft.Type.IsStatedNullable &&
                 !boundRight.Type.IsStatedNullable &&
-                boundRight.Type?.ClrType is {IsValueType: true} {
+                MemberLookupHandleQueries.IsImportedValueType(boundRight.Type) {
                 let rightLifted = NullableTypeSymbol.Get(boundRight.Type)
                 let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, rightLifted)
                 if lifted != nil {
@@ -3534,7 +3540,7 @@ internal partial class ExpressionBinder {
                 }
             } else if boundRight.Type.IsStatedNullable &&
                 !boundLeft.Type.IsStatedNullable &&
-                boundLeft.Type?.ClrType is {IsValueType: true} {
+                MemberLookupHandleQueries.IsImportedValueType(boundLeft.Type) {
                 let leftLifted = NullableTypeSymbol.Get(boundLeft.Type)
                 let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftLifted, boundRight.Type)
                 if lifted != nil {
@@ -3784,8 +3790,7 @@ internal partial class ExpressionBinder {
             (
             !(pointee is StructSymbol) &&
                 !(pointee is PointerTypeSymbol) &&
-                pointee?.ClrType is {IsValueType: true} &&
-                !TypeSymbol.IsLegalPointeeType(pointee)
+                MemberLookupHandleQueries.IsImportedValueType(pointee) && !TypeSymbol.IsLegalPointeeType(pointee)
         )
 
         /// ADR-0122 §3-§4 / issues #1014, #1032, #1034. Builds an `nint`-typed
@@ -3981,7 +3986,8 @@ internal partial class ExpressionBinder {
         }
 
         private func HasImportedUserDefinedImplicitConversion(source TypeSymbol, target TypeSymbol) bool {
-            if source.ClrType == nil || target.ClrType == nil {
+            if !CallBindingHandleQueries.HasConcreteClrBacking(source) ||
+                !CallBindingHandleQueries.HasConcreteClrBacking(target) {
                 return false
             }
             return ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target)
@@ -4150,8 +4156,8 @@ internal partial class ExpressionBinder {
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(underlyingOperand, parameterType)
         }
 
-        private func IsNumericPrimitiveType(type TypeSymbol) bool -> type?.ClrType?.FullName is string fullName &&
-            NumericWideningLattice.IsNumericPrimitive(fullName)
+        private func IsNumericPrimitiveType(type TypeSymbol) bool ->
+        ConversionMetadataHelpers.TryGetNumericPrimitiveFullName(type, out _)
 
         private func IsFloatingOrDecimalType(type TypeSymbol) bool -> type == TypeSymbol.Float32 ||
             type == TypeSymbol.Float64 ||
@@ -4166,11 +4172,10 @@ internal partial class ExpressionBinder {
             if (candidate is FunctionTypeSymbol or DelegateTypeSymbol) {
                 return candidate
             }
-            let clrType = candidate.ClrType
-            if !ClrTypeUtilities.IsDelegateType(clrType) {
+            if !MemberLookupHandleQueries.IsImportedDelegateType(candidate) {
                 return nil
             }
-            return if (clrType?.FullName is "System.Delegate" or "System.MulticastDelegate") {
+            return if ConversionMetadataHelpers.IsSystemDelegateBaseType(candidate) {
                 default(TypeSymbol?)
             } else {
                 candidate
@@ -4941,10 +4946,7 @@ internal partial class ExpressionBinder {
                     if Conversion.RequiresSymbolicTypeArgumentIdentity(sourceType) &&
                         (
                         !bareNativeTarget.ConstructedTypeArguments.IsDefaultOrEmpty ||
-                            bareNativeTarget is SliceTypeSymbol or
-                            ArrayTypeSymbol or
-                            RectangularArrayTypeSymbol ||
-                            bareNativeTarget.ClrType?.IsArray == true
+                            ConversionMetadataHelpers.IsAnyArrayType(bareNativeTarget)
                     ) &&
                         !TypeSymbol.ContainsTypeParameter(nativeTarget) &&
                         !symbolicConversion.IsImplicit &&
@@ -4987,8 +4989,8 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.None
                     }
                 }
-                if sourceType.ClrType != nil || !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
-                    !DeclaresImplicitOperator(sourceType) {
+                if CallBindingHandleQueries.HasConcreteClrBacking(sourceType) ||
+                    !TypeSymbol.ContainsSameCompilationUserType(sourceType) || !DeclaresImplicitOperator(sourceType) {
                     return nil
                 }
                 // Issue #6311: built-in shapes remain bare-checked for CLR applicability,
@@ -5589,9 +5591,9 @@ internal partial class ExpressionBinder {
                     surrogates.Add(typeof(int32))
                     return
                 }
-                if type is StructSymbol &&
-                    type.IsClass == true &&
-                    type.ClrType == nil &&
+                if type is StructSymbol && type.IsClass == true && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                    type
+                ) &&
                     MemberLookup.TryProjectErasedClrType(type, out var erased) && !ClrTypeUtilities.AreSame(
                     erased,
                     typeof(object)

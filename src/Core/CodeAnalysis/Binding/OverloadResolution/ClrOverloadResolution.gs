@@ -1533,14 +1533,14 @@ internal shared class ClrOverloadResolution {
         return true
     }
 
-    internal func GetEffectiveExtensionReceiverClrType(receiver TypeSymbol) Type? {
-        if receiver.ClrType is {} clrType {
+    internal func GetEffectiveExtensionReceiverClrType(receiver TypeSymbol, references ReferenceResolver? = nil) Type? {
+        if CallBindingHandleQueries.TryGetUnwrappedReflectionType(receiver, references, out var clrType) {
             return clrType
         }
         if TypeSymbol.ContainsTypeParameter(receiver) || TypeSymbol.ContainsSameCompilationUserType(receiver) {
             return nil
         }
-        return if MemberLookup.TryProjectErasedClrType(receiver, out var projected) {
+        return if MemberLookup.TryProjectErasedClrType(receiver, references, out var projected) {
             projected
         } else {
             default(Type?)
@@ -1818,14 +1818,14 @@ internal shared class ClrOverloadResolution {
             }
             for candidate in userInterface.SelfAndAllBaseInterfaces() {
                 for importedBase in candidate.BaseClrInterfaces {
-                    AddCandidate(importedBase?.ClrType)
+                    AddCandidate(MemberLookupHandleQueries.GetReflectionTypeOrNull(importedBase))
                 }
             }
         }
         let CollectFromStruct = func (aggregate StructSymbol) {
             for current in aggregate.GetHierarchy() {
                 for implemented in current.ImplementedClrInterfaces {
-                    AddCandidate(implemented?.ClrType)
+                    AddCandidate(MemberLookupHandleQueries.GetReflectionTypeOrNull(implemented))
                 }
                 for iface in current.Interfaces {
                     CollectFromUserInterface(iface)
@@ -1844,11 +1844,15 @@ internal shared class ClrOverloadResolution {
             CollectFromUserInterface(userInterface)
             AddCandidate(typeof(object))
         } else if baseReceiver is TypeParameterSymbol tp {
-            AddCandidate(tp.ClrInterfaceConstraint?.ClrType)
+            AddCandidate(MemberLookupHandleQueries.GetReflectionTypeOrNull(tp.ClrInterfaceConstraint))
             CollectFromUserInterface(tp.InterfaceConstraint)
             if tp.ClassConstraint is StructSymbol classStruct {
                 CollectFromStruct(classStruct)
-            } else if tp.ClassConstraint?.ClrType is {} classClr {
+            } else if MemberLookupHandleQueries.TryGetReflectionType(
+                tp.ClassConstraint,
+                references: nil,
+                out var classClr
+            ) {
                 AddCandidate(classClr)
             } else if tp.HasValueTypeConstraint {
                 AddCandidate(typeof(ValueType))
@@ -4478,26 +4482,8 @@ internal shared class ClrOverloadResolution {
         out _
     )
 
-    private func IsFuncOrActionDelegateSymbol(type TypeSymbol) bool {
-        if type is FunctionTypeSymbol {
-            return true
-        }
-        if type.ClrType is not{} clr {
-            return false
-        }
-        let def = if clr.IsGenericType && !clr.IsGenericTypeDefinition {
-            clr.GetGenericTypeDefinition()
-        } else {
-            clr
-        }
-        return def.Namespace == "System" &&
-            (
-            def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) || def.Name.StartsWith(
-                "Func`",
-                StringComparison.Ordinal
-            )
-        )
-    }
+    private func IsFuncOrActionDelegateSymbol(type TypeSymbol) bool ->
+    CallBindingHandleQueries.IsFuncOrActionDelegateSymbol(type)
 
     private func IsRuntimeReferenceVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
@@ -4510,18 +4496,6 @@ internal shared class ClrOverloadResolution {
         )
     }
 
-    private func GetSymbolicGenericTypeArguments(sym TypeSymbol, clr Type) ImmutableArray[TypeSymbol] {
-        if sym is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
-            return imp.TypeArguments
-        }
-        let clrArgs = clr.GetGenericArguments()
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
-        for arg in clrArgs {
-            builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.IdentityComparison))
-        }
-        return builder.MoveToImmutable()
-    }
-
     private func AreSameOpenDelegateVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
             return true
@@ -4529,38 +4503,11 @@ internal shared class ClrOverloadResolution {
         if source is DelegateTypeSymbol || target is DelegateTypeSymbol {
             return Conversion.IsVarianceArgumentCompatible(source, target, allowPlatformNilCheck: true)
         }
-        if source.ClrType is not{} srcClr ||
-            target.ClrType is not{} dstClr ||
-            !srcClr.IsGenericType ||
-            !dstClr.IsGenericType {
-            return false
-        }
-        let srcOpen = srcClr.GetGenericTypeDefinition()
-        let dstOpen = dstClr.GetGenericTypeDefinition()
-        if !ClrTypeUtilities.AreSame(srcOpen, dstOpen) {
-            return false
-        }
-        let openParams = dstOpen.GetGenericArguments()
-        let srcArgs = GetSymbolicGenericTypeArguments(source, srcClr)
-        let dstArgs = GetSymbolicGenericTypeArguments(target, dstClr)
-        if srcArgs.Length != openParams.Length || dstArgs.Length != openParams.Length {
-            return false
-        }
-        for var k = 0; k < openParams.Length; k++ {
-            let variance = openParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
-            let slotOk = switch variance {
-                case GenericParameterAttributes.Covariant: IsRuntimeReferenceVarianceCompatible(srcArgs[k], dstArgs[k])
-                case GenericParameterAttributes.Contravariant: IsRuntimeReferenceVarianceCompatible(
-                    dstArgs[k],
-                    srcArgs[k]
-                )
-                default: TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(srcArgs[k], dstArgs[k])
-            }
-            if !slotOk {
-                return false
-            }
-        }
-        return true
+        return CallBindingHandleQueries.AreSameOpenDelegateVarianceCompatible(
+            source,
+            target,
+            IsRuntimeReferenceVarianceCompatible
+        )
     }
 
     private func DoesDelegateSatisfyConcreteDelegateConstraint(
@@ -4571,13 +4518,7 @@ internal shared class ClrOverloadResolution {
         resolveDeferredNaturalDelegateType(() -> TypeSymbol?)?,
         hasNonNoneLambdaParameterRefKinds bool = false
     ) bool {
-        if boundSym.ClrType is {} boundClr &&
-            (
-            ClrTypeUtilities.AreSame(boundClr, typeof(Delegate)) || ClrTypeUtilities.AreSame(
-                boundClr,
-                typeof(MulticastDelegate)
-            )
-        ) {
+        if ConversionMetadataHelpers.IsSystemDelegateBaseType(boundSym) {
             return true
         }
         if knownDelegateType != nil {
@@ -4692,7 +4633,7 @@ internal shared class ClrOverloadResolution {
                             }
                             if stripped is FunctionTypeSymbol ||
                                 stripped is DelegateTypeSymbol ||
-                                ClrTypeUtilities.IsDelegateType(stripped.ClrType) {
+                                MemberLookupHandleQueries.IsImportedDelegateType(stripped) {
                                 if !DoesDelegateSatisfyConcreteDelegateConstraint(
                                     stripped,
                                     knownDelegateType,
@@ -4708,7 +4649,17 @@ internal shared class ClrOverloadResolution {
                             if TypeSymbol.ContainsSameCompilationUserType(stripped) {
                                 return false
                             }
-                            if stripped.ClrType is not{} boundClr {
+                            if ConversionMetadataHelpers.IsHandleBackedType(stripped) {
+                                if !CallBindingHandleQueries.IsMulticastDelegateAssignableTo(stripped) {
+                                    return false
+                                }
+                                continue
+                            }
+                            if !MemberLookupHandleQueries.TryGetReflectionType(
+                                stripped,
+                                references: nil,
+                                out var boundClr
+                            ) {
                                 return false
                             }
                             let conv = ClassifyImplicit(boundClr, typeof(MulticastDelegate))
@@ -5473,7 +5424,9 @@ internal shared class ClrOverloadResolution {
                         nullableUnderlying is StructSymbol{IsClass: true} {
                         return true
                     }
-                    return current.ClrType is {IsClass: true, IsValueType: false}
+                    return ConversionMetadataHelpers.IsClassType(current) && !ConversionMetadataHelpers.IsValueType(
+                        current
+                    )
                 }
             }
         }
@@ -5570,17 +5523,10 @@ internal shared class ClrOverloadResolution {
     /// @param constraint The CLR bound the definition declares.
     /// @returns `true` when the bound reaches the constraint.
     private func ClassBoundReachesImportedType(bound TypeSymbol?, constraint Type) bool {
-        if bound == nil ||
-            bound is TypeParameterSymbol ||
-            !CanCompareCandidateSymbolOnClrType(bound, constraint) ||
-            bound.ClrType is not Type boundClr {
+        if bound == nil || bound is TypeParameterSymbol || !CanCompareCandidateSymbolOnClrType(bound, constraint) {
             return false
         }
-        try {
-            return ClrTypeUtilities.IsAssignableByName(constraint, boundClr)
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return true
-        }
+        return CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(bound, constraint)
     }
 
     /// Issue #4037 (review) / issue #4070: whether a type parameter's own
@@ -8949,14 +8895,16 @@ internal shared class ClrOverloadResolution {
         openDeclaringType Type?,
         receiverTypeArgs ImmutableArray[TypeSymbol],
         closedOrOpenMethod MethodInfo?,
-        methodTypeArgSymbols ImmutableArray[TypeSymbol?]
+        methodTypeArgSymbols ImmutableArray[TypeSymbol?],
+        references ReferenceResolver? = nil
     ) bool -> SatisfiesMethodConstraintsWithReceiver(
         openDeclaringType,
         receiverTypeArgs,
         closedOrOpenMethod,
         methodTypeArgSymbols,
         out _,
-        out _
+        out _,
+        references
     )
 
     internal func SatisfiesMethodConstraintsWithReceiver(
@@ -8965,7 +8913,8 @@ internal shared class ClrOverloadResolution {
         closedOrOpenMethod MethodInfo?,
         methodTypeArgSymbols ImmutableArray[TypeSymbol?],
         out missingConstraintMethod MethodInfo?,
-        out missingArgumentHierarchyType Type?
+        out missingArgumentHierarchyType Type?,
+        references ReferenceResolver? = nil
     ) bool {
         missingConstraintMethod = nil
         missingArgumentHierarchyType = nil
@@ -9015,15 +8964,23 @@ internal shared class ClrOverloadResolution {
         let contextObject = ResolveObjectInSameContext(openDeclaringType) ?? typeof(object)
         for var i = 0; i < declaringTypeParams.Length; i++ {
             combinedParams[i] = declaringTypeParams[i]
-            combinedClrArgs[i] = receiverTypeArgs[i]?.ClrType ?? contextObject
+            combinedClrArgs[i] = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiverTypeArgs[i],
+                references
+            ) ??
+                contextObject
             combinedSymbols.Add(receiverTypeArgs[i])
         }
         for var j = 0; j < methodTypeParams.Length; j++ {
             let idx = declaringTypeParams.Length + j
             combinedParams[idx] = methodTypeParams[j]
-            combinedClrArgs[idx] = effectiveMethodSymbols[j]?.ClrType ??
+            combinedClrArgs[idx] = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                effectiveMethodSymbols[j],
+                references
+            ) ??
                 (
-                if j < closedMethodArgs.Length {
+                if j < closedMethodArgs.Length &&
+                    (effectiveMethodSymbols[j] == nil || !closedMethodArgs[j].IsGenericParameter) {
                     closedMethodArgs[j]
                 } else {
                     contextObject
@@ -9124,13 +9081,14 @@ internal shared class ClrOverloadResolution {
                 argSymbol
             }
             let argIsUserValueType = argSymbol != nil && IsValueTypeErasedSymbol(argSymbol)
-            let argIsOpenValueTuple = argSymbol != nil &&
-                argSymbol.ClrType == nil &&
+            let argIsOpenValueTuple = argSymbol != nil && CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(
+                argSymbol
+            ) &&
                 !NullableLifting.IsAnyValueTypeNullable(argSymbol) &&
                 argSymbol.StripTopLevelPlatform() is TupleTypeSymbol
             let argIsUserReferenceType = unwrappedArgSymbol is StructSymbol &&
                 unwrappedArgSymbol.IsClass == true &&
-                unwrappedArgSymbol.ClrType == nil
+                !MetadataTypeSymbolQueries.IsImportedAggregate(unwrappedArgSymbol)
             let parameterNullability = GetDeclaredGenericParameterNullability(param)
             var argIsValueType = false
             var argValueTypeLoadFailed = false
@@ -9223,7 +9181,8 @@ internal shared class ClrOverloadResolution {
                     } else {
                         argSymbol
                     }
-                    if unwrappedArgSymbol is StructSymbol{IsClass: true, ClrType: nil} userClass {
+                    if unwrappedArgSymbol is StructSymbol{IsClass: true} userClass &&
+                        !MetadataTypeSymbolQueries.IsImportedAggregate(userClass) {
                         if userClass.IsAbstract ||
                             userClass.HasPrimaryConstructor ||
                             (
@@ -9396,8 +9355,8 @@ internal shared class ClrOverloadResolution {
                 // whose actual receiver bindings are not yet in `typeParams`.
                 if rawConstraint.IsGenericType &&
                     (
-                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
-                        IsErasedForDependentCheck(argSymbol)
+                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgs, typeArgSymbols) ||
+                        IsSlotErasedForDependentCheck(argSymbol, arg)
                 ) {
                     let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
                     if TryEvaluateGenericConstraintSymbolically(
@@ -9431,7 +9390,7 @@ internal shared class ClrOverloadResolution {
                 // Issue #4041 / #4063: bare dependent bound (`where TDerived : TBase`)
                 // over an erased vector is answered via `Binder.SatisfiesDependentBound`.
                 if rawConstraint.IsGenericParameter &&
-                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) &&
+                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgs, typeArgSymbols) &&
                     TrySatisfiesDependentBoundSymbolically(
                     rawConstraint,
                     typeParams,
@@ -9455,6 +9414,19 @@ internal shared class ClrOverloadResolution {
                     failedConstraint = rawConstraint
                     return false
                 }
+                if unwrappedArgSymbol is {} handleFallbackSymbol && ConversionMetadataHelpers.IsHandleBackedType(
+                    handleFallbackSymbol
+                ) &&
+                    IsSlotErasedForDependentCheck(handleFallbackSymbol, arg) &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgs, typeArgSymbols) {
+                    if CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(
+                        handleFallbackSymbol,
+                        constraint!!
+                    ) {
+                        continue
+                    }
+                    return false
+                }
                 // Issue #2617: a same-compilation type argument is represented by
                 // `object` while imported generic methods are resolved. Check CLR
                 // interface constraints against the symbol's declared interfaces
@@ -9462,10 +9434,11 @@ internal shared class ClrOverloadResolution {
                 // SettingsManager.GetUserSettings[UserSettings]() shape.
                 if constraint!!.IsInterface &&
                     unwrappedArgSymbol is {} interfaceSymbol &&
-                    interfaceSymbol.ClrType == nil {
+                    CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(interfaceSymbol) {
                     let targetExactOnClr = CanCheckSubstitutedConstraintOnClrType(
                         rawConstraint,
                         typeParams,
+                        typeArgs,
                         typeArgSymbols
                     )
                     if ErasedSymbolSatisfiesInterfaceConstraint(
@@ -9522,6 +9495,7 @@ internal shared class ClrOverloadResolution {
                         requireExactGenericCandidate: CanCheckSubstitutedConstraintOnClrType(
                             rawConstraint,
                             typeParams,
+                            typeArgs,
                             typeArgSymbols
                         )
                     ) {
@@ -9556,9 +9530,10 @@ internal shared class ClrOverloadResolution {
                 // Issue #6296: use the same substituted-constraint soundness
                 // check as the interface arm above, and unwrap reference-nullable
                 // wrappers (top-level nullability was already checked above).
-                if unwrappedArgSymbol is TypeParameterSymbol{ClrType: nil} erasedBoundedParameter &&
+                if unwrappedArgSymbol is TypeParameterSymbol erasedBoundedParameter &&
+                    CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(erasedBoundedParameter) &&
                     !constraint!!.IsInterface &&
-                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols) &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgs, typeArgSymbols) &&
                     TypeParameterSatisfiesClrClassBound(erasedBoundedParameter, constraint!!) {
                     continue
                 }
@@ -10149,7 +10124,7 @@ internal shared class ClrOverloadResolution {
             return
         }
         let hasErasedSymbol = !typeArgSymbols.IsDefaultOrEmpty && typeArgSymbols.Any(
-            (symbol TypeSymbol?) -> symbol != nil && symbol.ClrType == nil
+            (symbol TypeSymbol?) -> CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(symbol)
         )
         if hasErasedSymbol && !HasConcreteReflectionContextMismatch(openMethod, typeArgs, typeArgSymbols) {
             // Placeholder closure is deliberately best-effort for
@@ -10183,7 +10158,9 @@ internal shared class ClrOverloadResolution {
             return false
         }
         for var i = 0; i < typeParameters.Length && i < typeArgs.Length; i++ {
-            if !typeArgSymbols.IsDefaultOrEmpty && i < typeArgSymbols.Length && typeArgSymbols[i] is {ClrType: nil} {
+            if !typeArgSymbols.IsDefaultOrEmpty &&
+                i < typeArgSymbols.Length &&
+                CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(typeArgSymbols[i]) {
                 continue
             }
             let argument = typeArgs[i]
@@ -10229,7 +10206,8 @@ internal shared class ClrOverloadResolution {
     ) bool {
         if type.IsGenericParameter {
             for var i = 0; i < typeParameters.Length && i < typeArgSymbols.Length; i++ {
-                if object.ReferenceEquals(type, typeParameters[i]) && typeArgSymbols[i] is {ClrType: nil} {
+                if object.ReferenceEquals(type, typeParameters[i]) &&
+                    CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(typeArgSymbols[i]) {
                     return true
                 }
             }
@@ -10284,8 +10262,10 @@ internal shared class ClrOverloadResolution {
                 !requireExactGenericCandidate ||
                     CanCompareCandidateSymbolOnClrType(aggregate.ImportedBaseType, constraint)
             ) &&
-                aggregate.ImportedBaseType?.ClrType is Type importedBase &&
-                ClrTypeUtilities.IsAssignableByName(constraint, importedBase)
+                CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(
+                aggregate.ImportedBaseType,
+                constraint
+            )
         }
         if symbol is InterfaceSymbol userInterface {
             return UserInterfaceSatisfies(userInterface, constraint, requireExactGenericCandidate)
@@ -10324,7 +10304,7 @@ internal shared class ClrOverloadResolution {
         constraint Type,
         requireExactGenericCandidate bool
     ) bool -> (!requireExactGenericCandidate || CanCompareCandidateSymbolOnClrType(candidate, constraint)) &&
-        ClrInterfaceSatisfies(candidate?.ClrType, constraint)
+        CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(candidate, constraint)
 
     private func CanCompareCandidateSymbolOnClrType(candidate TypeSymbol?, constraint Type) bool -> candidate != nil &&
         (!constraint.IsGenericType || !IsErasedForDependentCheck(candidate))
@@ -10409,10 +10389,9 @@ internal shared class ClrOverloadResolution {
                 }
                 case typeParam is TypeParameterSymbol {
                     let classConstraint = typeParam.ClassConstraint
-                    if classConstraint?.ClrType != nil && string.Equals(
-                        classConstraint.ClrType.FullName,
-                        constraint.FullName,
-                        StringComparison.Ordinal
+                    if classConstraint != nil && ConversionMetadataHelpers.SymbolMatchesReflectionType(
+                        classConstraint,
+                        constraint
                     ) {
                         return true
                     }
@@ -10454,7 +10433,7 @@ internal shared class ClrOverloadResolution {
         }
         var normalised[]?Type = nil
         for var i = 0; i < typeArgs.Length; i++ {
-            if typeArgSymbols[i] is not{ClrType: nil} {
+            if !CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(typeArgSymbols[i]) {
                 continue
             }
             let contextObject Type? = ResolveObjectInSameContext(typeArgs[i])
@@ -10501,6 +10480,7 @@ internal shared class ClrOverloadResolution {
     private func AnyDependentPositionIsErased(
         rawConstraint Type,
         typeParams[]?Type,
+        typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?]
     ) bool {
         if typeArgSymbols.IsDefaultOrEmpty || typeParams == nil {
@@ -10510,7 +10490,12 @@ internal shared class ClrOverloadResolution {
             if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
                 continue
             }
-            if IsErasedForDependentCheck(typeArgSymbols[p]) {
+            let clrArg Type? = if typeArgs != nil && p < typeArgs.Length {
+                typeArgs[p]
+            } else {
+                nil
+            }
+            if IsSlotErasedForDependentCheck(typeArgSymbols[p], clrArg) {
                 return true
             }
         }
@@ -10527,6 +10512,7 @@ internal shared class ClrOverloadResolution {
     private func CanCheckSubstitutedConstraintOnClrType(
         rawConstraint Type,
         typeParams[]?Type,
+        typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?]
     ) bool {
         if !rawConstraint.ContainsGenericParameters {
@@ -10539,12 +10525,30 @@ internal shared class ClrOverloadResolution {
             if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
                 continue
             }
-            if p >= typeArgSymbols.Length || typeArgSymbols[p] == nil || IsErasedForDependentCheck(typeArgSymbols[p]) {
+            let clrArg Type? = if typeArgs != nil && p < typeArgs.Length {
+                typeArgs[p]
+            } else {
+                nil
+            }
+            if p >= typeArgSymbols.Length ||
+                typeArgSymbols[p] == nil ||
+                IsSlotErasedForDependentCheck(typeArgSymbols[p], clrArg) {
                 return false
             }
         }
         return true
     }
+
+    /// Tells whether a constraint slot was erased to a placeholder (either because the symbol has
+    /// no imported CLR backing or because reflection projection fell back to `System.Object` for a
+    /// non-`object` handle-backed symbol, e.g. from a reference-only third-party DLL without a resolver).
+    private func IsSlotErasedForDependentCheck(symbol TypeSymbol?, clrArg Type?) bool ->
+    IsErasedForDependentCheck(symbol) ||
+        (
+        symbol != nil && clrArg != nil && clrArg.IsSameAs(typeof(object)) && !ConversionMetadataHelpers.IsObjectType(
+            symbol
+        )
+    )
 
     /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
     /// check as a placeholder rather than as itself — a same-compilation type
@@ -10554,9 +10558,10 @@ internal shared class ClrOverloadResolution {
     /// @returns `true` when the CLR projection lost information.
     private func IsErasedForDependentCheck(symbol TypeSymbol?) bool -> symbol != nil &&
         (
-        symbol.ClrType == nil || TypeSymbol.ContainsTypeParameter(symbol) || TypeSymbol.ContainsSameCompilationUserType(
+        CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(symbol) || TypeSymbol.ContainsTypeParameter(
             symbol
-        )
+        ) ||
+            TypeSymbol.ContainsSameCompilationUserType(symbol)
     )
 
     /// Issue #4041: whether [`type`](paramref) mentions
@@ -10701,29 +10706,26 @@ internal shared class ClrOverloadResolution {
         // Issue #6388: 1D SZ arrays (including same-compilation slices/arrays with null ClrType)
         // implement `IEnumerable<T>` / `IList<T>` / `IReadOnlyList<T>` / etc. with their element symbol.
         let strippedArg = PlatformTypeSymbol.StripTopLevel(argSymbol)
-        if (strippedArg is SliceTypeSymbol or ArrayTypeSymbol || strippedArg.ClrType is {IsSZArray: true}) &&
-            Conversion.IsArrayElementInterface(openTargetDef) &&
+        if MemberLookupHandleQueries.IsSzArrayType(strippedArg) && Conversion.IsArrayElementInterface(openTargetDef) &&
             expectedArgs.Length == 1 &&
-            strippedArg.GetElementPositions() is {Length: 1} elemPositions {
+            ConversionMetadataHelpers.GetElementPositions(strippedArg) is {Length: 1} elemPositions {
             let variance = openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
             satisfied = IsProjectedConstraintArgumentCompatible(elemPositions[0], expectedArgs[0], variance)
             return true
         }
-        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+        let noAncestors = ImmutableHashSet.Create[string](StringComparer.Ordinal)
         let completed = List[TypeSymbol]()
         let stack = Stack[
-            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+            (Current TypeSymbol, Ancestors ImmutableHashSet[string], Children[]TypeSymbol, NextIndex int32)
         ]()
         var sawAny = false
         var hasIncomplete = false
-        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[string]) {
             if candidate == nil {
                 return
             }
-            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
-                candidate
-            )?.ClrType
-            if candidateDef != nil && ancestors.Contains(candidateDef) {
+            let candidateKey = CallBindingHandleQueries.TryGetProjectionCycleKey(candidate)
+            if candidateKey != nil && ancestors.Contains(candidateKey) {
                 ClrNullability.RecordMetadataReadFailure()
                 hasIncomplete = true
                 return
@@ -10743,10 +10745,9 @@ internal shared class ClrOverloadResolution {
             let frame = stack.Pop()
             let current = frame.Current
             let ancestors = frame.Ancestors
-            let currentOpen = TryGetGenericOpenDefinition(current)
-            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            let currentKey = CallBindingHandleQueries.TryGetProjectionCycleKey(current)
             if frame.NextIndex < 0 {
-                if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
+                if CallBindingHandleQueries.MatchesOpenGenericDefinition(current, openTargetDef) {
                     let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
                     if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
                         hasIncomplete = true
@@ -10782,8 +10783,8 @@ internal shared class ClrOverloadResolution {
             } else if frame.NextIndex < frame.Children.Length {
                 let child = frame.Children[frame.NextIndex]
                 stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
-                let childAncestors = if currentDef != nil {
-                    ancestors.Add(currentDef)
+                let childAncestors = if currentKey != nil {
+                    ancestors.Add(currentKey)
                 } else {
                     ancestors
                 }
@@ -10874,35 +10875,21 @@ internal shared class ClrOverloadResolution {
         let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
         let openFullName = openTargetDef.FullName
         var isSzArray = false
-        let singleElement TypeSymbol? = switch unwrapped {
-            case slice is SliceTypeSymbol: {
-                isSzArray = true
-                slice.ElementType
-            }
-            case arr is ArrayTypeSymbol: {
-                isSzArray = true
-                arr.ElementType
-            }
-            case metaArr is MetadataArrayTypeSymbol{IsVector: true}: {
-                isSzArray = true
-                metaArr.ElementType
-            }
-            case seq is SequenceTypeSymbol: seq.ElementType
-            case asyncSeq is AsyncSequenceTypeSymbol: asyncSeq.ElementType
-            case _ when unwrapped != nil &&
-                unwrapped.ClrType is {IsSZArray: true} annotatedSz &&
-                unwrapped.TryGetAnnotatedTypeArgumentForClrType(
-                annotatedSz.GetElementType()!!,
-                out var annotatedElem
-            ): {
-                isSzArray = true
-                annotatedElem
-            }
-            case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz && clrSz.GetElementType() is {} elemClr: {
-                isSzArray = true
-                TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
-            }
-            default: default(TypeSymbol?)
+        var singleElement TypeSymbol? = nil
+        if unwrapped is SequenceTypeSymbol seq {
+            singleElement = seq.ElementType
+        } else if unwrapped is AsyncSequenceTypeSymbol asyncSeq {
+            singleElement = asyncSeq.ElementType
+        } else if MemberLookupHandleQueries.TryGetImportedArrayShape(
+            unwrapped,
+            out _,
+            out var shapeIsSz,
+            out var shapeElem
+        ) &&
+            shapeIsSz &&
+            shapeElem != nil {
+            isSzArray = true
+            singleElement = shapeElem
         }
         if singleElement != nil {
             let matchesInterface = if isSzArray {
@@ -10931,20 +10918,18 @@ internal shared class ClrOverloadResolution {
             }
             return false
         }
-        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+        let noAncestors = ImmutableHashSet.Create[string](StringComparer.Ordinal)
         let completed = List[TypeSymbol]()
         let stack = Stack[
-            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+            (Current TypeSymbol, Ancestors ImmutableHashSet[string], Children[]TypeSymbol, NextIndex int32)
         ]()
         var hasIncomplete = false
-        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[string]) {
             if candidate == nil {
                 return
             }
-            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
-                candidate
-            )?.ClrType
-            if candidateDef != nil && ancestors.Contains(candidateDef) {
+            let candidateKey = CallBindingHandleQueries.TryGetProjectionCycleKey(candidate)
+            if candidateKey != nil && ancestors.Contains(candidateKey) {
                 hasIncomplete = true
                 return
             }
@@ -10969,10 +10954,9 @@ internal shared class ClrOverloadResolution {
             let frame = stack.Pop()
             let current = frame.Current
             let ancestors = frame.Ancestors
-            let currentOpen = TryGetGenericOpenDefinition(current)
-            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            let currentKey = CallBindingHandleQueries.TryGetProjectionCycleKey(current)
             if frame.NextIndex < 0 {
-                let matchedCurrentOpen = currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef)
+                let matchedCurrentOpen = CallBindingHandleQueries.MatchesOpenGenericDefinition(current, openTargetDef)
                 if matchedCurrentOpen {
                     let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
                     if actualArgs.IsDefaultOrEmpty || actualArgs.Length != substitutedArgs.Length {
@@ -10996,8 +10980,11 @@ internal shared class ClrOverloadResolution {
                                     break
                                 }
                             } else if !IsErasedForDependentCheck(actualArgs[k]) &&
-                                actualArgs[k].ClrType is {} actualClr &&
-                                !MatchesClosedClrConstraintArgument(actualClr, substitutedArgs[k], variance) {
+                                !CallBindingHandleQueries.MatchesClosedConstraintArgument(
+                                actualArgs[k],
+                                substitutedArgs[k],
+                                variance
+                            ) {
                                 allMatch = false
                                 break
                             }
@@ -11021,7 +11008,7 @@ internal shared class ClrOverloadResolution {
                     current
                 ) == nil &&
                     !IsErasedForDependentCheck(current) &&
-                    current.ClrType is {} concreteClr &&
+                    MemberLookupHandleQueries.TryGetReflectionType(current, references: nil, out var concreteClr) &&
                     !ClrTypeUtilities.AreSame(concreteClr, typeof(object)) &&
                     MatchesPartialOpenClrConstraint(concreteClr, openTargetDef, openTargetParams, substitutedArgs) {
                     return true
@@ -11030,8 +11017,8 @@ internal shared class ClrOverloadResolution {
             } else if frame.NextIndex < frame.Children.Length {
                 let child = frame.Children[frame.NextIndex]
                 stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
-                let childAncestors = if currentDef != nil {
-                    ancestors.Add(currentDef)
+                let childAncestors = if currentKey != nil {
+                    ancestors.Add(currentKey)
                 } else {
                     ancestors
                 }
@@ -11136,7 +11123,7 @@ internal shared class ClrOverloadResolution {
         if stripped is ImportedTypeSymbol{OpenDefinition: {} openDef} {
             return openDef
         }
-        if stripped?.ClrType is {IsGenericType: true} clr {
+        if MemberLookupHandleQueries.TryGetReflectionType(stripped, references: nil, out var clr) && clr.IsGenericType {
             try {
                 return if clr.IsGenericTypeDefinition {
                     clr
@@ -11389,17 +11376,16 @@ internal shared class ClrOverloadResolution {
             return true
         }
         for current in symbol.GetHierarchy() {
-            let importedBase Type? = current.ImportedBaseType?.ClrType
-            if importedBase != nil {
-                if requireExactGenericCandidate &&
-                    !CanCompareCandidateSymbolOnClrType(current.ImportedBaseType, constraint) {
+            if current.ImportedBaseType is {} importedBaseSymbol && CallBindingHandleQueries.HasConcreteClrBacking(
+                importedBaseSymbol
+            ) {
+                if requireExactGenericCandidate && !CanCompareCandidateSymbolOnClrType(importedBaseSymbol, constraint) {
                     return false
                 }
-                try {
-                    return ClrTypeUtilities.IsAssignableByName(constraint, importedBase)
-                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    return true
-                }
+                return CallBindingHandleQueries.ImportedSymbolSatisfiesReflectionConstraint(
+                    importedBaseSymbol,
+                    constraint
+                )
             }
         }
         return false
@@ -11422,12 +11408,13 @@ internal shared class ClrOverloadResolution {
         let placeholders = cast[[]Type](typeArgs.Clone())
         var replaced = false
         for var i = 0; i < placeholders.Length; i++ {
-            if recoveredSymbols[i] is not StructSymbol{IsClass: true, ClrType: nil} symbol {
+            if recoveredSymbols[i] is not StructSymbol{IsClass: true} symbol ||
+                MetadataTypeSymbolQueries.IsImportedAggregate(symbol) {
                 continue
             }
             var importedBase Type? = nil
             for current in symbol.GetHierarchy() {
-                importedBase = current.ImportedBaseType?.ClrType
+                importedBase = MemberLookupHandleQueries.GetReflectionTypeOrNull(current.ImportedBaseType)
                 if importedBase != nil {
                     break
                 }

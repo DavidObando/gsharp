@@ -82,16 +82,13 @@ internal partial class ExpressionBinder {
                 continue
             }
             symbols.Add(ta)
-            if ta.ClrType != nil {
-                // BCL / imported type argument. Project onto the resolver's
-                // reference set so it shares the open generic method's load
-                // context, exactly as the generic-construction path does before
-                // MakeGenericType / MakeGenericMethod.
-                // Issue #530: use ResolveClrTypeForGenericArg so that
-                // `int32?` resolves to `Nullable<int>` (not bare `int`).
-                resolved[i] = (
-                    resolveClrTypeForGenericArg(ta) ?? $scope.References!!.MapClrTypeToReferences(ta.ClrType)
-                )!!
+            if CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+                ta,
+                resolveClrTypeForGenericArg,
+                $scope.References,
+                out var resolvedTaClr
+            ) {
+                resolved[i] = resolvedTaClr
             } else {
                 // Issue #320: a user-defined type (or an in-scope type parameter)
                 // has no reference-context CLR type, so it cannot be handed to
@@ -319,7 +316,11 @@ internal partial class ExpressionBinder {
         let result = List[[]ParameterInfo]()
         let staticClassType = classSymbol?.ClassType
         let receiverClrType = if classSymbol == nil {
-            receiver?.Type?.ClrType
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiver?.Type,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
             default(Type?)
         }
@@ -738,8 +739,7 @@ internal partial class ExpressionBinder {
         // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
         // imported extension probes. Probe each projected base/interface view for remaining
         // untyped lambda slots while preserving symbolic type arguments (#6283).
-        if unblockedForImportedExtensions.Count > 0 &&
-            receiver.Type.ClrType == nil &&
+        if unblockedForImportedExtensions.Count > 0 && !CallBindingHandleQueries.HasConcreteClrBacking(receiver.Type) &&
             this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0 {
             let projections = CollectSourceReceiverProjectionsForImportedExtensionLambda(receiver.Type)
             let remaining = List[int32](unblockedForImportedExtensions)
@@ -827,7 +827,11 @@ internal partial class ExpressionBinder {
             let enumerables = List[(TypeSymbol, Type, int32)]()
             let others = List[(TypeSymbol, Type)]()
             for implemented in interfaces {
-                let clr Type? = implemented?.ClrType
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    implemented,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
                 if clr == nil || !clr.IsInterface {
                     continue
                 }
@@ -871,7 +875,12 @@ internal partial class ExpressionBinder {
         }
         if receiverType is StructSymbol userStruct {
             if TypeMemberModel.GetNearestImportedBase(userStruct) is {} importedBase &&
-                importedBase.ClrType is {} baseClr {
+                MemberLookupHandleQueries.TryGetReflectionType(
+                importedBase,
+                $scope.References,
+                out var baseClr,
+                allowSymbolicErasure: true
+            ) {
                 AddProjection(importedBase, baseClr)
             }
             for current in userStruct.GetHierarchy() {
@@ -886,7 +895,12 @@ internal partial class ExpressionBinder {
             AddSourceInterfaceHierarchy(userIface)
         } else if receiverType is TypeParameterSymbol tp {
             if tp.ClassConstraint is {} cc {
-                if cc.ClrType is {} ccClr {
+                if MemberLookupHandleQueries.TryGetReflectionType(
+                    cc,
+                    $scope.References,
+                    out var ccClr,
+                    allowSymbolicErasure: true
+                ) {
                     AddProjection(cc, ccClr)
                 } else if cc is StructSymbol ccStruct {
                     for projected in CollectSourceReceiverProjectionsForImportedExtensionLambda(ccStruct) {
@@ -894,7 +908,12 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
-            if tp.ClrInterfaceConstraint is {} clrIface && clrIface.ClrType is {} clrIfaceType {
+            if tp.ClrInterfaceConstraint is {} clrIface && MemberLookupHandleQueries.TryGetReflectionType(
+                clrIface,
+                $scope.References,
+                out var clrIfaceType,
+                allowSymbolicErasure: true
+            ) {
                 AddProjection(clrIface, clrIfaceType)
             }
             if tp.InterfaceConstraint is {} userIfaceConstraint {
@@ -969,7 +988,8 @@ internal partial class ExpressionBinder {
             openDef,
             symbolicArgs,
             staticFn.Method,
-            effectiveMethodTypeArgs
+            effectiveMethodTypeArgs,
+            $scope.References
         ) {
             return false
         }
@@ -1122,15 +1142,20 @@ internal partial class ExpressionBinder {
             TryNormalizeSliceArrayReceiverForLambdaInference(receiverType, out var normalizedReceiverType) {
             receiverType = normalizedReceiverType
         }
+        let receiverClrForProbes = if classSymbol == nil {
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                receiverType,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
+        } else {
+            default(Type?)
+        }
         let probes = this.memberLookup.CollectImportedMethodProbes(
             classSymbol?.ClassType,
-            if classSymbol == nil {
-                receiverType?.ClrType
-            } else {
-                default(Type?)
-            },
+            receiverClrForProbes,
             methodName,
-            includeExtensions: classSymbol == nil && receiverType?.ClrType != nil
+            includeExtensions: classSymbol == nil && receiverClrForProbes != nil
         )
         if probes.Count > 0 {
             ResolveDeferredArrowLambdaArgumentsWithProbes(
@@ -1302,7 +1327,11 @@ internal partial class ExpressionBinder {
                 // literal against the wrong tuple.
                 argTypes[0] = ReifiedReceiverClrType(receiverType) ??
                     GetEffectiveArgumentClrType(receiverType!!) ??
-                    receiverType!!.ClrType
+                    CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                    receiverType,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
             }
             var usable = true
             for var i = 0; i < boundArgs.Length; i++ {
@@ -1439,7 +1468,10 @@ internal partial class ExpressionBinder {
                         } else {
                             sym
                         }
-                        return pointee.StripToBareShape().ClrType
+                        return CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                            pointee.StripToBareShape(),
+                            $scope.References
+                        )
                     }
                 } else {
                     nil
@@ -1675,14 +1707,19 @@ internal partial class ExpressionBinder {
         let deferred = HashSet[int32](deferredIndices)
         var receiverClr Type? = nil
         if offset == 1 {
-            if receiverType?.ClrType is not Type receiverClrType {
+            if !CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+                receiverType,
+                $scope.References,
+                out var receiverClrType,
+                allowSymbolicErasure: true
+            ) {
                 return false
             }
             // Issue #3551: see the full-inference path above — use the reified
             // closed shape so a nullable tuple element survives into the
             // deferred lambda's inferred parameter type.
             receiverClr = ReifiedReceiverClrType(receiverType) ??
-                GetEffectiveArgumentClrType(receiverType) ??
+                GetEffectiveArgumentClrType(receiverType!!) ??
                 receiverClrType
         }
         let sourceArgClrTypes = [boundArgs.Length]Type?
@@ -1972,7 +2009,7 @@ internal partial class ExpressionBinder {
                     if g < symbolicInferred.Length &&
                         symbolicInferred[g] is {} inferredSym &&
                         !MemberLookup.IsSymbolicInferenceConflict(inferredSym) &&
-                        inferredSym.ClrType?.ContainsGenericParameters != true {
+                        !ConversionMetadataHelpers.ContainsOpenGenericParameters(inferredSym) {
                         combinedSymbolic[g] = inferredSym
                     } else if inferredBounds != nil && inferredBounds.TryGetValue(
                         openGenericArgs[g],
@@ -2013,16 +2050,17 @@ internal partial class ExpressionBinder {
                     ) {
                         return default(Type?)
                     }
-                    return MemberLookup
-                        .GetClrOpenParameterPointeeTypeSymbol(
-                        openParamsForNullability[paramIdx],
-                        ownerOpenDefForNullability,
-                        ownerTypeArgsForNullability,
-                        openMethodForNullability,
-                        symbolicMethodTypeArgs
+                    return CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                        MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                            openParamsForNullability[paramIdx],
+                            ownerOpenDefForNullability,
+                            ownerTypeArgsForNullability,
+                            openMethodForNullability,
+                            symbolicMethodTypeArgs
+                        )
+                            .StripToBareShape(),
+                        $scope.References
                     )
-                        .StripToBareShape()
-                        .ClrType
                 }
                 var nonDeferredOk = true
                 for var p = 0; p < openParamsForNullability.Length; p++ {
@@ -2183,7 +2221,7 @@ internal partial class ExpressionBinder {
                     break
                 }
                 for pType in mergedFn.ParameterTypes {
-                    if pType == TypeSymbol.Error || pType.ClrType?.ContainsGenericParameters == true {
+                    if pType == TypeSymbol.Error || ConversionMetadataHelpers.ContainsOpenGenericParameters(pType) {
                         candidateUsable = false
                         break
                     }
@@ -2501,16 +2539,17 @@ internal partial class ExpressionBinder {
                             ) {
                                 return default(Type?)
                             }
-                            return MemberLookup
-                                .GetClrOpenParameterPointeeTypeSymbol(
-                                openParameters[paramIdx],
-                                receiverOpenDefinition,
-                                receiverTypeArguments,
-                                openMethod,
-                                methodTypeArgs
+                            return CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                                MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                                    openParameters[paramIdx],
+                                    receiverOpenDefinition,
+                                    receiverTypeArguments,
+                                    openMethod,
+                                    methodTypeArgs
+                                )
+                                    .StripToBareShape(),
+                                $scope.References
                             )
-                                .StripToBareShape()
-                                .ClrType
                         }
                     ) {
                         nonDeferredOk = false
@@ -2643,7 +2682,10 @@ internal partial class ExpressionBinder {
                         closedParameters[paramIndex]
                     ) is {} closedParameterType &&
                         !closedParameterType.ContainsGenericParameters &&
-                        !closedParameterType.IsSameAs(mappedImported.ClrType) &&
+                        !(
+                        MemberLookupHandleQueries.TryGetLegacyClrType(mappedImported, out var mappedImportedClr) &&
+                            closedParameterType.IsSameAs(mappedImportedClr)
+                    ) &&
                         closedParameterType.IsGenericType &&
                         ClrTypeUtilities.AreSame(closedParameterType.GetGenericTypeDefinition(), mappedOpenDefinition) {
                         mappedDelegate = ImportedTypeSymbol.GetConstructed(
@@ -3812,7 +3854,11 @@ internal partial class ExpressionBinder {
             } else {
                 expectedParam
             }
-            let handlerClrType = expectedTarget.StripToBareShape().ClrType
+            let handlerClrType = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                expectedTarget.StripToBareShape(),
+                $scope.References,
+                allowSymbolicErasure: true
+            )
             if handlerClrType != nil {
                 var handlerArgs = default(ImmutableArray[BoundExpression])
                 var handlerParamMapping = default(ImmutableArray[int32])
@@ -3946,9 +3992,7 @@ internal partial class ExpressionBinder {
             return
         }
         if string.Equals(methodName, "Invoke", StringComparison.Ordinal) &&
-            (
-            recvType is DelegateTypeSymbol || (recvType.ClrType is {} delClr && ClrTypeUtilities.IsDelegateType(delClr))
-        ) {
+            (recvType is DelegateTypeSymbol || MemberLookupHandleQueries.IsImportedDelegateType(recvType)) {
             if $scope.TryLookupExtensionFunctions(recvType, methodName).IsDefaultOrEmpty {
                 PrefixBindingContext.AddFixedSignatureCall(ce)
             }
@@ -4008,7 +4052,7 @@ internal partial class ExpressionBinder {
                 if defaultCount == 1 && singleDefault != nil && !singleDefault.IsGeneric {
                     PrefixBindingContext.AddFixedSignatureCall(ce)
                 } else if defaultCount == 0 {
-                    let inheritedBaseClr = GetInheritedClrBaseType(structRecv) ?? typeof(object)
+                    let inheritedBaseClr = GetInheritedClrBaseType(structRecv, $scope.References) ?? typeof(object)
                     let inheritedCandidates = List[MethodInfo](
                         MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(inheritedBaseClr, methodName)
                     )
@@ -4030,9 +4074,17 @@ internal partial class ExpressionBinder {
         }
         let recvClr Type? = if effectiveRecvType is TypeParameterSymbol tpClr &&
             HasProvenNonNullTypeParameterReceiver(receiver, tpClr) {
-            tpClr.ClrInterfaceConstraint?.ClrType ?? tpClr.ClassConstraint?.ClrType
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                tpClr.ClrInterfaceConstraint ?? tpClr.ClassConstraint,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         } else {
-            effectiveRecvType.ClrType
+            CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                effectiveRecvType,
+                $scope.References,
+                allowSymbolicErasure: true
+            )
         }
         if recvClr != nil {
             var probeCount = 0
@@ -4715,7 +4767,12 @@ internal partial class ExpressionBinder {
             TryNormalizeSymbolicEnumerableReceiver(receiver.Type, out var normalizedReceiverType) {
             effectiveReceiverType = normalizedReceiverType
         }
-        if receiver == nil || effectiveReceiverType?.ClrType == nil {
+        let effectiveReceiverClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            effectiveReceiverType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
+        if receiver == nil || effectiveReceiverType == nil || effectiveReceiverClr == nil {
             // ADR-0059 / issue #255: a value of a user-declared named delegate
             // type supports member-style invocation `del.Invoke(args)` (same as
             // any CLR delegate). Lower to a BoundIndirectCallExpression whose
@@ -4858,7 +4915,11 @@ internal partial class ExpressionBinder {
             if receiver != nil &&
                 receiver.Type is TypeParameterSymbol tpClrRecv &&
                 HasProvenNonNullTypeParameterReceiver(receiver, tpClrRecv) &&
-                (tpClrRecv.ClrInterfaceConstraint != nil || tpClrRecv.ClassConstraint?.ClrType != nil) &&
+                (
+                tpClrRecv.ClrInterfaceConstraint != nil || CallBindingHandleQueries.HasConcreteClrBacking(
+                    tpClrRecv.ClassConstraint
+                )
+            ) &&
                 TryBindConstrainedClrCall(
                 receiver,
                 tpClrRecv,
@@ -4999,7 +5060,7 @@ internal partial class ExpressionBinder {
             // callable through any receiver expression, leaking accessibility.
             let inheritedDerived StructSymbol? = receiver?.Type as StructSymbol
             if inheritedDerived != nil {
-                let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived) ?? typeof(object)
+                let inheritedBaseClr = GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
                 let allowProtectedInherited = IsCurrentThisReceiver(receiver) ||
                     IsFamilyAccessibleClrMember(inheritedBaseClr, receiver)
                 if !hasUnresolvedTypeArguments &&
@@ -5221,7 +5282,11 @@ internal partial class ExpressionBinder {
             } else if !TryReportValueNullableByRefArgument(
                 ce,
                 arguments,
-                receiver?.Type?.ClrType,
+                CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                    receiver?.Type,
+                    $scope.References,
+                    allowSymbolicErasure: true
+                ),
                 methodName,
                 effectiveReceiverType,
                 typeArgSymbols
@@ -5312,7 +5377,7 @@ internal partial class ExpressionBinder {
         // Issue #4924: the members of the target framework's declaration, not the host's.
         // `effectiveReceiverType.ClrType` is non-null here: the `ClrType == nil` branch
         // above returns unconditionally.
-        let receiverClrType = effectiveReceiverType.ClrType!!
+        let receiverClrType = effectiveReceiverClr
         if !$scope.References!!.TryGetMemberLookupType(receiverClrType, out var lookupType) {
             Diagnostics.ReportTargetFrameworkMemberUnavailable(
                 ce.Location,
@@ -5322,7 +5387,10 @@ internal partial class ExpressionBinder {
         }
         var clrType Type? = lookupType
         if receiver.Type.TryGetStatedNullableUnderlying(out var nullableRecvUnderlying) {
-            let nullableInnerVt = nullableRecvUnderlying?.ClrType
+            let nullableInnerVt = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                nullableRecvUnderlying,
+                $scope.References
+            )
             if ClrTypeUtilities.SafeIsValueType(nullableInnerVt) && this.memberLookup.TryGetNullableConstructedType(
                 nullableInnerVt!!,
                 out var nullableConstructed
@@ -5800,7 +5868,7 @@ internal partial class ExpressionBinder {
                 // parameters (#2840).
                 if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved && hasUserClassArg {
                     let erasedArgTypes = cast[[]Type?](argTypes.Clone())
-                    if TryProjectUserClassArgumentInterfaces(arguments, argTypes) {
+                    if TryProjectUserClassArgumentInterfaces(arguments, argTypes, $scope.References) {
                         let projectedResolution = ClrOverloadResolution.Resolve(
                             candidates,
                             argTypes,
@@ -6304,10 +6372,15 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(nil)
         }
+        let rawReceiverClr = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            receiver?.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if TryReportValueNullableByRefArgument(
             ce,
             arguments,
-            receiver?.Type?.ClrType,
+            rawReceiverClr,
             methodName,
             effectiveReceiverType,
             typeArgSymbols
@@ -6317,9 +6390,7 @@ internal partial class ExpressionBinder {
         // Issue #343: if all CLR-instance lookups missed and the call uses
         // named arguments, point at the first unknown parameter name (if any)
         // for a more actionable diagnostic than "unable to find function".
-        if !argumentNames.IsDefault &&
-            receiver?.Type?.ClrType is Type recvClr &&
-            overloads.TryReportUnknownNamedArgumentForClr(
+        if !argumentNames.IsDefault && rawReceiverClr is Type recvClr && overloads.TryReportUnknownNamedArgumentForClr(
             recvClr,
             methodName,
             BindingFlags.Instance | BindingFlags.Public,
@@ -6511,7 +6582,7 @@ internal partial class ExpressionBinder {
             return false
         }
         let IsArrayOrSliceBranchy = func (argument BoundExpression) bool {
-            if argument.Type is SliceTypeSymbol or ArrayTypeSymbol || argument.Type.ClrType?.IsArray == true {
+            if ConversionMetadataHelpers.IsAnyArrayType(argument.Type) {
                 return true
             }
             let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
@@ -6530,7 +6601,7 @@ internal partial class ExpressionBinder {
                 if leafType == TypeSymbol.Null || leafType == TypeSymbol.Never {
                     continue
                 }
-                if leafType is SliceTypeSymbol or ArrayTypeSymbol || leafType.ClrType?.IsArray == true {
+                if ConversionMetadataHelpers.IsAnyArrayType(leafType) {
                     return true
                 }
             }
@@ -7188,7 +7259,11 @@ internal partial class ExpressionBinder {
                     }
                     Diagnostics.TruncateTo(diagnosticMark)
                 }
-                if (tpRecv.ClrInterfaceConstraint != nil || tpRecv.ClassConstraint?.ClrType != nil) &&
+                if (
+                    tpRecv.ClrInterfaceConstraint != nil || CallBindingHandleQueries.HasConcreteClrBacking(
+                        tpRecv.ClassConstraint
+                    )
+                ) &&
                     TryBindConstrainedClrCall(
                     narrowedReceiver,
                     tpRecv,
@@ -7280,7 +7355,9 @@ internal partial class ExpressionBinder {
                 Diagnostics.TruncateTo(diagnosticMark)
             }
             if underlyingType is StructSymbol inheritedDerived &&
-                (GetInheritedClrBaseType(inheritedDerived) ?? typeof(object)) is Type inheritedBaseClr &&
+                (
+                GetInheritedClrBaseType(inheritedDerived, $scope.References) ?? typeof(object)
+            ) is Type inheritedBaseClr &&
                 TryBindInheritedClrInstanceCall(
                 narrowedReceiver,
                 inheritedBaseClr,
@@ -7887,14 +7964,19 @@ internal partial class ExpressionBinder {
             return candidates
         }
         if receiverType is TypeParameterSymbol tp {
-            if (tp.ClrInterfaceConstraint ?? tp.ClassConstraint)?.ClrType is {} constraintClr {
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                tp.ClrInterfaceConstraint ?? tp.ClassConstraint,
+                $scope.References,
+                out var constraintClr,
+                allowSymbolicErasure: true
+            ) {
                 candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(constraintClr, methodName))
             }
             candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(typeof(object), methodName))
             return candidates
         }
         if receiverType is StructSymbol derived {
-            let baseClr = GetInheritedClrBaseType(derived) ?? typeof(object)
+            let baseClr = GetInheritedClrBaseType(derived, $scope.References) ?? typeof(object)
             candidates.AddRange(MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(baseClr, methodName))
             for protectedCandidate in CollectBaseClrMethodCandidates(baseClr, methodName) {
                 if !MemberLookup.HasSameSignature(candidates, protectedCandidate) {
@@ -8132,7 +8214,7 @@ internal partial class ExpressionBinder {
             @NotNullWhen(true) out normalized TypeSymbol?
         ) bool {
             normalized = nil
-            if receiverType == nil || receiverType.ClrType != nil {
+            if receiverType == nil || CallBindingHandleQueries.HasConcreteClrBacking(receiverType) {
                 return false
             }
             switch receiverType {
@@ -8401,47 +8483,8 @@ internal partial class ExpressionBinder {
             type
         }
 
-        private func IsCanonicalFunctionDelegate(type TypeSymbol) bool {
-            var type = type
-            type = UnwrapExpressionTreeDelegate(type)
-            if type.StripToBareShape() is ImportedTypeSymbol imported {
-                var definition Type? = imported.OpenDefinition ?? imported.ClrType
-                if definition?.IsGenericType == true && !definition.IsGenericTypeDefinition {
-                    definition = definition.GetGenericTypeDefinition()
-                }
-                let coreLibrary Assembly? = definition?.BaseType?.Assembly
-                // definition != null is implied by coreLibrary != null (both derive
-                // from the same `definition?.` chain); stated explicitly so the
-                // rest of this block can use `definition` without re-deriving it.
-                if definition != nil && string.Equals(
-                    definition.BaseType?.FullName,
-                    "System.MulticastDelegate",
-                    StringComparison.Ordinal
-                ) &&
-                    coreLibrary != nil {
-                    let arity = if definition.IsGenericTypeDefinition {
-                        definition.GetGenericArguments().Length
-                    } else {
-                        0
-                    }
-                    let fullName = definition.FullName
-                    if (
-                        string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
-                            (
-                            arity > 0 &&
-                                (
-                                string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) ||
-                                    string.Equals(fullName, "System.Func`$arity", StringComparison.Ordinal)
-                            )
-                        )
-                    ) &&
-                        TypeIdentityComparer.Instance.Equals(definition, coreLibrary.GetType(fullName!!)) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
+        private func IsCanonicalFunctionDelegate(type TypeSymbol) bool ->
+        CallBindingHandleQueries.IsCanonicalFunctionDelegate(UnwrapExpressionTreeDelegate(type))
 
         private func ShouldConvertToNominalDelegate(type TypeSymbol) bool {
             var type = type
@@ -8449,36 +8492,13 @@ internal partial class ExpressionBinder {
                 return false
             }
             type = UnwrapExpressionTreeDelegate(type)
-            return !TypeSymbol.ContainsTypeParameter(type) && type?.ClrType?.ContainsGenericParameters != true
+            return !TypeSymbol.ContainsTypeParameter(type) && !ConversionMetadataHelpers.ContainsOpenGenericParameters(
+                type
+            )
         }
 
-        private func SameDelegateIdentity(left TypeSymbol, right TypeSymbol) bool {
-            var left = left
-            var right = right
-            left = UnwrapExpressionTreeDelegate(left).StripToBareShape()
-            right = UnwrapExpressionTreeDelegate(right).StripToBareShape()
-            if object.ReferenceEquals(left, right) {
-                return true
-            }
-            if left is not ImportedTypeSymbol leftImported || right is not ImportedTypeSymbol rightImported {
-                return object.Equals(left, right)
-            }
-            let leftDefinition = leftImported.OpenDefinition ?? leftImported.ClrType
-            let rightDefinition = rightImported.OpenDefinition ?? rightImported.ClrType
-            if !TypeIdentityComparer.Instance.Equals(leftDefinition, rightDefinition) ||
-                leftImported.TypeArguments.Length != rightImported.TypeArguments.Length {
-                return false
-            }
-            if IsCanonicalFunctionDelegate(left) && IsCanonicalFunctionDelegate(right) {
-                return true
-            }
-            for var i = 0; i < leftImported.TypeArguments.Length; i++ {
-                if !SameDelegateIdentity(leftImported.TypeArguments[i], rightImported.TypeArguments[i]) {
-                    return false
-                }
-            }
-            return true
-        }
+        private func SameDelegateIdentity(left TypeSymbol, right TypeSymbol) bool ->
+        CallBindingHandleQueries.SameDelegateIdentity(left, right, UnwrapExpressionTreeDelegate)
 
         /// Issue #1512 / #2365: builds a symbolic (cref:FunctionTypeSymbol) for
         /// a lambda argument bound to a CLR/imported method whose delegate (or
@@ -8994,7 +9014,9 @@ internal partial class ExpressionBinder {
                 let sourceElement = sourceTuple.ElementTypes[i]
                 let targetElement = targetTuple.ElementTypes[i]
                 if sourceElement == TypeSymbol.Null {
-                    if targetElement.IsStatedNullable || targetElement.ClrType is {IsValueType: false} {
+                    if targetElement.IsStatedNullable || ConversionMetadataHelpers.IsImportedReferenceBacking(
+                        targetElement
+                    ) {
                         continue
                     }
                     return false

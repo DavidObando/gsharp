@@ -514,7 +514,7 @@ internal partial class ExpressionBinder {
         var clrType = if isStatic {
             classSymbol?.ClassType
         } else {
-            ownerType?.ClrType
+            MemberLookupHandleQueries.GetReflectionTypeOrNull(ownerType, $scope.References, allowSymbolicErasure: true)
         }
         if ownerType is {} nonNullOwner && (nonNullOwner is StructSymbol or InterfaceSymbol) {
             if ce.TypeArgumentList != nil || (!isStatic && HasAnyExtensionCandidateForName(nonNullOwner, methodName)) {
@@ -600,7 +600,11 @@ internal partial class ExpressionBinder {
                 return true
             }
             if nonNullOwner is StructSymbol inheritedStruct {
-                clrType = TypeMemberModel.GetNearestImportedBase(inheritedStruct)?.ClrType
+                clrType = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    TypeMemberModel.GetNearestImportedBase(inheritedStruct),
+                    $scope.References,
+                    allowSymbolicErasure: true
+                )
             } else {
                 return false
             }
@@ -642,7 +646,12 @@ internal partial class ExpressionBinder {
         if !(unwrappedCallable is FunctionTypeSymbol) &&
             !(unwrappedCallable is DelegateTypeSymbol) &&
             !(unwrappedCallable is FunctionPointerTypeSymbol) &&
-            unwrappedCallable.ClrType is {} importedDelegateClr &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+            unwrappedCallable,
+            $scope.References,
+            out var importedDelegateClr,
+            allowSymbolicErasure: true
+        ) &&
             ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
             return IsImportedClrDelegateApplicable(unwrappedCallable, importedDelegateClr, ce, arguments, argumentNames)
         }
@@ -866,7 +875,12 @@ internal partial class ExpressionBinder {
         if !(callableType is FunctionTypeSymbol) &&
             !(callableType is DelegateTypeSymbol) &&
             !(callableType is FunctionPointerTypeSymbol) &&
-            callableType.ClrType is {} importedDelegateClr &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+            callableType,
+            $scope.References,
+            out var importedDelegateClr,
+            allowSymbolicErasure: true
+        ) &&
             ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
             let invokeMethod = importedDelegateClr.GetMethodSafe("Invoke")
             if invokeMethod != nil {
@@ -1374,9 +1388,9 @@ internal partial class ExpressionBinder {
             }
         }
         ReportMemberAccessibilityIfNeeded()
-        if !(unwrappedCallable is FunctionTypeSymbol) &&
-            unwrappedCallable.ClrType is {} importedDelegateClr &&
-            ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
+        if !(unwrappedCallable is FunctionTypeSymbol) && MemberLookupHandleQueries.IsImportedDelegateType(
+            unwrappedCallable
+        ) {
             result = BuildDelegateMemberInvocation(ce, memberLoad, unwrappedCallable, functionType, arguments)
             return true
         }
@@ -1475,8 +1489,12 @@ internal partial class ExpressionBinder {
         argumentRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
     ) BoundExpression {
         let BindInvocation = func (receiver BoundExpression) BoundExpression {
-            if !(delegateType is FunctionTypeSymbol) &&
-                delegateType.ClrType is {} delegateClr &&
+            if !(delegateType is FunctionTypeSymbol) && MemberLookupHandleQueries.TryGetReflectionType(
+                delegateType,
+                $scope.References,
+                out var delegateClr,
+                allowSymbolicErasure: true
+            ) &&
                 ClrTypeUtilities.IsDelegateType(delegateClr) {
                 if !overloads.TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
                     return BoundErrorExpression(syntax)
@@ -1697,7 +1715,13 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
-            if indexedType.ClrType is not{} indexedClrType || !ClrTypeUtilities.IsDelegateType(indexedClrType) {
+            if !MemberLookupHandleQueries.TryGetReflectionType(
+                indexedType,
+                $scope.References,
+                out var indexedClrType,
+                allowSymbolicErasure: true
+            ) ||
+                !ClrTypeUtilities.IsDelegateType(indexedClrType) {
                 DiscardClrDelegateMember()
                 return false
             }
@@ -1935,7 +1959,13 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
-            if indexedType.ClrType is not{} indexedClrType || !ClrTypeUtilities.IsDelegateType(indexedClrType) {
+            if !MemberLookupHandleQueries.TryGetReflectionType(
+                indexedType,
+                $scope.References,
+                out var indexedClrType,
+                allowSymbolicErasure: true
+            ) ||
+                !ClrTypeUtilities.IsDelegateType(indexedClrType) {
                 ForgetMemberCallee(ce, staticCalleeLoad)
                 return false
             }
@@ -2787,14 +2817,18 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string])
     ) bool {
         result = nil
-        var receiverClrType Type? = receiver.Type.ClrType
+        var receiverClrType Type? = CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+            receiver.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if receiverClrType == nil {
             // Issue #833: a slice/sequence of an open method type parameter
             // (e.g. `[]T{}.ToArray()` inside `func F[T]()`) has no CLR
             // backing on the receiver. Project it to an erased shape so
             // overload resolution can run; symbolic recovery happens via
             // BuildSymbolicMethodTypeArgs + ResolveCallReturnTypeFromSymbolicTypeArgs.
-            if !MemberLookup.TryProjectErasedClrType(receiver.Type, out receiverClrType) {
+            if !MemberLookup.TryProjectErasedClrType(receiver.Type, $scope.References, out receiverClrType) {
                 return false
             }
         }
@@ -2827,7 +2861,7 @@ internal partial class ExpressionBinder {
         // collection element type; the bound receiver expression is unchanged.
         if receiver.Type is StructSymbol{IsClass: true} userReceiverClass &&
             (receiverClrType == nil || receiverClrType.IsSameAs(typeof(object))) &&
-            TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface) {
+            TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface, $scope.References) {
             receiverClrType = receiverIface
         }
         // Build the argument-type vector as the extension method sees it: the
@@ -3968,7 +4002,13 @@ internal partial class ExpressionBinder {
             }
         }
         let userInterface = ifaceType as InterfaceSymbol
-        let clrInterface = if userInterface == nil && ifaceType.ClrType is {IsInterface: true} clrIface {
+        let clrInterface = if userInterface == nil && MemberLookupHandleQueries.TryGetReflectionType(
+            ifaceType,
+            $scope.References,
+            out var clrIface,
+            allowSymbolicErasure: true
+        ) &&
+            clrIface.IsInterface {
             clrIface
         } else {
             default(Type?)
@@ -4019,7 +4059,7 @@ internal partial class ExpressionBinder {
             }
             return BindBaseUserInterfaceMethodCall(syntax, thisParameter, userInterface)
         }
-        if !EnclosingTypeImplementsClrInterface(enclosingType, ifaceType) {
+        if !EnclosingTypeImplementsClrInterface(enclosingType, ifaceType, $scope.References) {
             BindDiscardedOperands()
             Diagnostics.ReportBaseInterfaceCallTypeDoesNotImplementInterface(
                 syntax.InterfaceTypeClause.Location,
@@ -4834,7 +4874,7 @@ internal partial class ExpressionBinder {
         // base) to the topmost user class and take its imported CLR base,
         // defaulting to System.Object so universally-inherited members
         // (ToString/Equals/GetHashCode/GetType) resolve.
-        clrBaseFallback = ResolveClrBaseSearchType(searchBase ?? enclosingType)
+        clrBaseFallback = ResolveClrBaseSearchType(searchBase ?? enclosingType, $scope.References)
         return true
     }
 
@@ -5440,7 +5480,11 @@ internal partial class ExpressionBinder {
             return false
         }
         let constraintType TypeSymbol? = tp.ClrInterfaceConstraint ?? tp.ClassConstraint
-        let clrType Type? = constraintType?.ClrType
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            constraintType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if constraintType == nil || clrType == nil {
             return false
         }
@@ -5825,8 +5869,7 @@ internal partial class ExpressionBinder {
                 symbolicMethodTypeArgs
             ) ??
                 MemberLookup.GetClrMethodParameterTypeSymbol(constraintType, method, parameterIndex)
-            if argument.Type is not{} sourceType ||
-                sourceType.ClrType != nil ||
+            if argument.Type is not{} sourceType || CallBindingHandleQueries.HasConcreteClrBacking(sourceType) ||
                 !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
                 targetType == nil ||
                 targetType == TypeSymbol.Error {
@@ -6328,24 +6371,11 @@ internal partial class ExpressionBinder {
             // imported CLR field/property shapes are recognised on the same terms
             // TryBindClrDelegateMemberInvocation uses: a readable non-indexer
             // property first, then a field.
-            if receiverType.ClrType is {} receiverClrType {
-                let clrProperty = ClrTypeUtilities.SafeGetProperty(
-                    receiverClrType,
-                    memberName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static
-                )
-                if clrProperty != nil && clrProperty.CanRead == true && clrProperty.GetIndexParameters().Length == 0 {
-                    return true
-                }
-                if ClrTypeUtilities.SafeGetField(
-                    receiverClrType,
-                    memberName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static
-                ) != nil {
-                    return true
-                }
-            }
-            return false
+            return CallBindingHandleQueries.ImportedTypeHasReadablePropertyOrField(
+                receiverType,
+                memberName,
+                references: nil
+            )
         }
 
         /// Issue #1423: projects a user-declared class to the implemented CLR
@@ -6366,7 +6396,8 @@ internal partial class ExpressionBinder {
         /// @returns `true` when an implemented CLR interface was found.
         internal func TryProjectUserClassReceiverInterface(
             userClass StructSymbol,
-            @NotNullWhen(true) out clrInterface Type?
+            @NotNullWhen(true) out clrInterface Type?,
+            references ReferenceResolver? = nil
         ) bool {
             clrInterface = nil
             if userClass.ImplementedClrInterfaces.IsDefaultOrEmpty {
@@ -6375,7 +6406,11 @@ internal partial class ExpressionBinder {
             var firstInterface Type? = nil
             var bestEnumerable Type? = nil
             for implemented in userClass.ImplementedClrInterfaces {
-                let clr Type? = implemented?.ClrType
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    implemented,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr == nil || !clr.IsInterface {
                     continue
                 }
@@ -6415,14 +6450,15 @@ internal partial class ExpressionBinder {
         /// @returns `true` when at least one slot was rewritten.
         private func TryProjectUserClassArgumentInterfaces(
             arguments ImmutableArray[BoundExpression],
-            argTypes[]Type?
+            argTypes[]Type?,
+            references ReferenceResolver? = nil
         ) bool {
             var projected = false
             for var i = 0; i < arguments.Length && i < argTypes.Length; i++ {
                 if arguments[i].Type is not StructSymbol{IsClass: true} userClass ||
                     argTypes[i] is not{} erased ||
                     !erased.IsSameAs(typeof(object)) ||
-                    !TryProjectUserClassReceiverInterface(userClass, out var clrInterface) {
+                    !TryProjectUserClassReceiverInterface(userClass, out var clrInterface, references) {
                     continue
                 }
                 argTypes[i] = clrInterface
@@ -6485,45 +6521,8 @@ internal partial class ExpressionBinder {
 
         /// Issue #658: checks whether a user-defined G# class (or any of its base
         /// classes) declares implementation of the specified CLR interface.
-        internal func UserClassImplementsInterface(ss StructSymbol, target Type) bool {
-            for current in ss.GetHierarchy() {
-                for iface in current.ImplementedClrInterfaces {
-                    if iface.ClrType == nil {
-                        continue
-                    }
-                    // Direct match: the implemented interface IS the target.
-                    if ClrTypeUtilities.AreSame(iface.ClrType, target) {
-                        return true
-                    }
-                    // The implemented interface itself inherits from the target.
-                    if ClrTypeUtilities.ImplementsInterfaceByName(iface.ClrType, target) {
-                        return true
-                    }
-                }
-                for sourceIface in current.Interfaces {
-                    for baseIface in sourceIface.SelfAndAllBaseInterfaces() {
-                        for clrIface in baseIface.BaseClrInterfaces {
-                            if clrIface.ClrType == nil {
-                                continue
-                            }
-                            if ClrTypeUtilities.AreSame(clrIface.ClrType, target) ||
-                                ClrTypeUtilities.ImplementsInterfaceByName(clrIface.ClrType, target) {
-                                return true
-                            }
-                        }
-                    }
-                }
-            }
-            // Also check the imported CLR base type (if any) — it may implement
-            // the target interface.
-            if ss.ImportedBaseType?.ClrType != nil && ClrTypeUtilities.ImplementsInterfaceByName(
-                ss.ImportedBaseType!!.ClrType,
-                target
-            ) {
-                return true
-            }
-            return false
-        }
+        internal func UserClassImplementsInterface(ss StructSymbol, target Type) bool ->
+        CallBindingHandleQueries.UserClassImplementsReflectionInterface(ss, target)
 
         /// Issue #658: variant of (cref:IsUserClassAssignableToInterface) that
         /// works with (cref:ImmutableArray{T}) arguments (used by instance
@@ -6566,8 +6565,17 @@ internal partial class ExpressionBinder {
             return false
         }
 
-        private func EnclosingTypeImplementsClrInterface(enclosingType StructSymbol, target TypeSymbol) bool {
+        private func EnclosingTypeImplementsClrInterface(
+            enclosingType StructSymbol,
+            target TypeSymbol,
+            references ReferenceResolver? = nil
+        ) bool {
             let targetIsSymbolic = MemberLookup.TryGetSymbolicClrGenericInterface(target, out _, out _)
+            let targetClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                target,
+                references,
+                allowSymbolicErasure: true
+            )
             for t in enclosingType.GetHierarchy() {
                 for (symbolic, concrete) in DeclarationBinder.EnumerateClrInterfaceClosure(t) {
                     if symbolic != nil && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -6576,9 +6584,11 @@ internal partial class ExpressionBinder {
                     ) {
                         return true
                     }
-                    if concrete != nil && !targetIsSymbolic && target.ClrType != nil && ClrTypeUtilities.AreSame(
-                        concrete,
-                        target.ClrType
+                    if concrete != nil &&
+                        !targetIsSymbolic &&
+                        (
+                        (targetClr != nil && ClrTypeUtilities.AreSame(concrete, targetClr)) ||
+                            ConversionMetadataHelpers.SymbolMatchesReflectionType(target, concrete)
                     ) {
                         return true
                     }
@@ -6597,9 +6607,18 @@ internal partial class ExpressionBinder {
                             }
                         }
                     } else if !targetIsSymbolic &&
-                        impBase.ClrType != nil &&
-                        target.ClrType != nil &&
-                        ClrTypeUtilities.ImplementsInterfaceByName(impBase.ClrType, target.ClrType) {
+                        (
+                        ConversionMetadataHelpers.IsHandleBackedType(impBase) ||
+                            ConversionMetadataHelpers.IsHandleBackedType(target)
+                    ) &&
+                        ConversionMetadataHelpers.IsMetadataAssignableTo(impBase, target) {
+                        return true
+                    } else if !targetIsSymbolic && MemberLookupHandleQueries.TryGetLegacyClrType(
+                        impBase,
+                        out var impBaseClr
+                    ) &&
+                        targetClr != nil &&
+                        ClrTypeUtilities.ImplementsInterfaceByName(impBaseClr, targetClr) {
                         return true
                     }
                 }
@@ -6634,9 +6653,13 @@ internal partial class ExpressionBinder {
         /// imported base.
         /// @param from The GSharp class to start walking from.
         /// @returns The CLR base type for inherited-member lookup.
-        private func ResolveClrBaseSearchType(from StructSymbol) Type {
+        private func ResolveClrBaseSearchType(from StructSymbol, references ReferenceResolver? = nil) Type {
             for current in from.GetHierarchy() {
-                let clr Type? = current.ImportedBaseType?.ClrType
+                let clr Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+                    current.ImportedBaseType,
+                    references,
+                    allowSymbolicErasure: true
+                )
                 if clr != nil {
                     return clr
                 }

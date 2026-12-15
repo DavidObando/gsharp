@@ -1690,7 +1690,7 @@ internal class LambdaBinder {
         let placeholderReturnType = if !inferReturnTypeFromBody &&
             contextualReturnType != nil &&
             !binderCtx.ContainsOutOfScopeTypeParameter(contextualReturnType, outerFunction) &&
-            contextualReturnType.ClrType?.ContainsGenericParameters != true {
+            !ConversionMetadataHelpers.ContainsOpenGenericParameters(contextualReturnType) {
             contextualReturnType
         } else {
             TypeSymbol.Error
@@ -2600,38 +2600,13 @@ internal class LambdaBinder {
             !hasSymbolicMethodTypeArgs &&
             directClosedStaticSupportsReceiver &&
             !requiresPlatformNilCheck {
-            let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
-            if invoke != nil {
-                let invokeParameters = invoke.GetParameters()
-                exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType) &&
-                    invokeParameters.Length == targetFunctionType.ParameterTypes.Length
-                for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
-                    exactSignature = invokeParameters[i].ParameterType.IsSameAs(
-                        methodParameters[i + parameterOffset].ParameterType
-                    )
-                }
-            } else if targetFunctionType.ClrType is {} delegateClr && ClrLoadContext.TryGetDelegateSignature(
-                delegateClr,
-                out var crossContextParams,
-                out var crossContextReturn
-            ) {
-                let crossContextRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
-                    delegateClr,
-                    crossContextParams.Length,
-                    out _
-                )
-                exactSignature = !method.ReturnType.IsByRef && crossContextReturn.IsSameAs(method.ReturnType) &&
-                    crossContextParams.Length == targetFunctionType.ParameterTypes.Length
-                for var i = 0; exactSignature && i < crossContextParams.Length; i++ {
-                    let expectedParamType = if i < crossContextRefKinds.Length &&
-                        crossContextRefKinds[i] != RefKind.None {
-                        crossContextParams[i].MakeByRefType()
-                    } else {
-                        crossContextParams[i]
-                    }
-                    exactSignature = expectedParamType.IsSameAs(methodParameters[i + parameterOffset].ParameterType)
-                }
-            }
+            exactSignature = CallBindingHandleQueries.IsExactDelegateMethodSignature(
+                targetFunctionType,
+                method,
+                methodParameters,
+                parameterOffset,
+                Scope.References
+            )
         }
         if exactSignature {
             return group
@@ -3326,7 +3301,9 @@ internal class LambdaBinder {
             }
             if current.ClassConstraint is {} classConstraint &&
                 classConstraint != TypeSymbol.Object &&
-                classConstraint.ClrType?.FullName is not("System.Object" or "System.ValueType" or "System.Enum") {
+                !ConversionMetadataHelpers.IsObjectType(classConstraint) &&
+                !ConversionMetadataHelpers.IsValueTypeBaseType(classConstraint) &&
+                !ConversionMetadataHelpers.IsEnumBaseType(classConstraint) {
                 return true
             }
             let next = current.TypeParameterBound
@@ -3392,8 +3369,14 @@ internal class LambdaBinder {
             // symbolic projection is only needed for reference nullability so
             // CLR delegate overload resolution still sees Task<T>/ValueTask<T>.
             let projectedArgClr Type? = if !TypeSymbol.ContainsTypeParameter(element) &&
-                !TypeSymbol.ContainsSameCompilationUserType(element) && element.ClrType is {} directClr {
-                resolveClrTypeForGenericArg(element) ?? Scope.References!!.MapClrTypeToReferences(directClr)
+                !TypeSymbol.ContainsSameCompilationUserType(element) &&
+                CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+                element,
+                resolveClrTypeForGenericArg,
+                Scope.References,
+                out var resolvedDirect
+            ) {
+                resolvedDirect
             } else {
                 default(Type?)
             }
@@ -3402,21 +3385,16 @@ internal class LambdaBinder {
             )
             return ImportedTypeSymbol.GetConstructed(closedTask, symbolicTaskOpen, ImmutableArray.Create(element))
         }
-        let clr Type? = element.ClrType
-        if clr == nil {
+        if !CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+            element,
+            resolveClrTypeForGenericArg,
+            Scope.References,
+            out var elementClr
+        ) {
             return element
         }
         if Scope.TryResolveType(wrapperOpenName, out var taskOpen) {
-            // Route the element CLR type through the SAME resolver as Task`1.
-            // Under the SDK build path the references are loaded via a
-            // MetadataLoadContext, and MakeGenericType requires the type
-            // argument to originate from that same context (issues #290 and
-            // #291: value-returning async funcs and imported-Task<T> awaits).
-            // Issue #530: use ResolveClrTypeForGenericArg so that a nullable
-            // value type (e.g. `int32?`) correctly wraps as
-            // `Task<Nullable<int>>` rather than `Task<int>`.
-            let elementClr = resolveClrTypeForGenericArg(element) ?? Scope.References!!.MapClrTypeToReferences(clr)
-            let closed = taskOpen.MakeGenericType(elementClr!!)
+            let closed = taskOpen.MakeGenericType(elementClr)
             // Issue #3746 / ADR-0172: tuple element names are metadata over the
             // positional shape, so `ImportedTypeSymbol.Get(closed)` — which
             // rebuilds its type arguments by reflecting over `closed` — erases
@@ -5883,7 +5861,8 @@ internal class LambdaBinder {
                     return false
                 }
                 case imported is ImportedTypeSymbol {
-                    if TypeRequiresLexicalOwner(imported.ClrType) || TypeRequiresLexicalOwner(imported.OpenDefinition) {
+                    let importedClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(imported)
+                    if TypeRequiresLexicalOwner(importedClr) || TypeRequiresLexicalOwner(imported.OpenDefinition) {
                         return true
                     }
                     if !imported.TypeArguments.IsDefaultOrEmpty {
@@ -5895,8 +5874,22 @@ internal class LambdaBinder {
                     }
                     return false
                 }
+                case MetadataTypeSymbol or
+                    ConstructedMetadataTypeSymbol or
+                    MetadataArrayTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol or
+                    MetadataModifiedTypeSymbol {
+                    return CallBindingHandleQueries.MetadataTypeRequiresLexicalOwner(
+                        type,
+                        (nested TypeSymbol?) -> TypeSymbolRequiresLexicalOwner(
+                            nested,
+                            visitedDelegates,
+                            visitedTypeParams
+                        )
+                    )
+                }
                 default {
-                    return TypeRequiresLexicalOwner(type.ClrType)
+                    return TypeRequiresLexicalOwner(MemberLookupHandleQueries.GetReflectionTypeOrNull(type))
                 }
             }
         }
@@ -6168,7 +6161,11 @@ internal class LambdaBinder {
                     return sb.ToString()
                 }
                 case imported is ImportedTypeSymbol {
-                    let clr = imported.ClrType
+                    let clr = if MemberLookupHandleQueries.TryGetLegacyClrType(imported, out var impClr) {
+                        impClr
+                    } else {
+                        default(Type?)
+                    }
                     let clrKey = if clr != nil {
                         "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
                     } else {
@@ -6187,7 +6184,14 @@ internal class LambdaBinder {
                     return "IMP($clrKey|$openKey|<$args>)"
                 }
                 default {
-                    let clr = type.ClrType
+                    if CallBindingHandleQueries.TryFormatMetadataCanonicalKey(type, FormatNested, out var metaKey) {
+                        return metaKey
+                    }
+                    let clr = if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var legacyClr) {
+                        legacyClr
+                    } else {
+                        default(Type?)
+                    }
                     return if clr != nil {
                         "C(${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken})"
                     } else {

@@ -97,7 +97,7 @@ internal partial class ExpressionBinder {
         statements.Add(BoundVariableDeclaration(nil, tempVar, receiver))
         let captured = BoundVariableExpression(nil, tempVar)
         var copy BoundExpression
-        if structType.IsClass && structType.ClrType is {} importedType {
+        if structType.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(structType, out var importedType) {
             let cloneMethods = ClrTypeUtilities
                 .SafeGetMethods(importedType, BindingFlags.Public | BindingFlags.Instance)
                 .Where(
@@ -146,7 +146,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportSymbolAlreadyDeclared(initSyntax.FieldIdentifier.Location, memberName)
                 continue
             }
-            if structType.ClrType != nil {
+            if MetadataTypeSymbolQueries.IsImportedAggregate(structType) {
                 let assignment = BindInitializerMemberAssignment(
                     copiedValue,
                     receiverType,
@@ -289,10 +289,15 @@ internal partial class ExpressionBinder {
             receiverType.StripReferenceNullability(deep: false).IsValueTypeNullable {
             return nil
         }
-        let normalized = $scope.NormalizeSemanticAggregate(receiverType, receiverType.ClrType)
+        let receiverClr = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            receiverType,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
+        let normalized = $scope.NormalizeSemanticAggregate(receiverType, receiverClr)
         var aggregate StructSymbol? = normalized.StripNullabilityAnnotation() as StructSymbol
         // Admission needs a data shape; lowering retains the exact receiver type.
-        if aggregate == nil && receiverType.ClrType is {} clrType && $scope.TryCreateSemanticAggregate(
+        if aggregate == nil && receiverClr is {} clrType && $scope.TryCreateSemanticAggregate(
             clrType,
             out var importedAggregate
         ) {
@@ -483,7 +488,13 @@ internal partial class ExpressionBinder {
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundVariableDeclaration(syntax, tempVar, target))
         ApplySubExpressionNarrowingEffects(syntax.Target ?? syntax, target)
-        if target is BoundDefaultExpression && resultType.ClrType is {IsValueType: true} clrType {
+        if target is BoundDefaultExpression && MemberLookupHandleQueries.TryGetReflectionType(
+            resultType,
+            $scope.References,
+            out var clrType,
+            allowSymbolicErasure: true
+        ) &&
+            clrType.IsValueType {
             AppendImportedStructZeroInitializers(syntax, clrType, tempVar, excludedMembers: nil, statements)
         }
         EmitCollectionElementAddStatements(tempVar, syntax.Elements, statements)
@@ -1262,11 +1273,17 @@ internal partial class ExpressionBinder {
             }
         } else {
             if $scope.TryLookupTypeAlias(name, preferredArity: 0, out var typeAlias) &&
-                typeAlias is ImportedTypeSymbol{ClrType: not nil} importedAlias {
-                clrType = importedAlias.ClrType
-                if importedAlias.OpenDefinition != nil && !importedAlias.TypeArguments.IsDefaultOrEmpty {
-                    openGenericDefinition = importedAlias.OpenDefinition
-                    symbolicTypeArgs = importedAlias.TypeArguments
+                CallBindingHandleQueries.TryExtractImportedConstructorTarget(
+                typeAlias,
+                $scope.References,
+                out var aliasClr,
+                out var aliasOpenDef,
+                out var aliasSymArgs
+            ) {
+                clrType = aliasClr
+                if aliasOpenDef != nil && !aliasSymArgs.IsDefaultOrEmpty {
+                    openGenericDefinition = aliasOpenDef
+                    symbolicTypeArgs = aliasSymArgs
                 }
             } else if $scope.TryLookupImport(name, out var aliasImport) && aliasImport.IsAlias && $scope.TryResolveType(
                 aliasImport.Target,
@@ -1286,11 +1303,17 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(syntax)
                     return true
                 }
-                if resolved is ImportedTypeSymbol{ClrType: not nil} importedType {
-                    clrType = importedType.ClrType
-                    if importedType.OpenDefinition != nil && !importedType.TypeArguments.IsDefaultOrEmpty {
-                        openGenericDefinition = importedType.OpenDefinition
-                        symbolicTypeArgs = importedType.TypeArguments
+                if CallBindingHandleQueries.TryExtractImportedConstructorTarget(
+                    resolved,
+                    $scope.References,
+                    out var resolvedClr,
+                    out var resolvedOpenDef,
+                    out var resolvedSymArgs
+                ) {
+                    clrType = resolvedClr
+                    if resolvedOpenDef != nil && !resolvedSymArgs.IsDefaultOrEmpty {
+                        openGenericDefinition = resolvedOpenDef
+                        symbolicTypeArgs = resolvedSymArgs
                     }
                 } else {
                     return false
@@ -1500,8 +1523,12 @@ internal partial class ExpressionBinder {
         conversionTarget TypeSymbol? = nil
     ) bool {
         var conversionTarget = conversionTarget
-        if noApplicableOverload &&
-            conversionTarget?.ClrType is {} failedCtorClr &&
+        if noApplicableOverload && MemberLookupHandleQueries.TryGetReflectionType(
+            conversionTarget,
+            $scope.References,
+            out var failedCtorClr,
+            allowSymbolicErasure: true
+        ) &&
             TryReportMissingAssemblyReferenceForMember(
             syntax.Identifier.Location,
             failedCtorClr,
@@ -1547,7 +1574,7 @@ internal partial class ExpressionBinder {
             // never resolves and the whole conversion reported GS0267. Bind it
             // as the conversion it is, but only when one genuinely exists —
             // an argument that cannot convert still falls through to GS0267.
-            if conversionTarget.ClrType is {} targetClr && ClrTypeUtilities.IsDelegateType(targetClr) &&
+            if MemberLookupHandleQueries.IsImportedDelegateType(conversionTarget) &&
                 argument.Type is {} argumentType &&
                 Conversion.Classify(argumentType, conversionTarget).Exists {
                 result = conversions.BindConversion(
@@ -1631,7 +1658,12 @@ internal partial class ExpressionBinder {
                 continue
             }
             symbolic.Add(ta)
-            if ta.ClrType == nil {
+            if !CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+                ta,
+                resolveClrTypeForGenericArg,
+                $scope.References,
+                out var projectedArgClr
+            ) {
                 // Issue #3087: retain the erased shape of symbolic tuple
                 // arguments. Flattening the whole argument to object made
                 // List[(...)].Add and LINQ receiver inference see List<object>
@@ -1641,40 +1673,19 @@ internal partial class ExpressionBinder {
                     ta is TupleTypeSymbol ||
                         (ta.TryGetStatedNullableUnderlying(out var taUnderlying) && taUnderlying is TupleTypeSymbol)
                 ) &&
-                    MemberLookup.TryProjectErasedClrType(ta, out var projected) {
+                    MemberLookup.TryProjectErasedClrType(ta, $scope.References, out var projected) {
                     clrArgs[i] = $scope.References!!.MapClrTypeToReferences(projected)!!
                 } else {
                     clrArgs[i] = $scope.References!!.GetCoreType("System.Object")
                 }
                 continue
             }
-            // Issues #2664/#3560: preserve symbolic shapes and tuple conversion
-            // semantics so member arguments can recover their language target.
-            // ADR-0172: a named-tuple-bearing argument at ANY nesting depth
-            // (`List[(a int32, b string)]`) shares its CLR backing with the
-            // unnamed shape — only the symbolic argument preserves the names.
-            // Issue #3962: a fixed-length array `[N]T` shares its CLR backing
-            // (`T[]`) with `[]T` and with every other length, so only the
-            // symbolic argument preserves the length the author wrote —
-            // otherwise `List[[3]int32]()` and `List[[4]int32]()` both infer
-            // the one cached symbol for `List<System.Int32[]>`.
-            // Issue #4024: the SLICE spelling `[]T` shares the same SZ-array
-            // backing and is retained by the same gate — without it
-            // `List[[]int32]()` carries no symbolic argument, reads as a
-            // metadata-recovered `List<int[]>`, and rides the metadata
-            // leniency into a `List[[3]int32]` slot.
             if TypeSymbol.RequiresSymbolicProjection(ta) ||
                 ta is TupleTypeSymbol ||
                 TypeSymbol.ContainsNamedTupleElements(ta) || TypeSymbol.ContainsSourceArrayShape(ta) {
                 hasSymbolicArg = true
             }
-            // Project host CLR type arguments onto the resolver's reference
-            // set so they share openType's load context (its
-            // MetadataLoadContext when references are supplied via /r:),
-            // which MakeGenericType requires.
-            // Issue #530: use ResolveClrTypeForGenericArg so that `int32?`
-            // resolves to `Nullable<int>` (not bare `int`).
-            clrArgs[i] = (resolveClrTypeForGenericArg(ta) ?? $scope.References!!.MapClrTypeToReferences(ta.ClrType))!!
+            clrArgs[i] = projectedArgClr
         }
         if !allResolved {
             symbolicArgs = default(ImmutableArray[TypeSymbol])
@@ -3554,21 +3565,24 @@ internal partial class ExpressionBinder {
         let projectedClr = [enclosingSymbolicArgs.Length]Type
         for var i = 0; i < enclosingSymbolicArgs.Length; i++ {
             let arg = enclosingSymbolicArgs[i]
-            if arg.ClrType == nil {
+            if !CallBindingHandleQueries.TryResolveGenericArgReflectionType(
+                arg,
+                resolveClrTypeForGenericArg,
+                $scope.References,
+                out var resolvedArgClr
+            ) {
                 enclosingHasSymbolic = true
                 if (
                     arg is TupleTypeSymbol ||
                         (arg.TryGetStatedNullableUnderlying(out var argUnderlying) && argUnderlying is TupleTypeSymbol)
                 ) &&
-                    MemberLookup.TryProjectErasedClrType(arg, out var projectedTuple) {
+                    MemberLookup.TryProjectErasedClrType(arg, $scope.References, out var projectedTuple) {
                     projectedClr[i] = $scope.References!!.MapClrTypeToReferences(projectedTuple)!!
                 } else {
                     projectedClr[i] = $scope.References!!.GetCoreType("System.Object")
                 }
             } else {
-                projectedClr[i] = (
-                    resolveClrTypeForGenericArg(arg) ?? $scope.References!!.MapClrTypeToReferences(arg.ClrType)
-                )!!
+                projectedClr[i] = resolvedArgClr
             }
         }
         enclosingClrArgs = projectedClr
@@ -3853,8 +3867,11 @@ internal partial class ExpressionBinder {
                     )
                     return true
                 }
-                case imported is ImportedTypeSymbol when imported.ClrType != nil &&
-                    MemberLookup.TryGetClrEnumerableElementType(imported.ClrType, out var importedElement) {
+                case imported is ImportedTypeSymbol when MemberLookupHandleQueries.TryGetLegacyClrType(
+                    imported,
+                    out var importedClr
+                ) &&
+                    MemberLookup.TryGetClrEnumerableElementType(importedClr, out var importedElement) {
                     elementType = TypeSymbol.FromClrTypeWithoutNullability(
                         importedElement,
                         NullabilityFreeReason.TypeStructure
@@ -3862,9 +3879,18 @@ internal partial class ExpressionBinder {
                     return true
                 }
                 default {
-                    if collectionType.HasNullabilityAnnotation &&
-                        collectionType.ClrType != nil &&
-                        MemberLookup.TryGetClrEnumerableElementType(collectionType.ClrType, out var annotatedElement) &&
+                    if CallBindingHandleQueries.TryGetMetadataCollectionElementType(
+                        collectionType,
+                        out var metadataElement
+                    ) {
+                        elementType = metadataElement
+                        return true
+                    }
+                    if collectionType.HasNullabilityAnnotation && MemberLookupHandleQueries.TryGetLegacyClrType(
+                        collectionType,
+                        out var annotatedClr
+                    ) &&
+                        MemberLookup.TryGetClrEnumerableElementType(annotatedClr, out var annotatedElement) &&
                         collectionType.TryGetAnnotatedTypeArgumentForClrType(
                         annotatedElement,
                         out var annotatedElemType
@@ -3933,7 +3959,7 @@ internal partial class ExpressionBinder {
                 return true
             }
             elementType = nil
-            if collectionType?.ClrType == nil {
+            if !MemberLookupHandleQueries.TryGetReflectionType(collectionType, references: nil, out var collClr) {
                 return false
             }
             var clrElement Type? = nil
@@ -3945,7 +3971,7 @@ internal partial class ExpressionBinder {
             // which is a behaviour change this issue is not about. Kept identical
             // to the pre-#4013 candidate set on purpose.
             for method in MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
-                collectionType.ClrType,
+                collClr,
                 "Add",
                 includeInternal: false,
                 includeExplicitInterfaceMembers: true
@@ -3974,6 +4000,9 @@ internal partial class ExpressionBinder {
             if type is StructSymbol source && TypeMemberModel.GetNearestImportedBase(source) is {} importedBase {
                 return HasCollectionAdd(importedBase)
             }
+            if CallBindingHandleQueries.HasMetadataCollectionAdd(type, unaryOnly: false) {
+                return true
+            }
             // Issue #4013: the collection-literal `Add` probe deliberately keeps
             // seeing an explicitly-implemented interface `Add`, which the
             // ordinary-call candidate view no longer offers. `Dictionary[K, V]`
@@ -3981,7 +4010,8 @@ internal partial class ExpressionBinder {
             // #3096 spread form fills a dictionary through exactly that member,
             // emitting the call through the interface. Without the wider view
             // `Dictionary[string, int32](){ ...pairs }` reports GS0369.
-            return type.ClrType is {} clrType && MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
+            return MemberLookupHandleQueries.TryGetReflectionType(type, references: nil, out var clrType) &&
+                MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
                 clrType,
                 "Add",
                 includeInternal: false,
@@ -3999,7 +4029,10 @@ internal partial class ExpressionBinder {
             if type is StructSymbol source && TypeMemberModel.GetNearestImportedBase(source) is {} importedBase {
                 return HasUnaryCollectionAdd(importedBase)
             }
-            if type.ClrType is not{} clrType {
+            if CallBindingHandleQueries.HasMetadataCollectionAdd(type, unaryOnly: true) {
+                return true
+            }
+            if !MemberLookupHandleQueries.TryGetReflectionType(type, references: nil, out var clrType) {
                 return false
             }
             // Issue #4013: same wider view as HasCollectionAdd above — the unary

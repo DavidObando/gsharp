@@ -179,7 +179,12 @@ internal partial class OverloadResolver {
         var whenNotNull BoundExpression?
         if !(nullableUnderlying is FunctionTypeSymbol) &&
             !(nullableUnderlying is DelegateTypeSymbol) &&
-            nullableUnderlying.ClrType is Type delegateClr &&
+            MemberLookupHandleQueries.TryGetReflectionType(
+            nullableUnderlying,
+            binderCtx.References,
+            out var delegateClr,
+            allowSymbolicErasure: true
+        ) &&
             ClrTypeUtilities.IsDelegateType(delegateClr) {
             // The callback uses null to mean that no explicit type arguments were supplied.
             if !tryBindInheritedClrInstanceCall(
@@ -1498,7 +1503,13 @@ internal partial class OverloadResolver {
             }
             // A value whose CLR type is a delegate (e.g. `Func[int32, int32]`) is
             // callable through its `Invoke` method, mirroring the direct-call path.
-            if dispatchCallee.Type?.ClrType is Type calleeClrType && ClrTypeUtilities.IsDelegateType(calleeClrType) {
+            if MemberLookupHandleQueries.TryGetReflectionType(
+                dispatchCallee.Type,
+                binderCtx.References,
+                out var calleeClrType,
+                allowSymbolicErasure: true
+            ) &&
+                ClrTypeUtilities.IsDelegateType(calleeClrType) {
                 if tryBindInheritedClrInstanceCall(
                     dispatchCallee,
                     calleeClrType,

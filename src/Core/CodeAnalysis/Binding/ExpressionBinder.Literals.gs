@@ -1159,7 +1159,7 @@ internal partial class ExpressionBinder {
             declaredReturnType
         }
         naturalType = FunctionTypeSymbol.Get(builtParamTypes, returnType)
-        return naturalType!!.ClrType != nil
+        return CallBindingHandleQueries.HasConcreteClrBacking(naturalType)
     }
 
     private func TryGetSymbolicClrMethodGroupType(
@@ -1449,7 +1449,7 @@ internal partial class ExpressionBinder {
         group BoundMethodGroupExpression,
         @NotNullWhen(true) out naturalType FunctionTypeSymbol?
     ) bool -> TryGetSymbolicUserMethodGroupType(group, out naturalType) &&
-        naturalType.ClrType != nil
+        CallBindingHandleQueries.HasConcreteClrBacking(naturalType)
 
     /// Issue #3712: recovers the symbolic (pre-erasure) function type of a
     /// user-declared method group. When [`expectedParameterCount`](paramref)
@@ -2077,7 +2077,11 @@ internal partial class ExpressionBinder {
         if expression.Type == TypeSymbol.String {
             return expression
         }
-        let clrType Type? = expression.Type?.ClrType
+        let clrType Type? = MemberLookupHandleQueries.GetReflectionTypeOrNull(
+            expression.Type,
+            $scope.References,
+            allowSymbolicErasure: true
+        )
         if clrType == nil {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type ?? TypeSymbol.Error, TypeSymbol.String)
             return BoundErrorExpression.WithFailedOperands(expression)
@@ -2930,7 +2934,11 @@ internal partial class ExpressionBinder {
                     $scope.ClrTypeProjector
                 )
             }
-        } else if syntax.TypeArgumentList != nil && initialStructSymbol.ClrType is not{IsConstructedGenericType: true} {
+        } else if syntax.TypeArgumentList != nil &&
+            !(
+            MemberLookupHandleQueries.TryGetLegacyClrType(initialStructSymbol, out var initialStructClr) &&
+                initialStructClr.IsConstructedGenericType
+        ) {
             // A same-named generic type gets GS0148 with its arity (#6203). A qualified literal
             // (`Outer.Inner[...]{}`) comes with its definition; a simple name asks the lookup that bound it.
             let typeArgumentCount = syntax.TypeArgumentList!!.Arguments.Count
@@ -2963,8 +2971,10 @@ internal partial class ExpressionBinder {
         }
         // Issue #5425: an imported data class uses the CLR constructor path.
         // Validate type arguments above first, so that every spelling gets the same arity check.
-        if structSymbol!!.IsClass &&
-            structSymbol!!.ClrType is {} importedClass &&
+        if structSymbol!!.IsClass && MemberLookupHandleQueries.TryGetLegacyClrType(
+            structSymbol,
+            out var importedClass
+        ) &&
             ImportedAssemblySemantics.TryGetTypeSemantics(importedClass, out _) {
             return BindImportedTypeLiteralExpression(syntax, importedClass, resolveTypeOnly: resolveTypeOnly)
         }
@@ -3016,7 +3026,8 @@ internal partial class ExpressionBinder {
             Diagnostics,
             syntax,
             this.function,
-            structSymbol!!.ClrType is {} constructorType && binderCtx.CanAccessInternalMembers(constructorType.Assembly)
+            MemberLookupHandleQueries.TryGetLegacyClrType(structSymbol, out var constructorType) &&
+                binderCtx.CanAccessInternalMembers(constructorType.Assembly)
         ) {
             return BoundErrorExpression(syntax)
         }
@@ -3417,7 +3428,7 @@ internal partial class ExpressionBinder {
                         BoundFieldInitializer(field, BoundTreeRewriter.Clone(initExpr)){IsDeclarationInitializer = true}
                     )
                     seenFieldNames.Add(field.Name)
-                } else if structSymbol!!.ClrType != nil {
+                } else if MetadataTypeSymbolQueries.IsImportedAggregate(structSymbol!!) {
                     let _ = GetStructFieldZeroValue(syntax, structSymbol!!, field)
                 }
             }
@@ -4334,7 +4345,11 @@ internal partial class ExpressionBinder {
         } else {
             syntax.Location
         }
-        let clrType = type.ClrType
+        let clrType = if MemberLookupHandleQueries.TryGetLegacyClrType(type, out var legacyType) {
+            legacyType
+        } else {
+            default(Type?)
+        }
         if clrType == nil {
             let zero = MagicCollectionZeroValue.TrySynthesizeEmptyInstance(
                 syntax,
@@ -4559,7 +4574,12 @@ internal partial class ExpressionBinder {
                 continue
             }
             if tp.ClrInterfaceConstraint is TypeSymbol clrInterfaceConstraint &&
-                clrInterfaceConstraint.ClrType is Type clrInterface &&
+                MemberLookupHandleQueries.TryGetReflectionType(
+                clrInterfaceConstraint,
+                $scope.References,
+                out var clrInterface,
+                allowSymbolicErasure: true
+            ) &&
                 clrInterface.IsInterface {
                 let clrProperty PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
                     clrInterface,
@@ -5305,8 +5325,12 @@ internal partial class ExpressionBinder {
         // retain the bound element symbol so open/same-compilation arguments
         // remain symbolic for emit.
         let spanOpen = $scope.MapClrTypeToReferences(typeof(System.Span[_]))
-        let elementClr = if elementType.ClrType != nil {
-            $scope.MapClrTypeToReferences(elementType.ClrType)!!
+        let elementClr = if CallBindingHandleQueries.TryGetUnwrappedReflectionType(
+            elementType,
+            $scope.References,
+            out var rawElementClr
+        ) {
+            MetadataTypeSymbolQueries.MapToReferencesPreservingArrayShape(rawElementClr, $scope.References)
         } else if elementType is EnumSymbol {
             this.binderCtx.References.GetCoreType("System.Int32")
         } else {
@@ -5518,10 +5542,8 @@ internal partial class ExpressionBinder {
         /// that triggers ADR-0055 Tier 4 lowering — `System.IFormattable` or
         /// `System.FormattableString`. Compared by full name so the check is
         /// robust to metadata-load-context type identity.
-        internal func IsFormattableStringTargetType(type TypeSymbol) bool {
-            let fullName = type?.ClrType?.FullName
-            return fullName == "System.FormattableString" || fullName == "System.IFormattable"
-        }
+        internal func IsFormattableStringTargetType(type TypeSymbol) bool ->
+        CallBindingHandleQueries.IsFormattableStringTargetType(type)
 
         /// ADR-0055 Tier 4 (#369): builds the per-argument flags consumed by
         /// (cref:ClrOverloadResolution.Resolve{T}),
@@ -5619,7 +5641,9 @@ internal partial class ExpressionBinder {
                 return false
             }
             for argument in symbolicArguments {
-                if argument.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(argument) {
+                if !CallBindingHandleQueries.HasConcreteClrBacking(argument) || TypeSymbol.RequiresSymbolicProjection(
+                    argument
+                ) {
                     return false
                 }
             }

@@ -3254,7 +3254,7 @@ internal class MemberLookup {
                                 !elemClr.ContainsGenericParameters
                         ) ||
                             mappedElement is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} ||
-                            mappedElement is ConstructedMetadataTypeSymbol
+                            MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(mappedElement)
                     )
                 ) {
                     return SliceTypeSymbol.Get(mappedElement)
@@ -3288,7 +3288,7 @@ internal class MemberLookup {
                                 !pointeeClr.ContainsGenericParameters
                         ) ||
                             mappedPointee is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} ||
-                            mappedPointee is ConstructedMetadataTypeSymbol
+                            MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(mappedPointee)
                     )
                 ) {
                     return ByRefTypeSymbol.Get(mappedPointee)
@@ -3364,7 +3364,7 @@ internal class MemberLookup {
                                     !mappedClr.ContainsGenericParameters
                             ) ||
                                 mapped is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} ||
-                                mapped is ConstructedMetadataTypeSymbol
+                                MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(mapped)
                         )
                     ) {
                         anyParam = true
@@ -7328,6 +7328,14 @@ internal class MemberLookup {
             receiverType TypeSymbol,
             closedMethod MethodInfo?
         ) TypeSymbol? {
+            if closedMethod != nil && MemberLookupHandleQueries.TryGetMetadataMethodReturnTypeSymbol(
+                receiverType,
+                closedMethod,
+                default(ImmutableArray[TypeSymbol?]),
+                out var metadataReturnType
+            ) {
+                return metadataReturnType
+            }
             if GetProjectionReceiverImportedType(receiverType) is not ImportedTypeSymbol imp ||
                 closedMethod == nil ||
                 closedMethod.DeclaringType?.IsGenericType != true ||
