@@ -31,6 +31,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\Shared\DocumentationOptionTable.gs" Link="DocumentationOptionTable.cs" />
   </ItemGroup>
 
 </Project>
