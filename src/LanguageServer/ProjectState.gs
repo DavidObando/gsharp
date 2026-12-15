@@ -655,7 +655,7 @@ open class ProjectState {
                     // Never GetCompilation() here: that would re-point symbols off the write gate. A clean cached
                     // compilation answers through the one-shot factory; otherwise bind a throwaway one (ADR-0212 §8).
                     var snapshotCompilation Compilation? = nil
-                    if !isDirty && compilation != nil {
+                    if !isDirty && compilation != nil && object.ReferenceEquals(compilation!!.References, resolver) {
                         for tree in compilation!!.SyntaxTrees {
                             let treePath = tree.Text?.FileName
                             if ServerPathIdentity.AreSame(treePath, key) {
@@ -1108,6 +1108,17 @@ open class ProjectState {
     private func GetOrBuildResolver_NoLock(
         retiredResolvers List[RetirableReferenceResolver]
     ) RetirableReferenceResolver? {
+        // The resolver cache is keyed on the project's own `references` and
+        // `targetingPacks` identities (the `.rsp`-derived lists, or the stable
+        // empty instances when there is no `.rsp`). Check the cache before
+        // bootstrapping from disk so a cached bootstrapped resolver is neither
+        // re-read nor detached while the current compilation still references it (issue #5134).
+        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) && object.ReferenceEquals(
+            resolverTargetingPacks,
+            targetingPacks
+        ) {
+            return cachedResolver!!
+        }
         var effectiveReferences = references
         var effectiveTargetingPacks = targetingPacks
         var usedBootstrappedPacks = false
@@ -1128,19 +1139,12 @@ open class ProjectState {
             }
         }
         if effectiveReferences.Count == 0 && effectiveTargetingPacks.Count == 0 {
-            CollectDetachedResolver_NoLock(retiredResolvers)
+            if cachedResolver != nil {
+                DetachCurrentCompilation_NoLock()
+                CollectDetachedResolver_NoLock(retiredResolvers)
+                Invalidate()
+            }
             return nil
-        }
-        // The resolver cache is keyed on the project's own `references` and
-        // `targetingPacks` identities (the `.rsp`-derived lists, or the stable
-        // empty instances when there is no `.rsp`). A bootstrapped reference set
-        // is used to build the resolver but does not change that identity, so the
-        // resolver is rebuilt only when a real `.rsp` later replaces them.
-        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) && object.ReferenceEquals(
-            resolverTargetingPacks,
-            targetingPacks
-        ) {
-            return cachedResolver!!
         }
         CollectDetachedResolver_NoLock(retiredResolvers)
         if usedBootstrappedPacks {

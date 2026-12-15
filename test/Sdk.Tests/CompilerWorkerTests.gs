@@ -850,6 +850,32 @@ open class CompilerWorkerTests : IDisposable {
     }
 
     @Fact
+    func OverwrittenToolPayloadStartsANewWorker() {
+        let toolDirectory = Path.Combine(directory, "tool-overwrite")
+        Directory.CreateDirectory(toolDirectory)
+        for path in Directory.GetFiles(Path.GetDirectoryName(CompilerPath()) ?? ".") {
+            File.Copy(path, Path.Combine(toolDirectory, Path.GetFileName(path)))
+        }
+        let tool = Path.Combine(toolDirectory, "gsc.dll")
+        let marker = Path.Combine(toolDirectory, "version-marker.json")
+        let initialTime = DateTime.UtcNow
+        File.WriteAllText(marker, "{\"v\":1}")
+        File.SetLastWriteTimeUtc(marker, initialTime)
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "input.gs"}
+        Assert.True(Run(directory, arguments, List[string](), List[string](), out var first, tool))
+        Assert.Equal(0, first)
+        // Same-length overwrite with the same timestamp must still invalidate the cached worker identity.
+        File.WriteAllText(marker, "{\"v\":2}")
+        File.SetLastWriteTimeUtc(marker, initialTime)
+        Assert.True(Run(directory, arguments, List[string](), List[string](), out var second, tool))
+        Assert.Equal(0, second)
+        let completed = messages.Where((m string) -> m.Contains("worker completed:")).ToArray()
+        Assert.Equal(2, completed.Length)
+        Assert.NotEqual(completed[0].Split(',')[0], completed[1].Split(',')[0])
+    }
+
+    @Fact
     func RealBuildTaskUsesEachLeaseInsteadOfAStaleReusableGrant() {
         let source = "package LeaseRequests\nimport System\nfunc Main() { Console.WriteLine(Value0(0)) }\n" +
             string.Concat(
