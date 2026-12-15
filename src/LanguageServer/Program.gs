@@ -146,36 +146,27 @@ open class Program {
             }
         }
 
-        internal func ShouldWaitForDebugger(args[]string) bool -> args.Any(
-            (arg string) -> string.Equals(arg, "--debug", StringComparison.OrdinalIgnoreCase)
-        )
+        internal func ShouldWaitForDebugger(args[]string) bool -> ServerOptions.Value(args, "debug") != nil
 
         /// Resolves the debug log file path from the command line or protocol trace environment.
         /// @param args The language-server command-line arguments.
         /// @param tracePath The optional trace path supplied by the host environment.
         /// @returns The requested log path, or `null` when logging is disabled.
         internal func GetLogPath(args[]string, tracePath string? = nil) string? {
-            let logArg string? = args.FirstOrDefault(
-                (a string) -> string.Equals(a, "--log", StringComparison.OrdinalIgnoreCase) || a.StartsWith(
-                    "--log=",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            if logArg == nil {
+            let logValue = ServerOptions.Value(args, "log")
+            if logValue == nil {
                 return if string.IsNullOrWhiteSpace(tracePath) {
                     default(string?)
                 } else {
                     tracePath.Trim()
                 }
             }
-            let separatorIndex = logArg.IndexOf('=')
-            if separatorIndex >= 0 {
-                let path = logArg.Substring(separatorIndex + 1).Trim()
-                if !string.IsNullOrEmpty(path) {
-                    return path
-                }
+            let path = logValue.Trim()
+            return if string.IsNullOrEmpty(path) {
+                DiagnosticLogPaths.GetDefaultFilePath("gsharp-lsp-debug.log")
+            } else {
+                path
             }
-            return DiagnosticLogPaths.GetDefaultFilePath("gsharp-lsp-debug.log")
         }
 
         private async func RunAsync(sending Stream, receiving Stream, logger ILogger) {
@@ -210,13 +201,11 @@ open class Program {
         }
 
         private func GetPipeName(args[]string) string? {
-            let pipeArg string? = args.FirstOrDefault(
-                (a string) -> a.StartsWith("--pipe=", StringComparison.OrdinalIgnoreCase)
-            )
-            return if pipeArg != nil {
-                pipeArg.Substring("--pipe=".Length)
-            } else {
+            let pipeName = ServerOptions.Value(args, "pipe")
+            return if string.IsNullOrEmpty(pipeName) {
                 default(string?)
+            } else {
+                pipeName
             }
         }
     }

@@ -23,13 +23,14 @@ By default, the server reads LSP messages from standard input and writes respons
 dotnet out/bin/Debug/LanguageServer/GSharp.LanguageServer.dll
 ```
 
-Recognized command-line arguments are:
+Recognized command-line arguments are below. The server ignores other arguments, because an editor client may pass arguments of its own.
 
 | Argument | Behavior |
 | --- | --- |
 | `--pipe=<name>` | Connect to a Windows named pipe or Unix domain socket instead of stdio. |
 | `--log` | Enable protocol logging to `gsharp-lsp-debug.log` in the system temporary directory (for example `/tmp/gsharp-lsp-debug.log` on Linux). |
 | `--log=<path>` | Enable protocol logging to a specific file. |
+| `--debug` | Print the process ID to standard error and wait for a debugger to attach before the server starts. |
 
 VS Code exposes logging through `gsharp.server.log` and `gsharp.server.logPath`.
 
