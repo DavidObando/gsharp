@@ -93,7 +93,7 @@ open class Adr0186NullabilitySwitchTests {
             // ADR-0186 step 5: the §9 oblivious compilation is a second value
             // of the same switch, and `/help` has to name it.
             Assert.Contains("oblivious also makes this compilation's own declarations oblivious", help)
-            Assert.Contains("/platform-nil-checks:", help)
+            Assert.Contains("/platform-nil-checks[:on|off", help)
         } finally {
             Console.SetOut(previousOut)
         }
