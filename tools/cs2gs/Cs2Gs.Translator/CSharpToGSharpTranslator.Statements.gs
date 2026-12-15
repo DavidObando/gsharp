@@ -52,6 +52,10 @@ partial class CSharpToGSharpTranslator {
         private let defaultOriginEdges Queue[DefaultOriginEdge] = Queue[DefaultOriginEdge]()
         private let defaultOriginPositive Queue[DefaultOriginQuery] = Queue[DefaultOriginQuery]()
         private var defaultOriginOperations int64 = 0
+        // Include full index construction, semantic lookups, and candidate reads in the resource oracle.
+        private var localStorageScanWork int64 = 0
+        private var genericLocalStorageEvaluation Dictionary[ILocalSymbol, GenericLocalStorageContract]?
+        private var genericLocalStorageConsumer GenericLocalStorageConsumer?
         private let defaultOriginEdgeKeys HashSet[(DefaultOriginQuery, DefaultOriginQuery, int32)] = HashSet[
             (DefaultOriginQuery, DefaultOriginQuery, int32)
         ]()
@@ -115,6 +119,68 @@ partial class CSharpToGSharpTranslator {
             this.defaultOriginEdgeKeys.Count,
             this.defaultOriginOperations
         )
+
+        func GetLocalStorageScanWork() int64 -> this.localStorageScanWork
+
+        private class GenericLocalStorageContract {
+            private var parent GenericLocalStorageContract?
+            private var rank int32 = 0
+            public var HasDefault bool = false
+            public var HasExplicit bool = false
+            public var IsFixed bool = false
+            public let Dependents HashSet[GenericLocalStorageConsumer] = HashSet[GenericLocalStorageConsumer]()
+
+            func Root() GenericLocalStorageContract {
+                var root = this
+                while root.parent is {} nextRoot {
+                    root = nextRoot
+                }
+                var node = this
+                while node.parent is {} next {
+                    node.parent = root
+                    node = next
+                }
+                return root
+            }
+
+            func Join(other GenericLocalStorageContract) {
+                var first = this.Root()
+                var second = other.Root()
+                if object.ReferenceEquals(first, second) {
+                    return
+                }
+                if first.rank < second.rank {
+                    let swap = first
+                    first = second
+                    second = swap
+                }
+                second.parent = first
+                if first.rank == second.rank {
+                    first.rank++
+                }
+                first.HasDefault |= second.HasDefault
+                first.HasExplicit |= second.HasExplicit
+            }
+        }
+
+        private class GenericLocalStorageConsumer {
+            public let Contract GenericLocalStorageContract
+            public let Value ExpressionSyntax
+            public let Target ISymbol?
+            public let InferredTypeParameter ITypeParameterSymbol?
+
+            init(
+                contract GenericLocalStorageContract,
+                value ExpressionSyntax,
+                target ISymbol? = nil,
+                inferredTypeParameter ITypeParameterSymbol? = nil
+            ) {
+                this.Contract = contract
+                this.Value = value
+                this.Target = target
+                this.InferredTypeParameter = inferredTypeParameter
+            }
+        }
 
         private enum DelegateArgumentBehavior {
             NotObserved,
@@ -380,6 +446,15 @@ partial class CSharpToGSharpTranslator {
                     }
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
                     declarator
+                ) is ILocalSymbol fixedGenericLocal &&
+                    this.GenericLocalStorageIsFixed(fixedGenericLocal) {
+                    type = this.typeMapper.MapEventType(
+                        NullabilityImportAdapter.WithDeclaredNonNull(fixedGenericLocal.Type),
+                        this.context,
+                        declaration!!.Type.GetLocation()
+                    )
+                } else if initializer != nil && this.context.GetDeclaredSymbol(
+                    declarator
                 ) is ILocalSymbol containerLocal &&
                     this.StoresObliviousContainerElements(containerLocal) &&
                     !(
@@ -597,8 +672,16 @@ partial class CSharpToGSharpTranslator {
                             this.InferredLocalDeclarationIsNullable(tupleStorage)
                         )
                     }
-                    let promoted = this.PromoteTupleDeclarationIfTainted(mapped, tupleStorage.Type, tupleStorage)
-                    if type != nil || !object.ReferenceEquals(mapped, promoted) ||
+                    var promoted = this.PromoteTupleDeclarationIfTainted(mapped, tupleStorage.Type, tupleStorage)
+                    var widenedTupleNeedsExplicitType = false
+                    if IsImplicitlyTypedLocal(tupleStorage) {
+                        promoted = this.PromoteTupleStorageForWidenedGenericLocals(
+                            promoted,
+                            tupleStorage,
+                            out widenedTupleNeedsExplicitType
+                        )
+                    }
+                    if type != nil || widenedTupleNeedsExplicitType || !object.ReferenceEquals(mapped, promoted) ||
                         !SymbolEqualityComparer.IncludeNullability.Equals(
                         NullabilityImportAdapter.WithDeclaredOblivious(tupleStorage.Type),
                         if this.context.GetTypeInfo(declarator.Initializer!!.Value).Type is {} __nonNullType {
@@ -641,6 +724,8 @@ partial class CSharpToGSharpTranslator {
                     }
                     this.state.EmittedLocalStorageAcceptsNil[storageLocal] = if type != nil {
                         type.IsNullable
+                    } else if this.GenericLocalStorageIsFixed(storageLocal) {
+                        false
                     } else {
                         // G# infers the type from the emitted initializer; only an
                         // initializer that is certainly non-null fixes non-null storage.
@@ -796,6 +881,9 @@ partial class CSharpToGSharpTranslator {
         /// unlike C#'s erased `!`, G#'s `!!` is a checked assertion that
         /// THROWS on nil.
         private func InferredLocalDeclarationIsNullable(local ILocalSymbol) bool {
+            if this.GenericLocalStorageIsFixed(local) {
+                return false
+            }
             if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, local) ||
                 this.ShouldPromoteToNullableReference(local) ||
                 (
@@ -883,12 +971,1925 @@ partial class CSharpToGSharpTranslator {
             return this.PromoteIfUsedAsNullable(mapped, local)
         }
 
+        private func ExplicitGenericLocalNeedsNullableStorage(local ILocalSymbol) bool {
+            if !GenericLocalStorageCanVary(local) || IsImplicitlyTypedLocal(local) {
+                return false
+            }
+            let evaluation = this.genericLocalStorageEvaluation
+            if evaluation != nil && evaluation.TryGetValue(local, out var evaluating) {
+                let root = evaluating.Root()
+                return root.HasDefault && !root.IsFixed
+            }
+            this.EnsureGenericLocalStorageContracts(local)
+            return this.state.GenericLocalStorageNullable.TryGetValue(local, out var nullable) && nullable
+        }
+
+        private func GenericLocalStorageIsFixed(local ILocalSymbol) bool {
+            if !GenericLocalStorageCanVary(local) {
+                return false
+            }
+            let evaluation = this.genericLocalStorageEvaluation
+            if evaluation != nil && evaluation.TryGetValue(local, out var evaluating) {
+                this.TryGetEvaluatingGenericLocalStorage(local, out _)
+                return evaluating.Root().HasExplicit && evaluating.Root().IsFixed
+            }
+            this.EnsureGenericLocalStorageContracts(local)
+            return this.state.FixedGenericLocalStorage.Contains(local)
+        }
+
+        private func GenericLocalStorageCanVary(local ILocalSymbol) bool -> local.Type is ITypeParameterSymbol &&
+            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(local.Type) &&
+            local.RefKind == RefKind.None &&
+            (
+            if IsImplicitlyTypedLocal(local) {
+                !this.InferredLocalHasIndependentlyNullableStorage(local)
+            } else {
+                !NullabilityImportAdapter.IsDeclaredNullable(local.Type)
+            }
+        )
+
+        private func PromoteTupleStorageForWidenedGenericLocals(
+            mapped GTypeReference?,
+            tupleStorage ILocalSymbol,
+            out requiresExplicitType bool
+        ) GTypeReference? {
+            requiresExplicitType = false
+            if mapped == nil ||
+                tupleStorage.Type is not INamedTypeSymbol{IsTupleType: true} tupleType ||
+                !MentionsTypeParameter(tupleType) {
+                return mapped
+            }
+            let scope_ = this.GetNullabilityScope(tupleStorage)
+            if scope_ == nil {
+                return mapped
+            }
+            if scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                if !this.context.Compilation.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return mapped
+                }
+                using let modelScope = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+                return this.PromoteTupleStorageForWidenedGenericLocals(mapped, tupleStorage, out requiresExplicitType)
+            }
+            let executable = scope_.AncestorsAndSelf().LastOrDefault(
+                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                    node is AccessorDeclarationSyntax ||
+                    node is LocalFunctionStatementSyntax ||
+                    node is AnonymousFunctionExpressionSyntax
+            ) ??
+                scope_
+            let index = this.GetProjectionConsumerIndex(executable)
+            if !index.TryGetValue(tupleStorage, out var uses) {
+                return mapped
+            }
+            let widenedPositions = HashSet[string](StringComparer.Ordinal)
+            for use in uses.OfType[IdentifierNameSyntax]() {
+                let targetNode = WalkUpParentheses(use)
+                if targetNode.Parent is AssignmentExpressionSyntax assignment &&
+                    assignment.Left == targetNode &&
+                    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                    this.CollectWidenedGenericTuplePositions(assignment.Right, tupleType, "", widenedPositions)
+                }
+            }
+            if widenedPositions.Count == 0 {
+                return mapped
+            }
+            requiresExplicitType = true
+            return PromoteNestedPositions(mapped, tupleType, widenedPositions, "")
+        }
+
+        private func CollectWidenedGenericTuplePositions(
+            expression ExpressionSyntax?,
+            expectedType ITypeSymbol,
+            prefix string,
+            widenedPositions HashSet[string]
+        ) {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return
+            }
+            if unwrapped is TupleExpressionSyntax tuple &&
+                expectedType is INamedTypeSymbol{IsTupleType: true} expectedTuple &&
+                tuple.Arguments.Count == expectedTuple.TupleElements.Length {
+                for var i = 0; i < tuple.Arguments.Count; i++ {
+                    let elemPos = if prefix.Length == 0 {
+                        TupleElementPosition(i)
+                    } else {
+                        prefix + "." + TupleElementPosition(i)
+                    }
+                    let elemType = expectedTuple.TupleElements[i].Type
+                    let elemExpr = tuple.Arguments[i].Expression
+                    if elemType is INamedTypeSymbol{IsTupleType: true} {
+                        this.CollectWidenedGenericTuplePositions(elemExpr, elemType, elemPos, widenedPositions)
+                    } else if CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(elemType) &&
+                        this.ExpressionReadsWidenedGenericLocal(elemExpr) {
+                        widenedPositions.Add(elemPos)
+                    }
+                }
+            }
+        }
+
+        private func ExpressionReadsWidenedGenericLocal(expression ExpressionSyntax?) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if this.ComposedValueOperands(unwrapped) is {} operands {
+                for operand in operands {
+                    if this.ExpressionReadsWidenedGenericLocal(operand) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if this.context.GetSymbolInfo(unwrapped).Symbol is ILocalSymbol local {
+                return this.ExplicitGenericLocalNeedsNullableStorage(local) ||
+                    (IsImplicitlyTypedLocal(local) && this.InferredLocalDeclarationIsNullable(local))
+            }
+            return false
+        }
+
+        private func WalkUpParentheses(node SyntaxNode) SyntaxNode {
+            var current = node
+            while current.Parent is ParenthesizedExpressionSyntax parenthesized {
+                current = parenthesized
+            }
+            return current
+        }
+
+        private func InferredLocalHasIndependentlyNullableStorage(local ILocalSymbol) bool {
+            if this.state.IndependentlyNullableInferredLocals.TryGetValue(local, out var cached) {
+                return cached
+            }
+            let discovered = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+            let exploreQueue = Queue[ILocalSymbol]()
+            let dependents = Dictionary[ILocalSymbol, List[ILocalSymbol]](SymbolEqualityComparer.Default)
+            let nullable = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+            let propagateQueue = Queue[ILocalSymbol]()
+            let MarkNullable = func (target ILocalSymbol) {
+                if nullable.Add(target) {
+                    propagateQueue.Enqueue(target)
+                }
+            }
+            let DrainPropagate = func () {
+                while propagateQueue.TryDequeue(out var source) {
+                    this.localStorageScanWork++
+                    if dependents.TryGetValue(source, out var listeners) {
+                        for listener in listeners {
+                            this.localStorageScanWork++
+                            MarkNullable(listener)
+                        }
+                    }
+                }
+            }
+            discovered.Add(local)
+            exploreQueue.Enqueue(local)
+            while exploreQueue.TryDequeue(out var current) {
+                DrainPropagate()
+                if nullable.Contains(current) {
+                    continue
+                }
+                this.localStorageScanWork++
+                let dependencies = List[ILocalSymbol]()
+                let seenContainers = Dictionary[
+                    ILocalSymbol,
+                    List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]
+                ](SymbolEqualityComparer.Default)
+                if this.CollectInferredLocalIndependentlyNullableOrigins(
+                    current,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                ) {
+                    MarkNullable(current)
+                    DrainPropagate()
+                    continue
+                }
+                let uniqueDeps = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+                for dep in dependencies {
+                    if !uniqueDeps.Add(dep) {
+                        continue
+                    }
+                    if nullable.Contains(dep) {
+                        MarkNullable(current)
+                        DrainPropagate()
+                        break
+                    }
+                    if !dependents.TryGetValue(dep, out var listeners) {
+                        listeners = List[ILocalSymbol]()
+                        dependents.Add(dep, listeners)
+                    }
+                    listeners.Add(current)
+                    if discovered.Add(dep) {
+                        exploreQueue.Enqueue(dep)
+                    }
+                }
+            }
+            DrainPropagate()
+            for symbol in discovered {
+                this.state.IndependentlyNullableInferredLocals[symbol] = nullable.Contains(symbol)
+            }
+            return nullable.Contains(local)
+        }
+
+        private func CollectInferredLocalIndependentlyNullableOrigins(
+            local ILocalSymbol,
+            nullable HashSet[ILocalSymbol],
+            dependencies List[ILocalSymbol],
+            seenContainers Dictionary[ILocalSymbol, List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]]
+        ) bool {
+            let syntax = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+            if syntax is not VariableDeclaratorSyntax declarator {
+                return NullabilityImportAdapter.IsDeclaredNullable(local.Type) ||
+                    ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, local)
+            }
+            if declarator.Initializer?.Value is {} initializer && this.CollectExpressionIndependentlyNullableOrigins(
+                initializer,
+                nullable,
+                dependencies,
+                seenContainers
+            ) {
+                return true
+            }
+            let scope_ = this.GetNullabilityScope(local)
+            if scope_ == nil {
+                return false
+            }
+            if scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                if !this.context.Compilation.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return false
+                }
+                using let modelScope = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+                return this.CollectInferredLocalIndependentlyNullableOrigins(
+                    local,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                )
+            }
+            let executable = scope_.AncestorsAndSelf().LastOrDefault(
+                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                    node is AccessorDeclarationSyntax ||
+                    node is LocalFunctionStatementSyntax ||
+                    node is AnonymousFunctionExpressionSyntax
+            ) ??
+                scope_
+            let index = this.GetProjectionConsumerIndex(executable)
+            if !index.TryGetValue(local, out var uses) {
+                return false
+            }
+            for use in uses.OfType[IdentifierNameSyntax]() {
+                this.localStorageScanWork++
+                let targetNode SyntaxNode = WalkUpParentheses(use)
+                if targetNode.Parent is AssignmentExpressionSyntax assignment &&
+                    assignment.Left == targetNode &&
+                    (
+                    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                        SyntaxKind.CoalesceAssignmentExpression
+                    )
+                ) {
+                    if this.CollectExpressionIndependentlyNullableOrigins(
+                        assignment.Right,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    ) {
+                        return true
+                    }
+                } else if targetNode.Parent is ArgumentSyntax argument &&
+                    (
+                    argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(
+                        SyntaxKind.RefKeyword
+                    )
+                ) {
+                    if this.GetArgumentParameter(argument) is {} param &&
+                        (
+                        NullabilityImportAdapter.IsDeclaredNullable(
+                            ObliviousNullabilityAnalyzer.SymbolDeclaredType(param)
+                        ) ||
+                            ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, param) ||
+                            ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                            param,
+                            this.context.Compilation
+                        )
+                    ) {
+                        return true
+                    }
+                } else if this.CollectDeconstructionWriteIndependentlyNullableOrigins(
+                    targetNode,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func CollectDeconstructionWriteIndependentlyNullableOrigins(
+            targetNode SyntaxNode,
+            nullable HashSet[ILocalSymbol],
+            dependencies List[ILocalSymbol],
+            seenContainers Dictionary[ILocalSymbol, List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]]
+        ) bool {
+            let indices = List[int32]()
+            var current SyntaxNode = targetNode
+            while current.Parent is ArgumentSyntax{Parent: TupleExpressionSyntax tuple} argument {
+                let idx = tuple.Arguments.IndexOf(argument)
+                if idx < 0 {
+                    return false
+                }
+                indices.Insert(0, idx)
+                current = WalkUpParentheses(tuple)
+            }
+            if indices.Count == 0 ||
+                current.Parent is not AssignmentExpressionSyntax assignment ||
+                assignment.Left != current ||
+                !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                return false
+            }
+            var rhs ExpressionSyntax? = assignment.Right
+            for idx in indices {
+                var unwrappedRhs = Unparenthesize(rhs)
+                if unwrappedRhs is TupleExpressionSyntax rhsTuple && idx >= 0 && idx < rhsTuple.Arguments.Count {
+                    rhs = rhsTuple.Arguments[idx].Expression
+                } else {
+                    rhs = nil
+                    break
+                }
+            }
+            if rhs != nil {
+                return this.CollectExpressionIndependentlyNullableOrigins(rhs, nullable, dependencies, seenContainers)
+            }
+            // GetTupleSlot consumes paths innermost-first, while indices is built outermost-first.
+            indices.Reverse()
+            let slotType = GetTupleSlot(this.context.GetTypeInfo(assignment.Right).Type, indices)
+            return NullabilityImportAdapter.IsDeclaredNullable(slotType)
+        }
+
+        private func InferredLocalHasNonInitializerWrite(local ILocalSymbol) bool {
+            let scope_ = this.GetNullabilityScope(local)
+            if scope_ == nil {
+                return false
+            }
+            if scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                if !this.context.Compilation.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return false
+                }
+                using let modelScope = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+                return this.InferredLocalHasNonInitializerWrite(local)
+            }
+            let executable = scope_.AncestorsAndSelf().LastOrDefault(
+                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                    node is AccessorDeclarationSyntax ||
+                    node is LocalFunctionStatementSyntax ||
+                    node is AnonymousFunctionExpressionSyntax
+            ) ??
+                scope_
+            let index = this.GetProjectionConsumerIndex(executable)
+            if !index.TryGetValue(local, out var uses) {
+                return false
+            }
+            for use in uses.OfType[IdentifierNameSyntax]() {
+                let targetNode SyntaxNode = WalkUpParentheses(use)
+                if targetNode.Parent is AssignmentExpressionSyntax assignment && assignment.Left == targetNode {
+                    return true
+                }
+                if targetNode.Parent is ArgumentSyntax argument &&
+                    (
+                    argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword) || argument.RefKindKeyword.IsKind(
+                        SyntaxKind.RefKeyword
+                    )
+                ) {
+                    return true
+                }
+                var current SyntaxNode = targetNode
+                while current.Parent is ArgumentSyntax{Parent: TupleExpressionSyntax tuple} {
+                    current = WalkUpParentheses(tuple)
+                }
+                if current.Parent is AssignmentExpressionSyntax tupleAssignment &&
+                    tupleAssignment.Left == current &&
+                    Unparenthesize(current as ExpressionSyntax) is TupleExpressionSyntax {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func CollectExpressionIndependentlyNullableOrigins(
+            expression ExpressionSyntax,
+            nullable HashSet[ILocalSymbol],
+            dependencies List[ILocalSymbol],
+            seenContainers Dictionary[ILocalSymbol, List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]]
+        ) bool {
+            this.localStorageScanWork++
+            var unwrapped ExpressionSyntax? = expression
+            while (
+                unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
+                    Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax
+            ) {
+                unwrapped = switch unwrapped {
+                    case parenthesized is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ParenthesizedExpressionSyntax: parenthesized.Expression
+                    case checkedExpression is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .CheckedExpressionSyntax: checkedExpression.Expression
+                    default: unwrapped
+                }
+            }
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrSuppressedNull(unwrapped) {
+                return true
+            }
+            if unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax typedDefault {
+                return NullabilityImportAdapter.IsDeclaredNullable(this.context.GetTypeInfo(typedDefault.Type).Type)
+            }
+            if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.DefaultLiteralExpression) {
+                return false
+            }
+            if unwrapped is ConditionalAccessExpressionSyntax || unwrapped.IsKind(SyntaxKind.AsExpression) {
+                return true
+            }
+            if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                return this.CollectExpressionIndependentlyNullableOrigins(
+                    coalesce.Right,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                )
+            }
+            if this.ComposedValueOperands(unwrapped) is {} operands {
+                for operand in operands {
+                    if this.CollectExpressionIndependentlyNullableOrigins(
+                        operand,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if unwrapped is AssignmentExpressionSyntax assignment && assignment.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) {
+                return this.CollectExpressionIndependentlyNullableOrigins(
+                    assignment.Right,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                )
+            }
+            let symbol = this.context.GetSymbolInfo(unwrapped).Symbol
+            if symbol is ILocalSymbol otherLocal {
+                if otherLocal.Type is not ITypeParameterSymbol {
+                    return true
+                }
+                if !IsImplicitlyTypedLocal(otherLocal) {
+                    return NullabilityImportAdapter.IsDeclaredNullable(otherLocal.Type)
+                }
+                if this.state.IndependentlyNullableInferredLocals.TryGetValue(otherLocal, out var cached) {
+                    return cached
+                }
+                if nullable.Contains(otherLocal) {
+                    return true
+                }
+                dependencies.Add(otherLocal)
+                return false
+            }
+            if unwrapped is ElementAccessExpressionSyntax elementAccess {
+                if symbol is IPropertySymbol indexer {
+                    if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, indexer) ||
+                        ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                        indexer.OriginalDefinition,
+                        this.context.Compilation
+                    ) ||
+                        NullabilityImportAdapter.IsDeclaredNullable(indexer.OriginalDefinition.Type) {
+                        return true
+                    }
+                    if indexer.OriginalDefinition.Type is ITypeParameterSymbol elemTp &&
+                        elemTp.TypeParameterKind == TypeParameterKind.Type &&
+                        indexer
+                        .OriginalDefinition
+                        .ContainingType is INamedTypeSymbol{IsGenericType: true} containerType {
+                        return this.CollectContainerElementIndependentlyNullableOrigins(
+                            elementAccess.Expression,
+                            containerType,
+                            elemTp,
+                            nullable,
+                            dependencies,
+                            seenContainers
+                        )
+                    }
+                } else if this.context.GetTypeInfo(elementAccess.Expression).Type is IArrayTypeSymbol receiverArray &&
+                    this.context.GetTypeInfo(unwrapped).Type is ITypeParameterSymbol actualArrElem {
+                    let bareArrElem = NullabilityImportAdapter.WithDeclaredNonNull(actualArrElem)
+                    let arrayPattern = this.context.Compilation.CreateArrayTypeSymbol(bareArrElem, receiverArray.Rank)
+                    return this.CollectContainerElementIndependentlyNullableOrigins(
+                        elementAccess.Expression,
+                        arrayPattern,
+                        bareArrElem as ITypeParameterSymbol,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    )
+                }
+            }
+            if unwrapped is MemberAccessExpressionSyntax memberAccess &&
+                symbol is {} memberSym &&
+                (memberSym is IFieldSymbol or IPropertySymbol) {
+                let canonicalMember ISymbol = (memberSym as IFieldSymbol)?.CorrespondingTupleField ?? memberSym
+                if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonicalMember) ||
+                    ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                    canonicalMember.OriginalDefinition,
+                    this.context.Compilation
+                ) {
+                    return true
+                }
+                if memberSym is IFieldSymbol tupleField &&
+                    this
+                    .context
+                    .GetTypeInfo(memberAccess.Expression)
+                    .Type is INamedTypeSymbol{IsTupleType: true} tupleReceiver &&
+                    this.context.GetTypeInfo(unwrapped).Type is ITypeParameterSymbol actualTupleElem {
+                    let bareElem = NullabilityImportAdapter.WithDeclaredNonNull(actualTupleElem) as ITypeParameterSymbol
+                    if bareElem != nil && this.TryBuildSingleElementTuplePattern(
+                        tupleReceiver,
+                        tupleField,
+                        bareElem,
+                        out var tuplePattern
+                    ) {
+                        return this.CollectContainerElementIndependentlyNullableOrigins(
+                            memberAccess.Expression,
+                            tuplePattern,
+                            bareElem,
+                            nullable,
+                            dependencies,
+                            seenContainers
+                        )
+                    }
+                }
+                let declaredMemberType = switch memberSym {
+                    case field is IFieldSymbol: field.OriginalDefinition.Type
+                    case property is IPropertySymbol: property.OriginalDefinition.Type
+                    default: default(ITypeSymbol?)
+                }
+                if declaredMemberType is ITypeParameterSymbol memberTp && !NullabilityImportAdapter.IsDeclaredNullable(
+                    declaredMemberType
+                ) &&
+                    memberTp.TypeParameterKind == TypeParameterKind.Type &&
+                    memberSym.OriginalDefinition.ContainingType is INamedTypeSymbol{IsGenericType: true} containerType {
+                    return this.CollectContainerElementIndependentlyNullableOrigins(
+                        memberAccess.Expression,
+                        containerType,
+                        memberTp,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    )
+                }
+            }
+            if symbol is {} memberSymbol && (memberSymbol is IParameterSymbol or IFieldSymbol or IPropertySymbol) {
+                return NullabilityImportAdapter.IsDeclaredNullable(
+                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(memberSymbol)
+                ) ||
+                    ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, memberSymbol) ||
+                    ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                    memberSymbol,
+                    this.context.Compilation
+                )
+            }
+            if unwrapped is InvocationExpressionSyntax invocation && symbol is IMethodSymbol method {
+                if NullabilityImportAdapter.IsDeclaredNullable(
+                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(method)
+                ) ||
+                    ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(method, this.context.Compilation) ||
+                    this.DeclaredCallResultIsAnnotatedNullable(unwrapped) {
+                    return true
+                }
+                let unreduced = method.ReducedFrom ?? method
+                if unreduced.OriginalDefinition.ReturnType is ITypeParameterSymbol returnParam {
+                    if returnParam.TypeParameterKind == TypeParameterKind.Method {
+                        return this.CollectCallArgumentIndependentlyNullableOrigins(
+                            invocation,
+                            method,
+                            returnParam,
+                            nullable,
+                            dependencies,
+                            seenContainers
+                        )
+                    }
+                    if !method.IsStatic &&
+                        method.ReducedFrom == nil &&
+                        returnParam.TypeParameterKind == TypeParameterKind.Type &&
+                        method
+                        .OriginalDefinition
+                        .ContainingType is INamedTypeSymbol{IsGenericType: true} containerType &&
+                        invocation.Expression is MemberAccessExpressionSyntax methodAccess {
+                        return this.CollectContainerElementIndependentlyNullableOrigins(
+                            methodAccess.Expression,
+                            containerType,
+                            returnParam,
+                            nullable,
+                            dependencies,
+                            seenContainers
+                        )
+                    }
+                }
+                return false
+            }
+            if unwrapped is AwaitExpressionSyntax awaited {
+                if this.DeclaredAwaitedResultIsAnnotatedNullable(awaited) {
+                    return true
+                }
+                if awaited.Expression is InvocationExpressionSyntax awaitedInv &&
+                    this.context.GetSymbolInfo(awaitedInv).Symbol is IMethodSymbol awaitedMethod {
+                    if NullabilityImportAdapter.IsDeclaredNullable(
+                        GetEffectiveReturnType(awaitedMethod.ReturnType, isAsync: true)
+                    ) {
+                        return true
+                    }
+                    if GetEffectiveReturnType(
+                        awaitedMethod.OriginalDefinition.ReturnType,
+                        isAsync: true
+                    ) is ITypeParameterSymbol awaitedReturnParam {
+                        if awaitedReturnParam.TypeParameterKind == TypeParameterKind.Method {
+                            return this.CollectCallArgumentIndependentlyNullableOrigins(
+                                awaitedInv,
+                                awaitedMethod,
+                                awaitedReturnParam,
+                                nullable,
+                                dependencies,
+                                seenContainers
+                            )
+                        }
+                        if !awaitedMethod.IsStatic &&
+                            awaitedMethod.ReducedFrom == nil &&
+                            awaitedReturnParam.TypeParameterKind == TypeParameterKind.Type &&
+                            awaitedMethod
+                            .OriginalDefinition
+                            .ContainingType is INamedTypeSymbol{IsGenericType: true} containerType &&
+                            awaitedInv.Expression is MemberAccessExpressionSyntax awaitedAccess {
+                            return this.CollectContainerElementIndependentlyNullableOrigins(
+                                awaitedAccess.Expression,
+                                containerType,
+                                awaitedReturnParam,
+                                nullable,
+                                dependencies,
+                                seenContainers
+                            )
+                        }
+                    }
+                }
+                return false
+            }
+            return NullabilityImportAdapter.IsDeclaredNullable(this.context.GetTypeInfo(unwrapped).Type)
+        }
+
+        private func CollectContainerElementIndependentlyNullableOrigins(
+            expr ExpressionSyntax?,
+            declaredPattern ITypeSymbol?,
+            targetTp ITypeParameterSymbol?,
+            nullable HashSet[ILocalSymbol],
+            dependencies List[ILocalSymbol],
+            seenContainers Dictionary[ILocalSymbol, List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]]
+        ) bool {
+            this.localStorageScanWork++
+            if expr == nil || declaredPattern == nil || targetTp == nil {
+                return true
+            }
+            var unwrapped ExpressionSyntax? = expr
+            while (
+                unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
+                    Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax
+            ) {
+                unwrapped = switch unwrapped {
+                    case parenthesized is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ParenthesizedExpressionSyntax: parenthesized.Expression
+                    case checkedExpression is Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .CheckedExpressionSyntax: checkedExpression.Expression
+                    default: unwrapped
+                }
+            }
+            if unwrapped == nil {
+                return true
+            }
+            if declaredPattern is ITypeParameterSymbol {
+                return !SymbolEqualityComparer.Default.Equals(declaredPattern, targetTp) ||
+                    this.CollectExpressionIndependentlyNullableOrigins(
+                    unwrapped,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                )
+            }
+            if unwrapped is TupleExpressionSyntax tuple &&
+                declaredPattern is INamedTypeSymbol{IsTupleType: true} tuplePattern &&
+                tuple.Arguments.Count == tuplePattern.TupleElements.Length {
+                for var i = 0; i < tuplePattern.TupleElements.Length; i++ {
+                    let elementType = tuplePattern.TupleElements[i].Type
+                    if MentionsTypeParameter(elementType, targetTp) &&
+                        this.CollectContainerElementIndependentlyNullableOrigins(
+                        tuple.Arguments[i].Expression,
+                        elementType,
+                        targetTp,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+            let symbol = this.context.GetSymbolInfo(unwrapped).Symbol
+            if symbol is ILocalSymbol local {
+                if !IsImplicitlyTypedLocal(local) {
+                    return true
+                }
+                let declarator = local
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() as VariableDeclaratorSyntax
+                if declarator?.Initializer?.Value is not{} initExpr || this.InferredLocalHasNonInitializerWrite(local) {
+                    return true
+                }
+                if !seenContainers.TryGetValue(local, out var seenPatterns) {
+                    seenPatterns = List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]()
+                    seenContainers.Add(local, seenPatterns)
+                }
+                for seen in seenPatterns {
+                    if SymbolEqualityComparer.Default.Equals(seen.Pattern, declaredPattern) &&
+                        SymbolEqualityComparer.Default.Equals(seen.TypeParameter, targetTp) {
+                        return false
+                    }
+                }
+                if seenPatterns.Count >= 4 || ProjectedTypeDepth(declaredPattern) > 16 {
+                    return true
+                }
+                seenPatterns.Add((declaredPattern, targetTp))
+                return this.CollectContainerElementIndependentlyNullableOrigins(
+                    initExpr,
+                    declaredPattern,
+                    targetTp,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                )
+            }
+            if unwrapped is InvocationExpressionSyntax invocation && symbol is IMethodSymbol method {
+                if NullabilityImportAdapter.IsDeclaredNullable(
+                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(method)
+                ) ||
+                    ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(method, this.context.Compilation) ||
+                    this.DeclaredCallResultIsAnnotatedNullable(unwrapped) {
+                    return true
+                }
+                let unreduced = method.ReducedFrom ?? method
+                let canProjectContainingType = !method.IsStatic &&
+                    method.ReducedFrom == nil &&
+                    method.OriginalDefinition.ContainingType is INamedTypeSymbol{IsGenericType: true} &&
+                    invocation.Expression is MemberAccessExpressionSyntax
+                let fedInnerPatterns = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                if !this.CollectInnerMethodTypeParametersFeedingTarget(
+                    declaredPattern,
+                    unreduced.OriginalDefinition.ReturnType,
+                    targetTp,
+                    fedInnerPatterns,
+                    includeTypeParameters: canProjectContainingType
+                ) ||
+                    fedInnerPatterns.Count == 0 {
+                    return true
+                }
+                let containingBindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                let methodEntries = List[(TypeParameter ITypeParameterSymbol, Pattern ITypeSymbol)]()
+                for entry in fedInnerPatterns {
+                    if entry.Key.TypeParameterKind == TypeParameterKind.Type {
+                        containingBindings[entry.Key.OriginalDefinition] = entry.Value
+                    } else {
+                        methodEntries.Add((entry.Key, entry.Value))
+                    }
+                }
+                if containingBindings.Count > 0 {
+                    if !canProjectContainingType ||
+                        method
+                        .OriginalDefinition
+                        .ContainingType is not INamedTypeSymbol{IsGenericType: true} containerType ||
+                        invocation.Expression is not MemberAccessExpressionSyntax containerAccess {
+                        return true
+                    }
+                    let projectedContainer = this.SubstituteTypeParameters(containerType, containingBindings)
+                    if this.CollectContainerElementIndependentlyNullableOrigins(
+                        containerAccess.Expression,
+                        projectedContainer,
+                        targetTp,
+                        nullable,
+                        dependencies,
+                        seenContainers
+                    ) {
+                        return true
+                    }
+                }
+                for entry in methodEntries {
+                    let innerTp = entry.TypeParameter
+                    let innerPattern = entry.Pattern
+                    let innerIsReduced = method.ReducedFrom != nil
+                    var matched = false
+                    if innerIsReduced &&
+                        unreduced.Parameters.Length > 0 &&
+                        invocation.Expression is MemberAccessExpressionSyntax memberAccess &&
+                        MentionsTypeParameter(unreduced.Parameters[0].OriginalDefinition.Type, innerTp) {
+                        matched = true
+                        let argPattern = this.SubstituteTypeParameters(
+                            unreduced.Parameters[0].OriginalDefinition.Type,
+                            Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default){
+                                [innerTp.OriginalDefinition] = innerPattern
+                            }
+                        )
+                        if this.CollectContainerElementIndependentlyNullableOrigins(
+                            memberAccess.Expression,
+                            argPattern,
+                            targetTp,
+                            nullable,
+                            dependencies,
+                            seenContainers
+                        ) {
+                            return true
+                        }
+                    }
+                    for arg in invocation.ArgumentList.Arguments {
+                        if this.GetArgumentParameter(arg, unreduced) is {} argParam &&
+                            MentionsTypeParameter(argParam.OriginalDefinition.Type, innerTp) {
+                            matched = true
+                            let argPattern = this.SubstituteTypeParameters(
+                                argParam.OriginalDefinition.Type,
+                                Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default){
+                                    [innerTp.OriginalDefinition] = innerPattern
+                                }
+                            )
+                            if this.CollectContainerElementIndependentlyNullableOrigins(
+                                arg.Expression,
+                                argPattern,
+                                targetTp,
+                                nullable,
+                                dependencies,
+                                seenContainers
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    if !matched {
+                        return true
+                    }
+                }
+                return false
+            }
+            return true
+        }
+
+        private func CollectCallArgumentIndependentlyNullableOrigins(
+            invocation InvocationExpressionSyntax,
+            method IMethodSymbol,
+            returnParam ITypeParameterSymbol,
+            nullable HashSet[ILocalSymbol],
+            dependencies List[ILocalSymbol],
+            seenContainers Dictionary[ILocalSymbol, List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]]
+        ) bool {
+            if method.ReducedFrom is {} unreducedMethod &&
+                unreducedMethod.Parameters.Length > 0 &&
+                unreducedMethod.Parameters[0].OriginalDefinition.Type is ITypeParameterSymbol receiverTp &&
+                SymbolEqualityComparer.Default.Equals(receiverTp, returnParam) &&
+                invocation.Expression is MemberAccessExpressionSyntax memberAccess &&
+                this.CollectExpressionIndependentlyNullableOrigins(
+                memberAccess.Expression,
+                nullable,
+                dependencies,
+                seenContainers
+            ) {
+                return true
+            }
+            for arg in invocation.ArgumentList.Arguments {
+                if this.GetArgumentParameter(arg) is {} argParam && this.InferredGenericParameterTypeParameter(
+                    argParam,
+                    arg.Expression
+                ) is {} argTp &&
+                    SymbolEqualityComparer.Default.Equals(argTp, returnParam) &&
+                    this.CollectExpressionIndependentlyNullableOrigins(
+                    arg.Expression,
+                    nullable,
+                    dependencies,
+                    seenContainers
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func TryGetEvaluatingGenericLocalStorage(local ILocalSymbol, out nullable bool) bool {
+            nullable = false
+            let evaluation = this.genericLocalStorageEvaluation
+            if evaluation == nil || !evaluation.TryGetValue(local, out var contract) {
+                return false
+            }
+            let root = contract.Root()
+            if !root.HasExplicit || (!root.HasDefault && !root.IsFixed) {
+                return false
+            }
+            let consumer = this.genericLocalStorageConsumer
+            // A newly fixed component schedules only inference queries that read its contract.
+            if consumer != nil && !object.ReferenceEquals(root, consumer.Contract.Root()) {
+                root.Dependents.Add(consumer)
+            }
+            nullable = root.HasDefault && !root.IsFixed
+            return true
+        }
+
+        // Publish only completed component facts. Inference queries use a separate dependency-tracked evaluation view.
+        private func EnsureGenericLocalStorageContracts(local ILocalSymbol) {
+            if !GenericLocalStorageCanVary(local) || this.state.GenericLocalStorageNullable.ContainsKey(local) {
+                return
+            }
+            let scope_ = this.GetNullabilityScope(local)
+            if scope_ == nil {
+                return
+            }
+            if scope_ != nil && scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                if !this.context.Compilation.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return
+                }
+                using let modelScope = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+                this.EnsureGenericLocalStorageContracts(local)
+                return
+            }
+            let executable = scope_.AncestorsAndSelf().LastOrDefault(
+                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                    node is AccessorDeclarationSyntax ||
+                    node is LocalFunctionStatementSyntax ||
+                    node is AnonymousFunctionExpressionSyntax
+            ) ??
+                scope_
+            if this.state.GenericLocalStorageBodies.Contains(executable) {
+                this.state.GenericLocalStorageNullable[local] = false
+                return
+            }
+            let index = this.GetProjectionConsumerIndex(executable)
+            if IsImplicitlyTypedLocal(local) &&
+                !index
+                .Keys
+                .OfType[ILocalSymbol]()
+                .Any(
+                (candidate ILocalSymbol) -> GenericLocalStorageCanVary(candidate) && !IsImplicitlyTypedLocal(candidate)
+            ) {
+                // Inferred-only bodies keep their existing declaration and provenance queries.
+                for candidate in index.Keys.OfType[ILocalSymbol]() {
+                    if GenericLocalStorageCanVary(candidate) {
+                        this.state.GenericLocalStorageNullable[candidate] = false
+                    }
+                }
+                this.state.GenericLocalStorageNullable[local] = false
+                this.state.GenericLocalStorageBodies.Add(executable)
+                return
+            }
+            let contracts = Dictionary[ILocalSymbol, GenericLocalStorageContract](SymbolEqualityComparer.Default)
+            let GetContract = func (symbol ILocalSymbol) GenericLocalStorageContract {
+                if !contracts.TryGetValue(symbol, out var contract) {
+                    contract = GenericLocalStorageContract(){HasExplicit = !IsImplicitlyTypedLocal(symbol)}
+                    contracts.Add(symbol, contract)
+                }
+                return contract
+            }
+            GetContract(local)
+            let consumers = List[GenericLocalStorageConsumer]()
+            for entry in index {
+                if entry.Key is not ILocalSymbol source || !GenericLocalStorageCanVary(source) {
+                    continue
+                }
+                let contract = GetContract(source)
+                let visitedProjectedLocals = Dictionary[
+                    ILocalSymbol,
+                    List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]
+                ](SymbolEqualityComparer.Default)
+                for read in entry.Value.OfType[IdentifierNameSyntax]() {
+                    this.localStorageScanWork++
+                    this.CollectGenericLocalStorageConsumers(
+                        source.Type,
+                        contract,
+                        read,
+                        index,
+                        GetContract,
+                        consumers,
+                        visitedProjectedLocals
+                    )
+                    if !contract.Root().HasDefault && NullabilityImportAdapter.IsFlowMaybeNull(
+                        this.context.GetTypeInfo(read)
+                    ) &&
+                        this.FindDefaultOrigin(read, Array.Empty[int32]()) != nil {
+                        contract.Root().HasDefault = true
+                    }
+                }
+            }
+            let pending = Queue[GenericLocalStorageConsumer]()
+            let queued = HashSet[GenericLocalStorageConsumer]()
+            for consumer in consumers {
+                let root = consumer.Contract.Root()
+                if root.HasExplicit && root.HasDefault && queued.Add(consumer) {
+                    pending.Enqueue(consumer)
+                }
+            }
+            let previousEvaluation = this.genericLocalStorageEvaluation
+            let previousConsumer = this.genericLocalStorageConsumer
+            this.genericLocalStorageEvaluation = contracts
+            this.genericLocalStorageConsumer = nil
+            try {
+                while pending.TryDequeue(out var consumer) {
+                    queued.Remove(consumer)
+                    let root = consumer.Contract.Root()
+                    if root.IsFixed {
+                        continue
+                    }
+                    this.localStorageScanWork++
+                    this.genericLocalStorageConsumer = consumer
+                    if consumer.InferredTypeParameter is {} inferredTp &&
+                        consumer.Target is IParameterSymbol paramTarget {
+                        if !NullableTypeArgumentViolatesTranslatedConstraints(inferredTp) &&
+                            !this.OtherArgumentFixesTypeParameterToNonNull(consumer.Value, paramTarget, inferredTp) {
+                            continue
+                        }
+                    } else if consumer.Target != nil && this.SinkInfersTypeFromValue(consumer.Target, consumer.Value) {
+                        continue
+                    }
+                    root.IsFixed = true
+                    for dependent in root.Dependents {
+                        if queued.Add(dependent) {
+                            pending.Enqueue(dependent)
+                        }
+                    }
+                }
+            } finally {
+                this.genericLocalStorageConsumer = previousConsumer
+                this.genericLocalStorageEvaluation = previousEvaluation
+            }
+            for entry in contracts {
+                let root = entry.Value.Root()
+                this.state.GenericLocalStorageNullable[entry.Key] = root.HasExplicit && root.HasDefault && !root.IsFixed
+                if root.HasExplicit && root.IsFixed {
+                    this.state.FixedGenericLocalStorage.Add(entry.Key)
+                }
+            }
+            this.state.GenericLocalStorageBodies.Add(executable)
+        }
+
+        private func CollectGenericLocalStorageConsumers(
+            sourceType ITypeSymbol,
+            contract GenericLocalStorageContract,
+            expr ExpressionSyntax,
+            index Dictionary[ISymbol, List[SyntaxNode]],
+            getContract(ILocalSymbol) -> GenericLocalStorageContract,
+            consumers List[GenericLocalStorageConsumer],
+            visitedProjectedLocals Dictionary[
+                ILocalSymbol,
+                List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]
+            ],
+            projectedPattern ITypeSymbol? = nil,
+            projectedTypeParameter ITypeParameterSymbol? = nil
+        ) {
+            let storeNodes = List[SyntaxNode]()
+            let outermost = OutermostTransparentNode(expr, storeNodes: storeNodes)
+            if storeNodes.Count == 0 {
+                if this.HasErasingProjectionConversion(expr, projectedPattern) {
+                    return
+                }
+                var (sink, slotType) = this.ResolveValueStoreContract(expr)
+                sink ??= this.TryResolveReducedExtensionReceiverParameter(expr)
+                if sink == nil &&
+                    projectedPattern != nil &&
+                    projectedTypeParameter != nil &&
+                    this.TryProjectMemberOrIndexerResult(
+                    expr,
+                    projectedPattern,
+                    projectedTypeParameter
+                ) is {} projectedMember {
+                    this.CollectGenericLocalStorageConsumers(
+                        sourceType,
+                        contract,
+                        projectedMember.NextExpr,
+                        index,
+                        getContract,
+                        consumers,
+                        visitedProjectedLocals,
+                        projectedMember.Pattern,
+                        projectedMember.TypeParameter
+                    )
+                    return
+                }
+                this.RecordGenericLocalStorageConsumer(
+                    sourceType,
+                    contract,
+                    expr,
+                    outermost,
+                    sink,
+                    slotType,
+                    index,
+                    getContract,
+                    consumers,
+                    visitedProjectedLocals,
+                    projectedPattern,
+                    projectedTypeParameter
+                )
+                return
+            }
+            for var i = 0; i < storeNodes.Count; i++ {
+                if storeNodes[i] is ExpressionSyntax intermediateExpr {
+                    if this.HasErasingProjectionConversion(intermediateExpr, projectedPattern) {
+                        continue
+                    }
+                    let (sink, knownSlot) = this.ResolveStoreAtNode(intermediateExpr, intermediateExpr)
+                    this.ClassifyGenericStoreSlot(intermediateExpr, sink, knownSlot, out var slotType, out _)
+                    this.RecordGenericLocalStorageConsumer(
+                        sourceType,
+                        contract,
+                        intermediateExpr,
+                        intermediateExpr,
+                        sink,
+                        slotType ?? knownSlot,
+                        index,
+                        getContract,
+                        consumers,
+                        visitedProjectedLocals,
+                        projectedPattern,
+                        projectedTypeParameter
+                    )
+                }
+            }
+            if outermost is ExpressionSyntax outerExpr {
+                if this.HasErasingProjectionConversion(outerExpr, projectedPattern) {
+                    return
+                }
+                var (sink, knownSlot) = this.ResolveStoreAtNode(outerExpr, outerExpr)
+                if sink == nil {
+                    sink = this.TryResolveReducedExtensionReceiverParameter(outerExpr)
+                }
+                if sink == nil &&
+                    projectedPattern != nil &&
+                    projectedTypeParameter != nil &&
+                    this.TryProjectMemberOrIndexerResult(
+                    outerExpr,
+                    projectedPattern,
+                    projectedTypeParameter
+                ) is {} projectedMember {
+                    this.CollectGenericLocalStorageConsumers(
+                        sourceType,
+                        contract,
+                        projectedMember.NextExpr,
+                        index,
+                        getContract,
+                        consumers,
+                        visitedProjectedLocals,
+                        projectedMember.Pattern,
+                        projectedMember.TypeParameter
+                    )
+                    return
+                }
+                this.ClassifyGenericStoreSlot(outerExpr, sink, knownSlot, out var slotType, out _)
+                this.RecordGenericLocalStorageConsumer(
+                    sourceType,
+                    contract,
+                    expr,
+                    outerExpr,
+                    sink,
+                    slotType ?? knownSlot,
+                    index,
+                    getContract,
+                    consumers,
+                    visitedProjectedLocals,
+                    projectedPattern,
+                    projectedTypeParameter
+                )
+            }
+        }
+
+        private func TryWrapEnclosingTupleProjection(
+            expr ExpressionSyntax,
+            stopNode SyntaxNode?,
+            sourceType ITypeSymbol,
+            projectedPattern ITypeSymbol?,
+            projectedTypeParameter ITypeParameterSymbol?
+        )(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)? {
+            let baseTp = projectedTypeParameter ??
+                (NullabilityImportAdapter.WithDeclaredNonNull(sourceType) as ITypeParameterSymbol)
+            if baseTp == nil {
+                return nil
+            }
+            var currentPattern ITypeSymbol = projectedPattern ?? baseTp
+            var wrapped = false
+            let objectType ITypeSymbol = this.context.Compilation.GetSpecialType(SpecialType.System_Object)
+            var current SyntaxNode? = expr
+            while current != nil && !object.ReferenceEquals(current, stopNode) {
+                if current.Parent is ArgumentSyntax{Parent: TupleExpressionSyntax tuple} argument {
+                    let idx = tuple.Arguments.IndexOf(argument)
+                    if idx < 0 || tuple.Arguments.Count < 2 {
+                        return nil
+                    }
+                    let elements = ImmutableArray.CreateBuilder[ITypeSymbol](tuple.Arguments.Count)
+                    for var i = 0; i < tuple.Arguments.Count; i++ {
+                        elements.Add(
+                            if i == idx {
+                                currentPattern
+                            } else {
+                                objectType
+                            }
+                        )
+                    }
+                    currentPattern = this.context.Compilation.CreateTupleTypeSymbol(elements.MoveToImmutable())
+                    wrapped = true
+                    current = tuple
+                } else {
+                    current = current.Parent
+                }
+            }
+            return if wrapped {
+                (currentPattern, baseTp)
+            } else {
+                nil
+            }
+        }
+
+        private func RecordGenericLocalStorageConsumer(
+            sourceType ITypeSymbol,
+            contract GenericLocalStorageContract,
+            expr ExpressionSyntax,
+            stopNode SyntaxNode?,
+            sink ISymbol?,
+            slotType ITypeSymbol?,
+            index Dictionary[ISymbol, List[SyntaxNode]],
+            getContract(ILocalSymbol) -> GenericLocalStorageContract,
+            consumers List[GenericLocalStorageConsumer],
+            visitedProjectedLocals Dictionary[
+                ILocalSymbol,
+                List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]
+            ],
+            projectedPattern ITypeSymbol?,
+            projectedTypeParameter ITypeParameterSymbol?
+        ) {
+            if sink == nil {
+                return
+            }
+            let tupleWrapped = this.TryWrapEnclosingTupleProjection(
+                expr,
+                stopNode,
+                sourceType,
+                projectedPattern,
+                projectedTypeParameter
+            )
+            let effectivePattern ITypeSymbol? = if sink is ILocalSymbol inferredSink &&
+                IsImplicitlyTypedLocal(inferredSink) &&
+                tupleWrapped is {} wrappedLocal {
+                wrappedLocal.Pattern
+            } else if sink is IParameterSymbol paramSink &&
+                tupleWrapped is {} wrappedParam &&
+                (
+                projectedPattern != nil ||
+                    paramSink.OriginalDefinition.Type is INamedTypeSymbol{IsTupleType: true} ||
+                    paramSink.OriginalDefinition.Type is ITypeParameterSymbol
+            ) {
+                wrappedParam.Pattern
+            } else {
+                projectedPattern
+            }
+            let effectiveTypeParameter ITypeParameterSymbol? = if sink is ILocalSymbol inferredSink2 &&
+                IsImplicitlyTypedLocal(inferredSink2) &&
+                tupleWrapped is {} wrappedLocal2 {
+                wrappedLocal2.TypeParameter
+            } else if sink is IParameterSymbol paramSink2 &&
+                tupleWrapped is {} wrappedParam2 &&
+                (
+                projectedPattern != nil ||
+                    paramSink2.OriginalDefinition.Type is INamedTypeSymbol{IsTupleType: true} ||
+                    paramSink2.OriginalDefinition.Type is ITypeParameterSymbol
+            ) {
+                wrappedParam2.TypeParameter
+            } else {
+                projectedTypeParameter
+            }
+            let usedTupleWrap = tupleWrapped is {} wrappedCheck && object.ReferenceEquals(
+                effectivePattern,
+                wrappedCheck.Pattern
+            )
+            let consumerExpr ExpressionSyntax = if usedTupleWrap && stopNode is ExpressionSyntax stopExpr {
+                stopExpr
+            } else {
+                expr
+            }
+            if effectivePattern != nil && effectiveTypeParameter != nil {
+                if sink is ILocalSymbol inferredLocal && IsImplicitlyTypedLocal(inferredLocal) {
+                    if !MentionsTypeParameter(inferredLocal.Type) {
+                        return
+                    }
+                    if !visitedProjectedLocals.TryGetValue(inferredLocal, out var seenPatterns) {
+                        seenPatterns = List[(Pattern ITypeSymbol, TypeParameter ITypeParameterSymbol)]()
+                        visitedProjectedLocals.Add(inferredLocal, seenPatterns)
+                    }
+                    if seenPatterns.Count >= 4 || ProjectedTypeDepth(effectivePattern) > 16 {
+                        // Preserve the explicit contract when projection traversal hits its cycle/depth bound.
+                        consumers.Add(GenericLocalStorageConsumer(contract, consumerExpr))
+                        return
+                    }
+                    for seen in seenPatterns {
+                        if SymbolEqualityComparer.Default.Equals(seen.Pattern, effectivePattern) &&
+                            SymbolEqualityComparer.Default.Equals(seen.TypeParameter, effectiveTypeParameter) {
+                            return
+                        }
+                    }
+                    seenPatterns.Add((effectivePattern, effectiveTypeParameter))
+                    if index.TryGetValue(inferredLocal, out var localReads) {
+                        for localRead in localReads.OfType[IdentifierNameSyntax]() {
+                            this.localStorageScanWork++
+                            this.CollectGenericLocalStorageConsumers(
+                                sourceType,
+                                contract,
+                                localRead,
+                                index,
+                                getContract,
+                                consumers,
+                                visitedProjectedLocals,
+                                effectivePattern,
+                                effectiveTypeParameter
+                            )
+                        }
+                    }
+                    return
+                }
+                if sink is ILocalSymbol && !this.SlotTypeIsDeclared(sink, consumerExpr) {
+                    return
+                }
+                if sink is IParameterSymbol outerParam {
+                    let bindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                    let projectedCall = this.TryProjectInferredCallResult(
+                        consumerExpr,
+                        outerParam,
+                        sourceType,
+                        effectivePattern,
+                        effectiveTypeParameter,
+                        bindings
+                    )
+                    if outerParam.OriginalDefinition.Type is not ITypeParameterSymbol {
+                        for boundTp in bindings.Keys {
+                            consumers.Add(GenericLocalStorageConsumer(contract, consumerExpr, outerParam, boundTp))
+                        }
+                    }
+                    if projectedCall is {} projected {
+                        this.CollectGenericLocalStorageConsumers(
+                            sourceType,
+                            contract,
+                            projected.NextExpr,
+                            index,
+                            getContract,
+                            consumers,
+                            visitedProjectedLocals,
+                            projected.Pattern,
+                            projected.TypeParameter
+                        )
+                        return
+                    }
+                    // An unpropagated inferred method parameter receives the whole container value (`IsNull(Wrap(value))`).
+                    if this.InferredGenericParameterTypeParameter(outerParam, consumerExpr) != nil ||
+                        bindings.Count > 0 {
+                        return
+                    }
+                }
+                let effectiveSlot = if usedTupleWrap {
+                    DeclaredGenericLocalConsumerSlotType(sink)
+                } else {
+                    slotType ?? DeclaredGenericLocalConsumerSlotType(sink)
+                }
+                if effectiveSlot != nil &&
+                    ParameterArgumentPreventsNullableInference(
+                    effectivePattern,
+                    effectiveSlot,
+                    nil,
+                    effectiveTypeParameter,
+                    VarianceKind.In
+                ) {
+                    consumers.Add(GenericLocalStorageConsumer(contract, consumerExpr, sink))
+                }
+                return
+            }
+            if sink is ILocalSymbol target &&
+                GenericLocalStorageCanVary(target) &&
+                SymbolEqualityComparer.Default.Equals(sourceType, target.Type) {
+                contract.Join(getContract(target))
+            } else if sink is not ILocalSymbol || this.SlotTypeIsDeclared(sink, expr) {
+                if IsBareTypeParameter(slotType) {
+                    consumers.Add(GenericLocalStorageConsumer(contract, expr, sink))
+                } else if sink is IParameterSymbol parameter && this.InferredGenericParameterTypeParameter(
+                    parameter,
+                    expr
+                ) is {} typeParameter &&
+                    IsBareTypeParameter(typeParameter) {
+                    consumers.Add(GenericLocalStorageConsumer(contract, expr, sink))
+                    if this.TryProjectInferredCallResult(
+                        expr,
+                        parameter,
+                        sourceType,
+                        nil,
+                        nil,
+                        nil
+                    ) is {} projectedCall {
+                        this.CollectGenericLocalStorageConsumers(
+                            sourceType,
+                            contract,
+                            projectedCall.NextExpr,
+                            index,
+                            getContract,
+                            consumers,
+                            visitedProjectedLocals,
+                            projectedCall.Pattern,
+                            projectedCall.TypeParameter
+                        )
+                    }
+                }
+            }
+        }
+
+        private func AwaitAwareExpression(expression ExpressionSyntax)(NextExpr ExpressionSyntax, IsAwaited bool) {
+            var awaitedNode SyntaxNode = expression
+            while awaitedNode.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax {
+                awaitedNode = awaitedNode.Parent!!
+            }
+            let isAwaited = awaitedNode.Parent is AwaitExpressionSyntax
+            let nextExpr ExpressionSyntax = if isAwaited {
+                cast[ExpressionSyntax](awaitedNode.Parent!!)
+            } else {
+                expression
+            }
+            return (nextExpr, isAwaited)
+        }
+
+        private func TryProjectMemberOrIndexerResult(
+            expr ExpressionSyntax,
+            projectedPattern ITypeSymbol,
+            projectedTypeParameter ITypeParameterSymbol
+        )(NextExpr ExpressionSyntax, Pattern ITypeSymbol?, TypeParameter ITypeParameterSymbol?)? {
+            let parentNode = OutermostTransparentNode(expr, stopAtAssignment: true)
+            if parentNode?.Parent is ElementAccessExpressionSyntax elementAccess &&
+                elementAccess.Expression == parentNode {
+                if projectedPattern is IArrayTypeSymbol arrPattern {
+                    let elementType = arrPattern.ElementType
+                    if !MentionsTypeParameter(elementType, projectedTypeParameter) {
+                        return nil
+                    }
+                    if SymbolEqualityComparer.Default.Equals(elementType, projectedTypeParameter) {
+                        return (cast[ExpressionSyntax](elementAccess), nil, nil)
+                    }
+                    return (cast[ExpressionSyntax](elementAccess), elementType, projectedTypeParameter)
+                }
+                let indexer = this.context.GetSymbolInfo(elementAccess).Symbol as IPropertySymbol ??
+                    (this.context.SemanticModel.GetOperation(elementAccess) as IPropertyReferenceOperation)?.Property
+                if indexer == nil || this.ShouldPromoteToNullableReference(indexer) ||
+                    this.IsTranslatorWidenedDeclaration(indexer) || this.IsImportedObliviousNullableMember(indexer) ||
+                    ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                    indexer.OriginalDefinition,
+                    this.context.Compilation
+                ) ||
+                    NullabilityImportAdapter.IsDeclaredNullable(indexer.OriginalDefinition.Type) {
+                    return nil
+                }
+                let bindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                this.CollectProjectedTypeParameterBindings(
+                    indexer.OriginalDefinition.ContainingType,
+                    projectedPattern,
+                    projectedTypeParameter,
+                    bindings,
+                    includeTypeParameters: true
+                )
+                if bindings.Count == 0 {
+                    return nil
+                }
+                let composed = this.SubstituteTypeParameters(indexer.OriginalDefinition.Type, bindings)
+                if NullabilityImportAdapter.IsDeclaredNullable(composed) ||
+                    !MentionsTypeParameter(composed, projectedTypeParameter) {
+                    return nil
+                }
+                if SymbolEqualityComparer.Default.Equals(composed, projectedTypeParameter) {
+                    return (cast[ExpressionSyntax](elementAccess), nil, nil)
+                }
+                return (cast[ExpressionSyntax](elementAccess), composed, projectedTypeParameter)
+            }
+            if parentNode?.Parent is MemberAccessExpressionSyntax memberAccess &&
+                memberAccess.Expression == parentNode {
+                let memberSymbol = this.context.GetSymbolInfo(memberAccess).Symbol
+                if memberSymbol is {} memberSym && (memberSym is IFieldSymbol or IPropertySymbol) {
+                    let canonicalMember ISymbol = (memberSym as IFieldSymbol)?.CorrespondingTupleField ?? memberSym
+                    if this.ShouldPromoteToNullableReference(canonicalMember) || this.IsTranslatorWidenedDeclaration(
+                        canonicalMember
+                    ) ||
+                        this.IsImportedObliviousNullableMember(canonicalMember) ||
+                        ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                        canonicalMember.OriginalDefinition,
+                        this.context.Compilation
+                    ) {
+                        return nil
+                    }
+                    if memberSym is IFieldSymbol tupleField &&
+                        projectedPattern is INamedTypeSymbol{IsTupleType: true} tuplePattern {
+                        let matchName = tupleField.CorrespondingTupleField?.Name ?? tupleField.Name
+                        for candidate in tuplePattern.TupleElements {
+                            let candidateName = candidate.CorrespondingTupleField?.Name ?? candidate.Name
+                            if candidate.Name == tupleField.Name || candidateName == matchName {
+                                let elementType = candidate.Type
+                                if !MentionsTypeParameter(elementType, projectedTypeParameter) {
+                                    return nil
+                                }
+                                if SymbolEqualityComparer.Default.Equals(elementType, projectedTypeParameter) {
+                                    return (cast[ExpressionSyntax](memberAccess), nil, nil)
+                                }
+                                return (cast[ExpressionSyntax](memberAccess), elementType, projectedTypeParameter)
+                            }
+                        }
+                        return nil
+                    }
+                    let declaredMemberType = switch memberSym {
+                        case field is IFieldSymbol: field.OriginalDefinition.Type
+                        case property is IPropertySymbol: property.OriginalDefinition.Type
+                        default: default(ITypeSymbol?)
+                    }
+                    if declaredMemberType == nil || NullabilityImportAdapter.IsDeclaredNullable(declaredMemberType) {
+                        return nil
+                    }
+                    let bindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                    this.CollectProjectedTypeParameterBindings(
+                        memberSym.OriginalDefinition.ContainingType,
+                        projectedPattern,
+                        projectedTypeParameter,
+                        bindings,
+                        includeTypeParameters: true
+                    )
+                    if bindings.Count == 0 {
+                        return nil
+                    }
+                    let composed = this.SubstituteTypeParameters(declaredMemberType, bindings)
+                    if NullabilityImportAdapter.IsDeclaredNullable(composed) ||
+                        !MentionsTypeParameter(composed, projectedTypeParameter) {
+                        return nil
+                    }
+                    if SymbolEqualityComparer.Default.Equals(composed, projectedTypeParameter) {
+                        return (cast[ExpressionSyntax](memberAccess), nil, nil)
+                    }
+                    return (cast[ExpressionSyntax](memberAccess), composed, projectedTypeParameter)
+                }
+                if memberAccess.Parent is InvocationExpressionSyntax invocation &&
+                    memberSymbol is IMethodSymbol method &&
+                    !method.IsStatic &&
+                    method.ReducedFrom == nil {
+                    if this.ShouldPromoteToNullableReference(method) || this.IsTranslatorWidenedDeclaration(method) ||
+                        this.IsImportedObliviousNullableMember(method) ||
+                        ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                        method,
+                        this.context.Compilation
+                    ) ||
+                        this.DeclaredCallResultIsAnnotatedNullable(invocation) {
+                        return nil
+                    }
+                    let (nextExpr, isAwaited) = this.AwaitAwareExpression(invocation)
+                    let effectiveReturn = GetEffectiveReturnType(method.OriginalDefinition.ReturnType, isAwaited)
+                    if effectiveReturn == nil || NullabilityImportAdapter.IsDeclaredNullable(effectiveReturn) {
+                        return nil
+                    }
+                    let containingBindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](
+                        SymbolEqualityComparer.Default
+                    )
+                    this.CollectProjectedTypeParameterBindings(
+                        method.OriginalDefinition.ContainingType,
+                        projectedPattern,
+                        projectedTypeParameter,
+                        containingBindings,
+                        includeTypeParameters: true
+                    )
+                    if containingBindings.Count == 0 || !containingBindings.Keys.Any(
+                        (tp ITypeParameterSymbol) -> MentionsTypeParameter(effectiveReturn, tp)
+                    ) {
+                        return nil
+                    }
+                    let bindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](
+                        containingBindings,
+                        SymbolEqualityComparer.Default
+                    )
+                    let objectType ITypeSymbol = this.context.Compilation.GetSpecialType(SpecialType.System_Object)
+                    for var i = 0; i < method.OriginalDefinition.TypeParameters.Length &&
+                        i < method.TypeArguments.Length; i++ {
+                        let methodTp = method.OriginalDefinition.TypeParameters[i].OriginalDefinition
+                        let actualArg = method.TypeArguments[i]
+                        bindings[methodTp] = if MentionsTypeParameter(actualArg, projectedTypeParameter) {
+                            objectType
+                        } else {
+                            actualArg
+                        }
+                    }
+                    let composed = this.SubstituteTypeParameters(effectiveReturn, bindings)
+                    if NullabilityImportAdapter.IsDeclaredNullable(composed) ||
+                        !MentionsTypeParameter(composed, projectedTypeParameter) {
+                        return nil
+                    }
+                    if SymbolEqualityComparer.Default.Equals(composed, projectedTypeParameter) {
+                        return (nextExpr, nil, nil)
+                    }
+                    return (nextExpr, composed, projectedTypeParameter)
+                }
+            }
+            return nil
+        }
+
+        private func AddContainingTypeBindings(
+            callee IMethodSymbol,
+            trackedTypeParameter ITypeParameterSymbol,
+            bindings Dictionary[ITypeParameterSymbol, ITypeSymbol]
+        ) {
+            let objectType ITypeSymbol = this.context.Compilation.GetSpecialType(SpecialType.System_Object)
+            var currentType = callee.ContainingType
+            var originalType = callee.OriginalDefinition.ContainingType
+            while currentType != nil && originalType != nil {
+                for var i = 0; i < originalType.TypeParameters.Length && i < currentType.TypeArguments.Length; i++ {
+                    let tp = originalType.TypeParameters[i].OriginalDefinition
+                    if !bindings.ContainsKey(tp) {
+                        let actualArg = currentType.TypeArguments[i]
+                        bindings[tp] = if MentionsTypeParameter(actualArg, trackedTypeParameter) {
+                            objectType
+                        } else {
+                            actualArg
+                        }
+                    }
+                }
+                currentType = currentType.ContainingType
+                originalType = originalType.ContainingType
+            }
+        }
+
+        private func TryProjectInferredCallResult(
+            expr ExpressionSyntax,
+            parameter IParameterSymbol,
+            sourceType ITypeSymbol,
+            projectedPattern ITypeSymbol?,
+            projectedTypeParameter ITypeParameterSymbol?,
+            collectedBindings Dictionary[ITypeParameterSymbol, ITypeSymbol]?
+        )(NextExpr ExpressionSyntax, Pattern ITypeSymbol?, TypeParameter ITypeParameterSymbol?)? {
+            if parameter.ContainingSymbol is not IMethodSymbol callee || ValueFeedsExplicitTypeArguments(expr) {
+                return nil
+            }
+            let invocation = this.EnclosingInferredCallForArgument(expr, parameter)
+            if invocation == nil {
+                return nil
+            }
+            let (nextExpr, isAwaited) = this.AwaitAwareExpression(invocation)
+            // Unwrap an async return only when awaited; unawaited calls produce `Task<U>` / `ValueTask<U>`.
+            let calleeReturn = GetEffectiveReturnType(callee.OriginalDefinition.ReturnType, isAwaited)
+            if calleeReturn == nil {
+                return nil
+            }
+            if projectedPattern == nil {
+                let typeParameter = this.InferredGenericParameterTypeParameter(parameter, expr)
+                if typeParameter == nil ||
+                    !IsBareTypeParameter(typeParameter) ||
+                    !MentionsTypeParameter(calleeReturn, typeParameter) {
+                    return nil
+                }
+                if SymbolEqualityComparer.Default.Equals(calleeReturn, typeParameter) {
+                    return (nextExpr, nil, nil)
+                }
+                let substitutionBindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+                this.AddContainingTypeBindings(callee, typeParameter, substitutionBindings)
+                let composedReturn = if substitutionBindings.Count > 0 {
+                    this.SubstituteTypeParameters(calleeReturn, substitutionBindings)
+                } else {
+                    calleeReturn
+                }
+                return (nextExpr, composedReturn, typeParameter)
+            }
+            if projectedTypeParameter == nil {
+                return nil
+            }
+            let bindings = collectedBindings ??
+                Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+            if this.InferredGenericParameterTypeParameter(parameter, expr) is {} directTp &&
+                IsBareTypeParameter(directTp) {
+                bindings[directTp.OriginalDefinition] = projectedPattern
+            } else {
+                this.CollectProjectedTypeParameterBindings(
+                    parameter.OriginalDefinition.Type,
+                    projectedPattern,
+                    projectedTypeParameter,
+                    bindings
+                )
+            }
+            if bindings.Count == 0 {
+                return nil
+            }
+            let substitutionBindings = Dictionary[ITypeParameterSymbol, ITypeSymbol](
+                bindings,
+                SymbolEqualityComparer.Default
+            )
+            this.AddContainingTypeBindings(callee, projectedTypeParameter, substitutionBindings)
+            let composed = this.SubstituteTypeParameters(calleeReturn, substitutionBindings)
+            if !MentionsTypeParameter(composed, projectedTypeParameter) {
+                return nil
+            }
+            if SymbolEqualityComparer.Default.Equals(composed, projectedTypeParameter) {
+                return (nextExpr, nil, nil)
+            }
+            return (nextExpr, composed, projectedTypeParameter)
+        }
+
+        private func CollectProjectedTypeParameterBindings(
+            declaredType ITypeSymbol,
+            actualType ITypeSymbol,
+            targetTp ITypeParameterSymbol,
+            bindings Dictionary[ITypeParameterSymbol, ITypeSymbol],
+            includeTypeParameters bool = false
+        ) {
+            if declaredType is ITypeParameterSymbol tp &&
+                (
+                tp.TypeParameterKind == TypeParameterKind.Method ||
+                    (includeTypeParameters && tp.TypeParameterKind == TypeParameterKind.Type)
+            ) {
+                if MentionsTypeParameter(actualType, targetTp) && !bindings.ContainsKey(tp.OriginalDefinition) {
+                    bindings[tp.OriginalDefinition] = actualType
+                }
+                return
+            }
+            if declaredType is IArrayTypeSymbol declaredArray &&
+                actualType is IArrayTypeSymbol actualArray &&
+                declaredArray.Rank == actualArray.Rank {
+                this.CollectProjectedTypeParameterBindings(
+                    declaredArray.ElementType,
+                    actualArray.ElementType,
+                    targetTp,
+                    bindings,
+                    includeTypeParameters
+                )
+                return
+            }
+            if declaredType is INamedTypeSymbol{IsTupleType: true} declaredTuple &&
+                actualType is INamedTypeSymbol{IsTupleType: true} actualTuple &&
+                declaredTuple.TupleElements.Length == actualTuple.TupleElements.Length {
+                for var i = 0; i < declaredTuple.TupleElements.Length; i++ {
+                    this.CollectProjectedTypeParameterBindings(
+                        declaredTuple.TupleElements[i].Type,
+                        actualTuple.TupleElements[i].Type,
+                        targetTp,
+                        bindings,
+                        includeTypeParameters
+                    )
+                }
+                return
+            }
+            if declaredType is INamedTypeSymbol{IsGenericType: true} declaredNamed &&
+                FindMatchingNamedTypeInHierarchy(actualType, declaredNamed.OriginalDefinition) is {} actualNamed {
+                if declaredNamed.ContainingType != nil && actualNamed.ContainingType != nil {
+                    this.CollectProjectedTypeParameterBindings(
+                        declaredNamed.ContainingType,
+                        actualNamed.ContainingType,
+                        targetTp,
+                        bindings,
+                        includeTypeParameters
+                    )
+                }
+                if declaredNamed.TypeArguments.Length == actualNamed.TypeArguments.Length {
+                    for var i = 0; i < declaredNamed.TypeArguments.Length; i++ {
+                        this.CollectProjectedTypeParameterBindings(
+                            declaredNamed.TypeArguments[i],
+                            actualNamed.TypeArguments[i],
+                            targetTp,
+                            bindings,
+                            includeTypeParameters
+                        )
+                    }
+                }
+            }
+        }
+
+        private func HasErasingProjectionConversion(expr ExpressionSyntax, projectedPattern ITypeSymbol?) bool {
+            if projectedPattern == nil {
+                return false
+            }
+            let stopNode = OutermostTransparentNode(expr, stopAtAssignment: true)
+            var current SyntaxNode? = expr
+            while current != nil {
+                if current is CastExpressionSyntax castExpression {
+                    let targetType = this.context.GetTypeInfo(castExpression.Type).Type
+                    if targetType == nil || !MentionsTypeParameter(targetType) {
+                        return true
+                    }
+                    if this.context.SemanticModel.GetOperation(castExpression) is IConversionOperation conv &&
+                        conv.OperatorMethod != nil {
+                        return true
+                    }
+                } else if current is BinaryExpressionSyntax binary && binary.IsKind(SyntaxKind.AsExpression) {
+                    let targetType = this.context.GetTypeInfo(binary.Right).Type
+                    if targetType == nil || !MentionsTypeParameter(targetType) {
+                        return true
+                    }
+                }
+                if object.ReferenceEquals(current, stopNode) {
+                    break
+                }
+                current = current.Parent
+            }
+            return false
+        }
+
+        private func ProjectedTypeDepth(type ITypeSymbol?) int32 {
+            if type is IArrayTypeSymbol array {
+                return 1 + ProjectedTypeDepth(array.ElementType)
+            }
+            if type is INamedTypeSymbol{IsGenericType: true} named {
+                var maxChild int32 = 0
+                if named.ContainingType != nil {
+                    maxChild = Math.Max(maxChild, ProjectedTypeDepth(named.ContainingType))
+                }
+                for argument in named.TypeArguments {
+                    maxChild = Math.Max(maxChild, ProjectedTypeDepth(argument))
+                }
+                return 1 + maxChild
+            }
+            return 0
+        }
+
+        private func TryResolveReducedExtensionReceiverParameter(expr ExpressionSyntax) IParameterSymbol? {
+            let parentNode = OutermostTransparentNode(expr, stopAtAssignment: true)
+            if parentNode?.Parent is MemberAccessExpressionSyntax memberAccess &&
+                memberAccess.Expression == parentNode &&
+                memberAccess.Parent is InvocationExpressionSyntax invocation &&
+                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ReducedFrom: {} unreducedMethod} &&
+                unreducedMethod.Parameters.Length > 0 {
+                return unreducedMethod.Parameters[0]
+            }
+            return nil
+        }
+
+        private func TryGetReducedExtensionReceiverInvocation(
+            expr ExpressionSyntax,
+            parameter IParameterSymbol
+        ) InvocationExpressionSyntax? {
+            let parentNode = OutermostTransparentNode(expr, stopAtAssignment: true)
+            if parentNode?.Parent is MemberAccessExpressionSyntax memberAccess &&
+                memberAccess.Expression == parentNode &&
+                memberAccess.Parent is InvocationExpressionSyntax invocation &&
+                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ReducedFrom: {} unreducedMethod} &&
+                unreducedMethod.Parameters.Length > 0 &&
+                SymbolEqualityComparer.Default.Equals(unreducedMethod.Parameters[0], parameter) {
+                return invocation
+            }
+            return nil
+        }
+
+        private func EnclosingInferredCallForArgument(
+            expr ExpressionSyntax,
+            parameter IParameterSymbol
+        ) InvocationExpressionSyntax? {
+            if OutermostTransparentNode(expr, stopAtAssignment: true)?.Parent is ArgumentSyntax argument &&
+                argument.Parent is BaseArgumentListSyntax{Parent: InvocationExpressionSyntax invocation} &&
+                SymbolEqualityComparer.Default.Equals(this.GetArgumentParameter(argument), parameter) {
+                return invocation
+            }
+            return this.TryGetReducedExtensionReceiverInvocation(expr, parameter)
+        }
+
+        private func DeclaredGenericLocalConsumerSlotType(sink ISymbol?) ITypeSymbol? -> switch sink {
+            case method is IMethodSymbol: GetEffectiveReturnType(method.ReturnType, method.IsAsync)
+            case property is IPropertySymbol: property.Type
+            case field is IFieldSymbol: field.Type
+            case parameter is IParameterSymbol: parameter.Type
+            case local is ILocalSymbol: local.Type
+            default: default(ITypeSymbol?)
+        }
+
         private func InferredLocalDefaultRequiresTypedDeclaration(local ILocalSymbol?) bool {
-            if this.state.InferredLocalDefaultTypedDeclarations.TryGetValue(local!!, out var cached) {
+            if local != nil && this.GenericLocalStorageIsFixed(local) {
+                return false
+            }
+            if this.genericLocalStorageEvaluation == nil &&
+                this.state.InferredLocalDefaultTypedDeclarations.TryGetValue(local!!, out var cached) {
                 return cached
             }
             let result = this.InferredLocalDefaultRequiresTypedDeclarationCore(local)
-            this.state.InferredLocalDefaultTypedDeclarations.Add(local!!, result)
+            if this.genericLocalStorageEvaluation == nil {
+                this.state.InferredLocalDefaultTypedDeclarations.Add(local!!, result)
+            }
             return result
         }
 
@@ -8427,6 +10428,7 @@ partial class CSharpToGSharpTranslator {
         //     companion, so nullable-oblivious corpora get the same assertion the
         //     read path does).
         private func TranslateAssignmentTarget(left ExpressionSyntax) GExpression? {
+            let left = Unparenthesize(left) ?? left
             if left is MemberAccessExpressionSyntax member {
                 if member.Expression is IdentifierNameSyntax receiverId &&
                     this.context.GetSymbolInfo(receiverId).Symbol is {IsStatic: false} receiverSymbol &&
