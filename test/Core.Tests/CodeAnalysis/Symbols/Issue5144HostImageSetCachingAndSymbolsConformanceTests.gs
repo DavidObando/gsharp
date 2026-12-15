@@ -15,6 +15,8 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Runtime
 import System.Runtime.CompilerServices
 import System.Runtime.Loader
 import System.Text
@@ -57,24 +59,18 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         let set2 = def2.ImageSet!!
 
         Assert.Same(set1, set2)
-        Assert.False(def1.OwnsImageSet)
-        Assert.False(def2.OwnsImageSet)
-        Assert.False(set1.IsDisposed)
 
-        // Disposing one Default() resolver clears its own reference without disposing the shared host set.
+        // Disposing one Default() resolver clears its own reference without invalidating the shared host set.
         def1.Dispose()
         Assert.Null(def1.ImageSet)
-        Assert.False(set1.IsDisposed)
         Assert.Same(set1, def2.ImageSet)
         Assert.True(def2.TryResolveTypeSymbol("System.Collections.Generic.List`1", out var listSym))
         Assert.IsType[MetadataTypeSymbol](listSym)
 
         def2.Dispose()
-        Assert.False(set1.IsDisposed)
 
         using let def3 = ReferenceResolver.Default()
         Assert.Same(set1, def3.ImageSet)
-        Assert.False(def3.OwnsImageSet)
         Assert.True(def3.TryResolveTypeSymbol("System.String", out var stringSym))
         Assert.IsType[MetadataTypeSymbol](stringSym)
 
@@ -95,40 +91,94 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         let expected = results[0].Item2
         for entry in results {
             Assert.Same(expected, entry.Item2)
-            Assert.False(entry.Item1.OwnsImageSet)
             entry.Item1.Dispose()
         }
-        Assert.False(expected.IsDisposed)
         using let postDispose = ReferenceResolver.Default()
         Assert.Same(expected, postDispose.ImageSet)
         Assert.True(postDispose.TryResolveTypeSymbol("System.Object", out _))
     }
 
     @Fact
-    func WithReferences_OwnsAndDisposesItsImageSet_WhileEmptyFallbackSharesHostSet() {
+    func WithReferences_DisposingResolver_ReleasesUnsharedSetForGC_WhileEscapedSymbolKeepsReaderPinnedAcrossCompactingGC() {
         using let _ = MetadataModel.Override(MetadataModelMode.Handles)
 
-        var ownedSet ReferenceImageSet? = nil
-        {
-            using let refs = ReferenceResolver.WithReferences([]string{typeof(ReferenceResolver).Assembly.Location})
-            Assert.True(refs.OwnsImageSet)
-            ownedSet = refs.ImageSet!!
-            Assert.False(ownedSet.IsDisposed)
-            Assert.NotEmpty(ownedSet.Modules)
-        }
-        Assert.True(ownedSet.IsDisposed)
-        Assert.All(ownedSet.Modules, (m MetadataModule) -> Assert.True(m.IsDisposed))
+        // Part A: when no symbols escape, disposing an unshared WithReferences resolver allows GC to reclaim its set.
+        let weakUnshared = CreateAndDisposeWithReferencesSet([]string{typeof(ReferenceResolver).Assembly.Location})
+        CollectUntilDead(weakUnshared, maxAttempts: 20)
+        Assert.False(weakUnshared.IsAlive, "Unshared WithReferences ReferenceImageSet was retained after disposal")
 
+        // Part B (ADR-0209 §11): when a MetadataTypeSymbol escapes past resolver.Dispose(), the PEReader pin stays
+        // alive across a compacting GC so deferred metadata reads (BaseType, Methods, Fields) succeed safely.
+        using let fixture = CSharpFixture(
+            "namespace N5144Escape { public class BaseAnchor { public int Value; } public class DerivedEscaped : BaseAnchor { public string Tag = \"\"; public int Compute(int x) => x + 1; } }",
+            assemblyName: "EscapedLifetime5144"
+        )
+        let escaped = ResolveEscapedSymbolAndDisposeResolver(fixture.AssemblyPath)
+        for var i = 0; i < 4; i++ {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+            GC.WaitForPendingFinalizers()
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        }
+        let baseType = Assert.IsType[MetadataTypeSymbol](escaped.BaseType)
+        Assert.Equal("N5144Escape.BaseAnchor", baseType.FullName)
+        Assert.Contains(escaped.Fields, (f MetadataFieldSymbol) -> f.Name == "Tag")
+        Assert.Contains(escaped.Methods, (m MetadataMethodSymbol) -> m.Name == "Compute")
+
+        // Part C: empty WithReferences falls back to Default() and shares the cached host set across disposal.
         var fallbackSet ReferenceImageSet? = nil
         {
             using let fallback = ReferenceResolver.WithReferences(Array.Empty[string]())
-            Assert.False(fallback.OwnsImageSet)
             fallbackSet = fallback.ImageSet!!
-            Assert.False(fallbackSet.IsDisposed)
         }
-        Assert.False(fallbackSet.IsDisposed)
         using let afterFallback = ReferenceResolver.Default()
         Assert.Same(fallbackSet, afterFallback.ImageSet)
+        Assert.True(afterFallback.TryResolveTypeSymbol("System.Object", out _))
+    }
+
+    @Fact
+    func Default_RepeatedConstructWithClearedWrappersAndDispose_ReclaimsDeadCompositesOnSharedHostSet() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+
+        var sharedSet ReferenceImageSet
+        var listDef MetadataTypeSymbol
+        var modifierType MetadataTypeSymbol
+        {
+            using let prime = ReferenceResolver.Default()
+            sharedSet = prime.ImageSet!!
+            listDef = RequireCoreLibType(sharedSet, "System.Collections.Generic.List`1")
+            modifierType = RequireCoreLibType(sharedSet, "System.Runtime.CompilerServices.IsVolatile")
+        }
+
+        // Permanent composite over built-in TypeSymbol.Int32 stays alive with the shared set across Dispose + GC.
+        let listOfIntHash = CreatePermanentListOfIntHash(sharedSet, listDef)
+
+        // Repeated Default() -> construct List[string?] / arrays / modified / fnptr -> Dispose() cycles clear
+        // NullableTypeSymbol's cache on each Dispose(); ephemeron tables on the shared ReferenceImageSet must
+        // reclaim every dropped wrapper and composite instead of growing indefinitely.
+        const iterations = 48
+        let tracked = List[WeakReference]()
+        for var i = 0; i < iterations; i++ {
+            RunSingleDefaultNullableCompositeCycle(sharedSet, listDef, modifierType, tracked)
+        }
+        Assert.NotEmpty(tracked)
+
+        CollectAllUntilDead(tracked, maxAttempts: 20)
+        Assert.All(
+            tracked,
+            (wr WeakReference) -> Assert.False(
+                wr.IsAlive,
+                "Cached host ReferenceImageSet retained a disposed wrapper or composite across Default()->Dispose()."
+            )
+        )
+
+        // Permanent List[int32] survived every Dispose() + GC cycle with identical identity on the shared set.
+        using let after = ReferenceResolver.Default()
+        Assert.Same(sharedSet, after.ImageSet)
+        let listOfIntAfter = sharedSet.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        Assert.Equal(listOfIntHash, RuntimeHelpers.GetHashCode(listOfIntAfter))
+        GC.KeepAlive(sharedSet)
+        GC.KeepAlive(listOfIntAfter)
     }
 
     @Fact
@@ -162,11 +212,8 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
             let set1 = rt1.ImageSet!!
             let set2 = rt2.ImageSet!!
             Assert.Same(set1, set2)
-            Assert.False(rt1.OwnsImageSet)
-            Assert.False(rt2.OwnsImageSet)
 
             rt1.Dispose()
-            Assert.False(set1.IsDisposed)
             Assert.True(rt2.TryResolveTypeSymbol("N5144HostCache.Alpha", out _))
 
             // Different extra path never collides with the first set.
@@ -654,8 +701,72 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         private func CreateAndDisposeRuntimeFixtureSet(path string) WeakReference {
             using let resolver = ReferenceResolver.WithRuntimeReferences([]string{path})
             let set = resolver.ImageSet!!
-            Assert.False(resolver.OwnsImageSet)
             return WeakReference(set)
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreateAndDisposeWithReferencesSet(paths[]string) WeakReference {
+            using let resolver = ReferenceResolver.WithReferences(paths)
+            let set = resolver.ImageSet!!
+            Assert.NotEmpty(set.Modules)
+            return WeakReference(set)
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func ResolveEscapedSymbolAndDisposeResolver(assemblyPath string) MetadataTypeSymbol {
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            let module = resolver.ImageSet!!.FindModule("EscapedLifetime5144")!!
+            Assert.True(module.TryGetDefinition("N5144Escape.DerivedEscaped", out var handle))
+            // Intentionally do NOT read BaseType, Fields, or Methods before resolver.Dispose().
+            return module.GetTypeSymbol(handle)
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreatePermanentListOfIntHash(set ReferenceImageSet, listDef MetadataTypeSymbol) int32 {
+            let listOfInt = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+            return RuntimeHelpers.GetHashCode(listOfInt)
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func RunSingleDefaultNullableCompositeCycle(
+            expectedSet ReferenceImageSet,
+            listDef MetadataTypeSymbol,
+            modifierType MetadataTypeSymbol,
+            tracked List[WeakReference]
+        ) {
+            using let resolver = ReferenceResolver.Default()
+            Assert.Same(expectedSet, resolver.ImageSet)
+            let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+            let listOfNullable = expectedSet.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](nullableString))
+            let vecOfNullable = expectedSet.GetArray(nullableString)
+            let nonVecOfNullable = expectedSet.GetNonVectorArray(nullableString)
+            let modifiedOfNullable = expectedSet.GetModified(
+                nullableString,
+                ImmutableArray.Create[MetadataCustomModifier](MetadataCustomModifier(modifierType, false))
+            )
+            let fnPtrOfNullable = expectedSet.GetFunctionPointer(
+                SignatureHeader(uint8(0)),
+                1,
+                nullableString,
+                ImmutableArray.Create[TypeSymbol](nullableString)
+            )
+            tracked.Add(WeakReference(nullableString))
+            tracked.Add(WeakReference(listOfNullable))
+            tracked.Add(WeakReference(vecOfNullable))
+            tracked.Add(WeakReference(nonVecOfNullable))
+            tracked.Add(WeakReference(modifiedOfNullable))
+            tracked.Add(WeakReference(fnPtrOfNullable))
+        }
+
+        private func CollectAllUntilDead(references List[WeakReference], maxAttempts int32) {
+            for var attempt = 0; attempt < maxAttempts; attempt++ {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+                GC.WaitForPendingFinalizers()
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+                if references.All((r WeakReference) -> !r.IsAlive) {
+                    return
+                }
+            }
         }
 
         private func CollectUntilDead(reference WeakReference, maxAttempts int32) {

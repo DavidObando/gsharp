@@ -36,31 +36,45 @@ internal class ReferenceImage {
 /// A type reference can reach a dependency, but a name lookup does not search it.
 /// This is the partition that the `MetadataLoadContext` has today between the loaded assemblies and the resolver closure.
 /// When two modules have the same simple name, the first one owns the name (ADR-0209 section 9).
-internal class ReferenceImageSet : IDisposable {
+internal class ReferenceImageSet {
     private let modulesByName Dictionary[string, MetadataModule]
     private let indexedNames Lazy[IndexedNames]
-    private var disposed int32
-    // Constructions and arrays over imported symbols only. Each key holds its parts strongly, so a table that can
-    // see a compilation-owned symbol must belong to the compilation (ADR-0209 section 7c); this stage decodes
-    // imported signatures only.
+    // Constructions and arrays over consumer-independent symbols only (ADR-0209 sections 7c and 11).
+    // Composites built solely from permanent set/built-in symbols stay strongly interned on the set;
+    // composites mentioning process-wide wrapper symbols (`NullableTypeSymbol`, `PlatformTypeSymbol`,
+    // `PointerTypeSymbol`, etc., cleared on `ReferenceResolver.Dispose()`) use `WeakTypeInternTable`
+    // so repeated `Default() -> Dispose()` cycles reclaim dead wrappers instead of growing a cached set.
     private let constructions ConcurrentDictionary[(MetadataTypeSymbol, TypeArgsKey), ConstructedMetadataTypeSymbol] =
     ConcurrentDictionary[(MetadataTypeSymbol, TypeArgsKey), ConstructedMetadataTypeSymbol]()
+    private let weakConstructions WeakTypeInternTable[ConstructedMetadataTypeSymbol] = WeakTypeInternTable[
+        ConstructedMetadataTypeSymbol
+    ]()
     // The key holds the raw header byte and the required count, so signatures that differ only there stay apart.
     private let functionPointers ConcurrentDictionary[
         (uint8, int32, TypeArgsKey),
         MetadataFunctionPointerTypeSymbol
     ] = ConcurrentDictionary[(uint8, int32, TypeArgsKey), MetadataFunctionPointerTypeSymbol]()
+    private let weakFunctionPointers WeakTypeInternTable[MetadataFunctionPointerTypeSymbol] = WeakTypeInternTable[
+        MetadataFunctionPointerTypeSymbol
+    ]()
     // Modified types: the type beneath, the modifier types in order, and which are required.
     private let modifiedTypes ConcurrentDictionary[
         (TypeSymbol, TypeArgsKey, string),
         MetadataModifiedTypeSymbol
     ] = ConcurrentDictionary[(TypeSymbol, TypeArgsKey, string), MetadataModifiedTypeSymbol]()
+    private let weakModifiedTypes WeakTypeInternTable[MetadataModifiedTypeSymbol] = WeakTypeInternTable[
+        MetadataModifiedTypeSymbol
+    ]()
     private let arrays ConcurrentDictionary[TypeSymbol, MetadataArrayTypeSymbol] = ConcurrentDictionary[
         TypeSymbol,
         MetadataArrayTypeSymbol
     ]()
+    private let weakArrays WeakTypeInternTable[MetadataArrayTypeSymbol] = WeakTypeInternTable[MetadataArrayTypeSymbol]()
     private let nonVectorArrays ConcurrentDictionary[TypeSymbol, MetadataArrayTypeSymbol] = ConcurrentDictionary[
         TypeSymbol,
+        MetadataArrayTypeSymbol
+    ]()
+    private let weakNonVectorArrays WeakTypeInternTable[MetadataArrayTypeSymbol] = WeakTypeInternTable[
         MetadataArrayTypeSymbol
     ]()
     private let missingTypes ConcurrentDictionary[MissingTypeKey, MissingTypeSymbol] = ConcurrentDictionary[
@@ -125,19 +139,6 @@ internal class ReferenceImageSet : IDisposable {
 
     /// Gets the well-known types of the set.
     internal prop WellKnown WellKnownTypes
-
-    /// Gets whether this set has been disposed.
-    internal prop IsDisposed bool -> Volatile.Read(&disposed) != 0
-
-    /// Disposes all owned (cref:MetadataModule) readers in this set.
-    func Dispose() {
-        if Interlocked.Exchange(&disposed, 1) != 0 {
-            return
-        }
-        for module in Modules {
-            module.Dispose()
-        }
-    }
 
     /// Finds the module that owns an assembly simple name. The first module with the name owns it.
     /// @returns The module, or `null` when the set has no assembly with the name.
@@ -413,6 +414,73 @@ internal class ReferenceImageSet : IDisposable {
         }
     }
 
+    /// Tells whether [`type`](paramref) is built solely from permanent built-in or set-owned symbols,
+    /// without any process-wide wrapper (`NullableTypeSymbol`, `PlatformTypeSymbol`, `PointerTypeSymbol`, etc.)
+    /// whose interner is cleared by (cref:ReferenceResolver.Dispose).
+    private func IsPermanentForSet(type TypeSymbol) bool {
+        var stack Stack[TypeSymbol]? = nil
+        var current TypeSymbol? = type
+        while current != nil {
+            let node = current
+            current = nil
+            if MetadataTypeKeys.IsBuiltIn(node) || object.ReferenceEquals(node, TypeSymbol.Error) ||
+                object.ReferenceEquals(node, TypeSymbol.Null) || object.ReferenceEquals(node, TypeSymbol.Never) ||
+                node is MissingTypeSymbol {
+                // Permanent leaf.
+
+            } else if node is MetadataTypeSymbol metadataType {
+                if !object.ReferenceEquals(metadataType.Module.Set, this) {
+                    return false
+                }
+            } else if node is TypeParameterSymbol parameter {
+                if !object.ReferenceEquals(parameter.OwnerImageSet, this) {
+                    return false
+                }
+            } else if node is ConstructedMetadataTypeSymbol constructed {
+                if constructed.IsCompilationOwned || !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
+                    return false
+                }
+                for arg in constructed.TypeArguments {
+                    stack ??= Stack[TypeSymbol]()
+                    stack.Push(arg)
+                }
+            } else if node is MetadataArrayTypeSymbol array {
+                if array.IsCompilationOwned {
+                    return false
+                }
+                current = array.ElementType
+                continue
+            } else if node is MetadataModifiedTypeSymbol modified {
+                if modified.IsCompilationOwned {
+                    return false
+                }
+                for modifier in modified.Modifiers {
+                    stack ??= Stack[TypeSymbol]()
+                    stack.Push(modifier.Type)
+                }
+                current = modified.Unmodified
+                continue
+            } else if node is MetadataFunctionPointerTypeSymbol fp {
+                if fp.IsCompilationOwned {
+                    return false
+                }
+                for paramType in fp.ParameterTypes {
+                    stack ??= Stack[TypeSymbol]()
+                    stack.Push(paramType)
+                }
+                current = fp.ReturnType
+                continue
+            } else {
+                return false
+            }
+
+            if stack != nil && stack.Count > 0 {
+                current = stack.Pop()
+            }
+        }
+        return true
+    }
+
     /// Gets the interned construction of a definition over consumer-independent type arguments.
     /// Two lists of the same argument objects give the same object.
     internal func GetConstructed(
@@ -420,8 +488,19 @@ internal class ReferenceImageSet : IDisposable {
         typeArguments ImmutableArray[TypeSymbol]
     ) ConstructedMetadataTypeSymbol {
         EnsureSetOwned(definition)
+        var allPermanent = IsPermanentForSet(definition)
         for arg in typeArguments {
             EnsureSetOwned(arg)
+            if allPermanent && !IsPermanentForSet(arg) {
+                allPermanent = false
+            }
+        }
+        if !allPermanent {
+            return weakConstructions.GetOrAdd(
+                definition,
+                typeArguments,
+                () -> ConstructedMetadataTypeSymbol(definition, typeArguments, ownerImageSet: this)
+            )
         }
         return constructions.GetOrAdd(
             (definition, TypeArgsKey(typeArguments)),
@@ -441,8 +520,27 @@ internal class ReferenceImageSet : IDisposable {
         parameterTypes ImmutableArray[TypeSymbol]
     ) MetadataFunctionPointerTypeSymbol {
         EnsureSetOwned(returnType)
+        var allPermanent = IsPermanentForSet(returnType)
         for paramType in parameterTypes {
             EnsureSetOwned(paramType)
+            if allPermanent && !IsPermanentForSet(paramType) {
+                allPermanent = false
+            }
+        }
+        if !allPermanent {
+            let tag = "${header.RawValue}:$requiredParameterCount"
+            return weakFunctionPointers.GetOrAddExactWithSuffix(
+                returnType,
+                parameterTypes,
+                tag,
+                () -> MetadataFunctionPointerTypeSymbol(
+                    header,
+                    requiredParameterCount,
+                    returnType,
+                    parameterTypes,
+                    ownerImageSet: this
+                )
+            )
         }
         // The return type is the first part of the key, so one list of objects holds the whole signature.
         let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
@@ -466,10 +564,14 @@ internal class ReferenceImageSet : IDisposable {
         modifiers ImmutableArray[MetadataCustomModifier]
     ) MetadataModifiedTypeSymbol {
         EnsureSetOwned(unmodified)
+        var allPermanent = IsPermanentForSet(unmodified)
         let types = ImmutableArray.CreateBuilder[TypeSymbol](modifiers.Length)
         let required = System.Text.StringBuilder()
         for modifier in modifiers {
             EnsureSetOwned(modifier.Type)
+            if allPermanent && !IsPermanentForSet(modifier.Type) {
+                allPermanent = false
+            }
             types.Add(modifier.Type)
             required.Append(
                 if modifier.IsRequired {
@@ -479,8 +581,18 @@ internal class ReferenceImageSet : IDisposable {
                 }
             )
         }
+        let modTypes = types.ToImmutable()
+        let requiredFlags = required.ToString()
+        if !allPermanent {
+            return weakModifiedTypes.GetOrAddExactWithSuffix(
+                unmodified,
+                modTypes,
+                requiredFlags,
+                () -> MetadataModifiedTypeSymbol(unmodified, modifiers, ownerImageSet: this)
+            )
+        }
         return modifiedTypes.GetOrAdd(
-            (unmodified, TypeArgsKey(types.ToImmutable()), required.ToString()),
+            (unmodified, TypeArgsKey(modTypes), requiredFlags),
             (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(
                 unmodified,
                 modifiers,
@@ -492,12 +604,24 @@ internal class ReferenceImageSet : IDisposable {
     /// Gets the interned single-dimensional array of a consumer-independent element type.
     internal func GetArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
         EnsureSetOwned(elementType)
+        if !IsPermanentForSet(elementType) {
+            return weakArrays.GetOrAdd(
+                elementType,
+                () -> MetadataArrayTypeSymbol(elementType, true, ownerImageSet: this)
+            )
+        }
         return arrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true, ownerImageSet: this))
     }
 
     /// Gets the interned rank-one non-vector array of a consumer-independent element type (`ARRAY` with rank 1).
     internal func GetNonVectorArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
         EnsureSetOwned(elementType)
+        if !IsPermanentForSet(elementType) {
+            return weakNonVectorArrays.GetOrAdd(
+                elementType,
+                () -> MetadataArrayTypeSymbol(elementType, false, ownerImageSet: this)
+            )
+        }
         return nonVectorArrays.GetOrAdd(
             elementType,
             (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false, ownerImageSet: this)

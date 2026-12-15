@@ -59,7 +59,6 @@ class ReferenceResolver : IDisposable {
     // ADR-0209 PR 1: the handle-backed reference set, built beside the MetadataLoadContext
     // when GSHARP_METADATA_MODEL is `handles` or `compare`. No binder code reads it yet.
     private var imageSet ReferenceImageSet?
-    private var ownsImageSet bool
     private let runtimeContext AssemblyLoadContext?
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
@@ -1239,10 +1238,9 @@ class ReferenceResolver : IDisposable {
         semanticAggregateCache.Clear()
         Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
         Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
-        let existingImageSet = Interlocked.Exchange(&imageSet, default(ReferenceImageSet?))
-        if ownsImageSet {
-            existingImageSet?.Dispose()
-        }
+        // ADR-0209 §11: drop the resolver's reference only; PEReader lifetime stays rooted by
+        // reachable symbols/modules and is reclaimed on GC once no symbol references the set.
+        Volatile.Write(&imageSet, default(ReferenceImageSet?))
         metadataContext?.Dispose()
         runtimeContext?.Unload()
         // Kept as a call site for symmetry with the caches below, but note
@@ -2132,9 +2130,6 @@ class ReferenceResolver : IDisposable {
 
     /// Gets the handle-backed reference set, or `null` in `mlc` mode or when a reference has no image.
     internal prop ImageSet ReferenceImageSet? -> imageSet
-
-    /// Tells whether this resolver owns (cref:ImageSet) and disposes it when the resolver is disposed.
-    internal prop OwnsImageSet bool -> ownsImageSet
 
     /// Tells whether this resolver is backed by host runtime assemblies rather than a `MetadataLoadContext`.
     internal prop IsHostBacked bool -> metadataContext == nil
@@ -4373,10 +4368,9 @@ class ReferenceResolver : IDisposable {
             return created
         }
 
-        // ADR-0209 §5 & §20 Q2: build and cache the handle-backed set for host-backed resolvers
+        // ADR-0209 §5, §11 & §20 Q2: build and cache the handle-backed set for host-backed resolvers
         // (`Default()`, `WithRuntimeReferences`) by reading PE images via `SharedHostAssemblyBytes`
-        // and content-verified `SharedReferenceAssemblyBytes`. Shared cached sets are never disposed
-        // by individual resolvers (`ownsImageSet = false`).
+        // and content-verified `SharedReferenceAssemblyBytes`. PEReader lifetime stays symbol-rooted.
         private const MaxPureHostImageSetCacheEntries int32 = 8
         private const MaxRuntimeHostImageSetCacheEntries int32 = 64
         private let HostImageSetCacheGate object = SystemObject()
@@ -4435,7 +4429,7 @@ class ReferenceResolver : IDisposable {
         internal func GetOrBuildPureHostImageSetForTest(
             loaded ImmutableArray[Assembly],
             beforeBuild Action?
-        ) ReferenceImageSet? -> GetOrBuildHostImageSet(loaded, runtimeContext: nil, out _, beforePureBuild: beforeBuild)
+        ) ReferenceImageSet? -> GetOrBuildHostImageSet(loaded, runtimeContext: nil, beforePureBuild: beforeBuild)
 
         private func GetOrComputeImageSha256(bytes[]uint8) string -> HostImageSha256Cache.GetValue(
             bytes,
@@ -4611,10 +4605,8 @@ class ReferenceResolver : IDisposable {
         private func GetOrBuildHostImageSet(
             loaded ImmutableArray[Assembly],
             runtimeContext DriverReferenceLoadContext?,
-            out isShared bool,
             beforePureBuild Action? = nil
         ) ReferenceImageSet? {
-            isShared = false
             let hostTpaSet = HostTpaPathsSet.Value
             let hasProbeDirectories = runtimeContext != nil && runtimeContext.HasProbeDirectories
             if !hasProbeDirectories {
@@ -4662,7 +4654,6 @@ class ReferenceResolver : IDisposable {
                                     PureHostImageSetInFlight.Remove(pureKey)
                                 }
                                 if result != nil &&
-                                    !result.IsDisposed &&
                                     hostImageSetCacheEpoch == epoch &&
                                     !PureHostImageSetCache.ContainsKey(pureKey) {
                                     while PureHostImageSetCache.Count >= MaxPureHostImageSetCacheEntries &&
@@ -4675,10 +4666,6 @@ class ReferenceResolver : IDisposable {
                             }
                         }
                     }
-                    if result == nil {
-                        return nil
-                    }
-                    isShared = true
                     return result
                 }
             }
@@ -4694,9 +4681,7 @@ class ReferenceResolver : IDisposable {
                 runtimeEpoch = hostImageSetCacheEpoch
                 if RuntimeHostImageSetCache.TryGetValue(contentKey, out var weakCached) && weakCached.TryGetTarget(
                     out var cached
-                ) &&
-                    !cached.IsDisposed {
-                    isShared = true
+                ) {
                     return cached
                 }
                 if RuntimeHostImageSetInFlight.TryGetValue(contentKey, out var existingInFlight) {
@@ -4721,11 +4706,11 @@ class ReferenceResolver : IDisposable {
                             object.ReferenceEquals(current, inFlight) {
                             RuntimeHostImageSetInFlight.Remove(contentKey)
                         }
-                        if built != nil && !built.IsDisposed && hostImageSetCacheEpoch == runtimeEpoch {
+                        if built != nil && hostImageSetCacheEpoch == runtimeEpoch {
                             if RuntimeHostImageSetCache.Count >= MaxRuntimeHostImageSetCacheEntries {
                                 let deadKeys = List[string]()
                                 for pair in RuntimeHostImageSetCache {
-                                    if !pair.Value.TryGetTarget(out var target) || target.IsDisposed {
+                                    if !pair.Value.TryGetTarget(out _) {
                                         deadKeys.Add(pair.Key)
                                     }
                                 }
@@ -4741,7 +4726,6 @@ class ReferenceResolver : IDisposable {
                     }
                 }
             }
-            isShared = built != nil
             return built
         }
 
@@ -4759,13 +4743,8 @@ class ReferenceResolver : IDisposable {
                 return
             }
             using let measurement = CompilationMeasurements.BeginPhase("references.image-set")
-            let set = GetOrBuildHostImageSet(
-                created.assemblies,
-                created.runtimeContext as DriverReferenceLoadContext,
-                out var isShared
-            )
+            let set = GetOrBuildHostImageSet(created.assemblies, created.runtimeContext as DriverReferenceLoadContext)
             created.imageSet = set
-            created.ownsImageSet = set != nil && !isShared
             if mode == MetadataModelMode.Compare {
                 MetadataModelComparison.CompareAndReport(created, set)
             }
@@ -4946,7 +4925,6 @@ class ReferenceResolver : IDisposable {
             using let measurement = CompilationMeasurements.BeginPhase("references.image-set")
             let set = TryBuildImageSet(created.assemblies, supplier, resolverPaths)
             created.imageSet = set
-            created.ownsImageSet = set != nil
             if mode == MetadataModelMode.Compare {
                 MetadataModelComparison.CompareAndReport(created, set)
             }

@@ -135,6 +135,22 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         return ResolveLeaf(node, suffix, factory)
     }
 
+    /// Gets or creates the interned symbol for a root object, exact type keys, and a suffix discriminator.
+    internal func GetOrAddExactWithSuffix(
+        root object,
+        keys ImmutableArray[TypeSymbol],
+        suffix string,
+        factory() -> TValue
+    ) TValue {
+        var node = Volatile.Read(&roots).GetValue(root, CreateNodeCallback)
+        if !keys.IsDefaultOrEmpty {
+            for key in keys {
+                node = node.GetChild(key ?? NullKeySentinel)
+            }
+        }
+        return GetOrAddNamed(node, suffix, factory)
+    }
+
     /// Replaces the root table so every cached entry is evicted immediately.
     internal func Clear() {
         Volatile.Write(&roots, ConditionalWeakTable[object, Node]())
