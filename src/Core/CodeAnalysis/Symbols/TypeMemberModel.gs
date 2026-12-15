@@ -1220,7 +1220,19 @@ shared class TypeMemberModel {
                     !IsMetadataAccessorVisibleFromDerived(getterSym.Flags, includeInternal) {
                     return false
                 }
-                let metaPropType = MetadataNullability.ApplyPropertyType(metaProp, currentArgs, context)
+                let appliedPropType = MetadataNullability.ApplyPropertyType(metaProp, currentArgs, context)
+                let tupleNames = MemberLookupHandleQueries.ReadMetadataTupleElementNames(
+                    currentDef.Module,
+                    metaProp.Handle
+                )
+                let metaPropType = MemberLookupHandleQueries.ApplyMetadataTupleElementNames(
+                    imageSet,
+                    appliedPropType,
+                    metaProp.Signature.ReturnType,
+                    tupleNames,
+                    context,
+                    preserveModifiers: true
+                )
                 let strippedPropType = MetadataModifiers.Strip(metaPropType)
                 let effectivePropType = if strippedPropType is ByRefTypeSymbol byRefProp {
                     byRefProp.PointeeType

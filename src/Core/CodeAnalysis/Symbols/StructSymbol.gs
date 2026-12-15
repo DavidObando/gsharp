@@ -3752,10 +3752,80 @@ class StructSymbol : TypeSymbol {
             mapClrType((Type) -> Type)? = nil,
             eraseReferenceNullability bool = false
         ) TypeSymbol {
-            // Keep recursive arms on this closure so optional substitution modes propagate.
-            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
-                return SubstituteTypeForConstruction(nested, subst, mapClrType, eraseReferenceNullability)
+            var visits = 0
+            var memo Dictionary[TypeSymbol, TypeSymbol]? = nil
+            return SubstituteTypeForConstructionCore(type, subst, mapClrType, eraseReferenceNullability, &visits, &memo)
+        }
+
+        private func SubstituteTypeForConstructionCore(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            ref visits int32,
+            ref memo Dictionary[TypeSymbol, TypeSymbol]?
+        ) TypeSymbol {
+            if memo != nil && memo.TryGetValue(type, out var cached) {
+                return cached
             }
+            visits++
+            if memo == nil && visits > 16 {
+                memo = Dictionary[TypeSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
+            }
+            let result = SubstituteTypeForConstructionUncached(
+                type,
+                subst,
+                mapClrType,
+                eraseReferenceNullability,
+                &visits,
+                &memo
+            )
+            if memo is {} activeMemo {
+                activeMemo[type] = result
+            }
+            return result
+        }
+
+        private func SubstituteTypeForConstructionUncached(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            ref visits int32,
+            ref memo Dictionary[TypeSymbol, TypeSymbol]?
+        ) TypeSymbol {
+            var localVisits = visits
+            var localMemo = memo
+            // Keep recursive arms on this closure so optional substitution modes and DAG memo propagate.
+            let SubstituteNested = func (nested TypeSymbol) TypeSymbol {
+                return SubstituteTypeForConstructionCore(
+                    nested,
+                    subst,
+                    mapClrType,
+                    eraseReferenceNullability,
+                    &localVisits,
+                    &localMemo
+                )
+            }
+            let computed = SubstituteTypeForConstructionBody(
+                type,
+                subst,
+                mapClrType,
+                eraseReferenceNullability,
+                SubstituteNested
+            )
+            visits = localVisits
+            memo = localMemo
+            return computed
+        }
+
+        private func SubstituteTypeForConstructionBody(
+            type TypeSymbol,
+            subst Dictionary[TypeParameterSymbol, TypeSymbol],
+            mapClrType((Type) -> Type)?,
+            eraseReferenceNullability bool,
+            SubstituteNested(TypeSymbol) -> TypeSymbol
+        ) TypeSymbol {
             if eraseReferenceNullability {
                 if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
                     return SubstituteNested(annotatedBase)

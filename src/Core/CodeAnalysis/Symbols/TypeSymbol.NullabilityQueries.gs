@@ -294,11 +294,13 @@ open partial class TypeSymbol : Symbol {
                 return byRef.PointeeType.GetElementPositions()
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                let annotatedPositions = annotated.GetAnnotatedElementPositions()
-                if annotated.BaseType is ConstructedMetadataTypeSymbol annotatedCon {
-                    return SpliceMetadataTupleRest(annotatedCon.Definition, annotatedPositions)
+                if annotated.BaseType is ConstructedMetadataTypeSymbol && TupleTypeSymbol.TryGetTupleShape(
+                    annotated,
+                    out var flattenedAnnotatedTuple
+                ) {
+                    return flattenedAnnotatedTuple
                 }
-                return SpliceTupleRest(annotated.ClrType, annotatedPositions)
+                return SpliceTupleRest(annotated.ClrType, annotated.GetAnnotatedElementPositions())
             }
             case ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported {
                 return SpliceTupleRest(imported.OpenDefinition ?? imported.ClrType, imported.TypeArguments)
@@ -815,19 +817,21 @@ open partial class TypeSymbol : Symbol {
             definition MetadataTypeSymbol,
             positions ImmutableArray[TypeSymbol]
         ) ImmutableArray[TypeSymbol] {
-            if positions.Length != 8 ||
-                !definition.Module.IsCoreLibrary ||
-                definition.FullName != "System.ValueTuple`8" {
+            if positions.Length != 8 || !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                definition,
+                "System.ValueTuple`8"
+            ) {
                 return positions
             }
             let rest = positions[7]
-            let restIsTuple = rest is TupleTypeSymbol ||
-                (
-                rest is ConstructedMetadataTypeSymbol restCon &&
-                    restCon.Definition.Module.IsCoreLibrary &&
-                    restCon.Definition.FullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
-            )
-            return if restIsTuple {
+            if TupleTypeSymbol.TryGetTupleShape(rest, out var restElements) {
+                return positions.RemoveAt(7).AddRange(restElements)
+            }
+            let restBare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rest)
+            let restIsSingleElementTuple = restBare is ConstructedMetadataTypeSymbol restCon &&
+                restCon.TypeArguments.Length == 1 &&
+                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(restCon.Definition, "System.ValueTuple`1")
+            return if restIsSingleElementTuple {
                 positions.RemoveAt(7).AddRange(rest.GetElementPositions())
             } else {
                 positions

@@ -171,7 +171,7 @@ internal class FixedArrayAbi {
         let element = arguments[0]
         CheckElementSymbol(element)
         var maxSubtreeDepth = 0
-        if IsCandidate(element) {
+        if IsCandidateMetadata(MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(element)) {
             let elemDecoded = DecodeMetadataCore(element, depth + 1, ref remainingNodes, &decodeMemo)
             if elemDecoded.MaxSubtreeDepth + 1 > maxSubtreeDepth {
                 maxSubtreeDepth = elemDecoded.MaxSubtreeDepth + 1

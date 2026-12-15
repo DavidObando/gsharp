@@ -1580,8 +1580,449 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
     }
 
     // -------------------------------------------------------------------------
+    // 8. Round-3 Copilot review regressions (Findings 1–5)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Round3_Finding1_UnsignedRootObjectSpoofAssembly_RejectedByBothMetadataAndReflectionHelpers() {
+        using let anchor = CSharpFixture(
+            "namespace RootAnchor5144 { public class A {} }",
+            assemblyName: "RootAnchor5144"
+        )
+        let dir = Path.Combine(Path.GetDirectoryName(anchor.AssemblyPath)!!, "root-object-spoof")
+        Directory.CreateDirectory(dir)
+        let fakeCoreDll = Path.Combine(dir, "FakeCoreLib5144.dll")
+        EmitUnsignedRootObjectSpoofAssembly(fakeCoreDll, "FakeCoreLib5144")
+
+        // Handle-backed mode: fake corelib has IsCoreLibrary == true (base-less System.Object), yet MUST be rejected!
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{fakeCoreDll})
+            let set = resolver.ImageSet!!
+            let fakeMod = set.FindModule("FakeCoreLib5144")!!
+            Assert.True(fakeMod.IsCoreLibrary)
+            Assert.False(MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclModule(fakeMod))
+
+            let fakeTask = RequireType(fakeMod, "System.Threading.Tasks.Task")
+            let fakeEnumDef = RequireType(fakeMod, "System.Collections.Generic.IEnumerable`1")
+            let ctx = CompilationImportContext(set)
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    fakeEnumDef,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                    out var fakeEnumInt,
+                    ctx
+                )
+            )
+            Assert.False(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(fakeTask, out _, out _))
+            Assert.False(SequenceTypeSymbol.TryGetEnumerableInterfaceShape(fakeEnumInt, out _, out _))
+        }
+
+        // Legacy reflection mode: MetadataTypeKeys.IsCoreLibrary == true, yet IsAuthenticatedCoreOrBclAssembly MUST reject!
+        {
+            using let mode = MetadataModel.Override(MetadataModelMode.Mlc)
+            using let resolver = ReferenceResolver.WithReferences([]string{fakeCoreDll})
+            let fakeAsm = resolver.Assemblies.Single(
+                (a Assembly) -> string.Equals(a.GetName().Name, "FakeCoreLib5144", StringComparison.Ordinal)
+            )
+            Assert.True(MetadataTypeKeys.IsCoreLibrary(fakeAsm))
+            Assert.False(MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(fakeAsm))
+            let fakeEnumOpen = fakeAsm.GetType("System.Collections.Generic.IEnumerable`1", throwOnError: true)!!
+            let fakeEnumClosed = fakeEnumOpen.MakeGenericType(resolver.MapClrTypeToReferences(typeof(int32)))
+            let fakeEnumSym = ImportedTypeSymbol.GetConstructed(
+                fakeEnumClosed,
+                fakeEnumOpen,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            Assert.False(SequenceTypeSymbol.TryGetEnumerableInterfaceShape(fakeEnumSym, out _, out _))
+        }
+    }
+
+    @Fact
+    func Round3_Finding2_StructAndInterfaceSubstitution_Memoizes30LevelSharedMetadataDag() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" + "namespace SubDag5144 {\n" + "    public class Pair<T1, T2> {}\n" + "}\n",
+            assemblyName: "SubDag5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("SubDag5144Lib")!!
+        let pairDef = RequireType(mod_, "SubDag5144.Pair`2")
+        let ctx = CompilationImportContext(set)
+
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, default(TypeParameterVariance))
+        var dag TypeSymbol = tp
+        for var level = 0; level < 30; level++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    pairDef,
+                    ImmutableArray.Create[TypeSymbol](dag, dag),
+                    out var nextNode,
+                    ctx
+                )
+            )
+            dag = nextNode
+        }
+
+        let hostStruct = StructSymbol(
+            name: "HostStruct5144",
+            fields: ImmutableArray.Create(FieldSymbol("DagField", dag, Accessibility.Public, isReadOnly: true)),
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        hostStruct.SetTypeParameters(ImmutableArray.Create(tp))
+
+        let ifaceTree = SyntaxTree.Parse("package TestPkg\npublic interface IHost5144[T] {}\n")
+        let ifaceDecl = ifaceTree.Root.Members.OfType[InterfaceDeclarationSyntax]().Single()
+        let hostInterface = InterfaceSymbol("IHost5144", Accessibility.Public, ifaceDecl, "TestPkg")
+        hostInterface.SetTypeParameters(ImmutableArray.Create(tp))
+        hostInterface.SetMethods(
+            ImmutableArray.Create(
+                FunctionSymbol("GetDag", ImmutableArray[ParameterSymbol].Empty, dag, declaration: nil, $package: nil)
+            )
+        )
+
+        let sw = Stopwatch.StartNew()
+        let closedStruct = StructSymbol.Construct(hostStruct, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let substFieldType = closedStruct.Fields[0].Type
+        let closedInterface = InterfaceSymbol.Construct(
+            hostInterface,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let substMethodRet = closedInterface.Methods[0].Type
+        sw.Stop()
+
+        Assert.True(
+            sw.ElapsedMilliseconds < 2000,
+            "30-level DAG substitution through StructSymbol/InterfaceSymbol took ${sw.ElapsedMilliseconds} ms."
+        )
+        // Walk left spine 30 levels down to verify `T -> int32` substitution actually ran to the leaf!
+        var structLeaf = substFieldType
+        var ifaceLeaf = substMethodRet
+        for var level = 0; level < 30; level++ {
+            structLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](structLeaf).TypeArguments[0]
+            ifaceLeaf = Assert.IsType[ConstructedMetadataTypeSymbol](ifaceLeaf).TypeArguments[0]
+        }
+        Assert.Same(TypeSymbol.Int32, structLeaf)
+        Assert.Same(TypeSymbol.Int32, ifaceLeaf)
+    }
+
+    @Fact
+    func Round3_Finding3_FixedArrayAbi_AcceptsHandleBackedLeafOfNullableLeaf() {
+        let valuesPath = typeof(Gsharp.Values.Slice[_]).Assembly.Location
+        let abi = FixedArrayAbi(typeof(Gsharp.Values.Slice[_]).Assembly)
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{valuesPath})
+        let set = resolver.ImageSet!!
+        let valuesMod = set.FindModule(NativeSliceTypes.AssemblyName)!!
+        let leafDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Leaf`1")
+        let branchDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Branch`3")
+        let nullableDef = RequireCoreLibType(set, "System.Nullable`1")
+        let ctx = CompilationImportContext(set)
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var leafInt,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                nullableDef,
+                ImmutableArray.Create[TypeSymbol](leafInt),
+                out var metaNullableLeafInt,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](metaNullableLeafInt),
+                out var leafOfMetaNullableLeaf,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(leafInt)),
+                out var leafOfSymNullableLeaf,
+                ctx
+            )
+        )
+        abi.ValidateSignature(leafOfMetaNullableLeaf)
+        abi.ValidateSignature(leafOfSymNullableLeaf)
+
+        // Invalid nested carrier inside Nullable<...> MUST still be rejected during signature traversal!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                out var leafStr,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, leafInt, leafStr),
+                out var badBranch,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                nullableDef,
+                ImmutableArray.Create[TypeSymbol](badBranch),
+                out var nullableBadBranch,
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](nullableBadBranch),
+                out var leafOfNullableBadBranch,
+                ctx
+            )
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(leafOfNullableBadBranch))
+    }
+
+    @Fact
+    func Round3_Finding4_InheritedMetadataTupleProperty_PreservesElementNames_And_RefReadOnlyModifiers() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace TupleProp5144 {\n" +
+                "    public class TupleBase {\n" +
+                "        public (int Left, int Right) PairProp { get; }\n" +
+                "        private readonly (int A, int B) _ro = (1, 2);\n" +
+                "        public ref readonly (int A, int B) RefRoPairProp => ref _ro;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "TupleProp5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let mod_ = resolver.ImageSet!!.FindModule("TupleProp5144Lib")!!
+        let tupleBase = RequireType(mod_, "TupleProp5144.TupleBase")
+
+        let derived = StructSymbol(
+            name: "DerivedTupleData",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derived.SetImportedBaseType(tupleBase)
+
+        let intPair = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32))
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("PairProp", intPair),
+                resolver,
+                out var reusedPair,
+                out _
+            )
+        )
+        let pairTuple = Assert.IsType[TupleTypeSymbol](reusedPair.Type)
+        Assert.True(pairTuple.HasNames)
+        Assert.Equal("Left", pairTuple.ElementNames[0])
+        Assert.Equal("Right", pairTuple.ElementNames[1])
+
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("RefRoPairProp", intPair),
+                resolver,
+                out var reusedRoPair,
+                out _
+            )
+        )
+        Assert.Equal(RefKind.RefReadOnly, reusedRoPair.ReturnRefKind)
+        let roPairTuple = Assert.IsType[TupleTypeSymbol](reusedRoPair.Type)
+        Assert.True(roPairTuple.HasNames)
+        Assert.Equal("A", roPairTuple.ElementNames[0])
+        Assert.Equal("B", roPairTuple.ElementNames[1])
+    }
+
+    @Fact
+    func Round3_Finding5_AnnotatedNineElementMetadataTuple_FlattensAllNinePositions() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let vt2Def = RequireCoreLibType(set, "System.ValueTuple`2")
+        let vt8Def = RequireCoreLibType(set, "System.ValueTuple`8")
+        let ctx = CompilationImportContext(set)
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                vt2Def,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.String),
+                out var rest2,
+                ctx
+            )
+        )
+        let eightArgs = ImmutableArray.CreateRange(
+            []TypeSymbol{
+                TypeSymbol.String,
+                TypeSymbol.String,
+                TypeSymbol.String,
+                TypeSymbol.String,
+                TypeSymbol.String,
+                TypeSymbol.String,
+                TypeSymbol.String,
+                rest2
+            }
+        )
+        Assert.True(MetadataTypeSubstitution.TryConstruct(set, vt8Def, eightArgs, out var rawNine, ctx))
+
+        // Flags: [0(vt8), 1, 2, 1, 2, 1, 2, 1, 0(vt2), 2, 1] -> 9 positions with exact alternating nullability!
+        let annotatedNine = NullabilityAnnotatedTypeSymbol(
+            rawNine,
+            ImmutableArray.CreateRange([]uint8{0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 1})
+        )
+        let positions = annotatedNine.GetElementPositions()
+        Assert.Equal(9, positions.Length)
+        Assert.False(positions[0].IsStatedNullable)
+        Assert.True(positions[1].IsStatedNullable)
+        Assert.False(positions[6].IsStatedNullable)
+        Assert.True(positions[7].IsStatedNullable)
+        Assert.False(positions[8].IsStatedNullable)
+
+        let nullableStr = NullableTypeSymbol.Get(TypeSymbol.String)
+        let matchingFlatTuple = TupleTypeSymbol.Get(
+            ImmutableArray.CreateRange(
+                []TypeSymbol{
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String
+                }
+            )
+        )
+        let mismatchedFlatTuple = TupleTypeSymbol.Get(
+            ImmutableArray.CreateRange(
+                []TypeSymbol{
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    nullableStr,
+                    TypeSymbol.String,
+                    TypeSymbol.String,
+                    TypeSymbol.String
+                }
+            )
+        )
+        Assert.True(TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(annotatedNine, matchingFlatTuple))
+        Assert.False(TypeMemberModel.PositionalTypeSatisfiedByInheritedGetter(annotatedNine, mismatchedFlatTuple))
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private func EmitUnsignedRootObjectSpoofAssembly(outputPath string, assemblyName string) {
+        let mb = MetadataBuilder()
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString("$assemblyName.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        // Unsigned (empty PublicKeyToken) assembly!
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Base-less System.Object makes MetadataModule.IsCoreLibrary & MetadataTypeKeys.IsCoreLibrary return true!
+        let objDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("Object"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+            mb.GetOrAddString("System.Threading.Tasks"),
+            mb.GetOrAddString("Task"),
+            cast[EntityHandle](objDef),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let enumDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString("System.Collections.Generic"),
+            mb.GetOrAddString("IEnumerable`1"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = mb.AddGenericParameter(
+            cast[EntityHandle](enumDef),
+            GenericParameterAttributes.Covariant,
+            mb.GetOrAddString("T"),
+            0
+        )
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
 
     private func EmitForgedNativeProtocolAssembly(outputPath string, assemblyName string) {
         let mb = MetadataBuilder()

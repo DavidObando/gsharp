@@ -498,14 +498,14 @@ internal shared class MetadataTypeSymbolQueries {
     }
 
     /// Tells whether [`module`](paramref) is an authenticated core library or Microsoft-signed BCL module.
-    internal func IsAuthenticatedCoreOrBclModule(module MetadataModule) bool -> module.IsCoreLibrary ||
-        IsAuthenticatedMicrosoftPublicKeyToken(module.Identity.PublicKeyToken)
+    internal func IsAuthenticatedCoreOrBclModule(module MetadataModule) bool -> IsAuthenticatedMicrosoftPublicKeyToken(
+        module.Identity.PublicKeyToken
+    )
 
     /// Tells whether [`assembly`](paramref) is an authenticated core library or Microsoft-signed BCL assembly.
-    internal func IsAuthenticatedCoreOrBclAssembly(assembly Assembly) bool -> MetadataTypeKeys.IsCoreLibrary(
-        assembly
-    ) ||
-        IsAuthenticatedMicrosoftPublicKeyToken(assembly.GetName().GetPublicKeyToken())
+    internal func IsAuthenticatedCoreOrBclAssembly(assembly Assembly) bool -> IsAuthenticatedMicrosoftPublicKeyToken(
+        assembly.GetName().GetPublicKeyToken()
+    )
 
     /// Tells whether [`definition`](paramref) is an authenticated core-library or BCL type with [`expectedFullName`](paramref).
     internal func IsAuthenticatedCoreOrBclType(
